@@ -111,6 +111,8 @@ its Needs attention lists the items agents hold, each worked on its default.
 A draft assigned to the user holds items due.
 A ready PR with the user's review requested is ready to merge,
 after its base PR where its Needs attention names one.
+A ready PR returns to draft once work starts on its feature,
+a ready gate refuses it or its base conflicts with it.
 An issue assigned to the user holds an item due after the merge.
 That item goes on the epic or a question issue, since the feature issue closes at the merge.
 The user's step before a merge is approval; the host's own names stay, as its review request.
@@ -150,7 +152,8 @@ List commands with `epc`; print usage with `epc <command> -h`.
 - `epc issue decide`: record a Decision
 - `epc plan add`: post feature issues
 - `epc pr ready`: mark a PR ready to merge
-- `epc watch`: wait for the user
+- `epc next`: the workspace's due steps
+- `epc autopilot`: run them and wait for the user
 - `epc agent env`: the model each size launches on
 
 ## Delegation

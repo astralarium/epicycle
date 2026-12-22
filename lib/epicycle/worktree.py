@@ -19,7 +19,9 @@ from . import agent
 from . import body
 from . import commit_message
 from . import config
+from . import conflicts
 from . import hooks
+from . import items
 from . import launcher
 from . import layout
 from . import provider
@@ -37,6 +39,7 @@ from .workspace import git
 
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
+BASE_COMMIT_KEY = "epicycleBaseCommit"
 # Branch config key of a feature: the commit a new branch was created at; unset for a branch taken as it is.
 START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
@@ -2041,6 +2044,7 @@ def land_task(ws, task, message, feature, opening=None):
     check_landing(repo, feature, checkout, landing_at)
     if not git("diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} holds no changes to land")
+    check_draft(open_pulls(ws, repo, feature), rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     for rebuild in (False, True):
@@ -2150,26 +2154,55 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
     return 0
 
 
-def pull_base(ws, repo, feature):
-    """The branch targeted by the open PR of feature in ws's repo, by a core author;
-    None for no such PR or a host failure, which warns."""
+def open_pulls(ws, repo, feature):
+    """The open PRs of feature in ws's repo by a core author, oldest first.
+    Empty for a repo without a provider, and for a host that leaves them unread, which warns."""
     host, own = tracking.served(ws, repo)
     if host is None:
-        return None
+        return []
     try:
         session = provider.session_of(host)
-        pulls = [pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)]
+        return [pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)]
     except provider.HostError as error:
-        print(f"epc: the PR of {feature} went unread: {error}; merging its held base", flush=True)
-        return None
-    return pulls[-1].base if pulls else None
+        print(f"epc: the PR of {feature} went unread: {one_line(error)}; going on without its state", flush=True)
+        return []
 
 
-def merge_base_of(ws, repo, primary, feature, base):
+def check_draft(pulls, rerun, cwd=None):
+    """Refuses where one of pulls, the open PRs of a feature, is ready, naming epc pr draft and rerun."""
+    ready = next((pull for pull in pulls if pull.state == "open"), None)
+    if ready is not None:
+        raise Failure(f"{ready.reference} is ready; run `epc pr draft {items.fix_item(ready, cwd or Path.cwd())}`, "
+                      f"then `{rerun}` again")
+
+
+class Unread(Failure):
+    """The host, an origin or a base went unread; a rerun may succeed."""
+
+
+class BaseUnread(Unread):
+    """The host went unread where the base of a feature was read."""
+
+    def __init__(self, message, feature, why):
+        super().__init__(message)
+        self.feature, self.why = feature, why
+
+
+def merge_base_of(ws, repo, primary, feature, base, pulls):
     """(the base's branch name, its ref) to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
-    else origin's default branch."""
-    base = base or pull_base(ws, repo, feature) or branch_config(primary, feature, BASE_KEY)
+    else origin's default branch.
+    A held base whose feature merged gives way to that feature's base (tracking.feature_base);
+    a host failure there refuses, naming the rerun with the base given."""
+    base = base or (pulls[-1].base if pulls else None)
+    if not base:
+        base = branch_config(primary, feature, BASE_KEY)
+        try:
+            base = base and tracking.feature_base(ws, repo, feature) or base
+        except provider.HostError as error:
+            raise BaseUnread(f"the base of {feature} went unread: {one_line(error)}; run "
+                          f"`epc worktree merge {shlex.quote(feature)} {shlex.quote(base)} --repo {repo}` "
+                          "to merge the held base, or name another", feature, one_line(error)) from None
     return base_of(primary, repo, base) if base else default_base(primary, repo)
 
 
@@ -2177,7 +2210,12 @@ def merge_message(base, feature):
     return f"Merge branch '{base}' into {feature}"
 
 
-def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
+def merge_steps(ref):
+    """The merges epc worktree merge makes, in order: (commit, strategy) pairs for conflicts.steps_clean."""
+    return [(ref, None)]
+
+
+def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False, clean_only=False):
     """Takes base's new commits into feature as one --no-ff merge,
     checked and finished as land_merge does.
     A conflict or a failing check stops with the task worktree holding the merge.
@@ -2185,14 +2223,18 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     The merge has no line on the feature issue: its commit carries no Task trailer.
     A feature holding base already, its head a merge on no ref of origin, is pushed:
     the push of a finished merge, redone.
+    clean_only refuses, before anything changes, a base whose merges conflict with feature.
     Refuses a missing or unclean feature worktree before the task is cut."""
     ws = load(cwd)
+    if clean_only and (resume or abort):
+        raise Failure("--clean-only takes a new merge, not --continue or --abort")
     if resume or abort:
         if base is not None or repos:
             raise Failure(f"--{'continue' if resume else 'abort'} takes the feature branch alone")
         if abort:
             return abort_merge(ws, feature)
         repo = task_repo(ws, feature, MERGE_TASK)
+        check_draft(open_pulls(ws, repo, feature), continue_command(feature), cwd)
         return land_merge(ws, repo, feature, False, writer_of(ws, repo, continue_command(feature)))
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     if len(chosen) > 1:
@@ -2205,13 +2247,16 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     if not has_ref(primary, f"refs/heads/{feature}"):
         raise Failure(f"{repo} holds no branch {feature}; run "
                       f"`epc worktree add {feature} --repo {repo}`")
-    rerun = shlex.join(["epc", "worktree", "merge", feature, *([base] if base else []), "--repo", repo])
+    rerun = shlex.join(["epc", "worktree", "merge", feature, *([base] if base else []),
+                        *(["--clean-only"] if clean_only else []), "--repo", repo])
+    pulls = open_pulls(ws, repo, feature)
+    check_draft(pulls, rerun, cwd)
     author = writer_of(ws, repo, rerun)
     if has_origin(primary) and not author.waiting:
         follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, ref = merge_base_of(ws, repo, primary, feature, base)
+    name, ref = merge_base_of(ws, repo, primary, feature, base, pulls)
     if is_ancestor(primary, ref, f"refs/heads/{feature}"):
         head = f"refs/heads/{feature}"
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3
@@ -2223,21 +2268,33 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
         if failed:
             raise Failure("; ".join(failed))
         return 0
+    if clean_only:
+        paths = conflicts.steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
+        if paths:
+            named = ["--repo", repo] if len(ws.repos) > 1 else []
+            raise Failure(f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
+                          f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`")
     check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
     failed = add_task(ws, repo, feature, MERGE_TASK)
     checkout = layout.path(ws, repo, feature, MERGE_TASK)
     if failed:
         raise Failure("; ".join(failed))
     git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
+    git("config", f"branch.{branch}.{BASE_COMMIT_KEY}", git("rev-parse", ref, cwd=primary), cwd=primary)
     then = f"commit it in {checkout}, then run `epc worktree merge --continue {shlex.quote(feature)}`"
     message = merge_message(name, feature)
     try:
-        shown("merge", "-q", "--no-ff", "--no-commit", "-m", message, ref, cwd=checkout, echo=True)
+        steps = merge_steps(ref)
+        for number, (theirs, strategy) in enumerate(steps, 1):
+            strategy_args = ["-s", strategy] if strategy else []
+            last = number == len(steps)
+            shown("merge", "-q", "--no-ff", *(["--no-commit"] if last else []), *strategy_args, "-m", message, theirs,
+                  cwd=checkout, echo=True)
     except Failure as error:
-        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
-        if not conflicts:
+        unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
+        if not unmerged:
             raise
-        raise Failure(f"merging {name} into {feature} conflicts in {', '.join(conflicts)}; resolve the conflicts, then "
+        raise Failure(f"merging {name} into {feature} conflicts in {', '.join(unmerged)}; resolve the conflicts, then "
                       f"{then}; to drop the merge, run `epc worktree merge --abort {shlex.quote(feature)}`") from None
     try:
         turn = run_check(ws, repo, checkout)
@@ -2280,7 +2337,7 @@ def land_merge(ws, repo, feature, checked, writer):
     Where unchecked, takes origin's feature first (follow_origin);
     a merge commit holding the base that feature holds then finishes.
     Refuses unless the branch holds one merge commit on the head of feature
-    whose second parent sits on the merged base, and refuses one whose check fails.
+    whose second parent sits on the base commit the merge recorded, and refuses one whose check fails.
     checked: the merge's check already ran.
     A push refused where origin's feature moved takes origin's and names the redo.
     Any refusal keeps the task folder.
@@ -2296,7 +2353,7 @@ def land_merge(ws, repo, feature, checked, writer):
     if base is None:
         raise Failure(f"{branch} of {repo} names no merged base; run "
                       f"`epc worktree merge --abort {shlex.quote(feature)}`")
-    ref = base_of(primary, repo, base)[1]
+    ref = branch_config(primary, branch, BASE_COMMIT_KEY) or base_of(primary, repo, base)[1]
     remote = has_origin(primary) and not writer.waiting
     if remote and not checked:
         follow_origin(repo, primary, feature, landing_at, continue_command(feature))

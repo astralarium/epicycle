@@ -1,4 +1,4 @@
-"""Refreshes an epic issue's Features and Open items lists."""
+"""Refreshes an epic issue's Merge next, Features and Open items lists."""
 
 import re
 import sys
@@ -26,6 +26,8 @@ STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 # Host statuses of a missing item.
 GONE = (404, 410)
 STARTED = ("In progress", "In review", "Done")
+OPEN = ("open", "draft")
+EMPTY_MERGE = "Nothing to merge."
 ENDED = ("Done", "Not planned", "Duplicate")
 
 
@@ -105,15 +107,72 @@ def advance(session, epic, subs, patches, out=sys.stdout):
         start(session, epic, subs, out)
 
 
-def feature_pulls(session, issue):
+def feature_head(session, issue):
+    """The branch a feature issue's title names; None for another issue or one by an author outside the core."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
-        return []
-    return [pull for pull in session.head_pulls(issue.repo, match.group(1)) if belongs(session, pull, issue)]
+        return None
+    return match.group(1)
+
+
+def claims(session, issue, pulls):
+    """The PRs among pulls that belong to the feature issue, by number."""
+    head = feature_head(session, issue)
+    return sorted((pull for pull in pulls if head is not None and pull.head == head and not pull.fork
+                   and belongs(session, pull, issue)), key=lambda pull: pull.number)
+
+
+def feature_pulls(session, issue):
+    head = feature_head(session, issue)
+    return [] if head is None else claims(session, issue, session.head_pulls(issue.repo, head))
+
+
+def patches_of(session, epic, pulls, claimed):
+    """The PRs among pulls that no feature claimed and an Epic line names the epic for."""
+    return [pull for pull in pulls if pull.key not in claimed and feature_named(pull) is None
+            and names_epic(session, pull, epic)]
+
+
+def listable(session, repo, other):
+    """Whether a list of repo's epic names an item of other: a public epic lists no item of a private repo."""
+    return not session.public(repo) or session.public(other)
+
+
+def item_name(item, repo):
+    return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
+
+
+def merge_lines(session, epic, pulls):
+    """The Merge next list of the epic's open PRs in merge order."""
+    return [item_name(pull, epic.repo) for pull in pulls if listable(session, epic.repo, pull.repo)]
+
+
+def gather(session, epic, repos):
+    """Returns (sub-issues, {sub key: its feature's PRs}, patch PRs).
+    Patches: open PRs by a core author with an `Epic:` line naming the epic,
+    belonging to no sub-issue."""
+    subs = [sub for sub in session.sub_issues(epic.repo, epic.number) if sub.key != epic.key]
+    pulls = {sub.key: feature_pulls(session, sub) for sub in subs}
+    claimed = {pull.key for found in pulls.values() for pull in found}
+    patches = []
+    for repo in repos:
+        patches += patches_of(session, epic, session.open_pulls(repo), claimed)
+    return subs, pulls, patches
+
+
+def ordered(pulls, subs, patches):
+    opened = [pull for sub in subs for pull in pulls[sub.key] if pull.state in OPEN]
+    return opened + sorted(patches, key=lambda pull: pull.number)
+
+
+def merge_order(session, epic, repos):
+    """Returns the open PRs of the epic's features in sub-issue order, then its open patches by number."""
+    subs, pulls, patches = gather(session, epic, repos)
+    return ordered(pulls, subs, patches)
 
 
 class Refresh:
-    """The epic's Features and Open items lists.
+    """The epic's Merge next, Features and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue.
     A public epic lists no item of a private repo."""
@@ -122,21 +181,17 @@ class Refresh:
         self.session, self.epic, self.notes = session, epic, []
         self.public = session.public(epic.repo)
         self.known = {}
-        subs = [sub for sub in session.sub_issues(epic.repo, epic.number) if sub.key != epic.key]
+        subs, found, patches = gather(session, epic, repos)
         self.subs, self.sub_items = [sub.key for sub in subs], subs
-        self.pulls = {}
-        for sub in subs:
-            pulls = feature_pulls(session, sub)
-            self.pulls[sub.key] = [pull.key for pull in pulls]
+        self.pulls = {sub.key: [pull.key for pull in found[sub.key]] for sub in subs}
+        for pulls in found.values():
             self.remember(pulls)
         self.remember(subs)
         listed = {epic.key, *self.subs}
-        self.patches, self.claimed = [], {pull for pulls in self.pulls.values() for pull in pulls}
-        for repo in repos:
-            patches = [pull for pull in session.open_pulls(repo) if pull.key not in self.claimed
-                       and feature_named(pull) is None and names_epic(session, pull, epic)]
-            self.patches += [pull.key for pull in patches]
-            self.remember(patches)
+        self.claimed = {pull for pulls in self.pulls.values() for pull in pulls}
+        self.patches = [pull.key for pull in patches]
+        self.remember(patches)
+        self.merge_next = [pull.key for pull in ordered(found, subs, patches)]
         self.open_items = []
         for repo in repos:
             for milestone in session.milestones(repo):
@@ -171,15 +226,14 @@ class Refresh:
 
     def shown(self, ref):
         """Notes each item left out."""
-        if not self.public or self.session.public(ref[0]):
+        if listable(self.session, self.epic.repo, ref[0]):
             return True
         self.note(ref, "an item of a private repo in a public issue")
         return False
 
     def line(self, ref, rest=""):
         item = self.item(ref)
-        name = f"#{item.number}" if item.repo.lower() == self.epic.repo.lower() else item.reference
-        return name + rest
+        return item_name(item, self.epic.repo) + rest
 
     def status(self, ref):
         """` ready after <base PR>` while the base PR is open, else empty."""
@@ -289,12 +343,14 @@ class Refresh:
         return out
 
     def edit(self, text):
-        """Empty Features read `Nothing yet.`; empty Open items `Nothing open.`."""
+        """An empty list reads `Nothing to merge.`, `Nothing yet.` or `Nothing open.`."""
         try:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            lists = ["## Features", "", *(features or [body.EMPTY_LIST]), "", "## Open items", "",
+            merge = ["- " + self.line(ref) for ref in self.merge_next if self.shown(ref)]
+            lists = ["## Merge next", "", *(merge or [EMPTY_MERGE]), "", "## Features", "",
+                     *(features or [body.EMPTY_LIST]), "", "## Open items", "",
                      *(opened or [body.EMPTY_AGAIN])]
             return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
         except ValueError as error:
@@ -380,23 +436,20 @@ def stale(session, repo, number, repos):
     return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
 
 
-def sync_host(session, repos, touched, out):
-    """Refreshes the touched epics, then names each other epic whose lists differ.
+def sync_host(session, repos, out):
+    """Names each epic of the repos' open milestones whose lists differ, with its fix.
     Returns the failures."""
-    failed, epics = [], [ref for index, ref in enumerate(touched) if key(ref) not in map(key, touched[:index])]
+    failed, epics = [], []
     for repo in repos:
         try:
             for milestone in session.milestones(repo, "open"):
                 epics += [ref for ref in epics_named(milestone.description) if key(ref) not in map(key, epics)]
         except provider.HostError as error:
             failed.append(f"the milestones of {repo}: {error}; run `epc sync` again")
-    refreshed = set(map(key, touched))
     for epic_repo, number in epics:
         rerun = f"epc epic refresh {epic_repo}#{number}"
         try:
-            if key((epic_repo, number)) in refreshed:
-                refresh(session, epic_repo, number, repos, out)
-            elif stale(session, epic_repo, number, repos):
+            if stale(session, epic_repo, number, repos):
                 print(f"{epic_repo}#{number}: its lists differ from the host's items; run `{rerun}`",
                       file=out, flush=True)
         except provider.HostError as error:

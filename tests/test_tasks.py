@@ -602,6 +602,51 @@ class TaskFinishTest(TaskStartCase):
                                                         f"- [x] repo#12.2 Second: {landed}"))
         self.assertFalse((self.ws / ".tasks").exists())
 
+    def committed_task(self):
+        feature = self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.checkout(), "wip")
+        return feature
+
+    def test_epc_task_finish_refuses_a_feature_whose_pr_is_ready_naming_epc_pr_draft_of_the_pr_and_changes_nothing(self):
+        feature = self.committed_task()
+        self.host.pull(REPO, 40, "alice", head="feat/x")
+        head, remote = git("rev-parse", "HEAD", cwd=feature), git("ls-remote", "origin", cwd=feature)
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stderr, "epc task finish: owner/repo#40 is ready; run `epc pr draft 40`, then "
+                                     "`epc task finish repo#12.2 feat/x -m <message>` again\n")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
+        self.assertEqual(git("ls-remote", "origin", cwd=feature), remote)
+        self.assertTrue((self.checkout() / ".git").exists())
+        self.assertIn("[ ] repo#12.2", self.body(ISSUE))
+
+    def test_epc_task_finish_on_a_feature_whose_pr_is_a_draft_finishes_as_before(self):
+        feature = self.committed_task()
+        self.host.pull(REPO, 40, "alice", head="feat/x", draft=True)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+
+    def test_epc_task_finish_on_a_feature_without_a_pr_finishes_as_before(self):
+        feature = self.committed_task()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+
+    def test_epc_task_finish_of_a_finished_task_redoes_its_steps_on_a_feature_whose_pr_is_ready(self):
+        feature = self.committed_task()
+        self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        self.host.pull(REPO, 40, "alice", head="feat/x")
+        self.assertIn("landed", self.epc("task", "finish", "repo#12.2").stdout)
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+
+    def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(self):
+        feature = self.committed_task()
+        self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(self):
         self.started(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
                                                  "- [ ] repo#12.4 Fourth: Blocked by #30"))
@@ -693,7 +738,7 @@ class PatchFeatureTest(TaskStartCase):
         pull = self.host.pulls[REPO][max(self.host.pulls[REPO])]
         self.assertEqual((pull["title"], pull["head"]["ref"]), ("fix: y", "fix/y"))
         self.assertEqual(pull["milestone"]["title"], "01 Kit")
-        self.assertIn(f"#{pull['number']}", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertNotIn(f"#{pull['number']}", self.body(f"/repos/{REPO}/issues/33"))
         self.assertEqual(pull["body"], "- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.\n\n"
                                        "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
                                        "## Decisions\n\n- **Scope.** The parser alone.")

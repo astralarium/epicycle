@@ -17,7 +17,6 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
-from test_epicycle import git_reporting  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from epicycle import agent  # noqa: E402
@@ -58,7 +57,6 @@ class WatchTest(unittest.TestCase):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
         self.workspace(repo=REPO)
-        self.synced = []
         for repo in (REPO, LIB):
             self.host.repo(repo)
             for login in ("alice", "bob"):
@@ -70,13 +68,9 @@ class WatchTest(unittest.TestCase):
             name: {"remotes": {"origin": repo if "://" in repo else f"https://github.com/{repo}.git"}}
             for name, repo in origins.items()}}))
 
-    def watch(self, *steps, prs=(), repo=None, since=None, polls=3, synced=None):
-        """Returns (the status, stdout's lines or None for a watch still waiting, stderr).
-        synced(cwd, out) stands for epc sync, by default recording cwd in self.synced."""
+    def watch(self, *steps, prs=(), repo=None, since=None, polls=3):
+        """Returns (the status, stdout's lines or None for a watch still waiting, stderr)."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
-
-        def record(cwd, out):
-            self.synced.append(cwd)
 
         def sleep(seconds):
             if len(waits) >= len(steps) + polls:
@@ -92,8 +86,7 @@ class WatchTest(unittest.TestCase):
         try:
             with mock.patch.dict(os.environ, self.host.env()):
                 status = watch.main(list(prs), repo, since and watch.stamp(since), str(self.ws), out=out, err=err,
-                                    sleep=sleep, clock=lambda: 0.0,
-                                    synced=lambda cwd: (synced or record)(cwd, out))
+                                    sleep=sleep, clock=lambda: 0.0)
         except Quiet:
             return None, None, err.getvalue()
         finally:
@@ -147,75 +140,46 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.changes(change), [
             "owner/repo#3 pr merged: merged", "owner/repo#4 pr open: ready", "owner/repo#5 pr draft: draft"])
 
-    def test_epc_watch_runs_epc_sync_after_it_reports_a_merge_and_no_sync_without_one(self):
-        for number in (3, 4):
-            self.host.pull(REPO, number, "alice", created=at(-60))
-        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 4, draft=True)), ["owner/repo#4 pr draft: draft"])
-        self.assertEqual(self.synced, [])
-        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, merged=True)), ["owner/repo#3 pr merged: merged"])
-        self.assertEqual(self.synced, [str(self.ws)])
-
-    def test_epc_watch_prints_since_after_the_output_of_the_epc_sync_a_merge_runs(self):
-        self.host.pull(REPO, 3, "alice", created=at(-60))
-        status, lines, _ = self.watch(lambda: self.host.edit(REPO, 3, merged=True),
-                                      synced=lambda cwd, out: print("synced", file=out))
-        self.assertEqual(status, 0)
-        self.assertEqual(lines[:2], ["owner/repo#3 pr merged: merged", "synced"])
-        self.assertTrue(lines[2].startswith("since "), lines)
-
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.ws, check=True, capture_output=True, text=True,
                               env={**ENV, **GIT_ENV}).stdout.strip()
 
-    def behind(self):
+    def test_epc_watch_prints_a_merge_and_leaves_the_primary_checkout_and_each_worktree_as_they_were(self):
         self.git("init", "-q", "--bare", "-b", "main", "repo.git")
         self.git("clone", "-q", str(self.ws / "repo.git"), "source")
         self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
         self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
         self.git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
+        self.git("worktree", "add", "-q", "-b", "feat/x", str(self.ws / "feat-x" / "repo"), cwd=self.ws / "main" / "repo")
         self.git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
         self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
         self.host.pull(REPO, 3, "alice", created=at(-60))
-        synced = io.StringIO()
-
-        def default(cwd, out):
-            with contextlib.redirect_stdout(synced):
-                watch.run_sync(cwd)
-
-        default.out = synced
-        return default
-
-    def test_epc_watch_runs_epc_sync_by_default_after_a_merge_fast_forwarding_the_primary_checkout(self):
-        default = self.behind()
+        places = (self.ws / "main" / "repo", self.ws / "feat-x" / "repo")
+        before = [(self.git("rev-parse", "HEAD", cwd=place), self.git("status", "--porcelain", cwd=place))
+                  for place in places]
+        folders = sorted(path.name for path in self.ws.iterdir())
         with mock.patch.dict(os.environ, GIT_ENV):
-            status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=default)
-        self.assertEqual((status, err), (0, ""))
-        self.assertEqual(lines[0], "owner/repo#3 pr merged: merged")
-        self.assertIn(f"epc: fast-forwarded {self.ws.resolve() / 'main' / 'repo'} to origin/main",
-                      default.out.getvalue())
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"),
-                         self.git("rev-parse", "main", cwd=self.ws / "repo.git"))
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, merged=True)),
+                             ["owner/repo#3 pr merged: merged"])
+        self.assertEqual([(self.git("rev-parse", "HEAD", cwd=place), self.git("status", "--porcelain", cwd=place))
+                          for place in places], before)
+        self.assertEqual(sorted(path.name for path in self.ws.iterdir()), folders)
 
-    def test_epc_watch_refuses_below_the_git_floor_before_it_syncs(self):
-        default = self.behind()
-        head = self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo")
-        old = Path(tempfile.mkdtemp(prefix="epicycle-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(old)])
-        with mock.patch.dict(os.environ, git_reporting(old, {**os.environ, **GIT_ENV})):
-            status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=default)
-        self.assertEqual((status, err), (0, "epc sync: needs git 2.39 or later; found git 2.38.1\n"))
-        self.assertEqual(lines[0], "owner/repo#3 pr merged: merged")
-        self.assertEqual(default.out.getvalue(), "")
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"), head)
+    def test_epc_watch_tells_whether_a_poll_read_a_changed_item_a_line_printed_for_it_or_not(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        self.host.pull(REPO, 4, "alice", draft=True, created=at(-60))
+        found = []
+        original = watch.Watch.poll
 
-    def test_epc_watch_names_a_failed_epc_sync_after_a_merge_and_still_prints_since_and_exits_0(self):
-        def failing(cwd, out):
-            raise watch.workspace.Failure("cannot fast-forward main")
+        def poll(this):
+            lines = original(this)
+            found.append((this.changed, lines))
+            return lines
 
-        self.host.pull(REPO, 3, "alice", created=at(-60))
-        status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=failing)
-        self.assertEqual((status, err), (0, "epc sync: cannot fast-forward main\n"))
-        self.assertTrue(lines[-1].startswith("since "), lines)
+        with mock.patch.object(watch.Watch, "poll", poll):
+            self.changes(lambda: None, lambda: self.host.edit(REPO, 3, body="Edited."),
+                         lambda: self.host.edit(REPO, 4, state="closed"))
+        self.assertEqual([(changed, bool(lines)) for changed, lines in found], [(False, False), (True, False), (True, True)])
 
     def test_epc_watch_reports_a_pr_assigned_to_the_user(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
@@ -750,6 +714,15 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/repo#1 issue open: comment by bob (core)", f"since {T0}"])
         self.assertIn("epc watch: skipped owner/gone: 404", err)
         self.assertWaits(since=T0)
+
+    def test_epc_watch_exits_1_in_one_line_where_the_host_refuses_its_token_at_the_start(self):
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        self.host.deny(f"/repos/{REPO}/issues", 401, "Bad credentials")
+        self.host.deny(f"/repos/{REPO}/pulls", 401, "Bad credentials")
+        status, lines, err = self.watch()
+        self.assertEqual((status, lines), (1, []))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("epc watch: "), err)
 
     def test_epc_watch_reports_once_across_two_watches_an_item_of_another_repo_closed_between_the_two_lists(self):
         self.workspace(repo=REPO, lib=LIB)

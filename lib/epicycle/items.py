@@ -1,6 +1,5 @@
 """epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
 
-import datetime
 import re
 import shlex
 import sys
@@ -296,10 +295,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     assign: alone or with ask, assigns the user to an item whose Needs attention holds an
     unchecked item; refuses an item holding none.
     done: writes text, the answer, as the Decision of that name on decision_holder's item,
-    then checks the item named done and unassigns the user once no item is unchecked.
-    With ask or done, refreshes the lists of the item's epic.
-    With ask or assign, prints last the epc watch that waits on the item from before the writes,
-    once the item is listed or holds one, even after a later failure."""
+    then checks the item named done and unassigns the user once no item is unchecked."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
     if assign and done is not None:
@@ -321,8 +317,6 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
     from epicycle import tracking
     host, repo, number = resolve(item, repo_option, cwd)
-    begun = now()
-    armed = False
     try:
         session = provider.session_of(host, cwd)
         details = opened(session, kind, repo, number, "needs", cwd)
@@ -356,24 +350,17 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
                 raise Failure(f"{details.reference} holds no unchecked item under {body.NEEDS_ATTENTION}; raise "
                               f"one first: epc {kind} needs {fix_item(details, cwd)} --ask <name> <text> --assign")
             needed_user(session)
-            armed = True
             hand(session, details, out)
         else:
             if assign:
                 needed_user(session)
             written = session.edit_body(repo, number, Edit(details.reference, body.put_need, name, text))
-            armed = True
             print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                   file=out)
             if assign:
                 hand(session, details, out)
-        if ask is not None or done is not None:
-            refresh_epic(session, details, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
-    finally:
-        if armed:
-            print(watch_line(details, repo, session.started or begun), file=out)
     return 0
 
 
@@ -523,17 +510,6 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def now():
-    """The current UTC time in the host's format."""
-    return datetime.datetime.now(datetime.timezone.utc).strftime(provider.STAMP)
-
-
-def watch_line(details, repo, since):
-    """The epc watch that waits on the item from since: a PR alone, an issue's whole repo."""
-    named = f"--pr {details.number} " if details.kind == "pr" else ""
-    return f"{details.reference} watch: epc watch {named}-R {repo} --since {since}"
-
-
 def base_pull(session, pull):
     """The open PR of the base branch of pull; None for a PR into the default branch."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
@@ -551,23 +527,68 @@ def unopened_base(session, pull):
     return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open the PR of {pull.base}"
 
 
+def held(session, pull, cwd):
+    """(gates, rounds, checks): the gates epc pr ready refuses pull on, each naming its fix,
+    the feature review's rounds they read and pull's head checks.
+    The gates: review.ready_gates, read in the workspace holding cwd;
+    an open PR for a base branch other than the default;
+    no unchecked item in Needs attention;
+    no failed check, pending ones passing;
+    no conflict with its base, as the host reports it;
+    no task worktree of the PR's feature in the workspace, a merge under way included."""
+    from epicycle import review
+    gates, rounds = review.ready_gates(session, pull, cwd)
+    gates = gates + task_gates(pull, cwd)
+    base, default = base_pull(session, pull), session.default_branch(pull.repo)
+    if base is None and default and pull.base != default:
+        gates.append(unopened_base(session, pull))
+    unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(pull.body)[0]) or ()
+                 if not checked]
+    checks = session.checks(pull.repo, pull)
+    gates += [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
+    failed = [run for run in checks.runs if run.result in provider.FAILED]
+    if failed:
+        gates.append(f"checks failed: {provider.listed(failed)}")
+    if pull.conflicts or checks.verdict == "conflicting":
+        gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
+    return gates, rounds, checks
+
+
+def task_gates(pull, cwd):
+    """One gate for each task worktree of pull's feature standing in the workspace holding cwd,
+    naming the finish and the cancel that clear it, or for a merge under way the continue and the abort.
+    None where the workspace lacks the feature."""
+    from epicycle import review
+    from epicycle import worktree
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return []
+    ws = config.load_workspace(root)
+    repo = review.repo_of(ws, pull.repo)
+    if not (layout.path(ws, repo, pull.head) / ".git").exists():
+        return []
+    folder = layout.branch_folder(pull.head)
+    out = []
+    for place in layout.checkouts(ws):
+        if place.kind != "task" or place.repo != repo or place.folder != folder:
+            continue
+        task = worktree.MERGE_TASK if place.task == worktree.MERGE_TASK else layout.folder_task(place.task)
+        if task is None:
+            continue
+        named = "a merge" if task == worktree.MERGE_TASK else f"task {task}"
+        out.append(f"{named} of {pull.head} stands in {place.root}: {worktree.task_fixes(task, pull.head)}")
+    return out
+
+
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready.
-    Needs: no failed check in its head's checks, pending ones passing;
-    no conflict with its base, as the host reports it;
-    no unchecked item in Needs attention;
-    a body passing tracking.owned_body;
-    records passing review.ready_gates, read in the workspace holding cwd;
-    an open PR for a base branch other than the default.
+    Needs: a body passing tracking.owned_body and the gates held names.
     Then a draft or DRAFT_PREFIX title becomes ready;
     one body edit ends Needs attention with body.ready_line, naming the base PR,
     and writes Review of the rounds the gates read; the user is unassigned;
     the feature issue's status turns In review, best effort;
-    then the epic's lists refresh and the user's review is requested, as request_review does.
-    Once the PR is ready, prints last the epc watch that waits on it from before the writes,
-    even after a later failure."""
+    then the user's review is requested, as request_review does."""
     host, repo, number = resolve(item, repo_option, cwd)
-    begun = now()
     try:
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
@@ -584,22 +605,11 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        held, rounds = review.ready_gates(session, details, cwd)
-        base, default = base_pull(session, details), session.default_branch(repo)
-        if base is None and default and details.base != default:
-            held.append(unopened_base(session, details))
-        unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
-                     if not checked]
-        checks = session.checks(repo, details)
-        held += [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
-        failed = [run for run in checks.runs if run.result in provider.FAILED]
-        if failed:
-            held.append(f"checks failed: {provider.listed(failed)}")
-        if details.conflicts or checks.verdict == "conflicting":
-            held.append(f"conflicts with {details.base}: run {merge_command(details, cwd)}")
-        if held:
+        gates, rounds, checks = held(session, details, cwd)
+        base = base_pull(session, details)
+        if gates:
             again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
-            raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                           "again once these clear")
         if checks.verdict == "pending":
             running = [run for run in checks.runs if run.result in provider.PENDING]
@@ -610,28 +620,24 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         unprefixed = session.ready(repo, number)
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)
-        try:
-            user = session.user
-            line = body.ready_line(base and base.number, approves(details, user))
-            lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
-            edit = Edit(details.reference, readied, line, lines)
-            if session.edit_body(repo, number, edit):
-                needs, reviewed = edit.result
-                if needs:
-                    print(f"{details.reference} needs attention: {line}", file=out)
-                if reviewed:
-                    print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
-            if user is None:
-                print(f"{details.reference} left assignment and review request alone: {NO_USER}", file=out)
-            elif assigned(details, user):
-                session.unassign(repo, number, user)
-                print(f"{details.reference} unassigned {user}", file=out)
-            in_review(session, details)
-            refresh_epic(session, details, cwd, out)
-            if user is not None:
-                request_review(session, details, user, cwd, out)
-        finally:
-            print(watch_line(details, repo, session.started or begun), file=out)
+        user = session.user
+        line = body.ready_line(base and base.number, approves(details, user))
+        lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
+        edit = Edit(details.reference, readied, line, lines)
+        if session.edit_body(repo, number, edit):
+            needs, reviewed = edit.result
+            if needs:
+                print(f"{details.reference} needs attention: {line}", file=out)
+            if reviewed:
+                print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
+        if user is None:
+            print(f"{details.reference} left assignment and review request alone: {NO_USER}", file=out)
+        elif assigned(details, user):
+            session.unassign(repo, number, user)
+            print(f"{details.reference} unassigned {user}", file=out)
+        in_review(session, details)
+        if user is not None:
+            request_review(session, details, user, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
@@ -767,19 +773,6 @@ def draft(item, repo_option=None, cwd=".", out=sys.stdout):
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
-
-
-def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic of details, as tracking.epic_of gives;
-    prints as a note a refusal of the item named as the epic."""
-    from epicycle import epic
-    from epicycle import tracking
-    found = tracking.epic_of(session, details)
-    if found:
-        try:
-            epic.refresh(session, *found, epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host), out)
-        except epic.Misdirected as error:
-            print(error, file=out)
 
 
 def check_assignees(session, repos, out=sys.stdout):

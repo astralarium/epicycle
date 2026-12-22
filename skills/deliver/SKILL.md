@@ -47,7 +47,8 @@ as the plan skill's Sizing says.
 
 A feature is based on its repo's base branch unless it builds on an unmerged feature's work:
 then it stacks on that feature's branch (`epc worktree add <n>`, its Base line naming the parent).
-It takes the parent's new commits through `epc worktree merge <branch>`;
+It takes the parent's new commits through `epc worktree merge <branch>`
+once a task needs them, and at once where `epc next` names their conflict;
 a moved `main` reaches it through its parent: `epc worktree merge <parent>` first.
 
 A feature issue's Decision `Depends on` holds the planner's judgement:
@@ -78,17 +79,26 @@ Check both at each task finish and each merge.
 Wait only when the records leave work only the user can do.
 
 **Deferred checks.** A ready PR counts as merged for the work after it.
-The PR next to merge is the first among the epic's open PRs not yet ready,
-in its sub-issue order, patches after the features by PR number.
-That PR takes the head of each ready PR ahead of it as a base move,
-and new work branches from that head.
+The PR next to merge is the first draft of its repo in the epic's Merge next list.
+The autopilot takes that PR's clean moves, with the check each merge runs:
+its base's new commits and the head of each ready PR ahead of it.
+A new feature takes its clean moves at its start:
+after `epc worktree add <n>`,
+run the first step `epc next` prints, then `epc next` again, until it prints none,
+before the first `epc task start`,
+so new work starts on its base and the head of each ready PR ahead of it.
+Once its first task starts it waits as a draft does.
+A conflict of any feature you own whose PR is a draft or unopened, with its base
+or with the head of a ready PR ahead of it, is yours at once:
+the `epc worktree merge` that `epc next` names,
+its conflict resolved in the merge's task worktree,
+with a quick run of the touched tests beside the merge's check.
 A ready PR is up to date with its base, so once it merges main's content equals its head:
 taking main then changes no file, and a check holds for every head whose content it checked.
 A ready PR that changes returns to draft through `epc pr draft <n>`,
 and the work after it takes the change as a base move.
-Before its PR is next, a feature merges a base move only
-where a task needs the base, its conflicts resolved,
-with a quick run of the touched tests beside the commit hook's `check.commit`.
+Before its PR is next, a draft takes a clean move only where a task needs the base,
+through `epc worktree merge <branch>`.
 Once the PR is next and its content changed since its check:
 one `epc worktree check <branch>` and one resolution review over every resolution since the last,
 recorded as a round after the fix review, then `epc pr ready <n>` again.
@@ -118,7 +128,7 @@ When the user asks, a feature changes owner in the new owner's workspace:
 `epc worktree add <branch> --take`,
 then `epc task start <task> --take` for each In progress task the new owner resumes,
 which starts again from the feature branch's head.
-The previous owner stops once its watch reports the new Owner line.
+The previous owner stops once the autopilot reports the new Owner line.
 
 Put a diverged feature branch, which `epc task finish` or a take refuses,
 to the user as an item holding the refusal's fix.
@@ -137,6 +147,8 @@ each task's check and `check.merge` are the tasks' tests.
 A task starts once the tasks its Waits for names have finished, which `epc task start` holds it to;
 the planner judged what bears on what, and Starting work adds its file clearance for later merges.
 Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.
+A fix task on a ready PR starts after `epc pr draft <n>`:
+`epc task finish` and `epc worktree merge` refuse a ready PR.
 Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`;
 a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`;
 a fix task takes its line from `epc task add` first.
@@ -223,7 +235,8 @@ Merge their defects by root cause into fix tasks;
 a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first fix task.
 Suggestions that change behaviour or clarity become fix tasks too, and nits drop.
 Each fix task runs the task loop with its own md-size task review,
-given the finding and the feature's Decisions.
+given the finding and the feature's Decisions;
+a ready PR returns to draft by `epc pr draft <n>` before the first fix task starts.
 Round 1 reviews `<base>..<branch>`.
 Round 2 is the fix review, run for defects ruled `fixed`:
 one `reviewer` at round 1's strongest size and medium effort over the fix tasks together,
@@ -259,17 +272,21 @@ then a fix review by an lg-size `reviewer` at medium effort.
 - An item is a short line, each further line of its text a sub-bullet.
   A user-verified task runs the task loop; its check is an item,
   its sub-bullets what to try, where and what passes.
-- Watching: a background watch of the epic's open PRs, `epc watch --pr` of each,
-  runs at all times, whatever else runs: armed right after `epc pr needs`,
-  `epc issue needs` or `epc pr ready` with the command each prints last.
-  At each exit, act on the changes to the items you own:
-  your features', and the epic's and question issues' where you lead;
-  then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.
-  The watch reports the checks of ready PRs alone,
-  and names a PR conflicting with its base, draft or ready:
-  the PR takes its base as Deferred checks sets, and does so before `epc pr ready`.
-  A harness without a working watch keeps the reads of Resuming
-  and runs `epc sync` after a merge it reads.
+- Watching: `epc autopilot` runs in the background at all times, whatever else runs.
+  It syncs the workspace after a merge, keeps each epic's Merge next list,
+  returns a ready PR to draft once work starts on its feature,
+  a gate stops passing or its base conflicts with it,
+  names each conflict of a feature you own whose PR is a draft or unopened,
+  with its base or with a ready PR ahead of it,
+  and takes the clean moves into a feature at its start and into the PR next to merge.
+  At each exit, act on its lines: a change to an item you own, a step it leaves,
+  a step that failed, a mismatch;
+  then arm it again from its last line, `since <time>`.
+  A merge your own `epc worktree merge` leaves under way ends its run too:
+  arm it again once the merge lands.
+  Where it refuses, another session of the workspace runs it: arm `epc watch`.
+  A harness without background commands runs the first step `epc next` prints,
+  then `epc next` again, at Resuming and after each change it reads.
 - A decision put to the user, in planning or on a design question mid-session,
   is a short table of options, the recommendation first,
   each unfamiliar term explained in one line inside its option.
@@ -332,14 +349,17 @@ A required CLA is the user's item too.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.
 4. `epc pr ready <n>` marks the PR ready while its checks run; where it refuses,
    run the fix each gate names.
-   Once ready, arm the command it prints last.
+   It refuses while a task worktree of the feature stands or a merge is under way:
+   run `epc task finish <task> -m <message>` or `epc task cancel <task> --reason <text>` for a task,
+   `epc worktree merge --continue <branch>` or `epc worktree merge --abort <branch>` for a merge.
    A ready PR whose check fails returns to draft through `epc pr draft <n>`,
    takes its fix, or the rerun of a job that failed by chance, then `epc pr ready <n>` again.
-5. The user merges in base order; the host then retargets a stacked PR to the default branch.
-   With several PRs ready, give the user that order.
-   After each merge, run `epc sync` and the fixes it names.
+5. The user merges in the order of the epic's Merge next list;
+   the host then retargets a stacked PR to the default branch.
+   The autopilot syncs after each merge.
 6. **Epic review**, the lead's,
-   from `epc sync`'s first `<epic> closed: its features merged`, before the release:
+   from `epc epic refresh`'s line `<epic> closed: its features merged`, which the autopilot prints,
+   before the release:
    round 1 by an xl-size and an lg-size `reviewer` at high effort over the epic's merged range;
    its defects become patches or features;
    round 2 is one fix review by an xl-size `reviewer` at medium effort over the merged fixes.
@@ -356,7 +376,8 @@ a line opening with an item, a branch or `epc sync:`; a choice of fixes is the u
 Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`),
 then read the open items on the PRs and issues you own, the feature issues' task lists,
 `epc worktree list`, `git log --grep 'Task: '` and the standing note;
-arm the watch, `epc watch --pr` of the epic's open PRs, from the time noted.
+run the first step `epc next` prints, then `epc next` again, until it prints none,
+then `epc autopilot` from the time noted.
 
 ## Notes
 

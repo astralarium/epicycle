@@ -907,6 +907,28 @@ sys.exit(answer["status"])
         self.milestones.setdefault(repo, []).append(
             {"number": number, "title": title, "description": description, "state": state})
 
+    def feature(self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"):
+        """An open feature issue titled for branch with task lines,
+        and its PR numbered pull when given: ready unless draft, its Closes line naming the issue."""
+        owned = f"- Owner: `{owner}`\n\n" if owner else ""
+        self.issue(repo, number, author, title=f"`{branch}`: a feature",
+                   body=f"{owned}## Tasks\n\n- [ ] repo#{number}.1 First: Planned\n- [ ] repo#{number}.2 Second: Planned")
+        if pull is not None:
+            self.pull(repo, pull, author, head=branch, draft=draft, sha=sha, body=f"- Closes #{number}\n\n"
+                      "## Needs attention\n\nNothing: ready to merge.")
+
+    def epic(self, repo, number, *subs):
+        """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
+        self.milestone(repo, 1, "01 Kit", f"Epic: {repo}#{number}")
+        self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
+        self.sub_issues(repo, number, *subs)
+
+    def review_record(self, repo, number, sha):
+        """The feature review record of PR number that lets the review gates of epc pr ready pass on sha."""
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}]}
+        self.comment(repo, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                     "2026-01-01T00:00:00Z")
+
     def sub_issues(self, repo, number, *refs):
         self.subs[(repo, number)] = list(refs)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
