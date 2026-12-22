@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """The kit names sizes, never a model; epc maps each size in the role table to a model."""
+
+from __future__ import annotations
 
 import re
 import sys
@@ -40,7 +44,7 @@ def role_table(text):
 
 
 class ModelSizesTest(unittest.TestCase):
-    def test_no_kit_skill_agent_block_or_doc_names_a_model(self):
+    def test_no_kit_skill_agent_block_or_doc_names_a_model(self) -> None:
         files = kit_texts()
         self.assertIn(ROOT / "agents" / "implementer.md", files)
         self.assertIn(ROOT / "skills" / "plan" / "SKILL.md", files)
@@ -48,7 +52,7 @@ class ModelSizesTest(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertIsNone(MODEL.search(path.read_text(encoding="utf-8")))
 
-    def test_no_kit_agent_fixes_its_model_in_its_front_matter(self):
+    def test_no_kit_agent_fixes_its_model_in_its_front_matter(self) -> None:
         agents = sorted((ROOT / "agents").glob("*.md"))
         self.assertIn(ROOT / "agents" / "planner.md", agents)
         for path in agents:
@@ -59,7 +63,7 @@ class ModelSizesTest(unittest.TestCase):
 
     def test_each_size_the_deliver_skills_role_table_names_is_one_of_the_sizes_epc_maps_to_models(
         self,
-    ):
+    ) -> None:
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
         named = set()
         for role, _agent, size, _effort in rows:

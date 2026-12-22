@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN204
 """Waits for a change on the PRs and issues of the code host, printing a line per change."""
+
+from __future__ import annotations
 
 import collections
 import datetime
@@ -105,7 +109,7 @@ def checkers(edits, upper):
 
 
 class Listed:
-    def __init__(self, session, repo):
+    def __init__(self, session, repo) -> None:
         self.session, self.repo = session, repo
 
     def __getattr__(self, name):
@@ -165,7 +169,7 @@ class Watch:
     window  the host's time the next lists start from: each change dated before it is examined
     """
 
-    def __init__(self, session, given, cwd="."):
+    def __init__(self, session, given, cwd=".") -> None:
         self.session, self.given, self.cwd, self.targets = session, given, cwd, []
         self.began = self.since = self.window = None
         self.changed = False  # whether the last poll read an item of a target the lists changed
@@ -186,7 +190,7 @@ class Watch:
     def named(self, details, login, association=""):
         return items.labelled(login, self.session.trust_level(details.repo, login, association))
 
-    def line(self, details, what):
+    def line(self, details, what) -> str:
         kind = "pr (fork)" if details.fork else details.kind
         by = (
             ""
@@ -195,12 +199,12 @@ class Watch:
         )
         return f"{details.reference} {kind} {details.state}{by}: {what}"
 
-    def assigned(self, details):
+    def assigned(self, details) -> str:
         if not self.trusted(details, details.author):
             return "assignees changed"
         return f"assignees {', '.join(sorted(details.assignees)) or 'none'}"
 
-    def snapshot(self, target):
+    def snapshot(self, target) -> None:
         session = self.session
         if target.prs is None:
             found = session.open_items(target.repo)
@@ -219,7 +223,7 @@ class Watch:
                 + datetime.timedelta(seconds=1)
             ).strftime(provider.STAMP)
 
-    def note_features(self):
+    def note_features(self) -> None:
         if self.bot is None:
             return
         held = {target.repo.lower(): target for target in self.targets}
@@ -703,7 +707,7 @@ class Waiter:
     """Reads through one Watch, waiting out a host failure and reading again;
     a refused token raises."""
 
-    def __init__(self, label, err, sleep, clock, schedule):
+    def __init__(self, label, err, sleep, clock, schedule) -> None:
         self.label, self.err, self.sleep, self.clock, self.schedule = (
             label,
             err,
@@ -713,7 +717,7 @@ class Waiter:
         )
         self.began, self.session, self.watch = clock(), None, None
 
-    def pause(self):
+    def pause(self) -> None:
         self.sleep(self.schedule(self.clock() - self.began))
 
     def attempt(self, action, *args):
@@ -769,7 +773,7 @@ def main(
     sleep=time.sleep,
     clock=time.monotonic,
     schedule=interval,
-):
+) -> int:
     """The exit status: 0 after a change, 1 on another host failure."""
     waiter = Waiter("epc watch", err, sleep, clock, schedule)
     try:

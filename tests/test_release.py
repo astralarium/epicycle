@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """lib/epicycle/release.py in a throwaway repository, and the shape of the release workflow."""
+
+from __future__ import annotations
 
 import os
 import re
@@ -18,20 +22,20 @@ from test_epicycle import run
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-release-test."))
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
 class ReleaseTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.start()
 
-    def start(self):
+    def start(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.repo = self.dir / "repo"
         run("git", "init", "-q", "-b", "main", self.repo, cwd=self.dir)
@@ -63,13 +67,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, f"{tag}\n"), result.stderr)
         return result
 
-    def tag(self, name):
+    def tag(self, name) -> None:
         git("tag", "-a", name, "-m", f"Release {name}", cwd=self.repo)
 
     def tags(self):
         return git("tag", "--list", "--sort=version:refname", cwd=self.repo).split()
 
-    def assert_released(self, tag, commit, notes):
+    def assert_released(self, tag, commit, notes) -> None:
         self.assertEqual(git("cat-file", "-t", tag, cwd=self.repo), "tag")
         self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.repo), commit)
         self.assertEqual(git("tag", "--list", "--format=%(contents)", tag, cwd=self.repo), notes)
@@ -83,7 +87,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_the_next_version_follows_the_commits_since_the_previous_tag_a_breaking_change_bumps_the_minor_below_1_0_a_feat_the_minor_else_the_patch(
         self,
-    ):
+    ) -> None:
         self.released("v0.1.0")
         steps = [
             ("v0.1.1", ["docs: a note", "fix: a fix"]),
@@ -120,7 +124,7 @@ class ReleaseTest(unittest.TestCase):
             ],
         )
 
-    def test_the_tag_message_holds_the_breaking_change_footers_since_the_previous_tag(self):
+    def test_the_tag_message_holds_the_breaking_change_footers_since_the_previous_tag(self) -> None:
         self.commit("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
         self.released("v0.1.0")
         self.commit(
@@ -139,7 +143,7 @@ class ReleaseTest(unittest.TestCase):
             "- remove the Spec key from ## Workflow",
         )
 
-    def test_the_first_release_is_v0_1_0_and_major_tags_the_next_major(self):
+    def test_the_first_release_is_v0_1_0_and_major_tags_the_next_major(self) -> None:
         first = self.commit("feat!: an early change\n\nBREAKING CHANGE: an early change")
         self.released("v0.1.0")
         self.assert_released("v0.1.0", first, "First release")
@@ -147,7 +151,7 @@ class ReleaseTest(unittest.TestCase):
         self.released("v1.0.0", "--major")
         self.assert_released("v1.0.0", head, "No breaking changes.")
 
-    def test_the_tag_message_reads_each_footer_as_commit_msg_does(self):
+    def test_the_tag_message_reads_each_footer_as_commit_msg_does(self) -> None:
         self.released("v0.1.0")
         minor = 1
         for case, paragraph, footers, refusal in FOOTER_CASES:
@@ -159,7 +163,7 @@ class ReleaseTest(unittest.TestCase):
                 self.released(f"v0.{minor}.0")
                 self.assert_released(f"v0.{minor}.0", head, "\n".join(f"- {f}" for f in footers))
 
-    def test_the_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self):
+    def test_the_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self) -> None:
         for case, paragraph, _, refusal in FOOTER_CASES:
             if not refusal:
                 continue
@@ -169,7 +173,7 @@ class ReleaseTest(unittest.TestCase):
                 self.commit(bang_message(paragraph))
                 self.assert_refused(refusal, ["v0.1.0"])
 
-    def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self):
+    def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self) -> None:
         self.released("v0.1.0")
         head = self.commit(
             "feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n"
@@ -177,7 +181,7 @@ class ReleaseTest(unittest.TestCase):
         self.released("v0.2.0")
         self.assert_released("v0.2.0", head, "- remove the Spec key from ## Workflow in AGENTS.md")
 
-    def test_the_tag_message_and_bump_leave_out_merge_commits(self):
+    def test_the_tag_message_and_bump_leave_out_merge_commits(self) -> None:
         self.released("v0.1.0")
         git("switch", "-q", "-c", "fix/change", cwd=self.repo)
         self.commit("fix: change")
@@ -197,13 +201,13 @@ class ReleaseTest(unittest.TestCase):
             "No breaking changes.",
         )
 
-    def test_the_tag_message_says_no_breaking_changes_when_no_commit_has_a_footer(self):
+    def test_the_tag_message_says_no_breaking_changes_when_no_commit_has_a_footer(self) -> None:
         self.released("v0.1.0")
         head = self.commit("fix: a plain fix")
         self.released("v0.1.1")
         self.assert_released("v0.1.1", head, "No breaking changes.")
 
-    def test_the_release_takes_v0_10_0_over_v0_9_0_as_the_previous_tag(self):
+    def test_the_release_takes_v0_10_0_over_v0_9_0_as_the_previous_tag(self) -> None:
         for tag in ("v0.2.0", "v0.9.0", "v0.10.0"):
             self.commit(f"feat: change {tag}")
             self.tag(tag)
@@ -211,7 +215,7 @@ class ReleaseTest(unittest.TestCase):
         self.released("v0.11.0")
         self.assert_released("v0.11.0", head, "No breaking changes.")
 
-    def test_the_release_refuses_a_head_that_lacks_the_previous_tag(self):
+    def test_the_release_refuses_a_head_that_lacks_the_previous_tag(self) -> None:
         git("switch", "-q", "-c", "side", cwd=self.repo)
         self.commit("feat: on a side branch")
         self.tag("v0.1.0")
@@ -220,7 +224,7 @@ class ReleaseTest(unittest.TestCase):
         result = self.assert_refused("lacks v0.1.0", ["v0.1.0"])
         self.assertIn("release a main that holds the previous release", result.stderr)
 
-    def test_the_release_refuses_a_head_already_released(self):
+    def test_the_release_refuses_a_head_already_released(self) -> None:
         self.released("v0.1.0")
         self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
 
@@ -237,7 +241,7 @@ def keys(text, indent):
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.text = (WORKFLOWS / "release.yml").read_text()
         jobs = section(self.text, "jobs")
         self.jobs = {name: section(jobs, name, 2) for name in keys(jobs, 2)}
@@ -247,7 +251,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         direct = [name.strip() for name in match.group(1).split(",")] if match else []
         return set(direct).union(*(self.needs(name) for name in direct))
 
-    def test_the_release_workflow_checks_main_before_it_tags(self):
+    def test_the_release_workflow_checks_main_before_it_tags(self) -> None:
         self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
@@ -264,7 +268,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         )
         self.assertIn("tag", self.needs("publish"))
 
-    def test_the_release_workflow_fails_a_run_off_main(self):
+    def test_the_release_workflow_fails_a_run_off_main(self) -> None:
         guard = re.search(
             r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n|[ \t]*\n)+)",
             self.jobs["main"],
@@ -282,12 +286,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_the_check_workflow_runs_as_a_reusable_workflow_and_on_pull_requests_and_pushes_to_main(
         self,
-    ):
+    ) -> None:
         on = section((WORKFLOWS / "check.yml").read_text(), "on")
         self.assertEqual(set(keys(on, 2)), {"pull_request", "push", "workflow_call"})
         self.assertEqual(section(on, "push", 2), "    branches:\n      - main\n")
 
-    def test_the_release_workflow_takes_a_major_input_for_the_major_flag(self):
+    def test_the_release_workflow_takes_a_major_input_for_the_major_flag(self) -> None:
         major = section(section(self.text, "on"), "major", 6)
         self.assertRegex(major, r"(?m)^        type: boolean$")
         self.assertRegex(major, r"(?m)^        default: false$")

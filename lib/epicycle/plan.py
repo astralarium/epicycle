@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201, ANN202
 """Posts feature files as feature issues, moves them and cancels them."""
+
+from __future__ import annotations
 
 import dataclasses
 import itertools
@@ -50,7 +54,7 @@ class Plan:
     kept: Optional[str] = None  # the section the task-id fill leaves unchanged
 
 
-def check_branch(branch, where, fix="name it <type>/<slug>"):
+def check_branch(branch, where, fix="name it <type>/<slug>") -> None:
     kind, _, slug = branch.partition("/")
     if kind not in commit_message.TYPES or not slug or any(char.isspace() for char in branch):
         raise items.Failure(
@@ -229,11 +233,11 @@ def milestone_of(
     return found[0]
 
 
-def named(ref):
+def named(ref) -> str:
     return f"{ref[0]}#{ref[1]}"
 
 
-def short(repo, number, where):
+def short(repo, number, where) -> str:
     """Returns #<n> where repo is where, else owner/repo#<n>."""
     return f"#{number}" if repo == where else f"{repo}#{number}"
 
@@ -340,7 +344,7 @@ def posted_before(issue, plan, milestone, epic_ref, branches):
     )
 
 
-def put_status(session, issue, status, rerun, out):
+def put_status(session, issue, status, rerun, out) -> None:
     """A failure prints a line naming the rerun."""
     try:
         session.set_status(issue, status)
@@ -599,7 +603,7 @@ def epic_held(issue):
     return None
 
 
-def made_place(session, patch, place, names, pull_fix, rerun):
+def made_place(session, patch, place, names, pull_fix, rerun) -> None:
     """Refuses a rerun whose feature issue sits in another place,
     or whose Epic line and milestone differ."""
     issue = patch.made
@@ -640,7 +644,7 @@ def pull_lines(text, number, epic_lines):
     return without_decisions(newline.join(kept[:1] + epic_lines + kept[1:] + lines[top:]))
 
 
-def moved(session, patch, issue, place, rerun, item, out):
+def moved(session, patch, issue, place, rerun, item, out) -> None:
     """Copies each PR Decision the issue lacks onto the issue;
     refuses a name both hold with different text, and an unnamed Decision the issue lacks.
     Then gives the PR the Closes line and the Epic line of place, dropping its Decisions.
@@ -695,7 +699,7 @@ def moved(session, patch, issue, place, rerun, item, out):
     print(f"{pull.reference} Closes #{issue.number}" + ("" if wrote else ", already"), file=out)
 
 
-def check_patches(session, ws, names, plans, head):
+def check_patches(session, ws, names, plans, head) -> None:
     """Refuses a plan whose branch holds the repo's patch task, open or with a task commit
     and no feature issue.
     head: the post command."""
@@ -721,7 +725,7 @@ def check_patches(session, ws, names, plans, head):
             )
 
 
-def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
+def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout) -> int:
     """text: the epic, or with backlog the first file.
     pull: the patch PR of --pr; posts its feature issue in place of files."""
     if backlog and text is not None:
@@ -838,7 +842,7 @@ def base_key(session, issue):
     return found and found.key
 
 
-def check_open_pull(session, issue, branch):
+def check_open_pull(session, issue, branch) -> None:
     """A move calls it where the Base or the epic changes; a cancel always calls it."""
     pull = next(
         (
@@ -874,7 +878,7 @@ def dependents_of(session, issue, branch):
     return found
 
 
-def check_dependents(session, issue, dependents, names, place, cancelling=False):
+def check_dependents(session, issue, dependents, names, place, cancelling=False) -> None:
     if not dependents:
         return
     one = len(dependents) == 1
@@ -994,7 +998,7 @@ def moved_body(text, epic_ref, base):
     return text.replace("\n", newline)
 
 
-def write_move(session, issue, place, found, names, rerun, out):
+def write_move(session, issue, place, found, names, rerun, out) -> None:
     """A rerun finishes a failed write.
     A failure names its step, the rerun and each epic left to refresh;
     tracking.Owned stops the write with its own message."""
@@ -1035,7 +1039,7 @@ def write_move(session, issue, place, found, names, rerun, out):
         ) from None
 
 
-def check_local(ws, name, branch):
+def check_local(ws, name, branch) -> None:
     primary = layout.path(ws, name)
     if not (primary / ".git").exists():
         return
@@ -1079,7 +1083,7 @@ def held_repo(names, repo):
     )
 
 
-def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdout):
+def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdout) -> int:
     if backlog == (epic_text is not None):
         raise items.Failure(f"name the epic, or pass --backlog: {MOVE_USAGE}")
     if backlog and before is not None:
@@ -1121,7 +1125,7 @@ def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdo
     return 0
 
 
-def cancel(text, reason, cwd=".", out=sys.stdout):
+def cancel(text, reason, cwd=".", out=sys.stdout) -> int:
     """Comments the reason, removes the feature's local worktrees and branch with their work,
     then closes the issue as not planned.
     Refuses a feature whose PR merged."""

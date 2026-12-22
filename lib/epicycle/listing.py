@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """`epc worktree list`: a workspace's checkouts at a glance."""
+
+from __future__ import annotations
 
 import contextlib
 import os
@@ -88,7 +92,7 @@ class Row:
     """One checkout: path relative to the workspace root; fields print comma-separated;
     lookup, (primary, repo, branch) for a feature worktree, adds its PR to the fields."""
 
-    def __init__(self, path, fields, lookup=None):
+    def __init__(self, path, fields, lookup=None) -> None:
         self.path, self.fields, self.lookup = path, fields, lookup
 
 
@@ -165,7 +169,7 @@ def folder_rows(ws, branch, places, listed):
     return rows, apart
 
 
-def pull_requests(rows):
+def pull_requests(rows) -> None:
     """Appends each feature row's open PR to its fields."""
     from . import provider
 
@@ -195,7 +199,7 @@ def folder_feature(ws, folder, places):
     return None, sync.no_one_branch(folder)
 
 
-def list_worktrees(cwd=None):
+def list_worktrees(cwd=None) -> int:
     """Prints primary checkouts, feature folders, then "checkouts in trouble".
     Paths are relative to the workspace root; worktrees outside the layout stay out."""
     ws = worktree.load(cwd)

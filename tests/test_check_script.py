@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """./check on a copy of the script with stub steps."""
+
+from __future__ import annotations
 
 import os
 import shutil
@@ -14,7 +18,7 @@ CHECK = Path(__file__).resolve().parent.parent / "check"
 
 
 class CheckScriptTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="check-script-"))
         self.addCleanup(shutil.rmtree, self.root)
         shutil.copy(CHECK, self.root / "check")
@@ -27,12 +31,12 @@ class CheckScriptTest(unittest.TestCase):
         self.stub("run-tests", 0)
         self.stub("test-distribution", 0)
 
-    def stub_blocks(self, code):
+    def stub_blocks(self, code) -> None:
         (self.root / "lib" / "epicycle" / "check.py").write_text(
             f"import sys\nopen('ran', 'a').write('blocks\\n')\nsys.exit({code})\n"
         )
 
-    def stub(self, name, code, delay=0):
+    def stub(self, name, code, delay=0) -> None:
         path = self.root / "tests" / name
         path.write_text(
             f"#!/bin/sh\nsleep {delay}\necho {name} ran | tee -a '{self.root}/ran'\nexit {code}\n"
@@ -47,14 +51,14 @@ class CheckScriptTest(unittest.TestCase):
         ran = (self.root / "ran").read_text().split() if (self.root / "ran").exists() else []
         return result, ran
 
-    def test_a_failing_first_step_still_runs_the_later_steps_and_exits_1(self):
+    def test_a_failing_first_step_still_runs_the_later_steps_and_exits_1(self) -> None:
         self.stub_blocks(1)
         result, ran = self.run_check()
         self.assertEqual(result.returncode, 1)
         self.assertIn("run-tests", ran)
         self.assertIn("test-distribution", ran)
 
-    def test_a_failing_test_suite_still_reports_the_distribution_tests_result(self):
+    def test_a_failing_test_suite_still_reports_the_distribution_tests_result(self) -> None:
         self.stub("run-tests", 1)
         self.stub("test-distribution", 1, delay=1)
         result, _ = self.run_check()
@@ -62,7 +66,7 @@ class CheckScriptTest(unittest.TestCase):
         self.assertIn("test-distribution ran", result.stderr)
         self.assertIn("distribution test", result.stderr.splitlines()[-1])
 
-    def test_the_last_line_names_each_failed_step(self):
+    def test_the_last_line_names_each_failed_step(self) -> None:
         self.stub_blocks(1)
         self.stub("run-tests", 1)
         result, _ = self.run_check()
@@ -71,21 +75,21 @@ class CheckScriptTest(unittest.TestCase):
         self.assertIn("script tests", last)
         self.assertNotIn("distribution", last)
 
-    def test_a_failing_lint_step_is_named_last_and_the_script_tests_still_run(self):
+    def test_a_failing_lint_step_is_named_last_and_the_script_tests_still_run(self) -> None:
         self.stub("lint", 1)
         result, ran = self.run_check()
         self.assertEqual(result.returncode, 1)
         self.assertIn("lint", result.stderr.splitlines()[-1])
         self.assertIn("run-tests", ran)
 
-    def test_all_steps_passing_exits_0(self):
+    def test_all_steps_passing_exits_0(self) -> None:
         result, _ = self.run_check()
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("check failed", result.stderr)
 
     def test_sigterm_ends_the_run_with_143_and_stops_the_distribution_test_and_removes_its_temp_file(
         self,
-    ):
+    ) -> None:
         for name in ("run-tests", "test-distribution"):
             path = self.root / "tests" / name
             path.write_text(f"#!/bin/sh\necho $$ > '{self.root}/{name}.pid'\nexec sleep 60\n")
@@ -99,7 +103,7 @@ class CheckScriptTest(unittest.TestCase):
         )
         pids = {}
 
-        def cleanup():
+        def cleanup() -> None:
             proc.kill()
             proc.wait()
             for pid in pids.values():

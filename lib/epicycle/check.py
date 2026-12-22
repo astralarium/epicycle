@@ -1,8 +1,12 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """The pre-commit check and the verification of a checkout's marked blocks.
 
 Usage: python3 -m epicycle.check [<checkout>]   the verification of <checkout>
 (default: the current directory's checkout)
 """
+
+from __future__ import annotations
 
 import io
 import json
@@ -61,7 +65,7 @@ def paragraph_words(text):
     return out
 
 
-def first_difference(kit, here):
+def first_difference(kit, here) -> str:
     for i, (a, b) in enumerate(zip(kit, here)):
         if a != b:
             return f'at word {i + 1}: "{a}" in the kit, "{b}" here'
@@ -71,7 +75,7 @@ def first_difference(kit, here):
 
 
 class Block:
-    def __init__(self, name, start, end):
+    def __init__(self, name, start, end) -> None:
         self.name, self.start, self.end = name, start, end
 
 
@@ -339,7 +343,7 @@ def verification(root, kit=KIT, commit=None):
     return problems
 
 
-def run(hook="pre-commit"):
+def run(hook="pre-commit") -> int:
     try:
         root = config.checkout_root()
         cfg = config.load(root)
@@ -358,7 +362,7 @@ def run(hook="pre-commit"):
     return 0
 
 
-def main(args):
+def main(args) -> int:
     try:
         root = config.checkout_root(args[0] if args else None)
         problems = verification(root)

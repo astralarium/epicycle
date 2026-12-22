@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The kit's UI-driver blocks installed into a fixture simulator project and a browser project."""
+
+from __future__ import annotations
 
 import json
 import shutil
@@ -39,7 +43,7 @@ HOLDERS = {
 }
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP, KIT, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-ui-driver."))
     KIT = TMP / "kit"
@@ -54,7 +58,7 @@ def setUpModule():
     RELEASES = served(*serve(KIT, TMP), TMP / "cache")
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
@@ -78,7 +82,7 @@ class UiDriverBlocksTest(unittest.TestCase):
 
     def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_doctor(
         self,
-    ):
+    ) -> None:
         self.assertEqual(sorted(p.name for p in SHAPES.iterdir() if p.is_dir()), sorted(HOLDERS))
         for shape, holders in HOLDERS.items():
             with self.subTest(shape=shape):
@@ -97,7 +101,9 @@ class UiDriverBlocksTest(unittest.TestCase):
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
-    def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
+    def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(
+        self,
+    ) -> None:
         path = self.consumer(SHAPES / "browser")
         self.epc(path, "install", "v0.1.0")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:

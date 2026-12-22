@@ -1,5 +1,7 @@
 """The plan skill names `epc` commands and options that epc accepts."""
 
+from __future__ import annotations
+
 import re
 import sys
 import unittest
@@ -14,10 +16,10 @@ from test_deliver import epc_options  # noqa: E402
 
 
 class PlanTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.raw = PLAN.read_text(encoding="utf-8")
 
-    def test_each_epc_command_and_option_the_plan_skill_names_is_one_epc_accepts(self):
+    def test_each_epc_command_and_option_the_plan_skill_names_is_one_epc_accepts(self) -> None:
         spans = [s for s in SPAN.findall(self.raw) if s.startswith("epc ")]
         self.assertTrue(spans)
         for span in spans:

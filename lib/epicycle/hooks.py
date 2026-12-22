@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The repo's hook shims, and the rules of the push and Git LFS hooks."""
+
+from __future__ import annotations
 
 import os
 import re
@@ -226,7 +230,7 @@ def own_hook(root):
     return None
 
 
-def write_shims(root):
+def write_shims(root) -> None:
     """Unsets the repo's core.hooksPath, printing its value, and replaces Git LFS's own hook files.
     A hook file of other content stops the call before any change."""
     own = own_hook(root)

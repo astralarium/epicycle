@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The modules each command loads, read from python3's -X importtime report."""
+
+from __future__ import annotations
 
 import json
 import shutil
@@ -62,18 +66,18 @@ def imported(*args, cwd, stdin=None, env=None):
 
 
 class StartupTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-startup-test.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir)
         self.ws = workspace(self.dir / "ws", "v0.9.0")
         self.primary = self.ws / "main" / "app"
 
-    def assertNoneImported(self, modules, names):
+    def assertNoneImported(self, modules, names) -> None:
         self.assertEqual(sorted(modules & set(names)), [])
 
     def test_epc_guard_imports_neither_the_workspace_commands_the_launcher_nor_a_network_module(
         self,
-    ):
+    ) -> None:
         payload = json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "git status"}, "cwd": str(self.primary)}
         )
@@ -82,7 +86,7 @@ class StartupTest(unittest.TestCase):
         self.assertIn("epicycle.guard", modules)
         self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, LAUNCHER, *NETWORK))
 
-    def test_epc_hook_imports_neither_the_workspace_commands_nor_a_network_module(self):
+    def test_epc_hook_imports_neither_the_workspace_commands_nor_a_network_module(self) -> None:
         for where in (self.primary, self.dir / "outside"):
             with self.subTest(where=where.name):
                 where.mkdir(exist_ok=True)
@@ -93,7 +97,7 @@ class StartupTest(unittest.TestCase):
                 self.assertIn("epicycle.hooks", modules)
                 self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, *NETWORK))
 
-    def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self):
+    def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self) -> None:
         kit = checkout(self.dir / "kit", kit="v0.9.0")
         env = dict(
             ENV,
@@ -142,7 +146,9 @@ class StartupTest(unittest.TestCase):
             self.assertIn("tarfile", modules)
             self.assertNoneImported(modules, NETWORK)
 
-    def test_the_launcher_loads_the_lock_module_for_epc_lock_and_epc_hook_pre_commit_alone(self):
+    def test_the_launcher_loads_the_lock_module_for_epc_lock_and_epc_hook_pre_commit_alone(
+        self,
+    ) -> None:
         folder = self.ws / ".epicycle" / "v0.9.0"
         (folder / "bin").mkdir(parents=True)
         (folder / "lib").mkdir()
@@ -181,7 +187,7 @@ class StartupTest(unittest.TestCase):
                 self.assertIn(LAUNCHER, modules)
                 self.assertEqual(LOCK in modules, loads)
 
-    def test_epc_worktree_list_imports_no_network_module(self):
+    def test_epc_worktree_list_imports_no_network_module(self) -> None:
         result, modules = imported(EPC, "worktree", "list", cwd=self.ws)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("epicycle.listing", modules)

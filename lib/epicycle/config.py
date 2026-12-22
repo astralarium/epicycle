@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs."""
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ class ConfigError(Exception):
 GIT_FLOOR = (2, 39)
 
 
-def git_problem():
+def git_problem() -> str | None:
     """Why the git on PATH falls short of GIT_FLOOR;
     None if it meets the floor or its version has no MAJOR.MINOR."""
     import subprocess
@@ -52,7 +54,7 @@ def git_problem():
     return None
 
 
-def require_git():
+def require_git() -> None:
     problem = git_problem()
     if problem:
         raise ConfigError(problem)
@@ -277,7 +279,7 @@ def problems(data: dict) -> list[str]:
     return out + group_problems(data)
 
 
-def no_check(repo, root):
+def no_check(repo, root) -> str:
     """The warning for repo's checkout at root holding no check; it names where the check goes:
     the checkout's epicycle.json, else the workspace's entry for repo."""
     home = (
@@ -298,7 +300,7 @@ def warn_no_check(prefix: str, repo: str, root: Path) -> None:
 class Config:
     """A checkout's commands; check_commit and check_merge are None if it holds no check."""
 
-    def __init__(self, data):
+    def __init__(self, data) -> None:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
@@ -312,7 +314,7 @@ class Config:
 class Pairs(dict):
     """A parsed JSON object, keeping each key its text repeats."""
 
-    def __init__(self, pairs):
+    def __init__(self, pairs) -> None:
         super().__init__(pairs)
         keys = [key for key, _ in pairs]
         self.repeated = sorted({key for key in keys if keys.count(key) > 1})

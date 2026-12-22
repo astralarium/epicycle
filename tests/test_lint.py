@@ -1,4 +1,8 @@
-"""tests/lint: the ruff, mdformat and Vale checks of the kit's Python and Markdown."""
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201
+"""tests/lint: the ruff, ty, mdformat and Vale checks of the kit's Python and Markdown."""
+
+from __future__ import annotations
 
 import ast
 import configparser
@@ -35,15 +39,16 @@ def load_lint():
 class Project:
     """A throwaway git repository holding a copy of the lint and its configs."""
 
-    def __init__(self, test):
+    def __init__(self, test) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="lint-test-"))
         test.addCleanup(shutil.rmtree, self.root)
         git("init", "-q", cwd=self.root)
-        for name in ("ruff.toml", ".mdformat.toml", ".vale.ini", "tests/lint"):
+        for name in ("ruff.toml", "ty.toml", ".mdformat.toml", ".vale.ini", "tests/lint"):
             self.write(name, (ROOT / name).read_text())
         if (ROOT / ".vale").is_dir():
             shutil.copytree(ROOT / ".vale", self.root / ".vale")
         (self.root / "tests" / "lint").chmod(0o755)
+        (self.root / "lib").mkdir()
 
     def write(self, name, text, track=False):
         path = self.root / name
@@ -78,7 +83,7 @@ class Project:
 
 class ValeTest(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         """Installs Vale's grammar, so each throwaway project copies it and needs no network."""
         if shutil.which("vale"):
             subprocess.run(
@@ -91,28 +96,32 @@ class ValeTest(unittest.TestCase):
 
 @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
 class ToolTest(ValeTest):
-    def setUp(self):
+    def setUp(self) -> None:
         self.project = Project(self)
 
-    def fails_naming(self, result, *names):
+    def fails_naming(self, result, *names) -> None:
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for name in names:
             self.assertIn(name, result.stdout + result.stderr)
 
-    def passes(self, result):
+    def passes(self, result) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
-    def test_the_lint_fails_naming_the_file_and_line_of_a_statement_importing_two_names(self):
+    def test_the_lint_fails_naming_the_file_and_line_of_a_statement_importing_two_names(
+        self,
+    ) -> None:
         path = self.project.write("a.py", "import os, sys\n\nprint(os, sys)\n")
         self.fails_naming(self.project.lint(str(path)), "a.py:1:")
 
     def test_the_lint_fails_naming_the_file_and_line_of_an_f_string_that_reuses_its_outer_quote(
         self,
-    ):
+    ) -> None:
         path = self.project.write("a.py", 'x = {"k": 1}\nprint(f"{x["k"]}")\n')
         self.fails_naming(self.project.lint(str(path)), "a.py:2:")
 
-    def test_the_lint_fails_naming_a_docstring_line_and_a_comment_line_past_100_columns(self):
+    def test_the_lint_fails_naming_a_docstring_line_and_a_comment_line_past_100_columns(
+        self,
+    ) -> None:
         doc = self.project.write(
             "a.py", f'def f():\n    """Short.\n\n    {LONG.strip()}\n    """\n'
         )
@@ -121,33 +130,39 @@ class ToolTest(ValeTest):
 
     def test_the_lint_passes_a_docstring_line_holding_one_long_word_and_a_comment_holding_one_url(
         self,
-    ):
+    ) -> None:
         word = "x" * 130
-        doc = self.project.write("a.py", f'def f():\n    """Short.\n\n    {word}\n    """\n')
+        doc = self.project.write(
+            "a.py", f'def f() -> None:\n    """Short.\n\n    {word}\n    """\n'
+        )
         comment = self.project.write("b.py", f"x = 1\n# https://example.com/{word}\n")
         self.passes(self.project.lint(str(doc), str(comment)))
 
     def test_the_lint_passes_a_test_name_and_a_string_past_100_columns_that_ruff_format_leaves(
         self,
-    ):
+    ) -> None:
         name = "test_" + "a_long_name_" * 12
         path = self.project.write(
             "a.py",
-            f'class T:\n    def {name}(\n        self,\n    ):\n        pass\n\n\nX = "{"y" * 120}"\n',
+            f'class T:\n    def {name}(\n        self,\n    ) -> None:\n        pass\n\n\nX = "{"y" * 120}"\n',
         )
         self.passes(self.project.lint(str(path)))
 
-    def test_the_lint_fails_naming_a_python_file_ruff_format_would_rewrite_and_tests_lint_fix(self):
+    def test_the_lint_fails_naming_a_python_file_ruff_format_would_rewrite_and_tests_lint_fix(
+        self,
+    ) -> None:
         path = self.project.write("a.py", "x=1\n")
         self.fails_naming(self.project.lint(str(path)), "a.py", "tests/lint --fix")
 
-    def test_the_lint_fails_naming_a_markdown_file_mdformat_would_rewrite_and_tests_lint_fix(self):
+    def test_the_lint_fails_naming_a_markdown_file_mdformat_would_rewrite_and_tests_lint_fix(
+        self,
+    ) -> None:
         path = self.project.write("a.md", "* item\n")
         self.fails_naming(self.project.lint(str(path)), "a.md", "tests/lint --fix")
 
     def test_tests_lint_fix_rewrites_a_file_each_formatter_would_rewrite_and_the_lint_then_passes(
         self,
-    ):
+    ) -> None:
         py = self.project.write("a.py", "x=1\n")
         md = self.project.write("a.md", "* item\n")
         self.passes(self.project.lint("--fix", str(py), str(md)))
@@ -155,7 +170,7 @@ class ToolTest(ValeTest):
         self.assertEqual(md.read_text(), "- item\n")
         self.passes(self.project.lint(str(py), str(md)))
 
-    def test_the_lint_leaves_a_md_tmpl_file_unread(self):
+    def test_the_lint_leaves_a_md_tmpl_file_unread(self) -> None:
         path = self.project.write(
             "skills/plan/templates/feature.md.tmpl", "* <the question>\n", track=True
         )
@@ -164,7 +179,7 @@ class ToolTest(ValeTest):
 
     def test_the_lint_reads_each_tracked_python_source_outside_tests_fixtures_scripts_included(
         self,
-    ):
+    ) -> None:
         self.project.write("a.py", "x=1\n", track=True)
         self.project.write("bin/tool", "#!/usr/bin/env python3\ny=2\n", track=True)
         self.project.write("hook", "#!/bin/sh\nz=3\n", track=True)
@@ -176,18 +191,19 @@ class ToolTest(ValeTest):
         for name in ("hook", "f.py", "untracked.py"):
             self.assertNotIn(name, output)
 
-    def test_the_lint_given_paths_reads_those_paths_alone(self):
+    def test_given_paths_ruff_mdformat_and_vale_read_those_paths_alone(self):
         self.project.write("bad.py", "x=1\n", track=True)
+        self.project.write("bad.md", "* One. Two.\n", track=True)
         good = self.project.write("good.py", "x = 1\n", track=True)
         self.passes(self.project.lint(str(good)))
 
-    def test_the_lint_skips_a_given_path_under_tests_fixtures(self):
+    def test_the_lint_skips_a_given_path_under_tests_fixtures(self) -> None:
         path = self.project.write("tests/fixtures/f.py", "x=1\n")
         self.passes(self.project.lint(str(path)))
 
 
 @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
-class ProseTest(ValeTest):
+class TypeTest(ValeTest):
     def setUp(self):
         self.project = Project(self)
 
@@ -199,22 +215,123 @@ class ProseTest(ValeTest):
     def passes(self, result):
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
-    def test_the_lint_fails_naming_the_file_and_line_of_a_markdown_sentence_that_starts_mid_line(
+    def test_the_lint_fails_naming_the_file_and_line_of_a_call_whose_argument_has_the_wrong_type(
         self,
     ):
+        path = self.project.write("a.py", 'def f(x: int) -> None:\n    pass\n\n\nf("a")\n')
+        self.fails_naming(self.project.lint(str(path)), "a.py:5:")
+
+    def test_the_lint_fails_naming_a_type_finding_in_a_script_without_an_extension(self):
+        path = self.project.write("bin/tool", '#!/usr/bin/env python3\nx: int = "a"\n')
+        self.fails_naming(self.project.lint(str(path)), "bin/tool:2:")
+
+    def test_the_lint_given_one_path_names_a_call_in_another_tracked_file_that_the_change_breaks(
+        self,
+    ):
+        changed = self.project.write("a.py", "def f(x: int) -> None:\n    pass\n", track=True)
+        self.project.write("b.py", "from a import f\n\nf(1)\n", track=True)
+        self.passes(self.project.lint(str(changed)))
+        changed.write_text("def f(x: str) -> None:\n    pass\n")
+        self.fails_naming(self.project.lint(str(changed)), "b.py:3:")
+
+    def test_the_lint_fails_naming_the_file_and_line_of_a_parameter_and_of_a_return_unannotated(
+        self,
+    ):
+        path = self.project.write(
+            "a.py",
+            "def f(x) -> None:\n    pass\n\n\ndef g(x: int):\n    return x\n",
+        )
+        self.fails_naming(self.project.lint(str(path)), "a.py:1:", "a.py:5:")
+
+    def test_the_lint_fails_naming_a_bare_dict_annotation_and_a_parameter_annotated_any(self):
+        bare = self.project.write("a.py", "def f(x: dict) -> None:\n    pass\n")
+        loose = self.project.write(
+            "b.py", "from typing import Any\n\n\ndef f(x: Any) -> None:\n    pass\n"
+        )
+        self.fails_naming(self.project.lint(str(bare), str(loose)), "a.py:1:", "b.py:4:")
+
+    def test_the_lint_passes_keyword_arguments_annotated_any(self):
+        path = self.project.write(
+            "a.py", "from typing import Any\n\n\ndef f(**options: Any) -> None:\n    pass\n"
+        )
+        self.passes(self.project.lint(str(path)))
+
+    def test_the_lint_passes_a_file_that_opens_with_the_gates_two_lines(self):
+        path = self.project.write(
+            "a.py",
+            "# ty: ignore\n# ruff: noqa: ANN001, ANN201\n"
+            'def f(x):\n    return x\n\n\ny: int = "a"\n',
+        )
+        self.passes(self.project.lint(str(path)))
+
+    def test_the_lint_fails_naming_a_type_finding_marked_type_ignore_on_its_line_or_file(self):
+        line = self.project.write("a.py", 'x: int = "a"  # type: ignore\n')
+        file = self.project.write("b.py", '# type: ignore\nx: int = "a"\n')
+        self.fails_naming(self.project.lint(str(line), str(file)), "a.py:1:", "b.py:2:")
+
+    def test_the_lint_fails_naming_a_read_through_os_environ_os_getenv_and_a_name_from_os(self):
+        paths = [
+            self.project.write("a.py", "import os\n\nprint(os.environ)\n"),
+            self.project.write("b.py", 'import os\n\nprint(os.getenv("A"))\n'),
+            self.project.write("c.py", "from os import environ\n\nprint(environ)\n"),
+        ]
+        result = self.project.lint(*map(str, paths))
+        self.fails_naming(result, "a.py:3:", "b.py:3:", "c.py:1:")
+        self.assertIn("lib/epicycle/environment.py", result.stdout)
+
+    def test_the_lint_passes_os_environ_in_the_environment_module_and_under_tests(self):
+        paths = [
+            self.project.write(name, "import os\n\nprint(os.environ)\n")
+            for name in ("lib/epicycle/environment.py", "tests/a.py")
+        ]
+        self.passes(self.project.lint(*map(str, paths)))
+
+    def test_the_lint_fails_naming_a_type_finding_that_the_users_ty_config_turns_off(self):
+        path = self.project.write("a.py", 'x: int = "a"\n')
+        config = self.project.write("user/ty/ty.toml", '[rules]\nall = "ignore"\n')
+        for name, value in (
+            ("XDG_CONFIG_HOME", config.parent.parent),
+            ("TY_CONFIG_FILE", config),
+        ):
+            with self.subTest(variable=name):
+                result = self.project.lint(str(path), env={name: str(value)})
+                self.fails_naming(result, "a.py:1:")
+
+    def test_the_lint_skips_a_type_finding_under_tests_fixtures(self):
+        self.project.write("tests/fixtures/f.py", 'x: int = "a"\n', track=True)
+        self.project.write("a.py", "x = 1\n", track=True)
+        self.passes(self.project.lint())
+
+
+@unittest.skipIf(SKIPPED, "KIT_LINT=skip")
+class ProseTest(ValeTest):
+    def setUp(self) -> None:
+        self.project = Project(self)
+
+    def fails_naming(self, result, *names) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for name in names:
+            self.assertIn(name, result.stdout)
+
+    def passes(self, result) -> None:
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_the_lint_fails_naming_the_file_and_line_of_a_markdown_sentence_that_starts_mid_line(
+        self,
+    ) -> None:
         path = self.project.write("a.md", "# Title\n\nOne here. Two here.\nThree. `x` is four.\n")
         self.fails_naming(self.project.lint(str(path)), "a.md:3:", "a.md:4:")
 
     def test_the_lint_fails_naming_the_file_and_line_of_a_docstring_sentence_that_starts_mid_line(
         self,
-    ):
+    ) -> None:
         module = self.project.write("a.py", '"""Top.\nOne here. Two here.\n"""\n')
         script = self.project.write(
             "bin/epc", '#!/usr/bin/env python3\ndef f():\n    """One. Two."""\n'
         )
         self.fails_naming(self.project.lint(str(module), str(script)), "a.py:2:", "bin/epc:3:")
 
-    def test_the_lint_passes_an_ordered_list_item_a_bold_run_in_head_and_eg_mid_line(self):
+    def test_the_lint_passes_an_ordered_list_item_a_bold_run_in_head_and_eg_mid_line(self) -> None:
         md = self.project.write(
             "a.md",
             "1. First item.\n2. Second item.\n\n- **Head.** Text, e.g. `x` and e.g. Python.\n\n"
@@ -225,11 +342,11 @@ class ProseTest(ValeTest):
         )
         self.passes(self.project.lint(str(md), str(py)))
 
-    def test_the_lint_fails_naming_a_markdown_line_past_100_columns(self):
+    def test_the_lint_fails_naming_a_markdown_line_past_100_columns(self) -> None:
         path = self.project.write("a.md", f"# Title\n\n{LONG.strip()}\n")
         self.fails_naming(self.project.lint(str(path)), "a.md:3:")
 
-    def test_the_lint_passes_a_table_row_and_a_fenced_line_past_100_columns(self):
+    def test_the_lint_passes_a_table_row_and_a_fenced_line_past_100_columns(self) -> None:
         long = LONG.strip()
         path = self.project.write(
             "a.md",
@@ -237,13 +354,13 @@ class ProseTest(ValeTest):
         )
         self.passes(self.project.lint(str(path)))
 
-    def test_the_lint_fails_naming_an_indented_front_matter_line(self):
+    def test_the_lint_fails_naming_an_indented_front_matter_line(self) -> None:
         path = self.project.write("a.md", "---\nname: x\ndescription: a\n  b\n---\n\nText.\n")
         self.fails_naming(self.project.lint(str(path)), "a.md:4:")
 
     def test_the_lint_passes_a_clause_ending_on_it_and_prints_a_suggestion_where_the_line_changed_since_the_base(
         self,
-    ):
+    ) -> None:
         md = self.project.write("a.md", "# Title\n\nText.\n")
         py = self.project.write("a.py", "x = 1\n")
         base = self.project.commit("a.md", "a.py")
@@ -255,7 +372,7 @@ class ProseTest(ValeTest):
         for name in ("a.md:3:", "a.py:2:", "b.md:1:"):
             self.assertIn(name, result.stdout)
 
-    def test_the_lint_prints_no_suggestion_on_a_line_unchanged_since_the_base(self):
+    def test_the_lint_prints_no_suggestion_on_a_line_unchanged_since_the_base(self) -> None:
         md = self.project.write("a.md", "We hold it.\n\nText.\n")
         base = self.project.commit("a.md")
         md.write_text("We hold it.\n\nOther text.\n")
@@ -263,7 +380,7 @@ class ProseTest(ValeTest):
 
     def test_the_lint_takes_epicycle_check_base_where_set_else_the_merge_base_of_head_and_origin_main(
         self,
-    ):
+    ) -> None:
         md = self.project.write("a.md", "Text.\n")
         fork = self.project.commit("a.md")
         md.write_text("We hold it.\n")
@@ -275,7 +392,7 @@ class ProseTest(ValeTest):
         self.assertIn("a.md:1:", self.project.lint(str(md)).stdout)
         self.passes(self.project.lint(str(md), env={"EPICYCLE_CHECK_BASE": head}))
 
-    def test_the_lint_passes_an_error_under_its_inline_marker(self):
+    def test_the_lint_passes_an_error_under_its_inline_marker(self) -> None:
         path = self.project.write(
             "a.md",
             "<!-- vale Kit.SentenceStart = NO -->\n\nOne. Two.\n\n"
@@ -283,7 +400,9 @@ class ProseTest(ValeTest):
         )
         self.passes(self.project.lint(str(path)))
 
-    def test_the_lint_prints_one_line_per_file_vale_cannot_read_and_still_reports_the_others(self):
+    def test_the_lint_prints_one_line_per_file_vale_cannot_read_and_still_reports_the_others(
+        self,
+    ) -> None:
         md = self.project.write("a.md", "We hold it.\n\nText.\n")
         base = self.project.commit("a.md")
         bad = self.project.write("bad.md", "---\ndescription: Plan: tasks\n---\n")
@@ -298,7 +417,7 @@ class ProseTest(ValeTest):
 
 
 class ScriptListTest(unittest.TestCase):
-    def test_vale_reads_each_tracked_python_script_without_an_extension_as_python(self):
+    def test_vale_reads_each_tracked_python_script_without_an_extension_as_python(self) -> None:
         lint = load_lint()
         config = configparser.ConfigParser(interpolation=None)
         config.optionxform = str
@@ -315,7 +434,7 @@ class ScriptListTest(unittest.TestCase):
 
 
 class DocstringTest(unittest.TestCase):
-    def problem(self, name, text):
+    def problem(self, name, text) -> str | None:
         """What the docstring of a `lib/` module breaks, else None."""
         doc = ast.get_docstring(ast.parse(text))
         if doc is None:
@@ -331,7 +450,7 @@ class DocstringTest(unittest.TestCase):
 
     def test_a_lib_module_whose_docstring_runs_past_one_line_fails_a_command_modules_usage_and_environment_aside(
         self,
-    ):
+    ) -> None:
         usage = '"""One line.\n\nUsage: x\n\nEnvironment: A, a folder.\n"""\n'
         self.assertTrue(self.problem("a.py", '"""One line.\n\nMore.\n"""\n'))
         self.assertTrue(self.problem("a.py", '"""One\nline.\n"""\n'))
@@ -347,21 +466,24 @@ class DocstringTest(unittest.TestCase):
 class ToolVersionTest(unittest.TestCase):
     """The version checks run fake tools, and no real one."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.project = Project(self)
         self.bin = Path(tempfile.mkdtemp(prefix="lint-bin-"))
         self.addCleanup(shutil.rmtree, self.bin)
+        # The lint lists the tracked sources for ty, so the fake tools' folder holds git too.
+        (self.bin / "git").symlink_to(shutil.which("git"))
         self.lint_module = load_lint()
         self.pins = self.lint_module.PINS
 
-    def fake(self, name, output):
+    def fake(self, name, output) -> None:
         path = self.bin / name
         path.write_text(f"#!/bin/sh\necho '{output}'\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def pinned(self, **versions):
+    def pinned(self, **versions) -> None:
         pins = dict(self.pins, **versions)
         self.fake("ruff", f"ruff {pins['ruff']}")
+        self.fake("ty", f"ty {pins['ty']}")
         self.fake(
             "mdformat",
             f"mdformat {pins['mdformat']} (mdformat-gfm {pins['mdformat-gfm']}, "
@@ -373,13 +495,13 @@ class ToolVersionTest(unittest.TestCase):
         target = self.project.write("a.py", "x = 1\n")
         return self.project.lint(str(target), path=str(self.bin))
 
-    def one_line(self, result):
+    def one_line(self, result) -> None:
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
 
-    def test_the_lint_fails_in_one_line_naming_the_install_command_where_ruff_or_mdformat_is_missing(
+    def test_the_lint_fails_in_one_line_naming_the_install_command_where_ruff_ty_or_mdformat_is_missing(
         self,
-    ):
+    ) -> None:
         install = self.lint_module.INSTALL
         self.assertIn(f"ruff=={self.pins['ruff']}", install)
         self.pinned()
@@ -388,12 +510,20 @@ class ToolVersionTest(unittest.TestCase):
         self.one_line(result)
         self.assertIn(f"`{install}`", result.stderr)
         self.pinned()
+        (self.bin / "ty").unlink()
+        result = self.lint()
+        self.one_line(result)
+        self.assertIn(f"`{install}`", result.stderr)
+        self.assertIn(f"ty=={self.pins['ty']}", install)
+        self.pinned()
         (self.bin / "mdformat").unlink()
         result = self.lint()
         self.one_line(result)
         self.assertIn(f"`{install}`", result.stderr)
 
-    def test_the_lint_fails_in_one_line_naming_the_install_command_where_vale_is_missing(self):
+    def test_the_lint_fails_in_one_line_naming_the_install_command_where_vale_is_missing(
+        self,
+    ) -> None:
         install = self.lint_module.VALE_INSTALL
         self.assertIn(f"@{self.pins['vale']}", install)
         self.pinned()
@@ -405,7 +535,7 @@ class ToolVersionTest(unittest.TestCase):
 
     def test_the_lint_fails_in_one_line_naming_the_pin_where_a_tool_is_at_another_version(
         self,
-    ):
+    ) -> None:
         for name in self.pins:
             with self.subTest(tool=name):
                 self.pinned(**{name: "0.0.1"})
@@ -413,7 +543,9 @@ class ToolVersionTest(unittest.TestCase):
                 self.one_line(result)
                 self.assertIn(f"{name} is 0.0.1, not {self.pins[name]}", result.stderr)
 
-    def test_the_lint_fails_in_one_line_naming_vale_sync_where_the_grammar_install_fails(self):
+    def test_the_lint_fails_in_one_line_naming_vale_sync_where_the_grammar_install_fails(
+        self,
+    ) -> None:
         self.pinned()
         self.fake("vale", f"vale version {self.pins['vale']}")
         with open(self.bin / "vale", "a") as f:
@@ -425,14 +557,42 @@ class ToolVersionTest(unittest.TestCase):
         self.assertIn("`vale --no-global sync`", result.stdout)
         self.assertNotIn("noise", result.stdout + result.stderr)
 
-    def test_with_kit_lint_skip_the_lint_passes_and_says_the_lint_was_skipped(self):
+    def test_the_lint_fails_in_one_line_naming_a_tool_that_exits_nonzero_and_prints_nothing(
+        self,
+    ) -> None:
+        files = [
+            str(self.project.write("a.py", "x = 1\n")),
+            str(self.project.write("a.md", "Text.\n")),
+        ]
+        for tool, call, status in (
+            ("ruff", "check ", 101),
+            ("ruff", "format ", 101),
+            ("ty", "check ", 101),
+            ("mdformat", "--check ", 1),
+            ("vale", "--no-global --output ", 1),
+        ):
+            with self.subTest(tool=tool, call=call):
+                self.pinned()
+                for name in ("ruff", "ty", "mdformat", "vale"):
+                    path = self.bin / name
+                    version = path.read_text().splitlines()[1]
+                    failing = f'"{call}"*) exit {status};;' if name == tool else ""
+                    path.write_text(
+                        f'#!/bin/sh\ncase "$*" in\n--version) {version};;\n{failing}\nesac\n'
+                    )
+                result = self.project.lint(*files, path=str(self.bin))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+                self.assertIn(f"`{tool} {call}".rstrip(), result.stdout)
+
+    def test_with_kit_lint_skip_the_lint_passes_and_says_the_lint_was_skipped(self) -> None:
         target = self.project.write("a.py", "x=1\n")
         result = self.project.lint(str(target), env={"KIT_LINT": "skip"}, path=str(self.bin))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped", result.stdout)
         self.assertIn("KIT_LINT", result.stdout)
 
-    def test_with_kit_lint_skip_the_lints_tests_that_run_a_tool_skip_naming_kit_lint(self):
+    def test_with_kit_lint_skip_the_lints_tests_that_run_a_tool_skip_naming_kit_lint(self) -> None:
         env = dict(os.environ, KIT_LINT="skip")
         result = subprocess.run(
             [
@@ -442,6 +602,7 @@ class ToolVersionTest(unittest.TestCase):
                 "unittest",
                 "-v",
                 "test_lint.ToolTest",
+                "test_lint.TypeTest",
                 "test_lint.ProseTest",
                 "test_lint.KitLintTest",
             ],
@@ -458,7 +619,7 @@ class ToolVersionTest(unittest.TestCase):
 
 @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
 class KitLintTest(unittest.TestCase):
-    def test_the_lint_passes_the_kit(self):
+    def test_the_lint_passes_the_kit(self) -> None:
         result = subprocess.run(
             [sys.executable, "-B", str(LINT)], cwd=ROOT, capture_output=True, text=True, timeout=300
         )

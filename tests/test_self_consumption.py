@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The kit consuming its own working tree: a throwaway repository, workspace and release."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -34,7 +38,7 @@ def kit_files():
     )
 
 
-def copy_kit(target):
+def copy_kit(target) -> None:
     for rel in kit_files():
         source, path = ROOT / rel, target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,7 +62,7 @@ def line_of(path, block):
     return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP, BIN
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-self.")).resolve()
     BIN = TMP / "bin"
@@ -67,18 +71,18 @@ def setUpModule():
     (BIN / "epc").chmod(0o755)
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
 class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_checkout_links_its_verify_skill_for_claude_and_for_codex(self):
+    def test_the_kits_checkout_links_its_verify_skill_for_claude_and_for_codex(self) -> None:
         self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
         self.assertEqual(os.readlink(ROOT / ".agents/skills/verify"), "../../docs/skills/verify")
 
 
 class SelfConsumptionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit", ("main", None))
         copy_kit(self.kit)
@@ -94,7 +98,7 @@ class SelfConsumptionTest(unittest.TestCase):
             "git", "commit", "--allow-empty", "-m", message, cwd=self.kit, env=self.env, check=False
         )
 
-    def stub_suites(self):
+    def stub_suites(self) -> None:
         for name in ("run-tests", "test-distribution"):
             path = self.kit / "tests" / name
             path.write_text(f"#!/bin/sh\necho {name} >> '{self.dir}/steps'\n")
@@ -107,15 +111,15 @@ class SelfConsumptionTest(unittest.TestCase):
             else []
         )
 
-    def assert_ok(self, result):
+    def assert_ok(self, result) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_epc_doctor_passes_on_the_kits_own_checkout(self):
+    def test_epc_doctor_passes_on_the_kits_own_checkout(self) -> None:
         result = self.epc("doctor")
         self.assert_ok(result)
         self.assertIn("the kit's working tree ok", result.stdout)
 
-    def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self):
+    def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self) -> None:
         git(
             "-c",
             "core.hooksPath=/dev/null",
@@ -133,7 +137,7 @@ class SelfConsumptionTest(unittest.TestCase):
                 self.assert_ok(result)
                 self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
 
-    def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self):
+    def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
         conventions = self.kit / "blocks" / "conventions.md"
         conventions.write_text(changed(conventions.read_text()))
         result = self.epc("doctor")
@@ -143,7 +147,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(
         self,
-    ):
+    ) -> None:
         for name in ("conventions", "verify"):
             block = self.kit / "blocks" / f"{name}.md"
             block.write_text(changed(block.read_text()))
@@ -172,7 +176,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_the_kits_check_with_full_runs_the_package_tests_and_fails_naming_the_build_tools_in_a_python_without_them(
         self,
-    ):
+    ) -> None:
         bare = self.dir / "bare-python"
         run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.dir)
         env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}")
@@ -186,7 +190,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("needs the build tools in this Python", output)
         self.assertIn("build, setuptools>=77, setuptools-scm>=8", output)
 
-    def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
+    def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self) -> None:
         config = json.loads((self.kit / "epicycle.json").read_text())
         config.update(version="v0.1.0", commit="0" * 40)
         (self.kit / "epicycle.json").write_text(json.dumps(config))
@@ -195,7 +199,7 @@ class SelfConsumptionTest(unittest.TestCase):
         for key in ("version", "commit"):
             self.assertIn(f"{key} stays unset in the kit", result.stderr)
 
-    def test_epc_install_and_update_refuse_in_the_kit_and_change_nothing(self):
+    def test_epc_install_and_update_refuse_in_the_kit_and_change_nothing(self) -> None:
         for args in (("install", "v0.1.0"), ("update",)):
             with self.subTest(command=args[0]):
                 result = self.epc(*args)
@@ -203,7 +207,7 @@ class SelfConsumptionTest(unittest.TestCase):
                 self.assertIn("this checkout is the kit", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=self.kit), "")
 
-    def test_epc_doctor_reports_a_broken_verify_skill_link_in_the_kit(self):
+    def test_epc_doctor_reports_a_broken_verify_skill_link_in_the_kit(self) -> None:
         os.rename(self.kit / "docs" / "skills" / "verify", self.kit / "docs" / "skills" / "checks")
         result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
@@ -212,7 +216,9 @@ class SelfConsumptionTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_a_non_conventional_message_is_refused_in_the_kit_and_a_conventional_one_passes(self):
+    def test_a_non_conventional_message_is_refused_in_the_kit_and_a_conventional_one_passes(
+        self,
+    ) -> None:
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         refused = self.commit("Update some things")
         self.assertNotEqual(refused.returncode, 0)
@@ -220,7 +226,7 @@ class SelfConsumptionTest(unittest.TestCase):
         passed = self.commit("feat(hooks): change a hook")
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
-    def test_a_commit_in_the_kit_runs_the_hooks_of_its_working_tree(self):
+    def test_a_commit_in_the_kit_runs_the_hooks_of_its_working_tree(self) -> None:
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         hook = self.kit / "hooks" / "pre-commit"
         hook.write_text("#!/bin/sh\necho 'working tree pre-commit' >&2\nexit 1\n")
@@ -228,7 +234,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("working tree pre-commit", result.stderr)
 
-    def test_the_kits_guard_blocks_skipping_the_hooks(self):
+    def test_the_kits_guard_blocks_skipping_the_hooks(self) -> None:
         result = self.epc(
             "guard", "--cwd", self.kit, "--", "git push --no-verify origin feat/change"
         )
@@ -257,12 +263,12 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
         return consumer
 
-    def serve(self, version):
+    def serve(self, version) -> None:
         folder = self.dir / f"served-{version}"
         folder.mkdir()
         self.env = dict(served(*serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
 
-    def release(self, version, old, new):
+    def release(self, version, old, new) -> None:
         run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
@@ -275,7 +281,7 @@ class SelfConsumptionTest(unittest.TestCase):
     def installed_epc(self, consumer, *args):
         return run("epc", *args, cwd=consumer, env=self.env, check=False)
 
-    def test_update_hands_the_checkout_to_the_new_versions_installer(self):
+    def test_update_hands_the_checkout_to_the_new_versions_installer(self) -> None:
         consumer = self.consumer()
         self.release(
             "v0.2.0",
@@ -288,7 +294,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
 
-    def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(self):
+    def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(
+        self,
+    ) -> None:
         consumer = self.consumer()
         self.release(
             "v0.2.0",
@@ -311,7 +319,9 @@ class SelfConsumptionTest(unittest.TestCase):
             "../../.epicycle/v0.2.0/agents/reviewer.md",
         )
 
-    def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
+    def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(
+        self,
+    ) -> None:
         consumer = self.consumer()
         self.release(
             "v0.2.0",
@@ -332,7 +342,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_epc_doctor_examines_a_repo_pinned_at_another_release_than_the_workspace_by_that_releases_doctor(
         self,
-    ):
+    ) -> None:
         consumer = self.consumer()
         self.release(
             "v0.2.0",
@@ -365,7 +375,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_a_repo_in_a_workspace_pinned_to_main_takes_the_kit_primarys_blocks_commits_and_passes_doctor(
         self,
-    ):
+    ) -> None:
         ws = self.dir / "both"
         (ws / "main").mkdir(parents=True)
         repos = {
@@ -405,7 +415,7 @@ class SelfConsumptionTest(unittest.TestCase):
             "pins main, which runs the kit's primary checkout for every command", refused.stderr
         )
 
-    def test_a_consumer_installs_the_kits_release_and_passes_doctor(self):
+    def test_a_consumer_installs_the_kits_release_and_passes_doctor(self) -> None:
         consumer = self.consumer()
         self.assert_ok(self.epc("doctor", cwd=consumer))
         self.assertEqual(
@@ -413,12 +423,12 @@ class SelfConsumptionTest(unittest.TestCase):
         )
         self.assertTrue((consumer / "docs" / "skills" / "verify" / "SKILL.md").is_file())
 
-    def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self):
+    def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
         consumer = self.consumer(verify=False)
         self.assertFalse((consumer / ".claude" / "skills" / "verify").exists())
         self.assert_ok(self.epc("doctor", cwd=consumer))
 
-    def test_epc_doctor_names_a_verify_skill_link_pointing_at_nothing(self):
+    def test_epc_doctor_names_a_verify_skill_link_pointing_at_nothing(self) -> None:
         consumer = self.consumer()
         os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
         folder = self.epc("doctor", cwd=consumer)
@@ -436,7 +446,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(file.returncode, 1)
         self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
 
-    def test_epc_doctor_names_a_verify_skill_whose_block_differs_from_the_kits(self):
+    def test_epc_doctor_names_a_verify_skill_whose_block_differs_from_the_kits(self) -> None:
         consumer = self.consumer()
         skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
         skill.write_text(
@@ -453,7 +463,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(unmarked.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
 
-    def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self):
+    def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self) -> None:
         consumer = self.consumer(verify=False)
         (consumer / ".gitignore").write_text(".claude/skills/verify/\n")
         skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"

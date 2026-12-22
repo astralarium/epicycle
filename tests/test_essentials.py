@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN202
 """Bare epc, epc -h, the refusals epc prints and the Python the kit runs under."""
+
+from __future__ import annotations
 
 import re
 import subprocess
@@ -10,16 +14,16 @@ from test_epicycle import EPC
 from test_epicycle import KitTest
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_epicycle.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
 class EssentialsTest(KitTest):
-    def test_each_refusal_epc_prints_is_one_line(self):
+    def test_each_refusal_epc_prints_is_one_line(self) -> None:
         checkout = self.consumer(install=False)
         self.edit_config(checkout, bogus=1, check=5)
         refusals = {
@@ -39,7 +43,9 @@ class EssentialsTest(KitTest):
                 for line in printed:
                     self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
 
-    def test_epc_with_no_command_prints_a_row_per_command_with_its_summary_and_exits_0(self):
+    def test_epc_with_no_command_prints_a_row_per_command_with_its_summary_and_exits_0(
+        self,
+    ) -> None:
         result = subprocess.run(
             [sys.executable, "-B", str(EPC)],
             cwd=self.dir,
@@ -54,7 +60,7 @@ class EssentialsTest(KitTest):
             with self.subTest(line=line):
                 self.assertRegex(line, r"^epc [a-z]+( [a-z]+)? +\S")
 
-    def test_epc_host_setup_is_refused_as_an_unknown_command(self):
+    def test_epc_host_setup_is_refused_as_an_unknown_command(self) -> None:
         def refusal(word):
             return subprocess.run(
                 [sys.executable, "-B", str(EPC), word, "setup"],

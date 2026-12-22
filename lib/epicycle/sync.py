@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """`epc sync`: updates a workspace's checkouts and reports what differs on the host."""
+
+from __future__ import annotations
 
 import shlex
 import shutil
@@ -125,7 +129,7 @@ def sync_fork(ws, repo, primary, sessions):
     return failed
 
 
-def unstarted(primary, repo, branch):
+def unstarted(primary, repo, branch) -> str | None:
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
@@ -142,7 +146,7 @@ def unstarted(primary, repo, branch):
     return None
 
 
-def no_one_branch(folder):
+def no_one_branch(folder) -> str:
     return f"no one branch of its worktrees takes the folder {folder}"
 
 
@@ -258,7 +262,7 @@ class Work:
     or (None, why it stays); as feature_folders gives
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
         self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
 
@@ -493,7 +497,7 @@ def match_remotes(ws, repo, primary):
     return failed
 
 
-def unlisted_checkouts(ws):
+def unlisted_checkouts(ws) -> None:
     for folder in layout.subfolders(ws.root / layout.PRIMARY):
         if folder.name not in ws.repos and (folder / ".git").exists():
             print(
@@ -522,7 +526,7 @@ def host_steps(ws, features):
     return failed
 
 
-def sync(cwd=None):
+def sync(cwd=None) -> int:
     """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:

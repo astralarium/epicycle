@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """A repo's branches: a ref's presence, origin's default branch, a task's branch."""
+
+from __future__ import annotations
 
 import shlex
 import subprocess
@@ -9,7 +13,7 @@ from .layout import task_folder
 from .workspace import Failure
 
 
-def task_branch(feature, task):
+def task_branch(feature, task) -> str:
     return f"task/{feature}/{task_folder(task)}"
 
 

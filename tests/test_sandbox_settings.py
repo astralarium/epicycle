@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """The lock folder's sandbox entries the harness writes and the check lock epc doctor takes."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -22,11 +26,11 @@ UPGRADE = "epc lock: the installed epc holds no check lock; run `pipx upgrade ep
 HOLD_TIMEOUT = 30
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_epicycle.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
@@ -34,12 +38,12 @@ def lock_folder(cache):
     return Path(os.path.realpath(cache)) / "lock"
 
 
-def roots_table(folder):
+def roots_table(folder) -> str:
     return f'[sandbox_workspace_write]\nwritable_roots = ["{folder}"]\n'
 
 
 class SandboxSettingsTest(KitTest):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.ws = self.consumer().parent.parent
         self.lock = lock_folder(self.env["EPICYCLE_CACHE"])
@@ -68,7 +72,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_writes_the_lock_folders_absolute_path_under_sandbox_filesystem_allowwrite_of_claude_settings_and_keeps_the_users_entries(
         self,
-    ):
+    ) -> None:
         self.assertEqual(self.allowed(), [str(self.lock)])
         self.assertTrue(self.lock.is_absolute())
         data = json.loads(self.claude.read_text())
@@ -94,7 +98,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_writes_codex_config_toml_holding_the_lock_folder_under_sandbox_workspace_write_writable_roots_where_the_file_is_missing(
         self,
-    ):
+    ) -> None:
         self.assertEqual(self.codex.read_text(), roots_table(self.lock))
         self.codex.unlink()
         self.install()
@@ -102,13 +106,13 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_adds_the_table_to_a_codex_config_toml_no_line_of_which_names_sandbox_workspace_write_and_keeps_the_files_text(
         self,
-    ):
+    ) -> None:
         own = 'model = "own"\n\n[profiles.fast]\nmodel = "fast"'
         self.codex.write_text(own)
         self.install()
         self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
 
-    def assert_reports(self, text, add):
+    def assert_reports(self, text, add) -> None:
         report = (
             f"{harness.CODEX_CONFIG} names sandbox_workspace_write and lacks the lock folder in its "
             f"writable_roots; the harness leaves it as it is: add {add}"
@@ -122,7 +126,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_leaves_a_codex_config_toml_naming_sandbox_workspace_write_as_a_table_as_a_dotted_key_or_as_an_inline_table_and_reports_the_lines_to_add(
         self,
-    ):
+    ) -> None:
         line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
         entry = f'`"{self.lock}"` to its writable_roots'
         for shape, text, add in (
@@ -140,7 +144,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_reports_a_writable_roots_line_holding_a_near_miss_of_the_lock_folder_or_a_commented_out_one(
         self,
-    ):
+    ) -> None:
         entry = f'`"{self.lock}"` to its writable_roots'
         for shape, text, add in (
             (
@@ -164,7 +168,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_the_harness_reports_nothing_for_a_codex_config_toml_whose_writable_roots_line_holds_the_lock_folder(
         self,
-    ):
+    ) -> None:
         shapes = {
             f"table, {quote} quotes": (
                 f'model = "own"\n\n[sandbox_workspace_write]\n'
@@ -188,7 +192,7 @@ class SandboxSettingsTest(KitTest):
                 doctor = self.doctor()
                 self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
 
-    def test_a_multi_line_writable_roots_array_holding_the_lock_folder_is_complete(self):
+    def test_a_multi_line_writable_roots_array_holding_the_lock_folder_is_complete(self) -> None:
         text = (
             f'[sandbox_workspace_write]\nwritable_roots = [\n  "/own",  # own\n  "{self.lock}",\n]\n'
             "network_access = true\n"
@@ -202,7 +206,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_a_codex_config_opening_with_a_byte_order_mark_and_the_sandbox_workspace_write_header_holds_the_lock_folder_its_writable_roots_holds(
         self,
-    ):
+    ) -> None:
         text = "﻿" + roots_table(self.lock)
         self.codex.write_text(text, encoding="utf-8")
         result = self.install()
@@ -211,7 +215,9 @@ class SandboxSettingsTest(KitTest):
         doctor = self.doctor()
         self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
 
-    def test_a_writable_roots_line_of_another_table_leaves_the_codex_config_incomplete(self):
+    def test_a_writable_roots_line_of_another_table_leaves_the_codex_config_incomplete(
+        self,
+    ) -> None:
         line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
         for shape, text in (
             (
@@ -227,7 +233,7 @@ class SandboxSettingsTest(KitTest):
             with self.subTest(shape=shape):
                 self.assert_reports(text, line)
 
-    def test_a_rerun_of_the_harness_changes_neither_file(self):
+    def test_a_rerun_of_the_harness_changes_neither_file(self) -> None:
         before = {
             path: (path.read_bytes(), path.stat().st_mtime_ns) for path in (self.claude, self.codex)
         }
@@ -238,7 +244,7 @@ class SandboxSettingsTest(KitTest):
         self.assertNotIn("settings.json", result.stdout)
         self.assertNotIn("config.toml", result.stdout)
 
-    def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self):
+    def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
         cache = self.dir / "other-cache"
         xdg = self.dir / "xdg"
         for label, env, folder in (
@@ -260,13 +266,13 @@ class SandboxSettingsTest(KitTest):
                 self.assertEqual(self.codex.read_text(), roots_table(folder))
                 self.assertTrue(folder.is_dir())
 
-    def test_the_harness_creates_the_lock_folder_where_it_is_missing(self):
+    def test_the_harness_creates_the_lock_folder_where_it_is_missing(self) -> None:
         self.assertTrue(self.lock.is_dir())
         shutil.rmtree(self.lock)
         self.install()
         self.assertTrue(self.lock.is_dir())
 
-    def test_epc_doctor_names_a_missing_allow_entry_of_each_file(self):
+    def test_epc_doctor_names_a_missing_allow_entry_of_each_file(self) -> None:
         data = json.loads(self.claude.read_text())
         data["sandbox"]["filesystem"]["allowWrite"] = []
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
@@ -290,7 +296,9 @@ class SandboxSettingsTest(KitTest):
             self.doctor(ok=False).stderr,
         )
 
-    def test_epc_doctor_reports_a_lock_that_refuses_in_one_line_holding_the_launchers_refusal(self):
+    def test_epc_doctor_reports_a_lock_that_refuses_in_one_line_holding_the_launchers_refusal(
+        self,
+    ) -> None:
         shutil.rmtree(self.lock)
         self.lock.write_text("")
         take = subprocess.run(
@@ -309,7 +317,7 @@ class SandboxSettingsTest(KitTest):
         self.assertEqual(lines, [f"epc doctor: the check lock refuses: {refusal}"])
         self.assertIn("epc doctor: 1 failed\n", result.stderr)
 
-    def test_epc_doctor_reports_the_upgrade_line_under_a_launcher_holding_no_lock(self):
+    def test_epc_doctor_reports_the_upgrade_line_under_a_launcher_holding_no_lock(self) -> None:
         env = self.path_epc(f'exec python3 -B "{EPC}" "$@"')
         result = self.doctor(ok=False, env=env)
         self.assertIn(f"epc doctor: the check lock refuses: {UPGRADE}\n", result.stderr)
@@ -317,7 +325,7 @@ class SandboxSettingsTest(KitTest):
 
     def test_epc_doctor_passes_while_another_turn_is_held_within_its_two_seconds_and_leaves_the_queue(
         self,
-    ):
+    ) -> None:
         holder = subprocess.Popen(
             [str(KIT_BIN / "epc"), "lock", "--", "sleep", "60"],
             cwd=self.dir,
@@ -349,7 +357,7 @@ class SandboxSettingsTest(KitTest):
             holder.terminate()
             holder.wait(timeout=60)
 
-    def test_epc_doctor_writes_nothing_in_the_workspace(self):
+    def test_epc_doctor_writes_nothing_in_the_workspace(self) -> None:
         shutil.rmtree(self.lock)
         before = snapshot(self.ws)
         self.doctor()

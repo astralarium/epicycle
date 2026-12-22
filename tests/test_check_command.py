@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """`epc check` runs the checkout's check.commit, or with --merge its check.merge."""
+
+from __future__ import annotations
 
 import json
 import shlex
@@ -15,11 +19,11 @@ from test_epicycle import git
 from test_epicycle import run
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_check_turns.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_check_turns.tearDownModule()
 
 
@@ -38,7 +42,7 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
 
-    def logged(self, name):
+    def logged(self, name) -> str:
         return f'echo {name} "$(pwd -P)" >>{shlex.quote(str(self.log))} && {self.probe()}'
 
     def lines(self):
@@ -61,7 +65,7 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_runs_check_commit_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
         self,
-    ):
+    ) -> None:
         checkout = self.task_checkout(
             check={"commit": self.logged("commit"), "merge": self.logged("merge")}
         )
@@ -69,7 +73,7 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_merge_runs_check_merge(self):
+    def test_epc_check_merge_runs_check_merge(self) -> None:
         checkout = self.task_checkout(
             check={"commit": self.logged("commit"), "merge": self.logged("merge")}
         )
@@ -79,13 +83,13 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_merge_runs_check_commit_in_a_checkout_whose_config_holds_no_check_merge(
         self,
-    ):
+    ) -> None:
         checkout = self.task_checkout(check={"commit": self.logged("commit")})
         self.epc_check("--merge", cwd=checkout)
         self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_from_a_subdirectory_runs_the_check_from_the_checkout_root(self):
+    def test_epc_check_from_a_subdirectory_runs_the_check_from_the_checkout_root(self) -> None:
         checkout = self.task_checkout(check=self.logged("commit"))
         below = checkout / "below" / "deeper"
         below.mkdir(parents=True)
@@ -95,7 +99,7 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_in_a_checkout_without_its_own_epicycle_json_runs_the_check_of_the_workspaces_entry_for_its_repo(
         self,
-    ):
+    ) -> None:
         checkout = self.task_checkout(check=self.logged("entry"))
         self.assertFalse((checkout / "epicycle.json").exists())
         self.epc_check(cwd=checkout)
@@ -104,19 +108,21 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_in_a_standalone_checkout_holding_its_own_epicycle_json_runs_its_check_in_a_turn(
         self,
-    ):
+    ) -> None:
         path = self.standalone({"check": self.logged("own")})
         self.epc_check(cwd=path)
         self.assertEqual(self.lines(), [f"own {path.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_shows_the_launchers_waiting_line_and_waits_while_another_turn_is_held(self):
+    def test_epc_check_shows_the_launchers_waiting_line_and_waits_while_another_turn_is_held(
+        self,
+    ) -> None:
         checkout = self.task_checkout(check=self.probe())
         status, out, err = self.waits(self.epc_argv("check"), checkout)
         self.assertEqual(status, 0, out + err)
         self.in_turn()
 
-    def test_epc_check_run_inside_a_turn_runs_its_check_inside_that_turn(self):
+    def test_epc_check_run_inside_a_turn_runs_its_check_inside_that_turn(self) -> None:
         checkout = self.task_checkout(check=self.probe())
         marker = self.dir / "marker"
         argv = [
@@ -144,7 +150,9 @@ class CheckCommandTest(TurnCase):
         self.assertTrue(found["held"])
         self.assertEqual(found["marker"], marker.read_text())
 
-    def test_epc_check_exits_1_with_one_line_naming_the_failed_check_and_its_exit_status(self):
+    def test_epc_check_exits_1_with_one_line_naming_the_failed_check_and_its_exit_status(
+        self,
+    ) -> None:
         checkout = self.task_checkout(check="exit 3")
         result = self.epc_check(cwd=checkout, ok=False)
         self.assertEqual(result.stderr, "epc check: the check `exit 3` failed (exit 3)\n")
@@ -152,7 +160,7 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_exits_1_on_a_refusal_by_the_lock_with_the_launchers_line_and_one_naming_the_lock(
         self,
-    ):
+    ) -> None:
         checkout = self.task_checkout(check=self.probe())
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
@@ -171,12 +179,12 @@ class CheckCommandTest(TurnCase):
         self.assertNotIn("failed (exit", result.stderr)
         self.assertEqual(records(self.record), [])
 
-    def test_epc_check_of_a_check_exiting_75_reports_a_failed_check(self):
+    def test_epc_check_of_a_check_exiting_75_reports_a_failed_check(self) -> None:
         checkout = self.task_checkout(check="exit 75")
         result = self.epc_check(cwd=checkout, ok=False)
         self.assertEqual(result.stderr, "epc check: the check `exit 75` failed (exit 1)\n")
 
-    def test_epc_check_in_a_checkout_holding_no_check_warns_and_exits_0(self):
+    def test_epc_check_in_a_checkout_holding_no_check_warns_and_exits_0(self) -> None:
         checkout = self.task_checkout()
         self.hold()
         result = self.epc_check(cwd=checkout)
@@ -186,7 +194,7 @@ class CheckCommandTest(TurnCase):
             "workspace's entry for plain\n",
         )
 
-    def test_epc_check_outside_a_git_checkout_refuses_in_one_line(self):
+    def test_epc_check_outside_a_git_checkout_refuses_in_one_line(self) -> None:
         outside = self.dir / "nowhere"
         outside.mkdir()
         result = self.epc_check(cwd=outside, ok=False)
@@ -196,7 +204,7 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_in_a_checkout_outside_a_workspace_holding_no_epicycle_json_refuses_in_one_line(
         self,
-    ):
+    ) -> None:
         path = self.standalone()
         result = self.epc_check(cwd=path, ok=False)
         self.assertEqual(
@@ -207,7 +215,7 @@ class CheckCommandTest(TurnCase):
 
     def test_epc_check_in_a_worktree_outside_its_workspace_holding_no_epicycle_json_names_its_move_into_it(
         self,
-    ):
+    ) -> None:
         self.task_checkout(check="true")
         stray = self.dir / "stray"
         git("worktree", "add", "-q", "-b", "stray", str(stray), cwd=self.ws / "main" / "plain")
@@ -219,7 +227,7 @@ class CheckCommandTest(TurnCase):
             f"{self.ws.resolve()}`\n",
         )
 
-    def test_epc_check_prints_no_rename_hint(self):
+    def test_epc_check_prints_no_rename_hint(self) -> None:
         checkout = self.task_checkout(check="true")
         result = self.epc_check(cwd=checkout)
         self.assertEqual((result.stdout, result.stderr), ("", ""))

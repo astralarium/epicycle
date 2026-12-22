@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """The machine's check turn: one command at a time per user and machine."""
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ def lock_paths():
     return folder, folder / CHECK, folder / HOLDER
 
 
-def open_files(folder, paths, fds):
+def open_files(folder, paths, fds) -> None:
     """Appends each path's descriptor to fds, so the caller closes them."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -68,7 +70,7 @@ def open_files(folder, paths, fds):
         )
 
 
-def try_lock(fd, check):
+def try_lock(fd, check) -> bool | None:
     """Whether the flock is taken without waiting; raises Refusal where the file system refuses."""
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -91,7 +93,7 @@ def holder_pids(lines):
     return {int(match[1]) for match in map(HOLDER_PID.search, lines) if match}
 
 
-def alive(pid):
+def alive(pid) -> bool:
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -131,7 +133,7 @@ def turn_fds():
         os.close(fd)
 
 
-def holds_turn(fd, holder_fd):
+def holds_turn(fd, holder_fd) -> bool:
     """Whether another descriptor of this process holds the flock.
     A probe that takes the lock finds it free where holder has no line, and is released."""
     for other in same_file_fds(fd):
@@ -206,7 +208,7 @@ def checked_out_branch(checkout: str | Path) -> str | None:
     return (run.stdout.strip() or None) if run.returncode == 0 else None
 
 
-def place_of(directory):
+def place_of(directory) -> str:
     """`<branch> in <workspace>` for directory; a detached HEAD gives its checkout's path."""
     directory = Path(directory).resolve()
     try:
@@ -234,14 +236,14 @@ def dispositions():
     return {signum: signal.getsignal(signum) for signum in ENDING}
 
 
-def set_handlers(saved, handler, signums=ENDING):
+def set_handlers(saved, handler, signums=ENDING) -> None:
     """Skips a signal that was ignored at the start."""
     for signum in signums:
         if saved[signum] is not signal.SIG_IGN:
             signal.signal(signum, handler)
 
 
-def restore(saved):
+def restore(saved) -> None:
     for signum, previous in saved.items():
         signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
 
@@ -249,13 +251,13 @@ def restore(saved):
 class Watch:
     """Ends the process with REFUSED once its parent is gone, until stopped."""
 
-    def __init__(self, parent):
+    def __init__(self, parent) -> None:
         self.parent = parent
         self.held = threading.Event()
         self.mutex = threading.Lock()
         threading.Thread(target=self.run, daemon=True).start()
 
-    def run(self):
+    def run(self) -> None:
         while not self.held.wait(WATCH_INTERVAL):
             if os.getppid() != self.parent:
                 with self.mutex:
@@ -264,7 +266,7 @@ class Watch:
                         os._exit(REFUSED)
                 return
 
-    def stop(self):
+    def stop(self) -> None:
         with self.mutex:
             self.held.set()
 
@@ -273,12 +275,12 @@ class Turn:
     """Passes a termination and a hangup on to the command, holding them until it starts;
     ignores an interrupt."""
 
-    def __init__(self, saved):
+    def __init__(self, saved) -> None:
         self.child, self.pending = None, []
         set_handlers(saved, self.pass_on, PASSED)
         set_handlers(saved, lambda signum, frame: None, (signal.SIGINT,))
 
-    def pass_on(self, signum, frame):
+    def pass_on(self, signum, frame) -> None:
         if self.child is None:
             self.pending.append(signum)
         else:
@@ -305,7 +307,7 @@ class Turn:
         return 128 - status if status < 0 else status
 
 
-def wait(fd, check, watch, saved):
+def wait(fd, check, watch, saved) -> None:
     """Waits with each ending signal at its default,
     since a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)

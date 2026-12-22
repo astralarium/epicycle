@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """`epc guard` verdicts on agent commands, by the checkout each targets."""
+
+from __future__ import annotations
 
 import atexit
 import contextlib
@@ -574,7 +578,7 @@ def peer(primary, folder, rev="HEAD"):
     return folder
 
 
-def setUpModule():
+def setUpModule() -> None:
     global \
         ENVIRON, \
         TMP, \
@@ -641,30 +645,30 @@ def setUpModule():
     ENVIRON.start()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     ENVIRON.stop()
     shutil.rmtree(TMP)
 
 
 class VerdictTest(unittest.TestCase):
-    def assert_no_failures(self, failures):
+    def assert_no_failures(self, failures) -> None:
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self):
+    def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(claude_form)))
 
-    def test_every_case_keeps_its_verdict_for_a_codex_payload(self):
+    def test_every_case_keeps_its_verdict_for_a_codex_payload(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_form)))
 
-    def test_every_case_keeps_its_verdict_for_a_codex_payload_running_it_in_bash_lc(self):
+    def test_every_case_keeps_its_verdict_for_a_codex_payload_running_it_in_bash_lc(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_bash_lc_form)))
 
-    def test_every_case_keeps_its_verdict_in_the_cwd_form(self):
+    def test_every_case_keeps_its_verdict_in_the_cwd_form(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(cwd_args)))
 
     def test_the_hook_command_keeps_a_samples_verdicts_as_claude_code_runs_it_from_the_workspace_root_and_from_a_feature_worktree(
         self,
-    ):
+    ) -> None:
         for session in (WS, FEATURE):
             with self.subTest(session=str(session.relative_to(TMP))):
                 self.assert_no_failures(
@@ -673,23 +677,23 @@ class VerdictTest(unittest.TestCase):
                     )
                 )
 
-    def test_the_hook_command_keeps_a_samples_verdicts_as_codex_runs_it(self):
+    def test_the_hook_command_keeps_a_samples_verdicts_as_codex_runs_it(self) -> None:
         self.assert_no_failures(wrong_verdicts(SAMPLE, codex, processes=True))
 
-    def test_epc_guard_cwd_keeps_a_samples_verdicts(self):
+    def test_epc_guard_cwd_keeps_a_samples_verdicts(self) -> None:
         self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
 
-    def test_epc_guard_judges_a_command_with_a_git_below_2_39_on_path(self):
+    def test_epc_guard_judges_a_command_with_a_git_below_2_39_on_path(self) -> None:
         env = git_reporting(TMP / "old-git", ENV)
         self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.38.1\n")
         self.assertEqual(cwd_form("git reset --hard", MAIN, env).returncode, 2)
         self.assertEqual(cwd_form("git reset --hard", TASK, env).returncode, 0)
 
-    def test_a_substitution_making_a_git_commit_message_is_allowed(self):
+    def test_a_substitution_making_a_git_commit_message_is_allowed(self) -> None:
         result = judged("git commit -m \"$(printf 'fix: drop notes')\"", TASK)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_block_names_the_reason_and_the_guard_on_stderr(self):
+    def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
         result = codex("git reset --hard", MAIN)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(
@@ -701,7 +705,7 @@ class VerdictTest(unittest.TestCase):
 
 
 class RuleTest(unittest.TestCase):
-    def assert_verdicts(self, cases):
+    def assert_verdicts(self, cases) -> None:
         for want, command, cwd in cases:
             with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                 self.assertEqual(judged(command, cwd).returncode, want, command)
@@ -711,7 +715,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_commit_m_with_a_message_breaking_the_format_naming_each_error(
         self,
-    ):
+    ) -> None:
         result = judged('git commit -m "Fix the thing."', MANAGED)
         self.assertEqual(result.returncode, 2)
         self.assertIn("header must be `type(scope): summary`, got: Fix the thing.", result.stderr)
@@ -721,7 +725,7 @@ class RuleTest(unittest.TestCase):
             "summary starts with an uppercase letter; summary ends with a period", result.stderr
         )
 
-    def test_the_guard_passes_git_commit_f_of_a_file_holding_a_malformed_message(self):
+    def test_the_guard_passes_git_commit_f_of_a_file_holding_a_malformed_message(self) -> None:
         self.assert_verdicts(
             [
                 (0, "git commit -F msg.txt", MANAGED),
@@ -730,7 +734,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_still_blocks_git_commit_m_with_a_malformed_message(self):
+    def test_the_guard_still_blocks_git_commit_m_with_a_malformed_message(self) -> None:
         self.assert_verdicts(
             [
                 (2, 'git commit -m "Fix the thing."', MANAGED),
@@ -738,7 +742,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_git_commit_m_with_a_well_formed_message(self):
+    def test_the_guard_passes_git_commit_m_with_a_well_formed_message(self) -> None:
         self.assert_verdicts(
             [
                 (0, 'git commit -m "fix: the thing"', MANAGED),
@@ -748,7 +752,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_reads_ansi_c_newlines_in_a_commit_message(self):
+    def test_the_guard_reads_ansi_c_newlines_in_a_commit_message(self) -> None:
         self.assert_verdicts(
             [
                 (
@@ -760,7 +764,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_commit_whose_message_holds_a_substitution(self):
+    def test_the_guard_passes_a_commit_whose_message_holds_a_substitution(self) -> None:
         self.assert_verdicts(
             [
                 (0, 'git commit -m "$(cat msg.txt)"', MANAGED),
@@ -770,7 +774,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_commit_in_a_checkout_without_epicycle_json(self):
+    def test_the_guard_passes_a_commit_in_a_checkout_without_epicycle_json(self) -> None:
         self.assert_verdicts(
             [
                 (0, 'git commit -m "Fix the thing."', PLAIN),
@@ -778,12 +782,12 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_git_push_u_origin_head_in_a_task_worktree(self):
+    def test_the_guard_passes_git_push_u_origin_head_in_a_task_worktree(self) -> None:
         self.assert_verdicts([(0, "git push -u origin HEAD", TASK)])
 
     def test_the_guard_passes_git_branch_fix_x_git_switch_c_fix_x_in_a_task_worktree_and_git_worktree_add_b_fix_x(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -793,7 +797,7 @@ class RuleTest(unittest.TestCase):
             + [(0, "git switch -c fix-x", TASK), (0, "git switch --orphan trunk", TASK)]
         )
 
-    def test_pushd_into_a_task_worktree_from_the_primary_checkout_passes_a_commit(self):
+    def test_pushd_into_a_task_worktree_from_the_primary_checkout_passes_a_commit(self) -> None:
         self.assert_verdicts(
             [
                 (0, "pushd ../../.tasks/epic-01-data/1/app && git commit -m x && popd", MAIN),
@@ -812,7 +816,9 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_still_blocks_git_worktree_add_of_a_bare_path_in_each_checkout_kind(self):
+    def test_the_guard_still_blocks_git_worktree_add_of_a_bare_path_in_each_checkout_kind(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [(2, "git worktree add ../../fix-x/app", cwd) for cwd in self.checkouts()]
             + [
@@ -826,7 +832,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_worktree_add_of_a_bare_path_in_an_unresolved_scratch_repo_passes(self):
+    def test_git_worktree_add_of_a_bare_path_in_an_unresolved_scratch_repo_passes(self) -> None:
         self.assert_verdicts(
             [
                 (0, 'git -C "$tmp" worktree add ../w', FEATURE),
@@ -835,7 +841,9 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_exec_git_stash_and_exec_a_x_git_stash_in_the_primary_checkout(self):
+    def test_the_guard_blocks_exec_git_stash_and_exec_a_x_git_stash_in_the_primary_checkout(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, command, MAIN)
@@ -852,7 +860,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_passes_git_dir_and_git_work_tree_prefixed_git_commit_in_the_primary_checkout_and_blocks_git_dir_prefixed_git_stash_there(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, "GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
@@ -862,7 +870,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_env_git_dir_prefixed_git_commit_in_the_primary_checkout(self):
+    def test_the_guard_passes_env_git_dir_prefixed_git_commit_in_the_primary_checkout(self) -> None:
         self.assert_verdicts(
             [
                 (0, "env GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
@@ -872,7 +880,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_passes_git_init_scratch_then_cd_scratch_then_git_commit_in_the_primary_checkout(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, "git init scratch && cd scratch && git commit -m x", MAIN),
@@ -883,10 +891,12 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_passes_mkdir_s_then_cd_s_then_git_init_then_git_commit_in_the_primary_checkout(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts([(0, "mkdir s && cd s && git init && git commit -m x", MAIN)])
 
-    def test_the_guard_blocks_git_init_scratch_then_git_commit_in_the_primary_checkout(self):
+    def test_the_guard_blocks_git_init_scratch_then_git_commit_in_the_primary_checkout(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, "git init scratch && git commit -m x", MAIN),
@@ -895,7 +905,9 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_git_init_dot_then_git_reset_hard_in_the_primary_checkout(self):
+    def test_the_guard_blocks_git_init_dot_then_git_reset_hard_in_the_primary_checkout(
+        self,
+    ) -> None:
         (MAIN / "docs").mkdir(exist_ok=True)
         self.assert_verdicts(
             [
@@ -907,7 +919,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_gh_pr_merge_3_body_h(self):
+    def test_the_guard_blocks_gh_pr_merge_3_body_h(self) -> None:
         self.assert_verdicts(
             [
                 (2, "gh pr merge 3 --body -h", MAIN),
@@ -917,7 +929,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_gh_help_pr_merge_1_and_git_h_stash(self):
+    def test_the_guard_passes_gh_help_pr_merge_1_and_git_h_stash(self) -> None:
         self.assert_verdicts(
             [
                 (0, "gh --help pr merge 1", MAIN),
@@ -926,7 +938,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_gh_pr_merge_help_gh_pr_merge_h_and_git_stash_help(self):
+    def test_the_guard_passes_gh_pr_merge_help_gh_pr_merge_h_and_git_stash_help(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -943,7 +955,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds_of_cpu_time(
         self,
-    ):
+    ) -> None:
         def cpu():
             """User and system seconds of this process, which runs the guard, and its children."""
             return sum(
@@ -966,7 +978,7 @@ class RuleTest(unittest.TestCase):
                 self.assertLess(cpu() - start, 2)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_git_am_resolved_passes_in_a_feature_worktree(self):
+    def test_git_am_resolved_passes_in_a_feature_worktree(self) -> None:
         self.assert_verdicts(
             [
                 (0, "git am --resolved", FEATURE),
@@ -977,7 +989,7 @@ class RuleTest(unittest.TestCase):
 
     def test_git_commit_git_revert_git_cherry_pick_git_rebase_and_git_am_are_blocked_in_the_primary_checkout_and_in_a_feature_worktree_and_pass_in_a_task_worktree(
         self,
-    ):
+    ) -> None:
         commands = (
             "git commit -m x",
             "git revert HEAD",
@@ -992,7 +1004,7 @@ class RuleTest(unittest.TestCase):
 
     def test_git_switch_with_c_and_a_slashed_name_too_is_blocked_in_the_primary_checkout_and_in_a_feature_worktree(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, command, cwd)
@@ -1003,7 +1015,7 @@ class RuleTest(unittest.TestCase):
 
     def test_git_merge_ff_only_and_git_pull_ff_only_pass_in_the_primary_checkout_and_in_a_feature_worktree_git_merge_and_git_pull_without_ff_only_are_blocked_there(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (want, command, cwd)
@@ -1019,7 +1031,7 @@ class RuleTest(unittest.TestCase):
 
     def test_git_merge_abort_git_rebase_continue_and_git_cherry_pick_quit_pass_in_the_primary_checkout(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, "git merge --abort", MAIN),
@@ -1028,12 +1040,14 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_reset_hard_is_blocked_in_a_feature_worktree_and_passes_in_a_task_worktree(self):
+    def test_git_reset_hard_is_blocked_in_a_feature_worktree_and_passes_in_a_task_worktree(
+        self,
+    ) -> None:
         self.assert_verdicts([(2, "git reset --hard", FEATURE), (0, "git reset --hard", TASK)])
 
     def test_git_commit_is_blocked_in_a_peer_of_a_feature_folder_and_of_a_task_folder_and_passes_in_the_task_worktree_beside_that_peer(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, "git commit -m x", FEATURE_PEER),
@@ -1042,7 +1056,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_tells_a_peer_by_its_lock_in_a_task_folder(self):
+    def test_the_guard_tells_a_peer_by_its_lock_in_a_task_folder(self) -> None:
         folder = WS / ".tasks" / "epic-01-data" / "2"
         git("worktree", "add", "-q", "--detach", folder / "lib", cwd=LIB)
         self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 0)
@@ -1054,26 +1068,26 @@ class RuleTest(unittest.TestCase):
 
     def test_git_commit_is_blocked_in_a_feature_worktree_an_agent_detached_which_stays_a_feature(
         self,
-    ):
+    ) -> None:
         detached = WS / "fix-detached" / "app"
         git("worktree", "add", "-q", "-b", "fix/detached", detached, cwd=MAIN)
         git("checkout", "-q", "--detach", cwd=detached)
         self.assertEqual(cwd_judged("git commit -m x", detached).returncode, 2)
 
-    def test_git_commit_passes_in_a_linked_worktree_outside_a_workspace(self):
+    def test_git_commit_passes_in_a_linked_worktree_outside_a_workspace(self) -> None:
         outside = TMP / "outside-worktree"
         git("worktree", "add", "-q", "-b", "fix/outside", outside, cwd=MAIN)
         self.assertEqual(cwd_judged("git commit -m x", outside).returncode, 0)
         self.assertEqual(cwd_judged("git reset --hard", outside).returncode, 0)
         self.assertEqual(cwd_judged("git commit -n -m x", outside).returncode, 2)
 
-    def test_git_c_a_feature_worktree_merge_ff_only_from_a_task_worktree_passes(self):
+    def test_git_c_a_feature_worktree_merge_ff_only_from_a_task_worktree_passes(self) -> None:
         self.assertEqual(
             judged(f"git -C {FEATURE} merge --ff-only task/epic/01-data/1", TASK).returncode, 0
         )
         self.assertEqual(judged(f"git -C {FEATURE} merge task/epic/01-data/1", TASK).returncode, 2)
 
-    def test_the_rules_hold_in_a_several_repo_workspaces_checkouts(self):
+    def test_the_rules_hold_in_a_several_repo_workspaces_checkouts(self) -> None:
         feature, task = WS / "fix-lib" / "lib", WS / ".tasks" / "fix-lib" / "1" / "lib"
         git("worktree", "add", "-q", "-b", "fix/lib", feature, cwd=LIB)
         git("worktree", "add", "-q", "-b", "task/fix/lib/1", task, "fix/lib", cwd=LIB)
@@ -1093,7 +1107,7 @@ class RuleTest(unittest.TestCase):
 
     def test_git_clean_f_and_git_switch_f_are_blocked_in_the_primary_checkout_and_pass_in_a_task_worktree(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, "git clean -f", MAIN),
@@ -1103,10 +1117,10 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_commit_no_verify_is_blocked_in_every_checkout(self):
+    def test_git_commit_no_verify_is_blocked_in_every_checkout(self) -> None:
         self.assert_verdicts([(2, "git commit --no-verify -m x", cwd) for cwd in self.checkouts()])
 
-    def test_git_stash_is_blocked_in_every_checkout_and_git_stash_list_passes(self):
+    def test_git_stash_is_blocked_in_every_checkout_and_git_stash_list_passes(self) -> None:
         self.assert_verdicts(
             [
                 (2, "git stash", MAIN),
@@ -1116,12 +1130,12 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_a_stash_message_naming_list_or_show_is_blocked(self):
+    def test_a_stash_message_naming_list_or_show_is_blocked(self) -> None:
         self.assert_verdicts(
             [(2, "git stash -m list", MAIN), (2, "git stash --message show", TASK)]
         )
 
-    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_primary_checkout(self):
+    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_primary_checkout(self) -> None:
         self.assert_verdicts(
             [
                 (0, "git clean -nfd", MAIN),
@@ -1130,10 +1144,12 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_gh_pr_merge_is_blocked_in_every_checkout(self):
+    def test_gh_pr_merge_is_blocked_in_every_checkout(self) -> None:
         self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", TASK)])
 
-    def test_the_guard_blocks_git_commit_n_git_stash_and_gh_pr_merge_run_through_epc_lock(self):
+    def test_the_guard_blocks_git_commit_n_git_stash_and_gh_pr_merge_run_through_epc_lock(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, command, cwd)
@@ -1148,7 +1164,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_reads_past_epc_locks_options_to_the_command_after_dashdash(self):
+    def test_the_guard_reads_past_epc_locks_options_to_the_command_after_dashdash(self) -> None:
         self.assert_verdicts(
             [
                 (2, command, cwd)
@@ -1160,7 +1176,9 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_plain_git_commit_and_a_check_script_run_through_epc_lock(self):
+    def test_the_guard_passes_a_plain_git_commit_and_a_check_script_run_through_epc_lock(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [(0, "epc lock -- ./check", cwd) for cwd in self.checkouts()]
             + [
@@ -1170,10 +1188,10 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_epc_lock_h(self):
+    def test_the_guard_passes_epc_lock_h(self) -> None:
         self.assert_verdicts([(0, "epc lock -h", cwd) for cwd in self.checkouts()])
 
-    def assert_blocked_naming(self, command, cwd, *named):
+    def assert_blocked_naming(self, command, cwd, *named) -> None:
         result = judged(command, cwd)
         self.assertEqual(result.returncode, 2, command)
         for value in named:
@@ -1181,7 +1199,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_comment_gh_issue_edit_gh_api_x_post_gh_api_with_a_field_and_gh_api_graphql_with_a_mutation_in_a_workspace_without_an_app_naming_epc_agent_setup(
         self,
-    ):
+    ) -> None:
         for command, named in (
             ("gh pr comment 3 -b hi", "gh pr comment"),
             ("gh issue edit 3 --title x", "gh issue edit"),
@@ -1220,7 +1238,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_passes_gh_pr_view_gh_issue_list_gh_api_get_gh_api_x_get_with_fields_gh_api_graphql_with_a_query_gh_search_gh_run_watch_gh_run_download_gh_release_download_gh_repo_clone_gh_browse_and_gh_auth_status_in_a_workspace_without_an_app(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1248,7 +1266,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_gh_repo_edit_h_url_in_a_workspace_without_an_app(self):
+    def test_the_guard_blocks_gh_repo_edit_h_url_in_a_workspace_without_an_app(self) -> None:
         for command, named in (
             ("gh repo edit -h https://example.com", "gh repo edit"),
             ("gh repo create x -h https://example.com", "gh repo create"),
@@ -1266,7 +1284,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_app(self):
+    def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_app(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1297,7 +1315,7 @@ class RuleTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
             self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
 
-    def test_the_guard_blocks_an_agent_running_epc_agent_setup(self):
+    def test_the_guard_blocks_an_agent_running_epc_agent_setup(self) -> None:
         for command in (
             "epc agent setup",
             "epc agent setup second",
@@ -1331,7 +1349,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self):
+    def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self) -> None:
         url = "https://github.com/up/lib.git"
         for command, run in (
             (f"epc repo add --fork {url}", "epc repo add --fork"),
@@ -1364,17 +1382,17 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
+    def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self) -> None:
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <n>`")
 
-    def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self):
+    def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self) -> None:
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run `epc issue view <n>`")
 
     def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_trust_levels(
         self,
-    ):
+    ) -> None:
         for command in ("gh pr view 12 --comments", "gh issue view 7 --comments"):
             with self.subTest(command=command):
                 self.assert_blocked_naming(
@@ -1386,13 +1404,13 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(
         self,
-    ):
+    ) -> None:
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
 
     def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_worktree_add_branch(
         self,
-    ):
+    ) -> None:
         for cwd in (MAIN, FEATURE):
             for command in (
                 "git checkout main",
@@ -1406,7 +1424,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(
         self,
-    ):
+    ) -> None:
         for peer in (FEATURE_PEER, TASK_PEER):
             for command in (
                 "git switch main",
@@ -1423,12 +1441,12 @@ class RuleTest(unittest.TestCase):
                         "run `epc worktree add <branch> --repo <repo>`",
                     )
 
-    def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self):
+    def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self) -> None:
         self.assert_verdicts([(0, "git checkout main", TASK), (0, "git checkout -b fix/x", TASK)])
 
     def test_the_guard_passes_git_checkout_readme_git_checkout_dashdash_main_git_checkout_head_file_and_git_checkout_p_in_the_primary_checkout(
         self,
-    ):
+    ) -> None:
         (MAIN / "README.md").write_text("readme\n")
         self.assert_verdicts(
             [
@@ -1443,19 +1461,19 @@ class RuleTest(unittest.TestCase):
             + [(0, "cd .. && git checkout app/README.md", MAIN)]
         )
 
-    def test_the_guard_blocks_gh_pr_ready_12(self):
+    def test_the_guard_blocks_gh_pr_ready_12(self) -> None:
         self.assert_blocked_naming(
             "gh pr ready 12",
             TASK,
             "gh pr ready marks a pull request ready in a task worktree; run `epc pr ready <n>`",
         )
 
-    def test_the_guard_blocks_gh_pr_ready_undo_naming_epc_pr_draft(self):
+    def test_the_guard_blocks_gh_pr_ready_undo_naming_epc_pr_draft(self) -> None:
         self.assert_blocked_naming("gh pr ready 12 --undo", TASK, "run `epc pr draft <n>`")
 
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "gh pr review 12 --approve",
             TASK,
@@ -1482,7 +1500,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_gh_pr_review_a_clustered_with_another_short_option(self):
+    def test_the_guard_blocks_gh_pr_review_a_clustered_with_another_short_option(self) -> None:
         self.assert_blocked_naming(
             "gh pr review 12 -ab lgtm", FEATURE, "gh pr review -a approves a pull request"
         )
@@ -1498,7 +1516,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_gh_pr_review_comment_and_gh_pr_review_request_changes(self):
+    def test_the_guard_passes_gh_pr_review_comment_and_gh_pr_review_request_changes(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1513,7 +1531,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_gh_pr_review_whose_bodys_value_is_approve(self):
+    def test_the_guard_passes_a_gh_pr_review_whose_bodys_value_is_approve(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1531,7 +1549,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_gh_pr_review_help(self):
+    def test_the_guard_passes_gh_pr_review_help(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1546,7 +1564,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_a_gh_api_approval_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
             TASK,
@@ -1578,7 +1596,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_a_gh_api_merge_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "gh api -X PUT repos/o/r/pulls/12/merge",
             MAIN,
@@ -1605,7 +1623,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_a_graphql_mutation_approving_or_merging_a_pull_request(self):
+    def test_the_guard_blocks_a_graphql_mutation_approving_or_merging_a_pull_request(self) -> None:
         for query, *named in (
             (
                 'mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
@@ -1652,7 +1670,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_passes_a_gh_api_review_with_another_event_and_a_gh_api_read_of_a_pull_request(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1751,7 +1769,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "gh pr create -t x -b y", FEATURE, "add --draft; `epc pr ready <n>` marks the PR ready"
         )
@@ -1766,7 +1784,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_view_12_json_title_comments_and_gh_issue_view_3_json_latest_reviews_and_passes_gh_pr_view_12_json_title_body(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "gh pr view 12 --json title,comments",
             MAIN,
@@ -1781,7 +1799,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_naming_epc_worktree_remove(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             f"git worktree remove --force {TASK}",
             MAIN,
@@ -1792,7 +1810,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_worktree_remove_force_of_a_workspace_checkout_and_passes_one_outside_the_workspace_and_one_without_force(
         self,
-    ):
+    ) -> None:
         self.assert_verdicts(
             [
                 (2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
@@ -1805,14 +1823,18 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_task_start_task(self):
+    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_task_start_task(
+        self,
+    ) -> None:
         self.assert_blocked_naming(
             "git commit -m x",
             MAIN,
             "git commit adds a commit in the primary checkout; run `epc task start <task>`",
         )
 
-    def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(self):
+    def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(
+        self,
+    ) -> None:
         self.assert_blocked_naming(
             "git stash",
             MAIN,
@@ -1823,7 +1845,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "git pull", MAIN, "in the primary checkout; run `git pull --ff-only`"
         )
@@ -1833,7 +1855,9 @@ class RuleTest(unittest.TestCase):
             "in a feature worktree; run `epc worktree merge <feature> [<base>]`",
         )
 
-    def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
+    def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_worktree_add_branch_repo_repo(
+        self,
+    ) -> None:
         for command in ("git pull", "git rebase main", "git merge main"):
             with self.subTest(command=command):
                 self.assert_blocked_naming(
@@ -1844,26 +1868,28 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_epc_worktree_add_branch_alone(
         self,
-    ):
+    ) -> None:
         self.assert_blocked_naming(
             "git checkout main", MAIN, "in the primary checkout; run `epc worktree add <branch>`"
         )
 
-    def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(self):
+    def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(
+        self,
+    ) -> None:
         self.assert_blocked_naming(
             "git stash", TASK, "in a task worktree; commit work in progress on its branch"
         )
 
     def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_feature_worktree_leaving_the_work_to_the_user(
         self,
-    ):
+    ) -> None:
         for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
             with self.subTest(command=command):
                 self.assert_blocked_naming(command, FEATURE, "in a feature worktree")
 
     def test_the_guard_blocks_git_clean_f_in_a_peer_and_in_a_feature_worktree_leaving_the_files_to_the_user(
         self,
-    ):
+    ) -> None:
         for cwd, kind in (
             (FEATURE, "a feature worktree"),
             (FEATURE_PEER, "a peer"),
@@ -1875,14 +1901,14 @@ class RuleTest(unittest.TestCase):
                         command, cwd, f"git clean -f deletes untracked files in {kind}"
                     )
 
-    def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self):
+    def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self) -> None:
         self.assert_blocked_naming(
             "git clean -f", MAIN, "in the primary checkout; run `git clean -n` to list the files"
         )
 
     def test_the_guard_blocks_git_stash_in_a_peer_leaving_the_peers_uncommitted_work_to_the_user(
         self,
-    ):
+    ) -> None:
         for peer in (FEATURE_PEER, TASK_PEER):
             with self.subTest(cwd=str(peer.relative_to(TMP))):
                 self.assert_blocked_naming(
@@ -1893,23 +1919,27 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_leaving_the_peers_uncommitted_work_to_the_user(
         self,
-    ):
+    ) -> None:
         for peer in (FEATURE_PEER, TASK_PEER):
             for command in ("git reset --hard", "git checkout -f", "git switch -f"):
                 with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
                     self.assert_blocked_naming(command, peer, "in a peer")
 
-    def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
+    def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(
+        self,
+    ) -> None:
         self.assert_blocked_naming(
             "git merge feat/x", MAIN, "in the primary checkout", "run `epc pr ready <n>`"
         )
 
-    def test_the_guard_blocks_git_pull_rebase_in_the_primary_checkout_as_rewriting_the_branch(self):
+    def test_the_guard_blocks_git_pull_rebase_in_the_primary_checkout_as_rewriting_the_branch(
+        self,
+    ) -> None:
         for command in ("git pull --rebase", "git pull -r origin main", "git pull --rebase=merges"):
             self.assert_blocked_naming(command, MAIN, "rewrites the branch in the primary checkout")
         self.assert_blocked_naming("git pull --rebase=false", MAIN, "can make a merge commit")
 
-    def test_each_block_is_one_line_naming_the_kind_of_checkout_it_found(self):
+    def test_each_block_is_one_line_naming_the_kind_of_checkout_it_found(self) -> None:
         cases = [
             ("git stash", MAIN, "the primary checkout"),
             ("git stash", FEATURE, "a feature worktree"),
@@ -1927,7 +1957,9 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                 self.assertIn(f" in {kind}; ", result.stderr)
 
-    def test_the_guard_passes_gh_pr_edit_12_body_x_gh_pr_close_12_and_gh_issue_close_3(self):
+    def test_the_guard_passes_gh_pr_edit_12_body_x_gh_pr_close_12_and_gh_issue_close_3(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1936,7 +1968,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def assert_doctor_fix_blocked(self, commands):
+    def assert_doctor_fix_blocked(self, commands) -> None:
         for command in commands:
             for cwd in (*self.checkouts(), WS, SITE, PLAIN):
                 with self.subTest(command=command, cwd=cwd.name):
@@ -1947,14 +1979,14 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_epc_doctor_fix_and_epc_doctor_fix_yes_in_every_checkout_leaving_the_repository_settings_to_the_user_to_run_in_a_terminal_outside_the_agent_session(
         self,
-    ):
+    ) -> None:
         self.assert_doctor_fix_blocked(
             ("epc doctor --fix", "epc doctor --fix --yes", "epc doctor --yes --fix")
         )
 
     def test_the_guard_blocks_epc_doctor_fix_behind_kit_by_a_path_to_bin_epc_and_after_cd_or_env(
         self,
-    ):
+    ) -> None:
         self.assert_doctor_fix_blocked(
             (
                 "epc --kit 1.2.0 doctor --fix",
@@ -1965,7 +1997,7 @@ class RuleTest(unittest.TestCase):
             )
         )
 
-    def test_the_guard_passes_epc_doctor_epc_doctor_h_and_epc_doctor_fix_help(self):
+    def test_the_guard_passes_epc_doctor_epc_doctor_h_and_epc_doctor_fix_help(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1979,7 +2011,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_a_command_holding_epc_doctor_fix_as_text(self):
+    def test_the_guard_passes_a_command_holding_epc_doctor_fix_as_text(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -1992,7 +2024,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
+    def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self) -> None:
         answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
         self.assert_verdicts(
             [
@@ -2009,7 +2041,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_epc_plan_add(self):
+    def test_the_guard_passes_epc_plan_add(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -2025,7 +2057,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guards_reasons_for_gh_pr_checkout_and_gh_co_name_reading_the_pr_and_taking_the_feature_over_at_the_users_word_with_epc_worktree_add_branch_take(
         self,
-    ):
+    ) -> None:
         for command in ("gh pr checkout 12", "gh co 12"):
             for cwd in self.checkouts():
                 self.assert_blocked_naming(
@@ -2035,7 +2067,7 @@ class RuleTest(unittest.TestCase):
                     "`epc worktree add <branch> --take` to take its feature over, only at the user's word",
                 )
 
-    def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self):
+    def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
@@ -2046,7 +2078,7 @@ class RuleTest(unittest.TestCase):
 
     def test_cd_into_a_task_worktree_then_git_reset_hard_passes_git_c_the_primary_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(
         self,
-    ):
+    ) -> None:
         (MAIN / "docs").mkdir(exist_ok=True)
         task = "../../.tasks/epic-01-data/1/app"
         self.assert_verdicts(
@@ -2072,12 +2104,14 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(claude(TASK, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
         self.assertEqual(cwd_form("cd .. && git reset --hard", MAIN / "docs").returncode, 2)
 
-    def test_cd_into_a_directory_that_does_not_exist_yet_then_git_reset_hard_passes(self):
+    def test_cd_into_a_directory_that_does_not_exist_yet_then_git_reset_hard_passes(self) -> None:
         self.assert_verdicts(
             [(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git reset --hard", MAIN)]
         )
 
-    def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_primary_checkout(self):
+    def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_primary_checkout(
+        self,
+    ) -> None:
         self.assert_verdicts(
             [
                 (0, 'wt=../../.tasks/epic-01-data/1/app; cd "$wt" && git reset --hard', MAIN),
@@ -2085,7 +2119,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_a_heredoc_body_naming_git_reset_hard_passes(self):
+    def test_a_heredoc_body_naming_git_reset_hard_passes(self) -> None:
         self.assert_verdicts(
             [
                 (0, "cat > notes.md <<'EOF'\ngit reset --hard\nEOF", MAIN),
@@ -2093,7 +2127,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_bash_c_with_a_blocked_command_is_blocked(self):
+    def test_bash_c_with_a_blocked_command_is_blocked(self) -> None:
         self.assert_verdicts(
             [
                 (2, "bash -c 'git reset --hard'", MAIN),
@@ -2102,7 +2136,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_unbalanced_quotes_pass(self):
+    def test_unbalanced_quotes_pass(self) -> None:
         self.assert_verdicts(
             [
                 (0, 'git reset --hard "unclosed', MAIN),
@@ -2112,7 +2146,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_a_command_in_a_checkout_outside_a_workspace_passes(self):
+    def test_a_command_in_a_checkout_outside_a_workspace_passes(self) -> None:
         cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD]
         failures = [
             failure
@@ -2121,7 +2155,7 @@ class RuleTest(unittest.TestCase):
         ]
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_a_cwd_outside_a_workspace_runs_unguarded(self):
+    def test_a_cwd_outside_a_workspace_runs_unguarded(self) -> None:
         outside = TMP / "outside"
         outside.mkdir(exist_ok=True)
         bare = TMP / "bare.git"
@@ -2132,7 +2166,7 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(judged("git commit -n", cwd).returncode, 0)
                 self.assertEqual(cwd_judged("git commit -n", cwd).returncode, 0)
 
-    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules(self):
+    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules(self) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
             primary = ws / "main" / "app"
@@ -2141,7 +2175,7 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(cwd_judged("git commit -m x", worktree).returncode, 2)
                 self.assertEqual(cwd_judged("git reset --hard", primary).returncode, 2)
 
-    def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self):
+    def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self) -> None:
         clone = WS / "tmp" / "foo"
         if not clone.exists():
             git("clone", "-q", MAIN, clone, cwd=TMP)
@@ -2151,7 +2185,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(
         self,
-    ):
+    ) -> None:
         empty = Path(tempfile.mkdtemp(dir=TMP))
         (empty / "sh").symlink_to(shutil.which("sh"))
         for result in (
@@ -2164,17 +2198,19 @@ class RuleTest(unittest.TestCase):
                 result.stderr,
             )
 
-    def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(self):
+    def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(
+        self,
+    ) -> None:
         missing = WS / "missing"
         self.assertEqual(judged("git commit -n", missing).returncode, 2)
         self.assertEqual(judged("git reset --hard", missing).returncode, 0)
 
 
 class FailureTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
 
-    def test_epc_guard_blocks_a_payload_it_cannot_read(self):
+    def test_epc_guard_blocks_a_payload_it_cannot_read(self) -> None:
         usages = (
             ["--cwd", str(MAIN)],
             ["--cwd", str(MAIN), "--", "git status", "extra"],
@@ -2201,7 +2237,7 @@ class FailureTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(wanted, result.stderr)
 
-    def test_epc_guard_blocks_a_command_when_its_rules_raise(self):
+    def test_epc_guard_blocks_a_command_when_its_rules_raise(self) -> None:
         broken = self.dir / "kit"
         for path in ("bin", "lib"):
             shutil.copytree(

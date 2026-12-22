@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Refreshes an epic issue's Merge next, Features and Open items lists."""
+
+from __future__ import annotations
 
 import re
 import sys
@@ -77,7 +81,7 @@ def names_epic(session, pull, epic):
     return epic.key in map(key, pull_lines(session, pull))
 
 
-def start(session, epic, subs, out=sys.stdout):
+def start(session, epic, subs, out=sys.stdout) -> None:
     """Prints a reopen.
     A refused reopen retries at the next refresh."""
     if epic.status == "Done":
@@ -95,7 +99,7 @@ def start(session, epic, subs, out=sys.stdout):
                 session.advance(sub, "Todo")
 
 
-def advance(session, epic, subs, patches, out=sys.stdout):
+def advance(session, epic, subs, patches, out=sys.stdout) -> None:
     """Closes an epic once each sub-issue ended, one merged and no patch is open; else starts it.
     A refused close retries at the next refresh."""
     if not epic.status:
@@ -203,7 +207,7 @@ class Refresh:
     belonging to no sub-issue.
     A public epic lists no item of a private repo."""
 
-    def __init__(self, session, epic, repos):
+    def __init__(self, session, epic, repos) -> None:
         self.session, self.epic, self.notes = session, epic, []
         self.public = session.public(epic.repo)
         self.known = {}
@@ -231,7 +235,7 @@ class Refresh:
                         self.open_items.append(issue.key)
                         self.remember([issue])
 
-    def remember(self, found):
+    def remember(self, found) -> None:
         for item in found:
             self.known[item.key] = item
 
@@ -246,13 +250,13 @@ class Refresh:
                 self.known[key(ref)] = None
         return self.known[key(ref)]
 
-    def note(self, ref, why):
+    def note(self, ref, why) -> None:
         name = self.known[key(ref)].reference if self.known.get(key(ref)) else f"{ref[0]}#{ref[1]}"
         note = f"{name} left out of {self.epic.reference}: {why}"
         if note not in self.notes:
             self.notes.append(note)
 
-    def shown(self, ref):
+    def shown(self, ref) -> bool:
         """Notes each item left out."""
         if listable(self.session, self.epic.repo, ref[0]):
             return True
@@ -263,7 +267,7 @@ class Refresh:
         item = self.item(ref)
         return item_name(item, self.epic.repo) + rest
 
-    def status(self, ref):
+    def status(self, ref) -> str:
         """` ready after <base PR>` while the base PR is open, else empty."""
         item = self.item(ref)
         if item is None or item.kind != "pr" or item.state != "open":
@@ -311,7 +315,7 @@ class Refresh:
                 return ref
         return None
 
-    def dropped(self, ref):
+    def dropped(self, ref) -> bool:
         """Notes why a listed PR leaves the list; False where it stays as a patch."""
         found = self.item(ref)
         if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):
@@ -455,7 +459,7 @@ def epic_issue(session, repo, number):
     return epic
 
 
-def refresh(session, repo, number, repos, out=sys.stdout):
+def refresh(session, repo, number, repos, out=sys.stdout) -> None:
     """Prints whether the lists changed.
     repos: those whose PRs and milestones count."""
     epic = epic_issue(session, repo, number)
@@ -488,7 +492,7 @@ def workspace_names(root, host):
     return {name: served[1] if served[0] is host else None for name, served in found}
 
 
-def main(text, repo_option=None, cwd=".", out=sys.stdout):
+def main(text, repo_option=None, cwd=".", out=sys.stdout) -> int:
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host)

@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN204
 """epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
+
+from __future__ import annotations
 
 import re
 import shlex
@@ -73,11 +77,11 @@ def fence(text):
     return [mark, *text.rstrip("\n").split("\n"), mark]
 
 
-def plural(count, noun):
+def plural(count, noun) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def labelled(author, trust):
+def labelled(author, trust) -> str:
     return f"{author} ({trust})"
 
 
@@ -85,7 +89,7 @@ def located(part):
     return part.kind == "review comment" and bool(part.note)
 
 
-def heading(part, trust, shown=False):
+def heading(part, trust, shown=False) -> str:
     if part.id:
         note = f" {part.id}" + (f" replying to {part.reply_to}" if part.reply_to else "")
     else:
@@ -159,7 +163,7 @@ def render(details, parts, trust):
     return lines
 
 
-def view(kind, text, repo_option=None, cwd=".", out=sys.stdout):
+def view(kind, text, repo_option=None, cwd=".", out=sys.stdout) -> int:
     host, repo, number = resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
@@ -186,7 +190,7 @@ class Edit:
     naming reference where given.
     result: what the last call returned past the text."""
 
-    def __init__(self, reference, edit, *args):
+    def __init__(self, reference, edit, *args) -> None:
         self.reference, self.edit, self.args, self.result = reference, edit, args, ()
 
     def __call__(self, text):
@@ -221,7 +225,7 @@ def file_text(path, what):
     return text
 
 
-def comment_reason(session, item, reason, rerun, out):
+def comment_reason(session, item, reason, rerun, out) -> None:
     """Comments reason on item unless a core author's comment holds it; prints which.
     rerun: the command a host failure tells the user to run."""
     try:
@@ -341,7 +345,7 @@ def decision_holder(session, details):
         raise Failure(str(error)) from None
 
 
-def write_decision(session, holder, name, text, topic, out):
+def write_decision(session, holder, name, text, topic, out) -> None:
     written = session.edit_body(
         holder.repo, holder.number, Edit(holder.reference, body.put_decision, name, text, topic)
     )
@@ -359,7 +363,7 @@ def needs(
     assign=False,
     cwd=".",
     out=sys.stdout,
-):
+) -> int:
     """Refuses, before any write, an item whose body tracking.owned_body refuses.
     ask: lists text as the item named ask, unchecked, under Needs attention of the PR or issue
     (kind) named item: the first line after the bold name, each further line a sub-bullet.
@@ -467,7 +471,7 @@ def needed_user(session):
     return user
 
 
-def hand(session, details, out):
+def hand(session, details, out) -> None:
     """Writes nothing where the user is assigned already."""
     user = needed_user(session)
     if assigned(details, user):
@@ -477,12 +481,12 @@ def hand(session, details, out):
     print(f"{details.reference} assigned {user}", file=out)
 
 
-def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
     name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull):
+    def on_pr(pull) -> str:
         holder = decision_holder(session, pull)
         rest = shlex.join(
             [name, "--file", str(path), *(["--topic", topic] if topic is not None else [])]
@@ -517,7 +521,7 @@ class Sections:
     Refuses a section epc writes, an unknown or repeated section, text before the first section,
     a Decision with no name or a repeated name, and a Closes, Feature or Epic line."""
 
-    def __init__(self, path):
+    def __init__(self, path) -> None:
         from epicycle import epic
         from epicycle import membership
 
@@ -606,11 +610,11 @@ def review_lines(rounds, documented=()):
     return review.round_lines(rounds, item="- ") + list(documented)
 
 
-def review_words(rounds):
+def review_words(rounds) -> str:
     return f"Review of {plural(len(rounds), 'round')}" if rounds else "no Review"
 
 
-def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
     """Refuses Decisions for a feature's PR; its issue holds them.
     The Review comes from the feature review's record."""
     sections = Sections(path)
@@ -673,7 +677,7 @@ def base_pull(session, pull):
     )
 
 
-def unopened_base(session, pull):
+def unopened_base(session, pull) -> str:
     from epicycle import tracking
 
     feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
@@ -752,7 +756,7 @@ def task_gates(pull, cwd):
     return out
 
 
-def ready(item, repo_option=None, cwd=".", out=sys.stdout):
+def ready(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
     """Marks the PR named item ready.
     Needs: a body passing tracking.owned_body and the gates held names.
     Then a draft or DRAFT_PREFIX title becomes ready;
@@ -829,7 +833,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def request_review(session, pull, user, cwd, out):
+def request_review(session, pull, user, cwd, out) -> None:
     """Requests user's review of the ready PR pull;
     writes nothing where the request is pending or user opened pull.
     A failed request refuses and names the command to run again."""
@@ -877,7 +881,7 @@ def feature_of(session, pull):
     return found or tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
 
 
-def in_review(session, pull):
+def in_review(session, pull) -> None:
     """Moves the status of pull's feature issue to In review, best effort."""
     try:
         found = feature_of(session, pull)
@@ -887,7 +891,7 @@ def in_review(session, pull):
         pass
 
 
-def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sys.stdout):
+def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
     """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
     prints the reply's URL.
     Refuses an id naming no review comment of that PR."""
@@ -912,7 +916,7 @@ def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sy
     return 0
 
 
-def draft(item, repo_option=None, cwd=".", out=sys.stdout):
+def draft(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body; a draft PR passes unchanged.

@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """`epc next`: the steps the workspace's state calls for, in order."""
+
+from __future__ import annotations
 
 import contextlib
 import shlex
@@ -35,7 +39,7 @@ class Step:
     judgement  whether the orchestrator takes it
     """
 
-    def __init__(self, number, item, held, args, judgement=False):
+    def __init__(self, number, item, held, args, judgement=False) -> None:
         self.number, self.item, self.held, self.args, self.judgement = (
             number,
             item,
@@ -47,7 +51,7 @@ class Step:
     def command(self):
         return shlex.join(["epc", *self.args])
 
-    def line(self):
+    def line(self) -> str:
         return f"{self.item}: {self.held}; run `{self.command()}`"
 
 
@@ -72,7 +76,7 @@ class Feature:
     tasks      the task worktrees of the feature
     """
 
-    def __init__(self, ws, repo, own, branch, root, session, tasks):
+    def __init__(self, ws, repo, own, branch, root, session, tasks) -> None:
         self.repo, self.own, self.branch, self.root, self.session, self.tasks = (
             repo,
             own,
@@ -99,7 +103,7 @@ class Epic:
     patches  the open PRs naming the epic that no feature claims
     """
 
-    def __init__(self, session, issue, subs, found, patches):
+    def __init__(self, session, issue, subs, found, patches) -> None:
         self.session, self.issue, self.subs, self.found, self.patches = (
             session,
             issue,
@@ -118,14 +122,14 @@ class Move:
     the branch to name in the command (None for the base),
     its tip and the paths it conflicts in."""
 
-    def __init__(self, name, argument, tip, paths):
+    def __init__(self, name, argument, tip, paths) -> None:
         self.name, self.argument, self.tip, self.paths = name, argument, tip, paths
 
 
 class Reading:
     """The host's and the workspace's state, read once."""
 
-    def __init__(self, ws):
+    def __init__(self, ws) -> None:
         self.ws, self.sessions, self.cache = ws, {}, {}
 
     def session(self, host):
@@ -179,7 +183,7 @@ class Reading:
                 found.append(feature)
         return found
 
-    def load(self, feature):
+    def load(self, feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         With the agents' app, a feature issue's Owner line names the bot,
         a patch's PR alone holds it;
@@ -527,7 +531,7 @@ def plan(ws):
     return sorted(steps, key=lambda step: step.number)
 
 
-def main(cwd=None, out=sys.stdout):
+def main(cwd=None, out=sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)

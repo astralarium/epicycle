@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """epc task add, edit, block, unblock, start, finish, cancel and view, and worktree remove."""
+
+from __future__ import annotations
 
 import json
 import shlex
@@ -27,11 +31,11 @@ PATCH_FIX = (
 
 
 class TaskCase(HostCase):
-    def feature(self, body=BODY):
+    def feature(self, body=BODY) -> None:
         self.workspace("repo")
         self.feature_issue(body=body, number=12)
 
-    def refused(self, *args, said):
+    def refused(self, *args, said) -> None:
         run = self.epc("task", *args, ok=False)
         self.assertEqual(
             (run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout
@@ -43,7 +47,7 @@ class TaskCase(HostCase):
         path.write_text(text)
         return str(path)
 
-    def unwritten(self):
+    def unwritten(self) -> None:
         self.assertEqual([path for path, _ in self.host.writes if path == ISSUE], [])
 
     def finish_patch(self, branch, message, *args, ok=True):
@@ -64,7 +68,7 @@ class TaskCase(HostCase):
 class TaskAddTest(TaskCase):
     def test_epc_task_add_12_title_fix_x_writes_the_planned_line_after_the_last_task_line_and_prints_repo_12_3(
         self,
-    ):
+    ) -> None:
         self.feature()
         run = self.epc("task", "add", "12", "--title", "Fix x")
         self.assertEqual(run.stdout, "repo#12.3\n")
@@ -74,7 +78,7 @@ class TaskAddTest(TaskCase):
 
     def test_epc_task_add_after_repo_12_1_places_the_line_and_the_section_after_repo_12_1s_numbered_after_the_last_task(
         self,
-    ):
+    ) -> None:
         noted = BODY.replace(f"{COMMIT}\n", f"{COMMIT}\n  - a note on the first\n")
         self.feature(noted)
         path = self.section("fix.md", "Fix the x.\n")
@@ -89,7 +93,9 @@ class TaskAddTest(TaskCase):
             ),
         )
 
-    def test_epc_task_add_file_writes_the_section_repo_12_3_fix_x_holding_the_files_text(self):
+    def test_epc_task_add_file_writes_the_section_repo_12_3_fix_x_holding_the_files_text(
+        self,
+    ) -> None:
         self.feature(BODY + "\n## Notes\n\nA note.\n")
         path = self.section("fix.md", "\nFix the x:\n\n- in a.\n\n```\n# a comment\n```\n\n")
         self.epc("task", "add", "feat/x", "--title", "Fix x", "--file", path)
@@ -100,14 +106,14 @@ class TaskAddTest(TaskCase):
             + "\n## Notes\n\nA note.\n",
         )
 
-    def test_epc_task_add_to_a_body_without_tasks_keeps_its_final_line_end(self):
+    def test_epc_task_add_to_a_body_without_tasks_keeps_its_final_line_end(self) -> None:
         self.feature("- Epic: #33\n")
         self.epc("task", "add", "12", "--title", "Fix x")
         self.assertEqual(
             self.body(ISSUE), "- Epic: #33\n\n## Tasks\n\n- [ ] repo#12.1 Fix x: Planned\n"
         )
 
-    def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self):
+    def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self) -> None:
         self.feature()
         self.epc("task", "add", "12", "--title", "Fix x")
         self.refused(
@@ -122,7 +128,7 @@ class TaskAddTest(TaskCase):
             self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
         )
 
-    def test_epc_task_add_takes_a_title_an_open_task_of_another_repo_holds(self):
+    def test_epc_task_add_takes_a_title_an_open_task_of_another_repo_holds(self) -> None:
         lines = LINES + "\n- [ ] lib#12.1 Fix x: Planned"
         self.feature(BODY.replace(LINES, lines))
         self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.3\n")
@@ -130,7 +136,7 @@ class TaskAddTest(TaskCase):
             self.body(ISSUE), BODY.replace(LINES, lines + "\n- [ ] repo#12.3 Fix x: Planned")
         )
 
-    def test_the_task_commands_refuse_an_origin_on_a_host_epc_has_no_provider_for(self):
+    def test_the_task_commands_refuse_an_origin_on_a_host_epc_has_no_provider_for(self) -> None:
         self.feature()
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["repo"]["remotes"]["origin"] = "https://git.example.invalid/owner/repo.git"
@@ -147,7 +153,7 @@ class TaskAddTest(TaskCase):
             with self.subTest(args=args):
                 self.refused(*args, said=said)
 
-    def test_epc_task_add_refuses_an_after_task_the_issue_lacks_naming_its_tasks(self):
+    def test_epc_task_add_refuses_an_after_task_the_issue_lacks_naming_its_tasks(self) -> None:
         self.feature()
         self.refused(
             "add",
@@ -162,7 +168,7 @@ class TaskAddTest(TaskCase):
 
     def test_epc_task_add_refuses_a_file_holding_a_or_heading_an_empty_title_and_a_title_of_two_lines(
         self,
-    ):
+    ) -> None:
         self.feature()
         for text in ("# Fix\n\nThe x.\n", "The x.\n\n## More\n"):
             with self.subTest(text=text):
@@ -185,7 +191,7 @@ class TaskAddTest(TaskCase):
 
     def test_epc_task_add_refuses_a_pr_a_closed_issue_and_an_issue_whose_title_names_no_branch(
         self,
-    ):
+    ) -> None:
         self.feature()
         self.host.pull(REPO, 13, "alice", head="feat/x", body="- Closes #12")
         self.host.issue(REPO, 14, "alice", title="`feat/y`: a feature", state="closed")
@@ -208,7 +214,7 @@ class TaskAddTest(TaskCase):
                 self.refused("add", item, "--title", "Fix x", said=said)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_task_add_numbers_a_new_task_after_a_cancelled_one(self):
+    def test_epc_task_add_numbers_a_new_task_after_a_cancelled_one(self) -> None:
         lines = LINES + "\n- ~~repo#12.3 Third~~: Cancelled: the second covers it"
         self.feature(BODY.replace(LINES, lines))
         self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.4\n")
@@ -220,7 +226,7 @@ class TaskAddTest(TaskCase):
 class TaskEditTest(TaskCase):
     def test_epc_task_edit_repo_12_3_title_fix_y_rewrites_its_line_and_heading_and_file_its_sections_text(
         self,
-    ):
+    ) -> None:
         self.feature(
             BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
             + "\n## repo#12.3 Fix x\n\nOld.\n"
@@ -239,7 +245,9 @@ class TaskEditTest(TaskCase):
             + "\n## repo#12.3 Fix y\n\nNew.\n\nMore.\n",
         )
 
-    def test_epc_task_edit_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(self):
+    def test_epc_task_edit_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(
+        self,
+    ) -> None:
         started = "- [ ] repo#12.2 Second: In progress (`task/feat/x/repo-12.2`)"
         self.feature(BODY.replace("- [ ] repo#12.2 Second: Planned", started))
         self.epc(
@@ -252,7 +260,7 @@ class TaskEditTest(TaskCase):
             ),
         )
 
-    def test_epc_task_edit_refuses_a_checked_task_and_a_cancelled_one(self):
+    def test_epc_task_edit_refuses_a_checked_task_and_a_cancelled_one(self) -> None:
         self.feature(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered"))
         self.refused(
             "edit",
@@ -272,7 +280,9 @@ class TaskEditTest(TaskCase):
         )
         self.unwritten()
 
-    def test_epc_task_edit_reads_a_checked_or_struck_line_without_a_status_by_its_rank(self):
+    def test_epc_task_edit_reads_a_checked_or_struck_line_without_a_status_by_its_rank(
+        self,
+    ) -> None:
         self.feature(
             BODY.replace(LINES, LINES + "\n- [x] repo#12.3 Third\n- ~~repo#12.4 Fourth~~:")
         )
@@ -294,7 +304,7 @@ class TaskEditTest(TaskCase):
 
     def test_epc_task_edit_in_a_workspace_of_several_repos_names_the_issue_by_its_owner_and_repo(
         self,
-    ):
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
         self.refused(
@@ -308,7 +318,7 @@ class TaskEditTest(TaskCase):
 
     def test_epc_task_edit_file_keeps_the_heading_and_title_renders_a_line_without_a_status_planned(
         self,
-    ):
+    ) -> None:
         lines = LINES + "\n- [ ] repo#12.3 Fix x"
         self.feature(BODY.replace(LINES, lines) + "\n## repo#12.3 Fix the x\n\nOld.\n")
         self.epc("task", "edit", "repo#12.3", "--file", self.section("new.md", "New.\n"))
@@ -324,7 +334,9 @@ class TaskEditTest(TaskCase):
 
 
 class TaskBlockTest(TaskCase):
-    def test_epc_task_block_repo_12_2_30_sets_its_status_blocked_by_30_and_epc_sync_leaves_it(self):
+    def test_epc_task_block_repo_12_2_30_sets_its_status_blocked_by_30_and_epc_sync_leaves_it(
+        self,
+    ) -> None:
         self.feature()
         self.epc("worktree", "add", "feat/x")
         self.epc("task", "start", "repo#12.2")
@@ -335,7 +347,7 @@ class TaskBlockTest(TaskCase):
         self.epc("sync")
         self.assertEqual(self.body(ISSUE), blocked)
 
-    def test_epc_task_block_repo_12_2_31_of_a_task_blocked_by_30_sets_blocked_by_31(self):
+    def test_epc_task_block_repo_12_2_31_of_a_task_blocked_by_30_sets_blocked_by_31(self) -> None:
         self.feature(BODY.replace("Second: Planned", "Second: Blocked by #30"))
         self.epc("task", "block", "repo#12.2", "31")
         self.assertEqual(
@@ -344,7 +356,7 @@ class TaskBlockTest(TaskCase):
 
     def test_epc_task_block_refuses_a_checked_task_naming_its_commit_a_cancelled_task_and_a_patchs_task_naming_epc_plan_add(
         self,
-    ):
+    ) -> None:
         self.feature(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered"))
         self.refused(
             "block",
@@ -368,7 +380,7 @@ class TaskBlockTest(TaskCase):
         )
         self.unwritten()
 
-    def test_epc_task_block_refuses_the_tasks_own_feature_issue(self):
+    def test_epc_task_block_refuses_the_tasks_own_feature_issue(self) -> None:
         self.feature()
         for item in ("12", "owner/repo#12"):
             with self.subTest(item=item):
@@ -381,7 +393,7 @@ class TaskBlockTest(TaskCase):
                 )
         self.unwritten()
 
-    def test_epc_task_block_names_an_item_of_another_repo_by_its_owner_and_repo(self):
+    def test_epc_task_block_names_an_item_of_another_repo_by_its_owner_and_repo(self) -> None:
         self.feature()
         self.epc("task", "block", "repo#12.2", "owner/lib#4")
         self.assertEqual(
@@ -392,7 +404,7 @@ class TaskBlockTest(TaskCase):
 class TaskUnblockTest(TaskCase):
     def test_epc_task_unblock_sets_in_progress_where_the_workspace_holds_the_task_branch_else_planned(
         self,
-    ):
+    ) -> None:
         self.feature(BODY.replace("Second: Planned", "Second: Blocked by #30"))
         self.assertEqual(
             self.epc("task", "unblock", "repo#12.2").stdout,
@@ -407,7 +419,7 @@ class TaskUnblockTest(TaskCase):
             BODY.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
         )
 
-    def test_epc_task_unblock_refuses_a_task_that_is_not_blocked(self):
+    def test_epc_task_unblock_refuses_a_task_that_is_not_blocked(self) -> None:
         self.feature()
         self.refused(
             "unblock",
@@ -430,7 +442,7 @@ class TaskStartCase(TaskCase):
     def checkout(self, task="repo#12.2", branch="feat/x"):
         return self.ws / ".tasks" / branch.replace("/", "-") / task.replace("#", "-") / "repo"
 
-    def no_task(self):
+    def no_task(self) -> None:
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertNotIn("task/", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
 
@@ -438,7 +450,7 @@ class TaskStartCase(TaskCase):
 class TaskStartTest(TaskStartCase):
     def test_epc_task_start_repo_12_2_adds_the_worktree_of_task_feat_x_repo_12_2_and_moves_its_line_in_progress(
         self,
-    ):
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(
@@ -451,7 +463,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_repo_12_2_feat_x_starts_a_task_while_its_feature_issue_goes_unread_warning(
         self,
-    ):
+    ) -> None:
         self.started()
         run = self.epc("task", "start", "repo#12.2", "feat/x", env=DOWN)
         self.assertIn("epc: owner/repo#12 went unread: ", run.stdout)
@@ -466,7 +478,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_repo_12_2_refuses_while_its_feature_issue_goes_unread_naming_epc_task_start_repo_12_2_feature_branch(
         self,
-    ):
+    ) -> None:
         self.started()
         run = self.epc("task", "start", "repo#12.2", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
@@ -479,7 +491,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_repo_12_2_feat_y_refuses_where_issue_12s_title_names_feat_x_naming_feat_x(
         self,
-    ):
+    ) -> None:
         self.started()
         self.refused(
             "start",
@@ -492,7 +504,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_refuses_a_task_without_a_line_naming_epc_task_add_adding_no_worktree(
         self,
-    ):
+    ) -> None:
         self.started()
         self.refused(
             "start",
@@ -504,7 +516,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_refuses_a_checked_task_naming_its_commit_a_cancelled_task_and_a_blocked_task_naming_epc_task_unblock(
         self,
-    ):
+    ) -> None:
         self.started(
             BODY.replace(
                 LINES,
@@ -532,7 +544,7 @@ class TaskStartTest(TaskStartCase):
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_refuses_a_task_of_a_closed_feature_issue(self):
+    def test_epc_task_start_refuses_a_task_of_a_closed_feature_issue(self) -> None:
         self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, state="closed")
         self.refused(
@@ -542,7 +554,9 @@ class TaskStartTest(TaskStartCase):
         )
         self.no_task()
 
-    def test_epc_task_start_refuses_a_missing_feature_worktree_naming_epc_worktree_add_12(self):
+    def test_epc_task_start_refuses_a_missing_feature_worktree_naming_epc_worktree_add_12(
+        self,
+    ) -> None:
         self.feature()
         self.refused(
             "start",
@@ -553,7 +567,9 @@ class TaskStartTest(TaskStartCase):
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_refuses_a_detached_feature_worktree_and_one_off_its_branch(self):
+    def test_epc_task_start_refuses_a_detached_feature_worktree_and_one_off_its_branch(
+        self,
+    ) -> None:
         feature = self.started()
         git("switch", "-q", "--detach", cwd=feature)
         self.refused(
@@ -574,7 +590,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_cuts_the_task_from_the_branch_head_where_the_feature_worktree_holds_uncommitted_changes(
         self,
-    ):
+    ) -> None:
         feature = self.started()
         (feature / "loose.txt").write_text("loose\n")
         self.epc("task", "start", "repo#12.2")
@@ -584,7 +600,9 @@ class TaskStartTest(TaskStartCase):
         self.assertFalse((self.checkout() / "loose.txt").exists())
         self.assertTrue((feature / "loose.txt").exists())
 
-    def test_epc_task_start_of_a_started_task_writes_its_line_and_adds_no_second_worktree(self):
+    def test_epc_task_start_of_a_started_task_writes_its_line_and_adds_no_second_worktree(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
@@ -596,7 +614,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back_a_registered_task_worktree_whose_folder_was_deleted_included(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -611,7 +629,9 @@ class TaskStartTest(TaskStartCase):
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
         )
 
-    def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(self):
+    def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(
+        self,
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
         self.epc("worktree", "add", "feat/x", "--repo", "repo")
@@ -632,7 +652,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_of_a_patch_branch_holding_a_feature_issue_names_its_open_tasks_and_epc_task_add(
         self,
-    ):
+    ) -> None:
         self.started(BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Third: Blocked by #30"))
         self.refused(
             "start",
@@ -643,7 +663,7 @@ class TaskStartTest(TaskStartCase):
         )
         self.no_task()
 
-    def test_epc_task_start_repo_0_1_fix_y_starts_a_patchs_task(self):
+    def test_epc_task_start_repo_0_1_fix_y_starts_a_patchs_task(self) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
@@ -655,7 +675,7 @@ class TaskStartTest(TaskStartCase):
 
     def test_epc_task_start_repo_0_1_refuses_where_no_task_folder_of_repo_0_1_exists_naming_epc_task_start_repo_0_1_branch(
         self,
-    ):
+    ) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.refused(
@@ -665,7 +685,7 @@ class TaskStartTest(TaskStartCase):
         )
         self.no_task()
 
-    def test_epc_worktree_add_task_and_epc_worktree_squash_are_unknown_to_epc(self):
+    def test_epc_worktree_add_task_and_epc_worktree_squash_are_unknown_to_epc(self) -> None:
         self.workspace("repo")
         unknown = {
             ("worktree", "add", "--task", "repo#12.2", "feat/x"): "unrecognized arguments: --task",
@@ -691,7 +711,7 @@ OWNED_ELSEWHERE = (
 
 
 class TaskTakeTest(TaskStartCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.host.app(installed=True)
 
@@ -705,7 +725,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_refuses_a_feature_whose_owner_line_names_another_bot_naming_epc_worktree_add_branch_take_adding_no_worktree(
         self,
-    ):
+    ) -> None:
         self.held(OWNED)
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
@@ -714,7 +734,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone(
         self,
-    ):
+    ) -> None:
         self.started()
         self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
         run = self.start("repo#12.2", ok=False)
@@ -723,7 +743,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(
         self,
-    ):
+    ) -> None:
         self.started()
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
@@ -733,19 +753,23 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.assertIn(f"epc: checkout.setup exited 3 in {self.checkout()}: exit 3; ", run.stdout)
 
-    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(
+        self,
+    ) -> None:
         self.held(OWNED)
         run = self.epc("task", "add", "12", "--title", "Fix x", ok=False, env=self.host.app_env())
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task add: {OWNED_ELSEWHERE}\n"))
         self.unwritten()
 
-    def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self):
+    def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self) -> None:
         self.held(OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
         run = self.start("repo#12.2", "--take", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.no_task()
 
-    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(self):
+    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(
+        self,
+    ) -> None:
         owned = OWNED.replace("other[bot]", "Agents[bot]")
         self.held(owned)
         self.start("repo#12.2")
@@ -759,7 +783,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_without_an_app_starts_a_task_whose_features_owner_line_names_a_bot(
         self,
-    ):
+    ) -> None:
         self.held(OWNED)
         self.start("repo#12.2", app=False)
         self.assertEqual(
@@ -770,7 +794,7 @@ class TaskTakeTest(TaskStartCase):
             OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
         )
 
-    def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self):
+    def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self) -> None:
         self.held(BODY)
         run = self.start("repo#12.1", "--take", ok=False)
         self.assertEqual(
@@ -785,7 +809,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_refuses_a_task_in_progress_whose_task_branch_the_workspace_lacks_naming_take(
         self,
-    ):
+    ) -> None:
         self.held(STARTED)
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {ELSEWHERE}\n"))
@@ -794,7 +818,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_without_an_app_starts_a_task_in_progress_whose_task_branch_the_workspace_lacks(
         self,
-    ):
+    ) -> None:
         self.held(STARTED)
         self.start("repo#12.2", app=False)
         self.assertEqual(
@@ -802,7 +826,9 @@ class TaskTakeTest(TaskStartCase):
         )
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_start_warns_where_the_agents_bot_goes_unread_and_starts_the_task(self):
+    def test_epc_task_start_warns_where_the_agents_bot_goes_unread_and_starts_the_task(
+        self,
+    ) -> None:
         self.held(OWNED)
         del self.host.answers["/app"]
         run = self.start("repo#12.2")
@@ -817,7 +843,7 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(
         self,
-    ):
+    ) -> None:
         body = BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
         feature = self.held(body)
         head = self.commit(feature, "feat: earlier work")
@@ -829,7 +855,9 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual(self.body(ISSUE), body)
         self.unwritten()
 
-    def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(self):
+    def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(
+        self,
+    ) -> None:
         self.held(BODY)
         self.start("repo#12.2")
         head = self.commit(self.checkout(), "wip")
@@ -870,14 +898,14 @@ class TaskTakeTest(TaskStartCase):
 
     def test_epc_task_view_of_a_task_taken_after_a_recorded_round_gives_a_range_starting_at_the_task_branchs_start(
         self,
-    ):
+    ) -> None:
         start, head = self.taken(off_branch=False)
         run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
         self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
 
     def test_epc_task_view_of_a_task_whose_recorded_head_lies_off_its_branch_gives_a_range_starting_at_the_task_branchs_start(
         self,
-    ):
+    ) -> None:
         start, head = self.taken(off_branch=True)
         run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
         self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
@@ -886,7 +914,7 @@ class TaskTakeTest(TaskStartCase):
 class TaskFinishTest(TaskStartCase):
     def test_epc_task_finish_repo_12_2_m_feat_x_lands_one_commit_with_its_task_trailer_checks_its_line_and_removes_the_task_folder(
         self,
-    ):
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -907,7 +935,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_refuses_a_feature_whose_pr_is_ready_naming_epc_pr_draft_of_the_pr_and_changes_nothing(
         self,
-    ):
+    ) -> None:
         feature = self.committed_task()
         self.host.pull(REPO, 40, "alice", head="feat/x")
         head, remote = (
@@ -926,20 +954,20 @@ class TaskFinishTest(TaskStartCase):
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertIn("[ ] repo#12.2", self.body(ISSUE))
 
-    def test_epc_task_finish_on_a_feature_whose_pr_is_a_draft_finishes_as_before(self):
+    def test_epc_task_finish_on_a_feature_whose_pr_is_a_draft_finishes_as_before(self) -> None:
         feature = self.committed_task()
         self.host.pull(REPO, 40, "alice", head="feat/x", draft=True)
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
-    def test_epc_task_finish_on_a_feature_without_a_pr_finishes_as_before(self):
+    def test_epc_task_finish_on_a_feature_without_a_pr_finishes_as_before(self) -> None:
         feature = self.committed_task()
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
     def test_epc_task_finish_of_a_finished_task_redoes_its_steps_on_a_feature_whose_pr_is_ready(
         self,
-    ):
+    ) -> None:
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
@@ -949,7 +977,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(
         self,
-    ):
+    ) -> None:
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
@@ -958,7 +986,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
         self,
-    ):
+    ) -> None:
         self.started(
             BODY.replace(
                 LINES,
@@ -987,7 +1015,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_refuses_a_message_holding_a_task_trailer_naming_the_message_without_it(
         self,
-    ):
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1013,7 +1041,7 @@ class TaskFinishTest(TaskStartCase):
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertEqual(self.host.writes[writes:], [])
 
-    def test_epc_task_finish_refuses_a_task_of_a_closed_feature_issue_landing_nothing(self):
+    def test_epc_task_finish_refuses_a_task_of_a_closed_feature_issue_landing_nothing(self) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1033,7 +1061,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_refuses_a_branch_other_than_the_one_its_issues_title_names_landing_nothing(
         self,
-    ):
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1057,7 +1085,9 @@ class TaskFinishTest(TaskStartCase):
         )
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
 
-    def test_epc_task_finish_of_a_numbered_task_without_its_folder_names_epc_task_start(self):
+    def test_epc_task_finish_of_a_numbered_task_without_its_folder_names_epc_task_start(
+        self,
+    ) -> None:
         self.started()
         self.refused(
             "finish",
@@ -1077,7 +1107,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_repo_0_1_fix_y_without_its_folder_names_epc_task_start_repo_0_1_fix_y(
         self,
-    ):
+    ) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.refused(
@@ -1091,7 +1121,7 @@ class TaskFinishTest(TaskStartCase):
 
     def test_epc_task_finish_repo_0_1_refuses_where_two_task_folders_hold_repo_0_1_naming_their_branches(
         self,
-    ):
+    ) -> None:
         self.workspace("repo")
         for branch in ("fix/y", "fix/z"):
             self.epc("worktree", "add", branch)
@@ -1107,7 +1137,7 @@ class TaskFinishTest(TaskStartCase):
 
 
 class PatchFeatureTest(TaskStartCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.feature()
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -1119,7 +1149,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_of_a_patchs_task_with_file_and_epic_opens_its_pr_holding_the_epic_line_delivers_and_verification(
         self,
-    ):
+    ) -> None:
         path = self.section(
             "sections.md", PATCH_SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n"
         )
@@ -1139,7 +1169,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_of_a_patch_with_an_epic_no_open_milestone_names_refuses_landing_nothing(
         self,
-    ):
+    ) -> None:
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
         path = self.section("sections.md", PATCH_SECTIONS)
         self.refused(
@@ -1161,7 +1191,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_of_a_patch_in_a_public_repo_refuses_a_private_repos_epic_landing_nothing(
         self,
-    ):
+    ) -> None:
         self.host.repo("owner/lib", private=True)
         self.host.milestone(REPO, 2, "02 Lib", "Epic: owner/lib#40")
         self.host.issue("owner/lib", 40, "alice", title="A private epic")
@@ -1184,7 +1214,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_of_a_patch_refuses_while_its_epics_go_unread_naming_the_rerun_with_its_epic(
         self,
-    ):
+    ) -> None:
         self.host.deny(f"/repos/{REPO}/milestones", 500)
         path = self.section("sections.md", PATCH_SECTIONS)
         run = self.epc(
@@ -1211,7 +1241,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_of_a_patch_refuses_a_task_trailer_naming_the_message_without_it_with_its_file_and_epic(
         self,
-    ):
+    ) -> None:
         path = self.section("sections.md", PATCH_SECTIONS)
         lead = "the message holds the trailer `Task: repo#0.1`, which epc adds; run "
         self.refused(
@@ -1238,7 +1268,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_quotes_a_branch_shaped_like_a_placeholder_so_the_fix_it_prints_runs(
         self,
-    ):
+    ) -> None:
         git("branch", "<b>", "main", cwd=self.ws / "main" / "repo")
         self.epc("worktree", "add", "<b>")
         self.epc("task", "start", "repo#0.1", "<b>")
@@ -1276,7 +1306,9 @@ class PatchFeatureTest(TaskStartCase):
         pull = self.host.pulls[REPO][max(self.host.pulls[REPO])]
         self.assertEqual(pull["head"]["ref"], "<b>")
 
-    def test_epc_task_finish_of_a_patchs_first_landing_without_file_refuses_before_it_lands(self):
+    def test_epc_task_finish_of_a_patchs_first_landing_without_file_refuses_before_it_lands(
+        self,
+    ) -> None:
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
         self.refused(
             "finish",
@@ -1293,7 +1325,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_finish_refuses_file_and_epic_on_a_features_task_and_on_a_patch_whose_pr_is_open(
         self,
-    ):
+    ) -> None:
         path = self.section("sections.md", PATCH_SECTIONS)
         self.refused(
             "finish",
@@ -1320,7 +1352,9 @@ class PatchFeatureTest(TaskStartCase):
         )
         self.assertEqual(git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo"), head)
 
-    def test_epc_task_add_on_a_patch_without_a_pr_names_epc_task_finish_then_epc_plan_add_pr(self):
+    def test_epc_task_add_on_a_patch_without_a_pr_names_epc_task_finish_then_epc_plan_add_pr(
+        self,
+    ) -> None:
         lead = "fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; "
         self.refused(
             "add",
@@ -1344,7 +1378,9 @@ class PatchFeatureTest(TaskStartCase):
             self.epc("task", "add", "fix/y", "--title", "Fix z").stdout, f"repo#{issue}.2\n"
         )
 
-    def test_the_fix_for_a_held_patch_whose_pr_is_open_names_epc_task_finish_without_file(self):
+    def test_the_fix_for_a_held_patch_whose_pr_is_open_names_epc_task_finish_without_file(
+        self,
+    ) -> None:
         self.host.pull(REPO, 40, "alice", head="fix/y", draft=True)
         self.refused(
             "add",
@@ -1358,7 +1394,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_edit_and_block_of_repo_0_1_name_the_branch_of_its_task_folder_then_of_its_landing(
         self,
-    ):
+    ) -> None:
         said = (
             "repo#0.1 is a patch's task, which has no line; run `epc task finish repo#0.1 fix/y "
             "-m <message> --file <sections>`, then `epc plan add <epic> --pr <pr>`"
@@ -1386,7 +1422,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_edit_and_block_of_repo_0_1_after_epc_plan_add_pr_name_the_features_task_and_epc_task_add(
         self,
-    ):
+    ) -> None:
         issue = self.converted()[1]
         said = (
             f"repo#0.1 of fix/y is repo#{issue}.1 of owner/repo#{issue}, landed; for more work, run "
@@ -1400,7 +1436,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_edit_and_block_of_repo_0_1_after_two_conversions_name_each_features_task_and_epc_task_add(
         self,
-    ):
+    ) -> None:
         first = self.converted()[1]
         self.epc("worktree", "add", "fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
@@ -1420,7 +1456,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_edit_of_repo_0_1_beside_a_converted_branch_names_the_open_pr_of_the_new_patch(
         self,
-    ):
+    ) -> None:
         self.converted()
         self.epc("worktree", "add", "fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
@@ -1439,7 +1475,7 @@ class PatchFeatureTest(TaskStartCase):
 
     def test_epc_task_add_on_a_patch_whose_task_never_started_names_epc_task_start_or_epc_plan_add_file(
         self,
-    ):
+    ) -> None:
         self.epc("worktree", "add", "fix/z")
         self.refused(
             "add",
@@ -1467,7 +1503,7 @@ class TaskCancelTest(TaskStartCase):
     def cancel(self, *args, ok=True, env=None):
         return self.epc("task", "cancel", *args, ok=ok, env=env)
 
-    def kept(self):
+    def kept(self) -> None:
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertIn(
             "task/feat/x/repo-12.2",
@@ -1476,7 +1512,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_12_2_reason_covered_by_repo_12_3_removes_its_worktree_and_branch_and_writes_its_struck_line(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.no_task()
@@ -1487,12 +1523,12 @@ class TaskCancelTest(TaskStartCase):
             run.stdout,
         )
 
-    def test_epc_task_cancel_keeps_the_tasks_section(self):
+    def test_epc_task_cancel_keeps_the_tasks_section(self) -> None:
         self.cancelled()
         self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.assertIn("## repo#12.2 Second\n\nThe second.\n", self.body(ISSUE))
 
-    def test_epc_task_cancel_of_a_planned_task_writes_its_line_alone(self):
+    def test_epc_task_cancel_of_a_planned_task_writes_its_line_alone(self) -> None:
         self.started()
         run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.assertEqual(self.body(ISSUE), CANCELLED)
@@ -1504,7 +1540,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_discards_the_task_branchs_uncommitted_work_and_unlanded_commits_printing_the_branchs_head(
         self,
-    ):
+    ) -> None:
         checkout = self.cancelled()
         head = git("rev-parse", "HEAD", cwd=checkout)
         (checkout / "draft.txt").write_text("draft\n")
@@ -1513,7 +1549,9 @@ class TaskCancelTest(TaskStartCase):
         self.no_task()
         self.assertEqual(git("cat-file", "-t", head, cwd=self.ws / "main" / "repo"), "commit")
 
-    def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(self):
+    def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(
+        self,
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
         self.epc("worktree", "add", "feat/x", "--repo", "repo")
@@ -1531,7 +1569,9 @@ class TaskCancelTest(TaskStartCase):
         self.assertTrue((peer / "draft.txt").exists())
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_cancel_refuses_where_the_feature_issue_goes_unread_removing_nothing(self):
+    def test_epc_task_cancel_refuses_where_the_feature_issue_goes_unread_removing_nothing(
+        self,
+    ) -> None:
         self.cancelled()
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
@@ -1543,7 +1583,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1558,7 +1598,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_whose_agents_app_the_host_lacks_refuses_ending_then_rerun_and_the_cancel(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1577,7 +1617,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_whose_agents_bot_read_fails_at_the_host_refuses_ending_rerun_and_the_cancel_once_the_host_answers(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1596,7 +1636,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_of_a_struck_line_whose_agents_bot_goes_unread_refuses_keeping_the_tasks_worktree_and_branch(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         owned = CANCELLED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1613,7 +1653,7 @@ class TaskCancelTest(TaskStartCase):
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
-    def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self):
+    def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self) -> None:
         self.started(CANCELLED)
         run = self.cancel("repo#12.2", "--reason", "another")
         self.assertEqual(
@@ -1621,7 +1661,9 @@ class TaskCancelTest(TaskStartCase):
         )
         self.unwritten()
 
-    def test_epc_task_cancel_refuses_a_checked_task_naming_its_commit_and_an_empty_reason(self):
+    def test_epc_task_cancel_refuses_a_checked_task_naming_its_commit_and_an_empty_reason(
+        self,
+    ) -> None:
         self.cancelled()
         self.refused(
             "cancel",
@@ -1643,7 +1685,7 @@ class TaskCancelTest(TaskStartCase):
         self.kept()
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def patch(self, state):
+    def patch(self, state) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         feature = self.ws / "fix-y" / "repo"
@@ -1663,7 +1705,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_fix_y_reason_x_removes_its_worktree_and_branch_and_comments_x_on_its_pr_closed_unmerged(
         self,
-    ):
+    ) -> None:
         self.patch("closed")
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
         self.assertFalse((self.ws / "fix-y").exists())
@@ -1680,7 +1722,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_outside_the_core_trust_level_wrote_it(
         self,
-    ):
+    ) -> None:
         self.patch("closed")
         self.host.permission(REPO, "mallory", "read")
         self.host.comment(REPO, 40, "mallory", "x", "2026-01-01T00:00:00Z")
@@ -1696,7 +1738,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_fix_y_refuses_a_patch_whose_pr_is_open_naming_epc_plan_add_epic_pr_pr(
         self,
-    ):
+    ) -> None:
         self.patch("open")
         self.refused(
             "cancel",
@@ -1712,7 +1754,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_fix_y_of_a_patch_without_a_pr_removes_its_task_folder_alone(
         self,
-    ):
+    ) -> None:
         self.patch(None)
         self.cancel("repo#0.1", "--reason", "x")
         self.assertFalse((self.ws / ".tasks").exists())
@@ -1723,7 +1765,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_of_a_struck_line_removes_its_task_folder_and_branch_writing_nothing(
         self,
-    ):
+    ) -> None:
         self.cancelled()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=CANCELLED)
         writes = len(self.host.writes)
@@ -1734,7 +1776,9 @@ class TaskCancelTest(TaskStartCase):
         )
         self.assertEqual(self.host.writes[writes:], [])
 
-    def test_epc_task_cancel_prints_the_head_of_a_detached_task_worktree_off_its_branch(self):
+    def test_epc_task_cancel_prints_the_head_of_a_detached_task_worktree_off_its_branch(
+        self,
+    ) -> None:
         checkout = self.cancelled()
         git("switch", "-q", "--detach", cwd=checkout)
         head = self.commit(checkout, "detached", name="detached.txt")
@@ -1744,7 +1788,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_refuses_a_patch_whose_pr_merged_naming_epc_worktree_remove_fix_y(
         self,
-    ):
+    ) -> None:
         self.patch("closed")
         self.host.pull(
             REPO,
@@ -1768,7 +1812,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_failing_partway_names_its_branch_in_the_rerun_which_comments_the_reason_once(
         self,
-    ):
+    ) -> None:
         self.patch("closed")
         flag = self.ws / "teardown-fails"
         flag.write_text("")
@@ -1792,7 +1836,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_repo_0_1_refuses_where_its_prs_comments_go_unread_removing_nothing(
         self,
-    ):
+    ) -> None:
         self.patch("closed")
         self.host.deny(f"/repos/{REPO}/issues/40/comments", 500)
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x", ok=False)
@@ -1806,7 +1850,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.epc("worktree", "remove", "repo#12.2")
@@ -1828,13 +1872,13 @@ class TaskViewTest(TaskStartCase):
     def head(self, ref):
         return git("rev-parse", ref, cwd=self.ws / "main" / "repo")[:12]
 
-    def epic(self, author="alice"):
+    def epic(self, author="alice") -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
 
     def test_epc_task_view_repo_12_2_prints_its_line_its_section_its_worktree_its_branch_and_its_review_range(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1856,7 +1900,7 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(lines[9:12], ["The second.", "", "task review: 0 rounds recorded"])
         self.assertEqual(len(self.host.writes), writes)
 
-    def test_epc_task_view_prints_the_features_and_the_epics_decisions(self):
+    def test_epc_task_view_prints_the_features_and_the_epics_decisions(self) -> None:
         self.workspace("repo")
         self.epic()
         self.host.issue(
@@ -1875,14 +1919,16 @@ class TaskViewTest(TaskStartCase):
             ],
         )
 
-    def test_epc_task_view_prints_the_base_features_issue_where_the_base_line_names_a_feature(self):
+    def test_epc_task_view_prints_the_base_features_issue_where_the_base_line_names_a_feature(
+        self,
+    ) -> None:
         self.feature("- Base: #17\n\n" + BODY)
         self.feature_issue(
             body="## Tasks\n\n- [ ] repo#17.1 First: Planned", number=17, branch="feat/w"
         )
         self.assertEqual(self.view("repo#12.2")[2], "base: feat/w, owner/repo#17")
 
-    def test_epc_task_view_prints_the_rulings_of_the_tasks_recorded_rounds(self):
+    def test_epc_task_view_prints_the_rulings_of_the_tasks_recorded_rounds(self) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1914,7 +1960,7 @@ class TaskViewTest(TaskStartCase):
             ],
         )
 
-    def recorded(self, task, claim, at, head, sheet):
+    def recorded(self, task, claim, at, head, sheet) -> None:
         rounds = [
             {
                 "ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
@@ -1941,7 +1987,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_of_a_task_whose_record_was_written_with_the_earlier_words_prints_defect_and_refuted(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         head = self.commit(self.checkout(), "wip")
@@ -1976,7 +2022,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         head = self.commit(self.checkout(), "wip")
@@ -1997,7 +2043,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_prints_the_last_rounds_findings_of_its_own_task_from_a_record_comment_holding_several_tasks(
         self,
-    ):
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -2031,7 +2077,9 @@ class TaskViewTest(TaskStartCase):
         )
         self.assertNotIn("    Claim: x breaks.", lines)
 
-    def test_epc_task_view_leaves_out_the_text_of_an_author_outside_the_core_trust_level(self):
+    def test_epc_task_view_leaves_out_the_text_of_an_author_outside_the_core_trust_level(
+        self,
+    ) -> None:
         self.workspace("repo")
         self.epic(author="mallory")
         self.host.issue(
@@ -2058,7 +2106,7 @@ class TaskViewTest(TaskStartCase):
         self.assertNotIn("Epic rule", run.stdout)
         self.assertNotIn("forged", run.stdout)
 
-    def test_epc_task_view_of_a_checked_task_prints_its_commit(self):
+    def test_epc_task_view_of_a_checked_task_prints_its_commit(self) -> None:
         self.feature()
         lines = self.view("repo#12.1")
         self.assertEqual(
@@ -2072,12 +2120,16 @@ class TaskViewTest(TaskStartCase):
         )
         self.assertFalse(any(line.startswith("worktree: ") for line in lines))
 
-    def test_epc_task_view_of_an_unchecked_task_without_a_worktree_names_epc_task_start(self):
+    def test_epc_task_view_of_an_unchecked_task_without_a_worktree_names_epc_task_start(
+        self,
+    ) -> None:
         self.feature()
         lines = self.view("repo#12.2")
         self.assertEqual(lines[3:5], ["worktree: none; run `epc task start repo#12.2`", ""])
 
-    def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(self):
+    def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(
+        self,
+    ) -> None:
         self.feature(BODY.replace("repo#12.2 Second: Planned", "repo#12.2 Second: Blocked by #30"))
         self.assertEqual(
             self.view("repo#12.2")[3],
@@ -2086,7 +2138,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_of_a_checked_task_whose_line_holds_no_commit_prints_commit_none_recorded(
         self,
-    ):
+    ) -> None:
         self.feature(BODY.replace(f"First: {COMMIT}", "First"))
         self.assertEqual(
             self.view("repo#12.1")[:4],
@@ -2098,7 +2150,7 @@ class TaskViewTest(TaskStartCase):
             ],
         )
 
-    def test_epc_task_view_reads_a_closed_feature_issue(self):
+    def test_epc_task_view_reads_a_closed_feature_issue(self) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, state="closed")
         self.assertEqual(
@@ -2113,7 +2165,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_refuses_a_task_its_feature_issue_lists_not_naming_epc_task_add_by_a_bare_number(
         self,
-    ):
+    ) -> None:
         self.feature()
         self.refused(
             "view",
@@ -2122,13 +2174,13 @@ class TaskViewTest(TaskStartCase):
             "`epc task add 12 --title <title>`",
         )
 
-    def patch(self):
+    def patch(self) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 
-    def test_epc_task_view_repo_0_1_fix_y_prints_its_worktree_branch_and_review_range(self):
+    def test_epc_task_view_repo_0_1_fix_y_prints_its_worktree_branch_and_review_range(self) -> None:
         self.patch()
         self.assertEqual(
             self.view("repo#0.1", "fix/y"),
@@ -2142,7 +2194,7 @@ class TaskViewTest(TaskStartCase):
         )
         self.assertEqual(self.view("repo#0.1")[0], "repo#0.1 of fix/y")
 
-    def test_epc_task_view_of_a_landed_patch_says_it_landed_naming_epc_plan_add_pr(self):
+    def test_epc_task_view_of_a_landed_patch_says_it_landed_naming_epc_plan_add_pr(self) -> None:
         self.patch()
         self.finish_patch("fix/y", "fix: y")
         pull = max(self.host.pulls[REPO])
@@ -2151,7 +2203,7 @@ class TaskViewTest(TaskStartCase):
             f"worktree: none; repo#0.1 landed; run `epc plan add <epic> --pr {pull}`",
         )
 
-    def test_epc_task_view_repo_0_2_fix_y_refuses_naming_the_patchs_one_task(self):
+    def test_epc_task_view_repo_0_2_fix_y_refuses_naming_the_patchs_one_task(self) -> None:
         self.patch()
         self.refused(
             "view",
@@ -2164,7 +2216,7 @@ class TaskViewTest(TaskStartCase):
 
     def test_epc_task_view_repo_0_1_fix_y_prints_the_decisions_of_the_epic_its_prs_epic_line_names(
         self,
-    ):
+    ) -> None:
         self.patch()
         self.epic()
         self.host.pull(

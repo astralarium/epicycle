@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """A PR's or issue's Markdown body: sections, marked parts, Needs attention boxes, Decisions."""
+
+from __future__ import annotations
 
 import re
 import textwrap

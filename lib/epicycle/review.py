@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201, ANN202
 """epc review record and epc review view: a review's rounds, findings, rulings."""
+
+from __future__ import annotations
 
 import contextlib
 import fcntl
@@ -305,7 +309,7 @@ def modern(data):
     def word(value):
         return EARLIER.get(value, value) if isinstance(value, str) else value
 
-    def current(record):
+    def current(record) -> None:
         if isinstance(record, dict) and isinstance(record.get("rounds"), list) and valid(record):
             for held in record["rounds"]:
                 for found in held["findings"]:
@@ -443,7 +447,7 @@ def last_texts(text, rounds):
     return out
 
 
-def ruling_text(finding):
+def ruling_text(finding) -> str:
     ruling = finding.get("ruling")
     return (
         f": {ruling}" + (f": {finding['reason']}" if finding.get("reason") else "")
@@ -452,7 +456,7 @@ def ruling_text(finding):
     )
 
 
-def finding_line(number, finding):
+def finding_line(number, finding) -> str:
     where = f" {finding['at']}" if finding.get("at") else ""
     return f"F{number} {finding['kind']}{where}{ruling_text(finding)}"
 
@@ -466,7 +470,7 @@ def ranges(held):
     )
 
 
-def marked(data):
+def marked(data) -> str:
     """A record comment's opening line, encoding data."""
     encoded = (
         json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
@@ -606,7 +610,7 @@ def placed(review, sheets, home, at, rounds, texts, paths, rerun):
     ]
 
 
-def write(review, comment, text):
+def write(review, comment, text) -> None:
     session, holder = review.session, review.holder
     if comment is None:
         session.comment(holder.repo, holder.number, text)
@@ -638,7 +642,7 @@ def repo_of(ws, own):
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
-def patch_refusal(task, branch):
+def patch_refusal(task, branch) -> str:
     finish = tracking.finish_command(task, branch, tracking.MESSAGE)
     return (
         f"{task} is a patch's task, whose review needs no record; once `{finish}` opens its PR, run "
@@ -834,7 +838,7 @@ def is_epic(session, ws, held, host):
     )
 
 
-def merged_refusal(ws, session, pull, holder, cwd):
+def merged_refusal(ws, session, pull, holder, cwd) -> str:
     closed = f"{pull.reference} is merged, its feature review closed"
     found = tracking.epic_of(session, holder)
     if found:
@@ -1024,7 +1028,7 @@ def record(
 
 def recorded(
     ws, review, outputs, files, found, ruled, round_number, out, again, ran=None, check_file=None
-):
+) -> int:
     """Records in review's record the round of found, the findings of outputs;
     or the rulings ruled of files on round round_number;
     or the check round ran, (command, output)."""
@@ -1119,7 +1123,7 @@ def recorded(
     return 0
 
 
-def unchanged(review, rounds, texts, found, out, ran=None):
+def unchanged(review, rounds, texts, found, out, ran=None) -> bool:
     """Prints a rerun of the last round as recorded and returns True.
     Refuses other findings on its heads, unless the last round holds a defect ruled fixed
     and each other defect ruled in PASSING, which a new round confirms: then returns False."""
@@ -1154,7 +1158,7 @@ def names_pulls(reason):
     ]
 
 
-def rule(ws, review, rounds, number, ruled):
+def rule(ws, review, rounds, number, ruled) -> None:
     if not 1 <= number <= len(rounds):
         if not rounds and review.task and landed(review):
             raise Failure(landed_refusal(ws, review))
@@ -1235,7 +1239,7 @@ def round_lines(rounds, text=None, item=""):
     return out
 
 
-def view(item, cwd=None, out=sys.stdout):
+def view(item, cwd=None, out=sys.stdout) -> int:
     """Prints the context of the feature or epic review of item:
     the range since its last round in each repo, the rounds' findings and rulings,
     and the feature's and the epic's Decisions."""
@@ -1285,14 +1289,14 @@ def left_words(left):
     )
 
 
-def confirming(left):
+def confirming(left) -> str:
     """The words on the confirmed ruling, where left holds a defect ruled fixed."""
     if any(ruling == "fixed" for _, ruling in left):
         return "; a fix a test or command confirms is ruled `F<n> confirmed: <test or command>`"
     return ""
 
 
-def ruling_fix(item, number):
+def ruling_fix(item, number) -> str:
     return (
         f"record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
         f"run `epc review record {item} --round {number} --file <rulings>`"
@@ -1382,7 +1386,7 @@ def documented(session, pull, rounds, cwd):
     def named(held):
         return f"#{held.number}" if held.repo.lower() == pull.repo.lower() else held.reference
 
-    def listed(item, rounds, names=None):
+    def listed(item, rounds, names=None) -> None:
         for number, held in enumerate(rounds, 1):
             for at, finding in enumerate(held["findings"], 1):
                 reason = finding.get("reason") or ""

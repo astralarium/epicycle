@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """Marked blocks where they change or merge: epc sync, epc pr ready and epc doctor."""
+
+from __future__ import annotations
 
 import json
 import shutil
@@ -21,11 +25,11 @@ REPO = "owner/consumer"
 T1 = "2026-01-01T00:00:00Z"
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_epicycle.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
@@ -34,14 +38,14 @@ def line_of(path, name):
     return lines.index(f"<!-- epicycle:{name} -->") + 1
 
 
-def edited(path, old, new):
+def edited(path, old, new) -> None:
     text = path.read_text(encoding="utf-8")
     assert old in text, (path, old)
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
 class HostedCase(unittest.TestCase):
-    def host_setUp(self, scratch, repo):
+    def host_setUp(self, scratch, repo) -> None:
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
         self.host.repo(repo)
@@ -49,7 +53,7 @@ class HostedCase(unittest.TestCase):
         stubs = Path(tempfile.mkdtemp(dir=scratch))
         self.path = self.host.cli(stubs)
 
-    def pull(self, repo, primary, head, sha):
+    def pull(self, repo, primary, head, sha) -> None:
         self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True)
         git("config", f"branch.{head}.epc-checked", sha, cwd=primary)
         data = {
@@ -81,7 +85,7 @@ class HostedCase(unittest.TestCase):
 class BlockCase(KitTest, HostedCase):
     hosted = True
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.host_setUp(self.dir, REPO)
         self.main = self.consumer().resolve()
@@ -112,7 +116,7 @@ class BlockCase(KitTest, HostedCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def kit_at(self, version):
+    def kit_at(self, version) -> str:
         return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
 
     def feature(self):
@@ -142,7 +146,7 @@ class SyncTest(BlockCase):
 
     def test_epc_sync_reports_a_primary_checkouts_marked_block_that_differs_from_the_kit_its_checkout_pins_naming_the_fix_and_exits_1(
         self,
-    ):
+    ) -> None:
         edited(self.agents, "first bullet", "first changed bullet")
         commit(self.main, "docs: edit the block")
         result = self.sync(ok=False)
@@ -156,11 +160,13 @@ class SyncTest(BlockCase):
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
-    def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self):
+    def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self) -> None:
         result = self.sync()
         self.assertNotIn("block", result.stdout + result.stderr)
 
-    def test_epc_sync_compares_a_checkout_holding_no_pin_with_the_kit_the_workspace_pins(self):
+    def test_epc_sync_compares_a_checkout_holding_no_pin_with_the_kit_the_workspace_pins(
+        self,
+    ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
         self.edit_config(self.main, version="", commit="")
         commit(self.main, "chore: drop the pin")
@@ -175,7 +181,7 @@ class SyncTest(BlockCase):
 class DoctorTest(BlockCase):
     hosted = False
 
-    def test_epc_doctor_names_a_differing_block_and_a_differing_shim(self):
+    def test_epc_doctor_names_a_differing_block_and_a_differing_shim(self) -> None:
         edited(self.agents, "first bullet", "first changed bullet")
         shim = self.main / ".git" / "hooks" / "commit-msg"
         shim.write_text(shim.read_text() + "# edited\n")
@@ -204,28 +210,30 @@ class ReadyTest(BlockCase):
             fix,
         )
 
-    def assert_gate(self, result, sha, version):
+    def assert_gate(self, result, sha, version) -> None:
         opening, fix = self.gate_line(sha, version)
         self.assertIn(opening, result.stderr)
         self.assertIn(f"here: {fix}", result.stderr)
 
     def test_epc_pr_ready_refuses_a_pr_whose_head_holds_a_marked_block_differing_from_the_kit_its_head_commit_pins_naming_the_block_and_the_fix(
         self,
-    ):
+    ) -> None:
         feature = self.feature()
         edited(feature / "AGENTS.md", "first bullet", "first changed bullet")
         commit(feature, "docs: edit the block")
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.9.0")
 
-    def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(self):
+    def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(
+        self,
+    ) -> None:
         feature = self.feature()
         self.epc_at(feature, "update", "v0.10.0")
         commit(feature, "chore: update epicycle")
         self.assertIn("first bullet, revised", (feature / "AGENTS.md").read_text())
         self.ready_on(self.head(feature), ok=True)
 
-    def test_epc_pr_ready_refuses_a_pr_whose_head_moves_the_pin_and_leaves_its_blocks(self):
+    def test_epc_pr_ready_refuses_a_pr_whose_head_moves_the_pin_and_leaves_its_blocks(self) -> None:
         feature = self.feature()
         self.epc_at(feature, "update", "v0.10.0")
         git("checkout", "main", "--", "AGENTS.md", cwd=feature)
@@ -233,7 +241,9 @@ class ReadyTest(BlockCase):
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
 
-    def test_epc_pr_ready_compares_a_head_holding_no_pin_with_the_kit_the_workspace_pins(self):
+    def test_epc_pr_ready_compares_a_head_holding_no_pin_with_the_kit_the_workspace_pins(
+        self,
+    ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
         feature = self.feature()
         self.edit_config(feature, version="", commit="")
@@ -243,7 +253,7 @@ class ReadyTest(BlockCase):
 
     def test_epc_pr_ready_reads_the_head_commit_an_uncommitted_edit_of_a_block_in_a_worktree_changes_nothing(
         self,
-    ):
+    ) -> None:
         feature = self.feature()
         edited(feature / "AGENTS.md", "first bullet", "first changed bullet")
         commit(feature, "docs: edit the block")
@@ -253,7 +263,7 @@ class ReadyTest(BlockCase):
 
     def test_epc_pr_ready_fetches_a_head_no_checkout_of_the_workspace_holds_into_the_primary_checkout_and_reads_its_blocks_there(
         self,
-    ):
+    ) -> None:
         other = self.dir / "other"
         git("clone", "-q", self.origin, other, cwd=self.dir)
         git("switch", "-q", "-c", "feat/x", cwd=other)
@@ -275,7 +285,7 @@ class ReadyTest(BlockCase):
 
     def test_epc_pr_ready_refuses_naming_the_fix_where_the_workspace_lacks_the_version_folder_the_head_pins(
         self,
-    ):
+    ) -> None:
         feature = self.feature()
         self.edit_config(feature, version="v0.10.0", commit=test_epicycle.KIT_SECOND)
         commit(feature, "chore: move the pin")
@@ -287,7 +297,7 @@ class ReadyTest(BlockCase):
             result.stderr,
         )
 
-    def test_epc_pr_ready_passes_the_gate_for_a_head_whose_blocks_match(self):
+    def test_epc_pr_ready_passes_the_gate_for_a_head_whose_blocks_match(self) -> None:
         feature = self.feature()
         (feature / "notes.txt").write_text("notes\n")
         commit(feature, "docs: add notes")
@@ -296,7 +306,7 @@ class ReadyTest(BlockCase):
 
 
 class PlainRepoTest(HostedCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
         self.addCleanup(shutil.rmtree, self.ws, True)
         self.host_setUp(self.ws, "owner/kit")
@@ -321,7 +331,7 @@ class PlainRepoTest(HostedCase):
 
     def test_epc_pr_ready_compares_a_pr_of_the_kits_own_repo_with_the_blocks_of_its_head_commit(
         self,
-    ):
+    ) -> None:
         main = self.checkout(
             {
                 "bin/epc": "#!/bin/sh\n",
@@ -364,7 +374,9 @@ class PlainRepoTest(HostedCase):
             result.stderr,
         )
 
-    def test_epc_pr_ready_refuses_in_one_line_a_kit_head_whose_block_file_is_not_utf_8(self):
+    def test_epc_pr_ready_refuses_in_one_line_a_kit_head_whose_block_file_is_not_utf_8(
+        self,
+    ) -> None:
         main = self.checkout(
             {
                 "bin/epc": "#!/bin/sh\n",
@@ -384,7 +396,7 @@ class PlainRepoTest(HostedCase):
             result.stderr,
         )
 
-    def test_epc_pr_ready_passes_the_gate_for_a_repo_holding_no_marked_block(self):
+    def test_epc_pr_ready_passes_the_gate_for_a_repo_holding_no_marked_block(self) -> None:
         main = self.checkout({"README.md": "# Plain\n"})
         sha = git("rev-parse", "HEAD", cwd=main)
         git("branch", "feat/x", cwd=main)

@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201, ANN202
 """The feature issue of a branch in a repo, its task lines, its base and its PR."""
+
+from __future__ import annotations
 
 import re
 import shlex
@@ -44,7 +48,7 @@ def title_branch(title):
     return match.group(1) if match else None
 
 
-def started(branch, task):
+def started(branch, task) -> str:
     return f"In progress (`{task_branch(branch, task)}`)"
 
 
@@ -95,7 +99,7 @@ def fix_item(ws, issue):
     return str(issue.number) if len(ws.repos) == 1 else issue.reference
 
 
-def render(task, title, rank, status):
+def render(task, title, rank, status) -> str:
     named = f"{task}{' ' + title if title else ''}"
     if rank == CANCELLED:
         return f"- ~~{named}~~: {status}"
@@ -152,7 +156,7 @@ def moved(text, moves):
     return text, changes
 
 
-def write(session, issue, moves):
+def write(session, issue, moves) -> None:
     """Moves issue's task lines forward and prints each change."""
     edit = items.Edit(None, moved, moves)
     if session.edit_body(issue.repo, issue.number, edit):
@@ -169,7 +173,7 @@ def served(ws, repo):
 class Issues:
     """The open issues of repos through session, each repo read once."""
 
-    def __init__(self, session, repos):
+    def __init__(self, session, repos) -> None:
         self.session, self.repos, self.listed = session, repos, {}
 
     def opened(self, repo):
@@ -206,7 +210,7 @@ class Unread(Failure):
     """A feature issue the host leaves unread, or whose repo's origin has no provider.
     host: the host failed, so a rerun may read it."""
 
-    def __init__(self, text, reference, reason, host):
+    def __init__(self, text, reference, reason, host) -> None:
         super().__init__(text)
         self.reference, self.reason, self.host = reference, reason, host
 
@@ -307,21 +311,21 @@ BRANCH, MESSAGE, SECTIONS = (
 )
 
 
-def no_issue(branch, repo):
+def no_issue(branch, repo) -> str:
     return f'{branch} has no feature issue in {repo}; open one titled "`{branch}`: <summary>"'
 
 
-def patch_task(repo):
+def patch_task(repo) -> str:
     return f"{repo}#0.1"
 
 
-def unread(branch, error, then):
+def unread(branch, error, then) -> str:
     if isinstance(error, provider.HostError):
         return f"epc: the feature issue of {branch} went unread: {error}; {then}"
     return f"{error}; {then}"
 
 
-def unwritten(issue, task, error, rerun):
+def unwritten(issue, task, error, rerun) -> None:
     """Prints the rerun; a refused write prints nothing, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
         return
@@ -414,7 +418,7 @@ def patch_fix(ws, repo, branch=None, landed=None, held=None):
     return start
 
 
-def check_patch(ws, repo, branch, task):
+def check_patch(ws, repo, branch, task) -> None:
     """Refuses a patch's task <repo>#0.<k> where branch has a feature issue,
     <repo>#0.1 has a task commit, or the task differs from <repo>#0.1.
     A host failure warns."""
@@ -457,7 +461,7 @@ def check_patch(ws, repo, branch, task):
         )
 
 
-def start(session, issue, branch, task):
+def start(session, issue, branch, task) -> None:
     """A host failure warns; Owned (another bot's feature) raises."""
     try:
         write(session, issue, [(task, STARTED, started(branch, task), None)])
@@ -466,7 +470,7 @@ def start(session, issue, branch, task):
     progress(session, issue)
 
 
-def progress(session, issue):
+def progress(session, issue) -> None:
     """Fails silently."""
     if not session.advance(issue, "In progress"):
         return
@@ -478,7 +482,7 @@ def progress(session, issue):
         pass
 
 
-def land(ws, repo, branch, task, commit, title, opening, rerun):
+def land(ws, repo, branch, task, commit, title, opening, rerun) -> None:
     """A failure warns, naming rerun: the `epc task finish` that redoes the step.
     Owned (another bot's feature) warns with its own message.
     A patch's task has no task line; it opens the patch's PR only, titled by title,
@@ -664,7 +668,7 @@ def with_base(text, line):
     return newline.join(lines)
 
 
-def owned_elsewhere(held, branch):
+def owned_elsewhere(held, branch) -> str:
     return (
         f"{branch} is owned by {held}, its feature issue's Owner line says; leave the branch, or at the "
         f"user's word run `epc worktree add {shlex.quote(branch)} --take`"
@@ -675,7 +679,7 @@ class Owned(items.Failure):
     """Refuses a write to a body another bot owns (owned_body)."""
 
 
-def owned_after(failed):
+def owned_after(failed) -> None:
     """Prints each of failed as an `epc:` line before Owned stops a command,
     so the refusal stands alone."""
     for failure in failed:
@@ -814,7 +818,7 @@ class Based:
     owners, with the agents' app: repo -> (login its Owner line names or None, the agents' bot).
     A host failure warns; Owned (another bot's feature) raises."""
 
-    def __init__(self, ws, repos, branch, base, take=False):
+    def __init__(self, ws, repos, branch, base, take=False) -> None:
         self.ws, self.branch, self.take = ws, branch, take
         self.bases, self.found, self.owners, self.unread, sessions = {}, {}, {}, {}, {}
         for repo in repos:
@@ -851,7 +855,7 @@ class Based:
             ["epc", "worktree", "add", self.branch, *named, *(["--take"] if self.take else [])]
         )
 
-    def refusal(self, repo, base):
+    def refusal(self, repo, base) -> str | None:
         found = self.bases.get(repo)
         if found is not None and found != base:
             return f"the base of {self.found[repo][1].reference} is {found}; pass --base {found}"
@@ -861,7 +865,7 @@ class Based:
         held, bot = self.owners.get(repo, (None, None))
         return held if held is not None and held.lower() != bot.lower() else None
 
-    def write(self, repo, base):
+    def write(self, repo, base) -> None:
         """A host failure warns; without take, another bot's feature raises Owned."""
         if repo not in self.found or self.found[repo][2]:
             return
@@ -1029,7 +1033,7 @@ class Opening:
     sections: an items.Sections, written as its sections.
     given: the --epic text or None."""
 
-    def __init__(self, epic, sections, given=None):
+    def __init__(self, epic, sections, given=None) -> None:
         self.epic, self.sections, self.given = epic, sections, given
 
 

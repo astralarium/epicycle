@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """The machine's check turn (lib/epicycle/lock.py): one command at a time under the cache folder."""
+
+from __future__ import annotations
 
 import errno
 import fcntl
@@ -124,7 +128,7 @@ CLEAN = {k: v for k, v in ENV.items() if k not in (lock.MARKER, "XDG_CACHE_HOME"
 
 
 class Take:
-    def __init__(self, process, out, err):
+    def __init__(self, process, out, err) -> None:
         self.process, self.out, self.err = process, out, err
         self.pid = process.pid
 
@@ -133,7 +137,7 @@ class Take:
 
 
 class LockTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-lock-test.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.cache = self.dir / "cache"
@@ -145,7 +149,7 @@ class LockTest(unittest.TestCase):
         self.addCleanup(self.stop_all)
         self.takes = 0
 
-    def stop_all(self):
+    def stop_all(self) -> None:
         for name in {p.name for p in self.dir.glob("spec-*")}:
             (self.dir / f"release-{name[len('spec-') :]}").touch()
         for process in self.processes:
@@ -165,7 +169,7 @@ class LockTest(unittest.TestCase):
             spec["release"] = str(self.dir / f"release-{name}")
         return [sys.executable, "-B", "-c", PROBE, json.dumps(spec)]
 
-    def release(self, name):
+    def release(self, name) -> None:
         (self.dir / f"release-{name}").touch()
 
     def driver(self, command, flags=()):
@@ -192,7 +196,7 @@ class LockTest(unittest.TestCase):
     def finish(self, take):
         return take.process.wait(timeout=TIMEOUT)
 
-    def until(self, predicate, what):
+    def until(self, predicate, what) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not predicate():
             if time.monotonic() > deadline:
@@ -202,19 +206,19 @@ class LockTest(unittest.TestCase):
     def logged(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def started(self, name):
+    def started(self, name) -> None:
         self.until(
             lambda: any(line.startswith(f"start {name} ") for line in self.logged()),
             f"{name} to start",
         )
 
-    def waiting(self, take):
+    def waiting(self, take) -> None:
         self.until(lambda: "waiting for" in take.stderr(), "the waiting line")
 
     def starts(self):
         return [line.split()[1] for line in self.logged() if line.startswith("start ")]
 
-    def held(self, check=None):
+    def held(self, check=None) -> bool | None:
         fd = os.open(check or self.check, os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -245,7 +249,7 @@ class LockTest(unittest.TestCase):
         fields = (line.split() for line in LOCKS.read_text().splitlines())
         return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
 
-    def queued(self, *pids, gone=()):
+    def queued(self, *pids, gone=()) -> None:
         """Waits until the waiters of pids hold their places in that order, and gone have left."""
         # After a kill Linux wakes every waiter behind it, each re-queuing once it runs.
         # A lock freed or a second kill meanwhile serves them out of arrival order.
@@ -270,14 +274,14 @@ class LockTest(unittest.TestCase):
     def environment(self, name):
         return json.loads((self.dir / f"env-{name}").read_text())
 
-    def marker(self, pid, check=None):
+    def marker(self, pid, check=None) -> str:
         return f"{pid}:{os.path.realpath(check or self.check)}"
 
 
 class TakeTest(LockTest):
     def test_a_command_run_in_a_turn_runs_while_the_launcher_holds_an_exclusive_flock_on_lock_check_of_the_cache_folder(
         self,
-    ):
+    ) -> None:
         take = self.holding()
         self.assertEqual(self.logged(), ["start holder held"])
         self.assertTrue(self.held())
@@ -287,7 +291,7 @@ class TakeTest(LockTest):
 
     def test_the_cache_folder_is_epicycle_cache_else_xdg_cache_home_epicycle_else_home_cache_epicycle_for_the_lock_and_for_the_launchers_releases_alike(
         self,
-    ):
+    ) -> None:
         home, xdg, own = self.dir / "home", self.dir / "xdg", self.dir / "own"
         cases = (
             ({"EPICYCLE_CACHE": str(own), "XDG_CACHE_HOME": str(xdg)}, own),
@@ -311,7 +315,7 @@ class TakeTest(LockTest):
 
     def test_a_take_under_a_relative_epicycle_cache_locks_the_folders_absolute_real_path_and_its_marker_holds_that_path(
         self,
-    ):
+    ) -> None:
         (self.dir / "real").mkdir()
         (self.dir / "link").symlink_to(self.dir / "real")
         (self.dir / "work").mkdir()
@@ -328,7 +332,7 @@ class TakeTest(LockTest):
             self.environment("relative")["env"][lock.MARKER], f"{take.pid}:{self.check}"
         )
 
-    def test_a_take_creates_the_lock_folder_and_its_files_where_they_are_missing(self):
+    def test_a_take_creates_the_lock_folder_and_its_files_where_they_are_missing(self) -> None:
         self.assertFalse(self.cache.exists())
         take = self.start(self.probe("first", release=False))
         self.assertEqual(self.finish(take), 0, take.stderr())
@@ -340,7 +344,7 @@ class TakeTest(LockTest):
         self.assertEqual(self.finish(take), 0, take.stderr())
         self.assertEqual(sorted(p.name for p in self.check.parent.iterdir()), ["check", "holder"])
 
-    def test_two_commands_in_two_workspaces_run_one_after_the_other(self):
+    def test_two_commands_in_two_workspaces_run_one_after_the_other(self) -> None:
         first, second = workspace(self.dir / "one", "v0.9.0"), workspace(self.dir / "two", "v0.9.0")
         takes = [
             self.start(self.probe(name, release=False, sleep=0.5), cwd=ws / "main" / "app")
@@ -357,12 +361,12 @@ class TakeTest(LockTest):
             ),
         )
 
-    def test_a_take_that_finds_the_lock_free_prints_no_waiting_line(self):
+    def test_a_take_that_finds_the_lock_free_prints_no_waiting_line(self) -> None:
         take = self.start(self.probe("free", release=False))
         self.assertEqual(self.finish(take), 0)
         self.assertEqual(take.stderr(), "")
 
-    def assert_waiting_line(self, where, cwd):
+    def assert_waiting_line(self, where, cwd) -> None:
         before = datetime.now().replace(microsecond=0)
         take = self.holding(cwd=cwd)
         waiter = self.start(self.probe("waiter", release=False))
@@ -381,24 +385,24 @@ class TakeTest(LockTest):
 
     def test_a_waiting_take_prints_one_line_naming_the_holders_branch_its_workspace_its_turns_start_date_and_time_and_its_pid_once(
         self,
-    ):
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assert_waiting_line(f"feat/data in {ws}", cwd=ws / "feat-data" / "app" / "src")
 
     def test_a_waiting_take_names_a_holder_on_a_detached_head_by_its_checkouts_path_within_the_workspace(
         self,
-    ):
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         git("checkout", "-q", "--detach", cwd=ws / "feat-data" / "app")
         self.assert_waiting_line(f"feat-data/app in {ws}", cwd=ws / "feat-data" / "app" / "src")
 
-    def test_a_waiting_take_names_a_holder_outside_a_workspace_by_its_checkouts_root(self):
+    def test_a_waiting_take_names_a_holder_outside_a_workspace_by_its_checkouts_root(self) -> None:
         project = checkout(self.dir / "project")
         self.assert_waiting_line(f"main in {project}", cwd=project / "src")
 
     def test_a_take_whose_current_directory_was_removed_runs_its_command_its_holders_line_naming_no_current_directory(
         self,
-    ):
+    ) -> None:
         gone = self.dir / "gone"
         gone.mkdir()
         argv = ["sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", *self.driver(self.probe("gone"))]
@@ -423,7 +427,7 @@ class TakeTest(LockTest):
         _, err = take.process.communicate(timeout=TIMEOUT)
         self.assertEqual((take.process.returncode, err), (0, b""))
 
-    def test_a_waiting_take_prints_waiting_for_another_check_where_holder_is_empty(self):
+    def test_a_waiting_take_prints_waiting_for_another_check_where_holder_is_empty(self) -> None:
         held = self.hold()
         waiter = self.start(self.probe("waiter", release=False))
         self.waiting(waiter)
@@ -433,7 +437,7 @@ class TakeTest(LockTest):
 
     def test_holder_holds_the_holders_line_during_the_turn_is_empty_after_it_and_both_files_stay_the_same_files(
         self,
-    ):
+    ) -> None:
         self.finish(self.start(self.probe("first", release=False)))
         files = [os.stat(path).st_ino for path in (self.check, self.holder)]
         take = self.holding()
@@ -445,20 +449,22 @@ class TakeTest(LockTest):
         self.assertEqual(self.holder.read_text(), "")
         self.assertEqual([os.stat(path).st_ino for path in (self.check, self.holder)], files)
 
-    def test_a_failing_command_returns_its_exit_status_frees_the_lock_and_empties_holder(self):
+    def test_a_failing_command_returns_its_exit_status_frees_the_lock_and_empties_holder(
+        self,
+    ) -> None:
         take = self.start(self.probe("failing", release=False, exit=3))
         self.assertEqual(self.finish(take), 3)
         self.assertFalse(self.held())
         self.assertEqual(self.holder.read_text(), "")
 
-    def test_a_command_ended_by_a_signal_returns_128_plus_the_signals_number(self):
+    def test_a_command_ended_by_a_signal_returns_128_plus_the_signals_number(self) -> None:
         take = self.start(self.probe("signalled", release=False, kill=int(signal.SIGUSR1)))
         self.assertEqual(self.finish(take), 128 + signal.SIGUSR1)
         self.assertFalse(self.held())
 
     def test_a_termination_or_a_hangup_sent_to_the_launcher_during_its_command_reaches_the_command_and_the_lock_is_freed_once_the_command_ends(
         self,
-    ):
+    ) -> None:
         for signum in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signal=signum.name):
                 name, signals = signum.name, self.dir / f"signals-{signum.name}"
@@ -474,7 +480,7 @@ class TakeTest(LockTest):
 
     def test_an_interrupt_sent_to_the_launcher_during_its_command_leaves_the_turn_held_until_the_command_ends_and_the_launcher_returns_the_commands_status(
         self,
-    ):
+    ) -> None:
         signals = self.dir / "signals"
         take = self.start(self.probe("interrupted", signals=str(signals), exit=4))
         self.started("interrupted")
@@ -489,7 +495,7 @@ class TakeTest(LockTest):
 
     def test_a_launcher_started_with_hangups_ignored_passes_none_on_and_its_command_keeps_them_ignored(
         self,
-    ):
+    ) -> None:
         signals = self.dir / "signals"
         take = self.start(self.probe("nohup", signals=str(signals)), flags=("--ignore-hup",))
         self.started("nohup")
@@ -502,7 +508,7 @@ class TakeTest(LockTest):
 
     def test_the_command_runs_from_the_current_directory_with_the_callers_environment_and_streams_plus_the_marker(
         self,
-    ):
+    ) -> None:
         (self.dir / "work").mkdir()
         env = dict(self.env, PROBE_VARIABLE="value")
         command = self.probe("streams", release=False, echo=True, env=str(self.dir / "env-streams"))
@@ -526,7 +532,7 @@ class TakeTest(LockTest):
 
     def test_a_take_inside_a_turn_its_marker_holding_the_holders_pid_and_its_locks_path_runs_at_once(
         self,
-    ):
+    ) -> None:
         holder = self.holding()
         line = self.holder.read_text()
         nested = self.start(
@@ -543,7 +549,7 @@ class TakeTest(LockTest):
 
     def test_a_take_inside_a_turn_that_dropped_its_environment_runs_at_once_the_holder_is_its_ancestor(
         self,
-    ):
+    ) -> None:
         inner = self.driver(self.probe("inner", release=False, env=str(self.dir / "env-inner")))
         # The shell forks the inner take,
         # as it runs a command after it: the holder is a grandparent.
@@ -553,7 +559,7 @@ class TakeTest(LockTest):
         self.assertEqual(self.logged(), ["start inner held", "end inner"])
         self.assertEqual(self.environment("inner")["env"][lock.MARKER], self.marker(take.pid))
 
-    def test_a_take_carrying_the_marker_of_an_ended_turn_waits_for_the_current_holder(self):
+    def test_a_take_carrying_the_marker_of_an_ended_turn_waits_for_the_current_holder(self) -> None:
         ended = self.start(self.probe("ended", release=False, env=str(self.dir / "env-ended")))
         self.assertEqual(self.finish(ended), 0)
         marker = self.environment("ended")["env"][lock.MARKER]
@@ -569,7 +575,7 @@ class TakeTest(LockTest):
 
     def test_a_take_carrying_the_marker_of_a_dead_holder_still_named_in_holder_waits_for_the_lock(
         self,
-    ):
+    ) -> None:
         dead = subprocess.Popen(["true"])
         dead.wait()
         held = self.hold(line=f"main in {self.dir}, since 2026-01-01 00:00:00, pid {dead.pid}\n")
@@ -585,7 +591,9 @@ class TakeTest(LockTest):
         self.assertEqual(self.logged()[0], "start late held")
         self.assertEqual(self.environment("late")["env"][lock.MARKER], self.marker(late.pid))
 
-    def test_a_take_outside_a_turn_with_no_marker_and_no_ancestor_holding_the_lock_waits(self):
+    def test_a_take_outside_a_turn_with_no_marker_and_no_ancestor_holding_the_lock_waits(
+        self,
+    ) -> None:
         holder = self.holding()
         outside = self.start(self.probe("outside", release=False))
         self.waiting(outside)
@@ -596,7 +604,7 @@ class TakeTest(LockTest):
         self.assertEqual(self.starts(), ["holder", "outside"])
         self.finish(holder)
 
-    def test_a_take_that_finds_the_marker_while_the_lock_is_free_takes_the_lock(self):
+    def test_a_take_that_finds_the_marker_while_the_lock_is_free_takes_the_lock(self) -> None:
         take = self.start(
             self.probe("marked", env=str(self.dir / "env-marked")),
             env=dict(self.env, **{lock.MARKER: self.marker(os.getpid())}),
@@ -608,7 +616,7 @@ class TakeTest(LockTest):
         self.release("marked")
         self.assertEqual(self.finish(take), 0)
 
-    def test_a_take_whose_marker_names_another_lock_takes_its_own(self):
+    def test_a_take_whose_marker_names_another_lock_takes_its_own(self) -> None:
         other = self.dir / "other"
         other_check = other / "lock" / "check"
         sleeper = subprocess.Popen(["sleep", "60"])
@@ -634,7 +642,7 @@ class TakeTest(LockTest):
     @unittest.skipIf(os.geteuid() == 0, "root writes any folder")
     def test_a_lock_folder_that_cannot_be_written_refuses_in_one_line_naming_the_path_the_error_and_allow_writes_to_the_folder(
         self,
-    ):
+    ) -> None:
         for shape in ("cache folder", "lock folder"):
             with self.subTest(shape):
                 closed = self.dir / shape.replace(" ", "-")
@@ -660,7 +668,7 @@ class TakeTest(LockTest):
 
     def test_a_flock_the_file_system_refuses_refuses_in_one_line_naming_the_path_the_error_and_set_epicycle_cache_to_a_local_folder(
         self,
-    ):
+    ) -> None:
         take = self.start(self.probe("refused", release=False), flags=("--refuse-flock",))
         self.assertEqual(self.finish(take), lock.REFUSED)
         self.assertEqual(
@@ -670,7 +678,7 @@ class TakeTest(LockTest):
         )
         self.assertEqual(self.logged(), [])
 
-    def test_no_take_runs_its_command_outside_the_lock(self):
+    def test_no_take_runs_its_command_outside_the_lock(self) -> None:
         names = ("a", "b", "c", "d")
         takes = [self.start(self.probe(name, release=False, sleep=0.2)) for name in names]
         for take in takes:
@@ -681,7 +689,7 @@ class TakeTest(LockTest):
             name = start.split()[1]
             self.assertEqual((start, end), (f"start {name} held", f"end {name}"))
 
-    def test_a_probe_waiting_for_its_release_exits_once_its_folder_is_gone(self):
+    def test_a_probe_waiting_for_its_release_exits_once_its_folder_is_gone(self) -> None:
         folder = self.dir / "gone"
         folder.mkdir()
         spec = json.dumps({"release": str(folder / "release")})
@@ -692,7 +700,7 @@ class TakeTest(LockTest):
 
 
 class OrderTest(LockTest):
-    def test_paced_waiters_take_the_lock_in_the_order_they_arrived(self):
+    def test_paced_waiters_take_the_lock_in_the_order_they_arrived(self) -> None:
         held = self.hold()
         takes = self.paced("a", "b", "c", "d")
         held.close()
@@ -700,7 +708,7 @@ class OrderTest(LockTest):
             self.assertEqual(self.finish(take), 0)
         self.assertEqual(self.starts(), ["a", "b", "c", "d"])
 
-    def test_a_waiter_killed_while_it_waits_leaves_the_order_of_the_rest(self):
+    def test_a_waiter_killed_while_it_waits_leaves_the_order_of_the_rest(self) -> None:
         held = self.hold()
         takes = self.paced("a", "b", "c", "d")
         takes["b"].process.kill()
@@ -713,7 +721,7 @@ class OrderTest(LockTest):
 
     def test_a_termination_or_a_hangup_sent_to_a_waiting_take_ends_it_its_command_unrun_and_the_rest_keep_their_order(
         self,
-    ):
+    ) -> None:
         held = self.hold()
         takes = self.paced("a", "b", "c", "d")
         takes["a"].process.send_signal(signal.SIGTERM)
@@ -727,7 +735,7 @@ class OrderTest(LockTest):
             self.assertEqual(self.finish(takes[name]), 0)
         self.assertEqual(self.starts(), ["b", "d"])
 
-    def test_an_interrupt_sent_to_a_waiting_take_ends_it_its_command_unrun(self):
+    def test_an_interrupt_sent_to_a_waiting_take_ends_it_its_command_unrun(self) -> None:
         held = self.hold()
         takes = self.paced("a", "b")
         takes["a"].process.send_signal(signal.SIGINT)
@@ -744,7 +752,7 @@ class OrderTest(LockTest):
 
     def test_a_waiting_take_that_watches_its_parent_leaves_the_queue_with_exit_status_75_once_the_parent_is_killed_and_runs_no_command(
         self,
-    ):
+    ) -> None:
         held = self.hold()
         status = self.dir / "status"
         parent = self.start(
@@ -769,7 +777,7 @@ class OrderTest(LockTest):
 
     def test_a_waiting_take_that_watches_no_parent_keeps_its_place_once_its_parent_is_gone_and_runs_its_command_in_its_turn(
         self,
-    ):
+    ) -> None:
         held = self.hold()
         status = self.dir / "status"
         parent = self.start(
@@ -793,7 +801,7 @@ class OrderTest(LockTest):
 
     def test_a_commands_process_left_running_after_its_launcher_is_killed_holds_the_turn_until_it_exits(
         self,
-    ):
+    ) -> None:
         holder = self.holding()
         waiter = self.start(self.probe("next", release=False))
         self.waiting(waiter)
@@ -810,7 +818,7 @@ class OrderTest(LockTest):
 
     def test_a_take_waiting_on_a_turn_whose_launcher_is_gone_names_lsof_on_the_lock_file_else_fuser(
         self,
-    ):
+    ) -> None:
         holder = self.holding()
         line = self.holder.read_text().strip()
         holder.process.kill()
@@ -835,7 +843,9 @@ class OrderTest(LockTest):
                 )
         self.release("holder")
 
-    def test_a_process_left_running_after_the_launcher_passes_on_a_termination_holds_no_turn(self):
+    def test_a_process_left_running_after_the_launcher_passes_on_a_termination_holds_no_turn(
+        self,
+    ) -> None:
         left = self.dir / "left-passing"
         take = self.start(self.probe("passing", leave=str(left)))
         self.started("passing")
@@ -847,7 +857,9 @@ class OrderTest(LockTest):
         self.assertEqual(self.finish(later), 0)
         self.assertEqual(later.stderr(), "")
 
-    def test_a_process_that_a_command_leaves_running_after_the_command_exits_holds_no_turn(self):
+    def test_a_process_that_a_command_leaves_running_after_the_command_exits_holds_no_turn(
+        self,
+    ) -> None:
         left = self.dir / "left-sleep"
         first = self.start(self.probe("leaving", release=False, leave=str(left)))
         self.assertEqual(self.finish(first), 0)
@@ -859,7 +871,7 @@ class OrderTest(LockTest):
 
     def test_a_take_started_by_a_process_holding_the_turns_descriptor_after_its_launcher_is_gone_runs_at_once(
         self,
-    ):
+    ) -> None:
         ready, go = self.dir / "ready", self.dir / "go"
         nested = self.driver(self.probe("nested", release=False))
         outer = self.start(
@@ -885,7 +897,7 @@ class OrderTest(LockTest):
 
     def test_a_take_that_finds_the_lock_freed_after_its_first_try_takes_the_turn_and_releases_it(
         self,
-    ):
+    ) -> None:
         script = (
             "import fcntl, os, sys\n"
             "from epicycle import lock\n"
@@ -915,7 +927,7 @@ class OrderTest(LockTest):
         )
         self.assertEqual((result.stdout, result.stderr), ("1\n0 True True\n", ""))
 
-    def test_a_command_that_redirects_descriptor_3_keeps_the_turn(self):
+    def test_a_command_that_redirects_descriptor_3_keeps_the_turn(self) -> None:
         redirect = " ".join(f"{fd}</dev/null" for fd in range(3, 10))
         take = self.start(
             ["sh", "-c", f'exec {redirect}; exec "$@"', "sh", *self.probe("redirected")]

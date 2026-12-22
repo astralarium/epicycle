@@ -1,0 +1,14 @@
+[environment]
+python-version = "3.9"
+extra-paths = ["lib", "tests"]
+
+[rules]
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+unused-ignore-comment = "ignore"
+
+[analysis]
+respect-type-ignore-comments = false
+
+[terminal]
+output-format = "concise"

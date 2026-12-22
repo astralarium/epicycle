@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Marked-block verification by `python3 -m epicycle.check`."""
+
+from __future__ import annotations
 
 import os
 import re
@@ -28,17 +32,19 @@ def reword(text, index):
     return text[: word.start()] + "changed" + text[word.end() :], word.group()
 
 
-def marked(name, text):
+def marked(name, text) -> str:
     marker = f"<!-- epicycle:{name} -->\n"
     return f"{marker}{text}{marker}"
 
 
 class VerificationTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-lean-hook.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    def test_python3_m_epicycle_check_names_each_marked_block_that_differs_from_the_kits(self):
+    def test_python3_m_epicycle_check_names_each_marked_block_that_differs_from_the_kits(
+        self,
+    ) -> None:
         work = self.dir / "work"
         (work / ".git").mkdir(parents=True)
         conventions = CONVENTIONS.read_text(encoding="utf-8")

@@ -1,5 +1,7 @@
 """The environment table: each variable's read and the copy a child process takes."""
 
+from __future__ import annotations
+
 import os
 import re
 import sys
@@ -15,7 +17,7 @@ from epicycle import environment  # noqa: E402
 class VariableTest(unittest.TestCase):
     def test_a_variable_unset_or_empty_reads_as_its_default_and_one_holding_no_default_as_the_empty_string(
         self,
-    ):
+    ) -> None:
         with mock.patch.dict(os.environ, {"EPICYCLE_REMOTE": "", "EPICYCLE_USER": ""}):
             os.environ.pop("EPICYCLE_GITHUB_API", None)
             os.environ.pop("EPICYCLE_AGENT", None)
@@ -24,12 +26,14 @@ class VariableTest(unittest.TestCase):
             self.assertEqual(environment.USER.read(), "")
             self.assertEqual(environment.AGENT.read(), "")
 
-    def test_a_read_takes_the_mapping_its_caller_passes_in_place_of_the_process_environment(self):
+    def test_a_read_takes_the_mapping_its_caller_passes_in_place_of_the_process_environment(
+        self,
+    ) -> None:
         with mock.patch.dict(os.environ, {"EPICYCLE_USER": "process"}):
             self.assertEqual(environment.USER.read({"EPICYCLE_USER": "given"}), "given")
             self.assertEqual(environment.USER.read({}), "")
 
-    def test_a_read_takes_the_process_environment_as_it_stands_at_the_call(self):
+    def test_a_read_takes_the_process_environment_as_it_stands_at_the_call(self) -> None:
         with mock.patch.dict(os.environ, {"EPICYCLE_USER": "first"}):
             self.assertEqual(environment.USER.read(), "first")
             os.environ["EPICYCLE_USER"] = "second"
@@ -37,7 +41,7 @@ class VariableTest(unittest.TestCase):
 
     def test_the_copy_a_child_process_takes_holds_the_process_environment_less_the_names_given(
         self,
-    ):
+    ) -> None:
         with mock.patch.dict(os.environ, {"EPICYCLE_USER": "a", "EPICYCLE_AGENT": "1"}):
             taken = environment.copy(without=("EPICYCLE_USER",))
             self.assertNotIn("EPICYCLE_USER", taken)
@@ -47,7 +51,7 @@ class VariableTest(unittest.TestCase):
 
 
 class TableTest(unittest.TestCase):
-    def test_the_module_imports_os_alone(self):
+    def test_the_module_imports_os_alone(self) -> None:
         source = (ROOT / "lib" / "epicycle" / "environment.py").read_text()
         self.assertEqual(re.findall(r"^(?:import|from) (\S+)", source, re.M), ["__future__", "os"])
 

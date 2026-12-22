@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202, ANN205, ANN206
 """`epc setup`: sets up the current folder as a workspace and adopts the workflow in its repos."""
 
 from __future__ import annotations
@@ -232,7 +234,7 @@ class Stopped(Exception):
 class Refused(Exception):
     """A host write refused; the message names what went unwritten."""
 
-    def __init__(self, what, error, gone=None):
+    def __init__(self, what, error, gone=None) -> None:
         super().__init__(what)
         self.what = what  # what went unwritten
         self.error = error  # the HostError
@@ -247,7 +249,7 @@ def writing(what, gone=None):
         raise Refused(what, error, gone) from None
 
 
-def refused_line(error, rerun):
+def refused_line(error, rerun) -> str:
     if not isinstance(error, Refused):
         return f"{error}; run {rerun}"
     fix = f"{error.gone}, then " if error.gone and error.error.status == 410 else ""
@@ -413,7 +415,7 @@ class Host:
     user_session is the user's Session; it reads a repo's write access,
     which an installation token's answer leaves false."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
         self.github = provider.PROVIDERS[0]
         try:
@@ -496,7 +498,7 @@ def prerequisite_lines(host, cwd, python=tuple(sys.version_info[:2])):
     return out + list(filter(None, [gh_line(host), agent.app_problem(cwd)]))
 
 
-def gh_line(host):
+def gh_line(host) -> str | None:
     if not host.gh:
         return f"gh: not found; install gh from {GH_INSTALL}, then run `gh auth login`"
     try:
@@ -508,7 +510,7 @@ def gh_line(host):
     return "gh: logged out; run `gh auth login`"
 
 
-def web_url(details):
+def web_url(details) -> str:
     return f"https://github.com/{details.repo}/{'pull' if details.kind == 'pr' else 'issues'}/{details.number}"
 
 
@@ -588,7 +590,7 @@ class Repo:
     def several(self):
         return len(self.issues) > 1
 
-    def line(self):
+    def line(self) -> str:
         where = f" ({self.url})" if self.url else ""
         issue = f"adoption issue {self.adoption.url}" if self.adoption else None
         issues = ISSUES.format(refs=joined(self.issues)) if self.several else None
@@ -733,7 +735,7 @@ class Doctor:
     installs: list = field(default_factory=list)
 
     @property
-    def passed(self):
+    def passed(self) -> bool:
         return not self.problems
 
     def fixes(self):
@@ -904,7 +906,7 @@ def reread(held, host):
     return state, repos
 
 
-def stop_at_issues(state, repos):
+def stop_at_issues(state, repos) -> None:
     """Prints the state and stops at the first kind found, naming each repo:
     several open adoption issues; issues or PRs GitHub leaves unread;
     an adoption begun in another workspace in a repo it converts or adds, not set up."""
@@ -985,7 +987,7 @@ def read_issues(repo, host):
     return repo
 
 
-def read_pull(repo, host):
+def read_pull(repo, host) -> None:
     repo.pull, unread = host.pull(repo.url)
     repo.unread = repo.unread or unread
 
@@ -1201,7 +1203,7 @@ def misfit(what, fix, mode):
     return Failure(f"{what}; {fix if mode != APPLY else 'run `epc setup --plan`'}")
 
 
-def check_answers(state, answers, repos, mode):
+def check_answers(state, answers, repos, mode) -> None:
     folder, kind, takes = state.folder, state.kind, TAKES[state.kind]
     for key in ("dir", "move"):
         if getattr(answers, key) and key not in takes:
@@ -1391,7 +1393,7 @@ def plan_closing(state, repos, answers, held=(), pending=True, install=False):
     return [line] + ([apply_command(answers)] if line.endswith(PLAN_COMMAND) else [])
 
 
-def restart(env, root, folder):
+def restart(env, root, folder) -> str:
     """The step after the building, up to the command it runs:
     resuming this conversation in the workspace root
     where the session's folder is root and the agent is known,
@@ -1468,7 +1470,7 @@ def install_steps(state, repos, answers):
     ]
 
 
-def check_installed(state, repos, answers):
+def check_installed(state, repos, answers) -> None:
     slug, left = uninstalled(state, repos, answers.adopted)
     if left:
         raise Failure(f"{agent.not_installed(slug, joined(left))}, then run {AGAIN}")
@@ -1564,11 +1566,11 @@ def workspace_plan_lines(state, answers, repos):
     )
 
 
-def apply_command(answers):
+def apply_command(answers) -> str:
     return f"epc setup --apply <<'EOF'\n{answers.json()}\nEOF"
 
 
-def end_command(name):
+def end_command(name) -> str:
     return f"epc setup --end {name}"
 
 
@@ -1618,7 +1620,7 @@ def build(state, answers, rerun):
     return run_epc(["convert", "--worktrees"], state.home, rerun)
 
 
-def add_and_move(root, answers, moves, rerun):
+def add_and_move(root, answers, moves, rerun) -> None:
     held = layout.read_workspace(root).repos
     for name, url in answers.urls.items():
         if name not in held:
@@ -1648,7 +1650,7 @@ def apply(state, given, repos, env):
     return [f"built the workspace {root}", resume_line(env, root, folder, given)]
 
 
-def resume_line(env, root, folder, answers):
+def resume_line(env, root, folder, answers) -> str:
     return f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
 
 
@@ -1732,7 +1734,7 @@ def adoption_body(text, number, name):
     return tracking.put(text, f"{name}#{number}.1", tracking.PLANNED, "Planned", title=TASK_TITLE)
 
 
-def open_adoption(repos, session):
+def open_adoption(repos, session) -> None:
     """Gives each of repos its open adoption issue: the issue opened in the repo where none is open,
     of the Feature issue type where the host offers it, holding its adoption task's line."""
     for repo in repos:
@@ -1806,7 +1808,7 @@ def merged(data, adopt):
     return out
 
 
-def set_check(repo, answers, rerun):
+def set_check(repo, answers, rerun) -> None:
     """Merges repo's adopt object into the epicycle.json of its task worktree,
     runs the checkout setup there, unless skipped, and commits the file,
     its pre-commit hook running the check; a failure restores the file and stops."""
@@ -1835,7 +1837,7 @@ def commit(path, message, rerun, *paths, refuse=True):
     return code
 
 
-def adopt(state, repos, answers, host, rerun):
+def adopt(state, repos, answers, host, rerun) -> None:
     """Runs the adoption's steps for each repo answers adopt,
     each step for every repo before the next: the issue, the feature worktrees, the task worktrees,
     the install and its commit, the checkout setup and the check, committed."""
@@ -1904,7 +1906,7 @@ def blocked(state, repos):
     return [repo for repo in repos if repo.stage is None and remote_branch(repo)]
 
 
-def delete_item(repo, verb="run"):
+def delete_item(repo, verb="run") -> str:
     return f"{verb} `git -C {shlex.quote(str(repo.primary))} push --no-verify origin --delete {FEATURE}`"
 
 
@@ -1926,13 +1928,13 @@ def item_lines(state, repos):
     )
 
 
-def deletion(held):
+def deletion(held) -> str:
     return (
         f"the user deletes the remote branch {FEATURE} of {', '.join(repo.name for repo in held)}"
     )
 
 
-def confirm_line(answers, held=(), install=False):
+def confirm_line(answers, held=(), install=False) -> str:
     then = "they install the agents' app and confirm" if install else "they confirm"
     then += f" and {deletion(held)}" if held else ""
     return f"{CONFIRM} {then}, run:\n{apply_command(answers)}"
@@ -1993,7 +1995,7 @@ def starts(repos, answers):
     )
 
 
-def reopen_waits(names):
+def reopen_waits(names) -> str:
     if len(names) == 1:
         return f"the user reopens {names[0]}'s PR or asks to end {names[0]}'s adoption"
     owners = " and ".join(f"{name}'s" for name in names)

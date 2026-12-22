@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """Build and keep a workspace of checkouts pinned to a kit release, with its worktrees and hooks.
 
 Usage: epc [--kit <version>] <command> [<arguments>]
@@ -16,7 +18,7 @@ KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
 
 
-def refuse(label, error):
+def refuse(label, error) -> None:
     for line in filter(None, str(error).splitlines()):
         print(f"epc {label}: {line}", file=sys.stderr)
 
@@ -142,7 +144,7 @@ KIT_ENV = kit_config.project_env()
 
 
 class Releases(launcher.Releases):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.listed = {}  # release -> commit, as listed_releases() last read them
 
@@ -411,7 +413,7 @@ def runs_installer(folder):
     return launcher.same_kit(folder, KIT)
 
 
-def lay_out(root, update, text, config, version, commit, texts):
+def lay_out(root, update, text, config, version, commit, texts) -> int:
     """Fills the checkout's blocks from texts, pins it and writes the repo's shims;
     a version of None, the kit's working tree a workspace pinned to main runs, writes no pin."""
     problems = config_problems(config, pinned=update and version is not None)
@@ -475,7 +477,7 @@ def lay_out(root, update, text, config, version, commit, texts):
     return 0
 
 
-def print_notes(pin, notes):
+def print_notes(pin, notes) -> None:
     """notes is [(release, its notes)]."""
     print(f"epc: release notes since {pin}; make the edits they name:")
     for version, message in notes:
@@ -778,7 +780,7 @@ def entry_doubles(workspace, repo, primary):
     ]
 
 
-def no_note(workspace, repo):
+def no_note(workspace, repo) -> str:
     note = Path(
         os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)
     ).as_posix()
@@ -872,7 +874,7 @@ def fork_lines(workspace, repo, rel, sessions):
     ], []
 
 
-def fix_settings(yes):
+def fix_settings(yes) -> int:
     """Applies the changes once the user answers yes at the terminal, or unasked where yes.
     Returns 1 where a read or a change failed."""
     from epicycle import agent
@@ -1014,7 +1016,7 @@ def app_lines(workspace):
     return agent.doctor(workspace.root, repos) if repos else ([], [])
 
 
-def report(problems, notices, ok):
+def report(problems, notices, ok) -> int:
     for notice in notices:
         print(f"epc doctor: {notice}")
     for problem in problems:
@@ -1089,7 +1091,7 @@ def doctor(fix: bool = False, yes: bool = False) -> int:
     )
 
 
-def check(merge):
+def check(merge) -> int:
     """Runs in the machine's check turn; warns where the checkout holds no check."""
     found = layout.find_workspace(Path.cwd())
     if found is None:

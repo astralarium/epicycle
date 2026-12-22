@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The deliver skill's `epc` commands and PR template match `epc`."""
+
+from __future__ import annotations
 
 import re
 import sys
@@ -30,7 +34,7 @@ def epc_options(command):
 
 
 class DeliverTest(unittest.TestCase):
-    def test_each_epc_command_and_option_the_skill_names_is_one_epc_accepts(self):
+    def test_each_epc_command_and_option_the_skill_names_is_one_epc_accepts(self) -> None:
         raw = DELIVER.read_text(encoding="utf-8")
         spans = [s for s in SPAN.findall(raw) if s.startswith("epc ")]
         self.assertTrue(spans)
@@ -55,7 +59,7 @@ class DeliverTest(unittest.TestCase):
 class PrTemplateTest(unittest.TestCase):
     def test_the_pr_templates_headings_are_the_sections_epc_pr_body_orders_and_its_needs_attention_line_is_the_one_epc_writes(
         self,
-    ):
+    ) -> None:
         text = (TEMPLATES / "pr.md.tmpl").read_text(encoding="utf-8")
         self.assertEqual(tuple(re.findall(r"(?m)^#+ (.+)$", text)), body.PR_SECTIONS)
         lines = text.splitlines()

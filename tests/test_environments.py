@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """The environments the tests pass to git and epc, each with the lock's folder temporary."""
+
+from __future__ import annotations
 
 import importlib.util
 import os
@@ -98,7 +102,7 @@ def epc_envs(call, case):
 
 class EnvironmentsTest(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls.caller = Path(tempfile.mkdtemp(prefix="epicycle-caller.")).resolve()
         held = cls.caller / "epicycle"
         caller = {
@@ -127,10 +131,10 @@ class EnvironmentsTest(unittest.TestCase):
                     case.doCleanups()
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         shutil.rmtree(cls.caller, ignore_errors=True)
 
-    def assert_temporary(self, env, where):
+    def assert_temporary(self, env, where) -> None:
         folder = lock_folder(env)
         self.assertTrue(
             folder.is_relative_to(Path(tempfile.gettempdir()).resolve()), (where, folder)
@@ -140,14 +144,14 @@ class EnvironmentsTest(unittest.TestCase):
 
     def test_each_module_level_environment_of_the_tests_resolves_the_locks_folder_under_a_temporary_folder_whatever_cache_folder_its_caller_holds(
         self,
-    ):
+    ) -> None:
         for name in MODULE_LEVEL:
             with self.subTest(module=name):
                 self.assert_temporary(self.modules[name].ENV, name)
 
     def test_each_environment_test_tracking_test_items_test_plan_add_test_epic_and_test_watch_build_for_epc_holds_tests_bin_first_on_path_and_a_cache_folder_under_a_temporary_folder(
         self,
-    ):
+    ) -> None:
         self.assertEqual(self.modules["test_tracking"].ENV["PATH"].split(os.pathsep)[0], BIN)
         for where, envs, _, _ in self.calls:
             with self.subTest(where=where):
@@ -157,7 +161,7 @@ class EnvironmentsTest(unittest.TestCase):
 
     def test_an_epc_helper_keeps_tests_bin_first_on_path_where_its_call_passes_a_path_of_its_own(
         self,
-    ):
+    ) -> None:
         own = [(where, envs, first) for where, envs, first, _ in self.calls if first]
         self.assertEqual(len(own), 5)
         for where, envs, first in own:
@@ -166,7 +170,7 @@ class EnvironmentsTest(unittest.TestCase):
 
     def test_a_cache_folder_the_host_stubs_environment_holds_stands_in_the_environments_built_on_it(
         self,
-    ):
+    ) -> None:
         for where, envs, _, cache in self.calls:
             with self.subTest(where=where):
                 self.assertEqual(envs[0]["XDG_CACHE_HOME"], cache)

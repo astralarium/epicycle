@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """The workspace root as the agent harness: the files a session opened at the workspace loads."""
 
 from __future__ import annotations
@@ -129,7 +131,7 @@ def conventions_note(workspace, repo):
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
 
-def toml_string(text, multiline=False):
+def toml_string(text, multiline=False) -> str:
     out = []
     for c in text:
         if c in '"\\':
@@ -192,7 +194,7 @@ def is_kit_codex_agent(path):
         return f.readline().startswith(CODEX_MARK.encode())
 
 
-def has_hook(settings, command):
+def has_hook(settings, command) -> bool:
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     for entry in entries if isinstance(entries, list) else []:
@@ -275,7 +277,7 @@ def allow_writes(data, rel):
     return member(filesystem, "allowWrite", list, f"{rel}: sandbox.filesystem", [])
 
 
-def codex_roots_line(folder):
+def codex_roots_line(folder) -> str:
     return f"{CODEX_ROOTS} = [{toml_string(str(folder))}]"
 
 
@@ -391,12 +393,12 @@ class Harness:
     notes    each entry left out, with why
     """
 
-    def __init__(self, workspace, tree, dry=False):
+    def __init__(self, workspace, tree, dry=False) -> None:
         self.workspace, self.tree, self.dry = workspace, Path(tree), dry
         self.root = Path(workspace.root)
         self.changed, self.stale, self.notes = [], [], []
 
-    def remove(self, path):
+    def remove(self, path) -> None:
         rel = self.rel(path)
         if self.dry:
             self.stale.append(f"{rel} is stale")
@@ -404,7 +406,7 @@ class Harness:
             path.unlink()
         self.changed.append(rel)
 
-    def link(self, path, value):
+    def link(self, path, value) -> None:
         rel = self.rel(path)
         if self.dry:
             if path.is_symlink():
@@ -431,11 +433,11 @@ class Harness:
     def rel(self, path):
         return Path(os.path.relpath(path, self.root)).as_posix()
 
-    def note(self, text):
+    def note(self, text) -> None:
         if text not in self.notes:
             self.notes.append(text)
 
-    def writable(self, path):
+    def writable(self, path) -> bool:
         """Whether neither path nor a folder above it up to the root is a link;
         notes the first link found."""
         for at in [path, *path.parents]:
@@ -446,7 +448,7 @@ class Harness:
                 return False
         return True
 
-    def write_file(self, path, text, executable=False):
+    def write_file(self, path, text, executable=False) -> None:
         if not self.writable(path):
             return
         same = path.is_file() and path.read_bytes() == text.encode()
@@ -476,7 +478,7 @@ class Harness:
         rel = os.path.relpath(target, self.root)
         return None if rel == ".." or rel.startswith(f"..{os.sep}") else tuple(Path(rel).parts)
 
-    def owned(self, link, rel, key):
+    def owned(self, link, rel, key) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to the kit's entry key/<name> in a version folder or a primary checkout,
         or to a primary's own rel/<name>."""
@@ -517,7 +519,7 @@ class Harness:
             return sorted(f.name for f in folder.iterdir() if (f / "SKILL.md").is_file())
         return sorted(f.name for f in folder.iterdir() if f.suffix == suffix and f.is_file())
 
-    def repo_entries(self, rel, wanted, kit, keep=lambda entry: True):
+    def repo_entries(self, rel, wanted, kit, keep=lambda entry: True) -> None:
         """Adds to wanted a link to each repo's own entry in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
@@ -541,7 +543,7 @@ class Harness:
             else:
                 wanted[name] = ("link", self.rel(holders[0][1]))
 
-    def place(self, rel, key, wanted):
+    def place(self, rel, key, wanted) -> None:
         """Makes the folder rel hold wanted,
         name -> ("link", target relative to the root) or ("file", text).
         Removes the harness's other entries and keeps the user's.
@@ -590,7 +592,7 @@ class Harness:
             else:
                 self.write_file(path, value)
 
-    def links(self):
+    def links(self) -> None:
         for rel, (key, suffix) in LINKS.items():
             kit = {
                 name: ("link", self.rel(self.tree / key / name))
@@ -600,7 +602,7 @@ class Harness:
             self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
 
-    def codex_agents(self):
+    def codex_agents(self) -> None:
         wanted = {}
         source = self.rel(self.tree)
         for name in self.kit_names("agents", ".md"):
@@ -617,7 +619,7 @@ class Harness:
         self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
 
-    def holds_conventions(self):
+    def holds_conventions(self) -> bool:
         for _, primary in self.primaries():
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
@@ -654,7 +656,7 @@ class Harness:
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
-    def agents_md(self):
+    def agents_md(self) -> None:
         path = self.root / AGENTS_MD
         if not self.writable(path):
             return
@@ -695,7 +697,7 @@ class Harness:
             + f"@{AGENTS_MD}\n",
         )
 
-    def gh_shim(self):
+    def gh_shim(self) -> None:
         if self.folder(str(Path(GH_SHIM).parent)) is not None:
             self.write_file(
                 self.root / GH_SHIM,
@@ -703,7 +705,7 @@ class Harness:
                 executable=True,
             )
 
-    def settings(self):
+    def settings(self) -> None:
         for rel, claude in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
             path = self.root / rel
             if self.folder(str(Path(rel).parent)) is None or not self.writable(path):
@@ -715,7 +717,7 @@ class Harness:
             elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
 
-    def sandbox(self):
+    def sandbox(self) -> None:
         folder = lock_folder()
         if not self.dry:
             try:
@@ -771,7 +773,7 @@ class Harness:
             + table,
         )
 
-    def ignores(self):
+    def ignores(self) -> None:
         for rel in IGNORES:
             path = self.root / rel
             if not self.writable(path):
@@ -786,7 +788,7 @@ class Harness:
                 path, text + ("\n" if text and not text.endswith("\n") else "") + IGNORED + "\n"
             )
 
-    def vscode(self):
+    def vscode(self) -> None:
         path = self.root / VSCODE_SETTINGS
         if self.folder(".vscode") is None or not self.writable(path):
             return

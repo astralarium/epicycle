@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """epc install in a task worktree of a repo new to the kit, finished through epc task finish."""
+
+from __future__ import annotations
 
 import json
 import shutil
@@ -23,7 +27,7 @@ KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP, KIT, RELEASES, COMMIT
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-install-scaffold."))
     KIT = TMP / "kit"
@@ -40,12 +44,12 @@ def setUpModule():
     RELEASES = served(*serve(KIT, TMP), TMP / "cache")
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
 class InstallScaffoldTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.ws = self.dir / "ws"
 
@@ -74,7 +78,7 @@ class InstallScaffoldTest(unittest.TestCase):
 
     def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_task_start_epc_install_and_epc_task_finish(
         self,
-    ):
+    ) -> None:
         checkout = self.task(check="true")
         result = self.epc("install", cwd=checkout)
         self.assertIn("epc: created epicycle.json\n", result.stdout)
@@ -106,7 +110,7 @@ class InstallScaffoldTest(unittest.TestCase):
 
     def test_epc_install_in_a_primary_checkout_without_epicycle_json_refuses_naming_a_task_worktree(
         self,
-    ):
+    ) -> None:
         self.task(check="true")
         primary = self.ws / "main" / "plain"
         result = self.epc("install", cwd=primary, ok=False)
@@ -119,7 +123,7 @@ class InstallScaffoldTest(unittest.TestCase):
 
     def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(
         self,
-    ):
+    ) -> None:
         self.task(check="true")
         feature = self.ws / "feat-x" / "plain"
         result = self.epc("install", cwd=feature, ok=False)
@@ -130,7 +134,9 @@ class InstallScaffoldTest(unittest.TestCase):
         )
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
-    def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(self):
+    def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(
+        self,
+    ) -> None:
         checkout = self.task(
             check={"commit": "make check", "merge": "make full"}, checkout={"setup": "true"}
         )
@@ -148,7 +154,7 @@ class InstallScaffoldTest(unittest.TestCase):
 
     def test_epc_install_in_a_repo_whose_workspace_entry_holds_no_check_writes_a_starter_without_one_and_warns(
         self,
-    ):
+    ) -> None:
         checkout = self.task()
         result = self.epc("install", cwd=checkout)
         self.assertEqual(
@@ -162,20 +168,20 @@ class InstallScaffoldTest(unittest.TestCase):
 
     def test_epc_install_adds_the_agents_md_import_to_an_existing_claude_md_and_keeps_its_text(
         self,
-    ):
+    ) -> None:
         text = "# Claude\n\nProject notes.\n"
         checkout = self.task(files={"CLAUDE.md": text}, check="true")
         result = self.epc("install", cwd=checkout)
         self.assertIn("epc: added @AGENTS.md to CLAUDE.md\n", result.stdout)
         self.assertEqual((checkout / "CLAUDE.md").read_text(), f"{text}\n@AGENTS.md\n")
 
-    def test_epc_install_keeps_a_claude_md_importing_agents_md(self):
+    def test_epc_install_keeps_a_claude_md_importing_agents_md(self) -> None:
         text = "# Claude\n\n@AGENTS.md\n"
         checkout = self.task(files={"CLAUDE.md": text}, check="true")
         self.assertNotIn("CLAUDE.md", self.epc("install", cwd=checkout).stdout)
         self.assertEqual((checkout / "CLAUDE.md").read_text(), text)
 
-    def test_a_second_epc_install_changes_no_file(self):
+    def test_a_second_epc_install_changes_no_file(self) -> None:
         checkout = self.task(files={"CLAUDE.md": "# Claude\n"}, check="true")
         self.epc("install", cwd=checkout)
         before = tree(self.ws)

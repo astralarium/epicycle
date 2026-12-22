@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Which PRs belong to a feature issue."""
+
+from __future__ import annotations
 
 import re
 

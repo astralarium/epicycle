@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """`epc lock` and the turn around `epc hook pre-commit`, run through an installed epc."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -81,7 +85,7 @@ UPGRADE = "pipx upgrade epicycle"
 
 
 class LauncherLockTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-launcher-lock-test.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.cache = self.dir / "cache"
@@ -113,7 +117,7 @@ class LauncherLockTest(unittest.TestCase):
         (self.ws / ".epicycle" / "v0.9.0").symlink_to(ROOT)
         self.repos = {}
 
-    def stop_all(self):
+    def stop_all(self) -> None:
         for release in self.releases:
             release.touch()
         for process in self.processes:
@@ -124,7 +128,7 @@ class LauncherLockTest(unittest.TestCase):
                     process.kill()
                     process.wait()
 
-    def until(self, predicate, what):
+    def until(self, predicate, what) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not predicate():
             if time.monotonic() > deadline:
@@ -185,7 +189,7 @@ class LauncherLockTest(unittest.TestCase):
         self.until(started.exists, "the held turn")
         return process, release
 
-    def waiting(self, err):
+    def waiting(self, err) -> None:
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
 
     def repo(self, name, config):
@@ -210,7 +214,7 @@ class LauncherLockTest(unittest.TestCase):
     def checked(self, record, status=0):
         return {"check": {"commit": shlex.join(self.probe(record, status))}}
 
-    def stage(self, path, text="change"):
+    def stage(self, path, text="change") -> None:
         with open(path / "changes.txt", "a") as f:
             f.write(f"{text}\n")
         git("add", "changes.txt", cwd=path)
@@ -230,12 +234,12 @@ class LauncherLockTest(unittest.TestCase):
         lines = self.pids.read_text().splitlines() if self.pids.exists() else []
         return [int(line.split()[0]) for line in lines if line.split()[1:] == ["hook", hook]]
 
-    def assertFreeTurn(self):
+    def assertFreeTurn(self) -> None:
         result = self.run_epc("lock", "--", "true")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual((self.cache / "lock" / "holder").read_text(), "")
 
-    def test_epc_lock_runs_the_command_in_a_turn_and_returns_its_exit_status(self):
+    def test_epc_lock_runs_the_command_in_a_turn_and_returns_its_exit_status(self) -> None:
         record = self.dir / "record"
         result = self.run_epc("lock", "--", *self.probe(record, 3))
         self.assertEqual(result.returncode, 3, result.stderr)
@@ -246,7 +250,7 @@ class LauncherLockTest(unittest.TestCase):
         self.assertTrue(found["holder"].rstrip("\n").endswith(f", pid {pid}"), found["holder"])
         self.assertEqual(result.stderr, "")
 
-    def test_epc_lock_runs_its_command_as_an_argument_list_with_no_shell(self):
+    def test_epc_lock_runs_its_command_as_an_argument_list_with_no_shell(self) -> None:
         words = ["a b", "$HOME", "*", ";", "|", "`true`"]
         result = self.run_epc(
             "lock",
@@ -259,7 +263,7 @@ class LauncherLockTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), words)
 
-    def test_epc_lock_runs_outside_a_workspace_and_outside_a_checkout(self):
+    def test_epc_lock_runs_outside_a_workspace_and_outside_a_checkout(self) -> None:
         plain = self.dir / "plain"
         plain.mkdir()
         checkout = self.dir / "checkout"
@@ -274,7 +278,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_pipx_upgrade_epicycle(
         self,
-    ):
+    ) -> None:
         for option in ("-x", "--fair", "--help"):
             with self.subTest(option=option):
                 made = self.dir / f"made{option}"
@@ -288,7 +292,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_epc_lock_without_dashes_or_without_a_command_refuses_in_one_line_with_exit_status_75(
         self,
-    ):
+    ) -> None:
         made = self.dir / "made"
         for args in (["touch", made], ["--"], [], ["word", "--", "touch", made]):
             with self.subTest(args=args):
@@ -298,7 +302,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertTrue(line.startswith("epc lock: "), line)
                 self.assertFalse(made.exists())
 
-    def test_epc_lock_h_prints_the_launchers_usage_of_it_and_runs_no_command(self):
+    def test_epc_lock_h_prints_the_launchers_usage_of_it_and_runs_no_command(self) -> None:
         made = self.dir / "made"
         for args in (["-h"], ["-h", "--", "touch", made]):
             with self.subTest(args=args):
@@ -311,7 +315,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_epc_lock_passes_the_callers_open_descriptors_and_one_of_lock_check_at_10_or_above_to_its_command_and_none_of_holder(
         self,
-    ):
+    ) -> None:
         written = self.dir / "written"
         with open(written, "wb") as caller:
             fd = caller.fileno()
@@ -342,7 +346,9 @@ class LauncherLockTest(unittest.TestCase):
         self.assertGreaterEqual(held["check"][0], 10)
         self.assertEqual(held["holder"], [])
 
-    def test_epc_lock_exits_127_for_a_command_it_cannot_find_and_126_for_one_it_cannot_run(self):
+    def test_epc_lock_exits_127_for_a_command_it_cannot_find_and_126_for_one_it_cannot_run(
+        self,
+    ) -> None:
         plain = self.dir / "plain.txt"
         plain.write_text("text\n")
         file_last = dict(self.env, PATH=os.pathsep.join((self.env["PATH"], str(plain))))
@@ -368,7 +374,7 @@ class LauncherLockTest(unittest.TestCase):
             result = self.run_epc("lock", "--", "")
             self.assertEqual((result.returncode, result.stderr), (75, f"{LOCK_TAKES}\n"))
 
-    def test_epc_lock_whose_parent_exits_while_it_waits_runs_its_command_in_its_turn(self):
+    def test_epc_lock_whose_parent_exits_while_it_waits_runs_its_command_in_its_turn(self) -> None:
         holder, release = self.hold()
         record, pid_file = self.dir / "record", self.dir / "child"
         parent, err = self.start(
@@ -398,7 +404,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_epc_hook_pre_commit_in_a_checkout_holding_a_check_commit_runs_the_kits_hook_inside_a_turn(
         self,
-    ):
+    ) -> None:
         forms = {
             "check as a command": lambda command: {"check": command},
             "check.commit": lambda command: {"check": {"commit": command}},
@@ -422,7 +428,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_a_commit_in_a_checkout_holding_a_check_commit_waits_while_another_turn_is_held_printing_the_waiting_line(
         self,
-    ):
+    ) -> None:
         record = self.dir / "record"
         app = self.repo("app", self.checked(record))
         head = git("rev-parse", "HEAD", cwd=app)
@@ -445,7 +451,9 @@ class LauncherLockTest(unittest.TestCase):
         self.assertEqual([found["held"] for found in self.records(record)], [True])
         self.assertNotEqual(git("rev-parse", "HEAD", cwd=app), head)
 
-    def test_a_commit_killed_while_its_hook_waits_leaves_the_queue_and_its_hook_stays_unrun(self):
+    def test_a_commit_killed_while_its_hook_waits_leaves_the_queue_and_its_hook_stays_unrun(
+        self,
+    ) -> None:
         record = self.dir / "record"
         app = self.repo("app", self.checked(record))
         head = git("rev-parse", "HEAD", cwd=app)
@@ -468,7 +476,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_a_commit_in_a_checkout_whose_epicycle_json_holds_no_check_commit_passes_while_another_turn_is_held(
         self,
-    ):
+    ) -> None:
         plain = self.repo("plain", {"checkout": {"setup": "true"}})
         self.hold()
         result = self.commit(plain)
@@ -478,7 +486,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_epc_hook_pre_commit_in_a_checkout_whose_epicycle_json_fails_to_read_takes_no_lock_and_the_kits_hook_reports_the_config(
         self,
-    ):
+    ) -> None:
         broken = self.repo("broken", '{"check": {"commit": "true"}')
         self.hold()
         result = self.run_epc("hook", "pre-commit", cwd=broken)
@@ -487,7 +495,7 @@ class LauncherLockTest(unittest.TestCase):
         (line,) = result.stderr.splitlines()
         self.assertRegex(line, r"^pre-commit: .*epicycle\.json")
 
-    def test_every_hook_but_pre_commit_runs_while_another_turn_is_held(self):
+    def test_every_hook_but_pre_commit_runs_while_another_turn_is_held(self) -> None:
         app = self.repo("app", {"check": "true"})
         message = self.dir / "message"
         message.write_text("test: change\n")
@@ -509,7 +517,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_the_hooks_exit_status_is_the_commits_a_failing_check_refuses_the_commit_and_frees_the_lock(
         self,
-    ):
+    ) -> None:
         record = self.dir / "record"
         app = self.repo("app", self.checked(record, 1))
         head = git("rev-parse", "HEAD", cwd=app)
@@ -519,7 +527,9 @@ class LauncherLockTest(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=app), head)
         self.assertFreeTurn()
 
-    def test_a_commit_refused_by_the_lock_prints_the_refusals_one_line_and_makes_no_commit(self):
+    def test_a_commit_refused_by_the_lock_prints_the_refusals_one_line_and_makes_no_commit(
+        self,
+    ) -> None:
         record = self.dir / "record"
         app = self.repo("app", self.checked(record))
         head = git("rev-parse", "HEAD", cwd=app)
@@ -536,7 +546,9 @@ class LauncherLockTest(unittest.TestCase):
         self.assertFalse(record.exists())
         self.assertEqual(git("rev-parse", "HEAD", cwd=app), head)
 
-    def test_a_check_that_commits_through_the_hooks_runs_the_inner_hook_inside_its_turn(self):
+    def test_a_check_that_commits_through_the_hooks_runs_the_inner_hook_inside_its_turn(
+        self,
+    ) -> None:
         record = self.dir / "record"
         inner = self.repo("inner", self.checked(record))
         inner_head = git("rev-parse", "HEAD", cwd=inner)
@@ -556,7 +568,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def test_the_kits_bin_epc_lock_refuses_in_one_line_naming_pipx_upgrade_epicycle_with_exit_status_75(
         self,
-    ):
+    ) -> None:
         made = self.dir / "made"
         result = subprocess.run(
             [sys.executable, "-B", str(EPC), "lock", "--", "touch", str(made)],
@@ -573,7 +585,9 @@ class LauncherLockTest(unittest.TestCase):
         )
         self.assertFalse(made.exists())
 
-    def test_tests_bin_epc_lock_runs_its_command_in_a_turn_of_the_working_trees_launcher(self):
+    def test_tests_bin_epc_lock_runs_its_command_in_a_turn_of_the_working_trees_launcher(
+        self,
+    ) -> None:
         record = self.dir / "record"
         result = self.run_epc("lock", "--", *self.probe(record), epc=KIT_BIN / "epc")
         self.assertEqual(result.returncode, 0, result.stderr)

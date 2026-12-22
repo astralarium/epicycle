@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """The installed `epc` command: runs the `bin/epc` of the kit a command takes.
 
 Usage: epc [--kit <version>] <command> [<arguments>]
@@ -114,7 +116,7 @@ class Releases:
         }
         return {version: commit for version, commit in tags.items() if RELEASE.fullmatch(version)}
 
-    def tag_entry(self, version):
+    def tag_entry(self, version) -> str:
         return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
 
     def newest(self):
@@ -173,7 +175,7 @@ class Releases:
         except OSError:
             return None
 
-    def forget(self, commit):
+    def forget(self, commit) -> None:
         with contextlib.suppress(OSError):
             (self.cache / f"{commit}.tar.gz").unlink()
 
@@ -189,7 +191,7 @@ class Releases:
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
             raise Failure(f"cannot download {url}: {error}")
 
-    def store(self, name, data):
+    def store(self, name, data) -> None:
         """A failed cache write costs a later download."""
         tmp = None
         try:
@@ -203,7 +205,7 @@ class Releases:
                 os.unlink(tmp)
 
 
-def write_tree(data, commit, target):
+def write_tree(data, commit, target) -> None:
     """Writes the archive's tree without its top directory;
     refuses a file under an archive symlink."""
     import io

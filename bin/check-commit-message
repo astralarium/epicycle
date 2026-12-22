@@ -4,6 +4,8 @@
 Usage: check-commit-message <message file>   (the commit-msg hook)
 """
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

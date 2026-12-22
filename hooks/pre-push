@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Refuses ref deletions, non-fast-forward and default-branch updates; uploads LFS objects."""
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

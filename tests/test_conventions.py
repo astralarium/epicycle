@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """The conventions block in fixture consumers, and epc doctor's demands on its files."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -33,7 +37,7 @@ SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP, KIT, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-conventions."))
     KIT = TMP / "kit"
@@ -49,7 +53,7 @@ def setUpModule():
     RELEASES = served(*serve(KIT, TMP), TMP / "cache")
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
@@ -77,7 +81,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_each_consumer_shape_takes_the_conventions_block_once_in_agents_md_and_passes_doctor(
         self,
-    ):
+    ) -> None:
         shapes = sorted(p for p in SHAPES.iterdir() if p.is_dir())
         self.assertEqual(len(shapes), 5)
         for shape in shapes:
@@ -105,7 +109,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_in_a_primary_checkout_rewrites_the_workspace_harness_and_leaves_doctor_passing(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
         commit(path, "docs: drop the conventions markers")
@@ -118,7 +122,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_adds_the_conventions_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(
         self,
-    ):
+    ) -> None:
         for shape in sorted(p for p in SHAPES.iterdir() if p.is_dir()):
             with self.subTest(shape=shape.name):
                 path = self.consumer(shape)
@@ -138,7 +142,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_creates_agents_md_holding_the_conventions_block_in_a_consumer_without_one(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         commit(path, "docs: drop AGENTS.md")
@@ -150,7 +154,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_the_conventions_block_epc_install_adds_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
         commit(path, "docs: drop the conventions markers")
@@ -161,7 +165,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_the_conventions_block_epc_install_fills_between_markers_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
         self,
-    ):
+    ) -> None:
         path = self.installed()
         inner = block((path / "AGENTS.md").read_text(), "conventions")
         self.assertTrue(inner.startswith("\n## "), inner[:30])
@@ -170,7 +174,7 @@ class ConventionBlocksTest(unittest.TestCase):
     @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
     def test_an_agents_md_holding_the_conventions_block_epc_install_adds_passes_mdformat_check(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         commit(path, "docs: drop AGENTS.md")
@@ -179,7 +183,7 @@ class ConventionBlocksTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
-    def test_epc_doctor_fails_on_an_agents_md_without_the_conventions_block(self):
+    def test_epc_doctor_fails_on_an_agents_md_without_the_conventions_block(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
@@ -199,7 +203,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_doctor_and_epc_install_name_a_marker_of_a_retired_block_as_any_block_the_kit_lacks(
         self,
-    ):
+    ) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         line = len(agents.splitlines()) + 2
@@ -216,7 +220,7 @@ class ConventionBlocksTest(unittest.TestCase):
                     f"epc install: AGENTS.md: kit v0.1.0 has no block {name}\n", result.stderr
                 )
 
-    def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self):
+    def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self) -> None:
         path = self.installed()
         for text, ok in (
             ("## Models\n\nThe worker model for sweeps.\n", False),
@@ -238,7 +242,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_puts_the_conventions_block_before_a_code_fence_left_open_to_the_end_of_agents_md(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text("# Project\n\nIntro.\n\n```\ncode\n")
         commit(path, "docs: an open fence")
@@ -250,7 +254,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.epc(path, "install", "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), agents)
 
-    def test_epc_doctor_names_a_conventions_block_outside_agents_md(self):
+    def test_epc_doctor_names_a_conventions_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
@@ -273,7 +277,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_through_an_agents_md_linked_to_claude_md_fills_claude_mds_other_blocks_and_adds_the_conventions_block_in_one_run(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         claude = (path / "AGENTS.md").read_text().replace(PAIR + "\n", "")
         (path / "CLAUDE.md").write_text(
@@ -295,7 +299,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(
         self,
-    ):
+    ) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
         kit = folder / "kit"
         run("git", "clone", "-q", KIT, kit, cwd=folder)
@@ -320,7 +324,7 @@ class ConventionBlocksTest(unittest.TestCase):
 
     def test_epc_install_in_a_workspace_checkout_writes_the_pin_the_conventions_block_and_the_shims(
         self,
-    ):
+    ) -> None:
         path = self.consumer(SHAPES / "titled")
         result = self.epc(path, "install", "v0.1.0")
         self.assertIn("installed v0.1.0", result.stdout)

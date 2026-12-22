@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runs Git LFS's post-merge step where .gitattributes sets filter=lfs and git-lfs is installed."""
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

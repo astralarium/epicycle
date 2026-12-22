@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Judges merges by git merge-tree, with no branch, index or worktree changed."""
+
+from __future__ import annotations
 
 import re
 import subprocess

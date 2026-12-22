@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc)."""
+
+from __future__ import annotations
 
 import atexit
 import json
@@ -86,17 +90,17 @@ def run(*args, cwd, env, check=True):
     return result
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-shims.")).resolve()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
 class ShimTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         tools = self.dir / "tools"
         tools.mkdir()
@@ -135,10 +139,10 @@ class ShimTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "chore: start", cwd=main)
         return ws
 
-    def pin(self, checkout, version):
+    def pin(self, checkout, version) -> None:
         (checkout / "epicycle.json").write_text(json.dumps({"version": version, "check": CHECK}))
 
-    def version_folder(self, ws, version):
+    def version_folder(self, ws, version) -> None:
         folder = ws / ".epicycle" / version
         for path in KIT_PATHS:
             shutil.copytree(
@@ -183,7 +187,7 @@ class ShimTest(unittest.TestCase):
 
     def test_a_commit_in_a_workspace_checkout_runs_the_pre_commit_of_the_version_that_checkout_pins(
         self,
-    ):
+    ) -> None:
         ws = self.workspace(version="v2.0.0", pin="v1.0.0")
         main = ws / "main" / "app"
         self.write_shims(main)
@@ -200,7 +204,7 @@ class ShimTest(unittest.TestCase):
 
     def test_two_worktrees_of_one_repo_pinned_at_different_versions_each_run_their_own_versions_hooks_through_the_same_shims(
         self,
-    ):
+    ) -> None:
         ws = self.workspace(pin="v1.0.0")
         main, feature = ws / "main" / "app", ws / "feat-data" / "app"
         self.write_shims(main)
@@ -225,7 +229,9 @@ class ShimTest(unittest.TestCase):
         )
         self.assertEqual(self.hooks_dir(main), self.hooks_dir(feature))
 
-    def test_a_worktree_made_with_git_worktree_add_runs_the_hooks_with_no_further_step(self):
+    def test_a_worktree_made_with_git_worktree_add_runs_the_hooks_with_no_further_step(
+        self,
+    ) -> None:
         ws = self.workspace(pin="v1.0.0")
         main, feature = ws / "main" / "app", ws / "feat-data" / "app"
         self.write_shims(main)
@@ -242,7 +248,7 @@ class ShimTest(unittest.TestCase):
             ],
         )
 
-    def test_a_shim_without_epc_on_path_refuses_naming_the_install(self):
+    def test_a_shim_without_epc_on_path_refuses_naming_the_install(self) -> None:
         ws = self.workspace()
         main = ws / "main" / "app"
         self.write_shims(main)
@@ -256,7 +262,7 @@ class ShimTest(unittest.TestCase):
         )
         self.assertEqual(self.logged(), [])
 
-    def test_the_shims_hold_the_frozen_bytes_every_kit_version_writes(self):
+    def test_the_shims_hold_the_frozen_bytes_every_kit_version_writes(self) -> None:
         ws = self.workspace()
         self.write_shims(ws / "main" / "app")
         for name in NAMES:
@@ -268,7 +274,7 @@ class ShimTest(unittest.TestCase):
 
     def test_a_commit_in_a_linked_worktree_inside_the_primary_checkout_runs_the_version_that_worktree_pins(
         self,
-    ):
+    ) -> None:
         ws = self.workspace(pin="v1.0.0")
         main, inner = ws / "main" / "app", ws / "main" / "app" / ".wt" / "in"
         self.write_shims(main)
@@ -288,12 +294,12 @@ class ShimTest(unittest.TestCase):
 
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_epc_convert_worktrees(
         self,
-    ):
+    ) -> None:
         self.refuses_naming_epc_convert_worktrees()
 
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_epc_convert_worktrees_under_the_reftable_ref_format(
         self,
-    ):
+    ) -> None:
         made = self.git(
             "init", "-q", "--ref-format=reftable", self.dir / "reftable", cwd=self.dir, check=False
         )
@@ -304,7 +310,7 @@ class ShimTest(unittest.TestCase):
         admin = self.dir / "ws" / "main" / "app" / ".git" / "worktrees" / "beside"
         self.assertEqual((admin / "HEAD").read_text().strip(), "ref: refs/heads/.invalid")
 
-    def refuses_naming_epc_convert_worktrees(self):
+    def refuses_naming_epc_convert_worktrees(self) -> None:
         ws = self.workspace(pin="v1.0.0")
         self.write_shims(ws / "main" / "app")
         beside = self.dir / "beside"
@@ -327,7 +333,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.stderr, f"epc hook: {refusal.removeprefix('epc: ')}")
         self.assertEqual(self.logged(), [])
 
-    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self):
+    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
         project = self.dir / "project"
         self.git("init", "-q", "-b", "main", project, cwd=self.dir)
         self.pin(project, "v1.0.0")
@@ -347,7 +353,7 @@ class ShimTest(unittest.TestCase):
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(
         self,
-    ):
+    ) -> None:
         ws = self.workspace(version="v1.0.0", pin=None, entry={"check": CHECK})
         main = ws / "main" / "app"
         (main / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
@@ -358,7 +364,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.logged(), [])
         self.assertEqual(self.lfs_log.read_text(), "git-lfs post-commit\n")
 
-    def test_writing_the_shims_unsets_core_hookspath_and_prints_the_value_it_held(self):
+    def test_writing_the_shims_unsets_core_hookspath_and_prints_the_value_it_held(self) -> None:
         main = self.workspace() / "main" / "app"
         self.git("config", "core.hooksPath", ".githooks", cwd=main)
         result = self.write_shims(main)
@@ -369,7 +375,7 @@ class ShimTest(unittest.TestCase):
 
     def test_writing_the_shims_replaces_git_lfss_hook_files_and_stops_at_another_hook_file_naming_it(
         self,
-    ):
+    ) -> None:
         main = self.workspace() / "main" / "app"
         hooks = self.hooks_dir(main)
         hooks.mkdir(exist_ok=True)
@@ -390,7 +396,7 @@ class ShimTest(unittest.TestCase):
         for name in ("pre-push", "post-merge"):
             self.assertIn(f"exec epc hook {name} ", (hooks / name).read_text())
 
-    def test_writing_the_shims_a_second_time_changes_no_file(self):
+    def test_writing_the_shims_a_second_time_changes_no_file(self) -> None:
         main = self.workspace() / "main" / "app"
         self.write_shims(main)
         git_dir = main / ".git"
@@ -412,7 +418,7 @@ class ShimTest(unittest.TestCase):
 
     def test_pre_commit_passes_a_commit_in_a_workspace_whose_hook_shim_is_missing_edited_or_turned_aside_by_core_hookspath_and_epc_doctor_names_each(
         self,
-    ):
+    ) -> None:
         main = self.workspace(pin="v1.0.0") / "main" / "app"
         hooks = self.hooks_dir(main)
         fix = "run `epc install`"

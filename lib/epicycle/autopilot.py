@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """`epc autopilot`: runs the due judgement-free steps; exits once the orchestrator has a task."""
+
+from __future__ import annotations
 
 import contextlib
 import fcntl
@@ -67,7 +71,7 @@ class Autopilot:
     polled    whether the poll before the next merge ran
     """
 
-    def __init__(self, ws, waiter, out, err, epc):
+    def __init__(self, ws, waiter, out, err, epc) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.mark = self.complaint = self.child = self.pending = None
@@ -84,10 +88,10 @@ class Autopilot:
     def watch(self):
         return self.waiter.watch
 
-    def say(self, text):
+    def say(self, text) -> None:
         print(text, file=self.out, flush=True)
 
-    def notice(self, item, line):
+    def notice(self, item, line) -> None:
         """Prints a line for the orchestrator once; one past the first pass ends the run."""
         if line in self.printed:
             return
@@ -95,7 +99,7 @@ class Autopilot:
         self.say(line)
         self.noted = self.noted or not self.first
 
-    def report(self, lines):
+    def report(self, lines) -> None:
         """Prints the watch's lines; they end the run."""
         for line in lines:
             self.say(line)
@@ -146,13 +150,13 @@ class Autopilot:
         self.stale, self.complaint = False, None
         return found
 
-    def prune(self, found):
+    def prune(self, found) -> None:
         items_of = {step.item for step in found}
         commands = {step.command() for step in found}
         self.printed = {line: item for line, item in self.printed.items() if item in items_of}
         self.tried = {command: held for command, held in self.tried.items() if command in commands}
 
-    def release(self, found):
+    def release(self, found) -> None:
         """Prints the lines the last step printed that no due step stands for,
         then each step left."""
         for line, item in self.carry:
@@ -180,7 +184,7 @@ class Autopilot:
             return step
         return None
 
-    def settle(self):
+    def settle(self) -> None:
         """Plans and runs steps until none is due that needs no judgement."""
         while True:
             found = self.plan()
@@ -204,7 +208,7 @@ class Autopilot:
                     continue
             self.execute(step)
 
-    def execute(self, step):
+    def execute(self, step) -> None:
         command = step.command()
         self.tried[command], self.polled = step.held, False
         self.running, self.pending = True, None
@@ -237,7 +241,7 @@ class Autopilot:
         else:
             self.notice(step.item, f"failed `{command}`: {error_of(stderr, proc.returncode)}")
 
-    def signalled(self, number, frame):
+    def signalled(self, number, frame) -> None:
         self.stopping = True
         if not self.running:
             raise Stop
@@ -249,7 +253,7 @@ class Autopilot:
     def moved(self):
         return self.fingerprint() != self.mark
 
-    def run(self, prs, since):
+    def run(self, prs, since) -> int:
         lines = self.waiter.open(prs, None, since, str(self.ws.root))
         self.report(lines)
         self.settle()

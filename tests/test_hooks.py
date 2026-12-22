@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """The kit's git hooks in consumer checkouts."""
+
+from __future__ import annotations
 
 import atexit
 import json
@@ -80,7 +84,7 @@ def git(*args, cwd, env=None, check=True):
     return run("git", *args, cwd=cwd, env=env or ENV, check=check)
 
 
-def take_kit(checkout, data):
+def take_kit(checkout, data) -> None:
     for path in KIT_PATHS:
         shutil.copytree(
             ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__")
@@ -89,7 +93,7 @@ def take_kit(checkout, data):
     git("config", "core.hooksPath", ".epicycle/hooks", cwd=checkout)
 
 
-def consumer(checkout, data, env, branch="main"):
+def consumer(checkout, data, env, branch="main") -> None:
     """The commit skips the hooks."""
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
@@ -97,7 +101,7 @@ def consumer(checkout, data, env, branch="main"):
     git("commit", "-q", "--no-verify", "-m", "chore: take epicycle", cwd=checkout, env=env)
 
 
-def setUpModule():
+def setUpModule() -> None:
     global TMP, STUBS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-hooks.")).resolve()
     STUBS = TMP / "stubs"
@@ -106,7 +110,7 @@ def setUpModule():
     (STUBS / "git-lfs").chmod(0o755)
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
@@ -415,7 +419,7 @@ STUB_LFS_UPLOAD_CASES = [
 ]
 
 
-def wait_for(path, seconds=20):
+def wait_for(path, seconds=20) -> bool:
     deadline = time.monotonic() + seconds
     while not path.exists():
         if time.monotonic() > deadline:
@@ -498,7 +502,7 @@ def hook_outcome(base, case, linked):
 
 
 class HookCaseTest(unittest.TestCase):
-    def outcomes(self, cases, linked):
+    def outcomes(self, cases, linked) -> None:
         base = Path(tempfile.mkdtemp(dir=TMP))
         with ThreadPoolExecutor() as pool:
             results = list(
@@ -510,16 +514,18 @@ class HookCaseTest(unittest.TestCase):
         failures = [r for r in results if r]
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_every_hook_case_holds_in_a_main_checkout(self):
+    def test_every_hook_case_holds_in_a_main_checkout(self) -> None:
         self.outcomes(HOOK_CASES, linked=False)
 
-    def test_every_hook_case_holds_in_two_linked_worktrees_committing_at_the_same_time(self):
+    def test_every_hook_case_holds_in_two_linked_worktrees_committing_at_the_same_time(
+        self,
+    ) -> None:
         self.outcomes(HOOK_CASES, linked=True)
 
     @unittest.skipUnless(INSTALLED_LFS, "git-lfs is missing; the stub upload cases run instead")
     def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_sets_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(
         self,
-    ):
+    ) -> None:
         self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=False)
         self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=True)
 
@@ -528,7 +534,7 @@ class HookCaseTest(unittest.TestCase):
     )
     def test_pre_push_hands_the_pushed_refs_to_git_lfs_from_a_main_checkout_and_a_linked_worktree(
         self,
-    ):
+    ) -> None:
         self.outcomes(STUB_LFS_UPLOAD_CASES, linked=False)
         self.outcomes(STUB_LFS_UPLOAD_CASES, linked=True)
 
@@ -539,7 +545,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 
 
 class PushRefusalTest(unittest.TestCase):
-    def test_pre_push_refuses_a_push_of_a_task_branch_naming_epc_task_finish(self):
+    def test_pre_push_refuses_a_push_of_a_task_branch_naming_epc_task_finish(self) -> None:
         refs = f"refs/heads/{TASK_BRANCH} {'1' * 40} refs/heads/{TASK_BRANCH} {'0' * 40}\n"
         self.assertEqual(
             kit_hooks.push_refusals("origin", refs, lambda: "main"),
@@ -556,18 +562,20 @@ class ConfigTest(unittest.TestCase):
             kit_config.Config(config(**changes))
         return str(raised.exception)
 
-    def test_a_check_object_without_commit_is_refused_naming_the_field(self):
+    def test_a_check_object_without_commit_is_refused_naming_the_field(self) -> None:
         self.assertIn("check.commit is required", self.refusal(check={"merge": "true"}))
 
-    def test_a_config_without_check_holds_no_check_commit_or_check_merge(self):
+    def test_a_config_without_check_holds_no_check_commit_or_check_merge(self) -> None:
         loaded = kit_config.Config(config(check=None))
         self.assertEqual((loaded.check_commit, loaded.check_merge), (None, None))
 
-    def test_a_config_whose_check_is_a_string_takes_it_as_check_commit_and_check_merge(self):
+    def test_a_config_whose_check_is_a_string_takes_it_as_check_commit_and_check_merge(
+        self,
+    ) -> None:
         loaded = kit_config.Config(config(check="make test"))
         self.assertEqual((loaded.check_commit, loaded.check_merge), ("make test", "make test"))
 
-    def test_a_config_without_check_merge_takes_check_commit_as_its_merge_check(self):
+    def test_a_config_without_check_merge_takes_check_commit_as_its_merge_check(self) -> None:
         loaded = kit_config.Config(config(check={"commit": "make test"}))
         self.assertEqual(loaded.check_merge, "make test")
         loaded = kit_config.Config(config(check={"commit": "make test", "merge": "make all"}))
@@ -575,7 +583,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_config_with_an_unknown_check_or_checkout_key_is_refused_naming_the_key_and_its_groups_known_ones(
         self,
-    ):
+    ) -> None:
         self.assertIn(
             "unknown field 'check.skip'; check holds commit, merge",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
@@ -587,13 +595,13 @@ class ConfigTest(unittest.TestCase):
         loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
         self.assertEqual(loaded.checkout, {"setup": "a", "teardown": "b", "prune": "c"})
 
-    def test_the_hooks_name_a_gate_field_as_an_unknown_field(self):
+    def test_the_hooks_name_a_gate_field_as_an_unknown_field(self) -> None:
         self.assertIn(
             "unknown field 'gate'; epicycle.json holds version, commit, check, checkout",
             self.refusal(gate={"command": "true"}),
         )
 
-    def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self):
+    def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
             "unknown field 'gates'; epicycle.json holds version, commit, check, checkout",
             self.refusal(gates="true"),
@@ -611,7 +619,7 @@ def restricted_path(directory):
 
 
 class HookTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = case_env(self.dir)
 
@@ -626,7 +634,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_while_it_fails(
         self,
-    ):
+    ) -> None:
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env)
@@ -646,7 +654,7 @@ class HookTest(unittest.TestCase):
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_a_commit_in_a_repo_without_check_commit_passes_with_its_warning(self):
+    def test_a_commit_in_a_repo_without_check_commit_passes_with_its_warning(self) -> None:
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(check=None), self.env)
@@ -661,7 +669,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_commit_runs_check_commit_without_the_hooks_git_variables_in_a_linked_worktree(
         self,
-    ):
+    ) -> None:
         primary = self.dir / "primary"
         primary.mkdir()
         check = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env'
@@ -673,7 +681,7 @@ class HookTest(unittest.TestCase):
         self.commit(work, "feat: add code")
         self.assertEqual((work / "check.env").read_text(), "unset unset\n")
 
-    def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self):
+    def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self) -> None:
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env, branch="park")
@@ -696,7 +704,7 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         return work
 
-    def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self):
+    def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self) -> None:
         kit = (ROOT / "blocks" / "conventions.md").read_text()
         work = self.marked_consumer(re.sub(r"(?m)^## ", "## Changed ", kit, count=1))
         result = self.commit(work, "feat: add code")
@@ -717,7 +725,7 @@ class HookTest(unittest.TestCase):
         git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: y", cwd=work)
         return work
 
-    def test_the_hooks_leave_no_bytecode_in_the_kit_copy(self):
+    def test_the_hooks_leave_no_bytecode_in_the_kit_copy(self) -> None:
         # Bytecode on and written in place, as a consumer's interpreter may have it.
         self.env = {k: v for k, v in self.env.items() if k != "PYTHONPYCACHEPREFIX"}
         work = self.lfs_consumer(lfs=True)
@@ -730,7 +738,7 @@ class HookTest(unittest.TestCase):
             [str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], []
         )
 
-    def test_pre_push_refuses_input_it_cannot_read(self):
+    def test_pre_push_refuses_input_it_cannot_read(self) -> None:
         work = self.lfs_consumer(lfs=False)
         result = run(
             work / ".epicycle" / "hooks" / "pre-push",
@@ -746,7 +754,7 @@ class HookTest(unittest.TestCase):
             "pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr
         )
 
-    def test_pre_push_names_the_default_branch_and_the_override_in_its_refusal(self):
+    def test_pre_push_names_the_default_branch_and_the_override_in_its_refusal(self) -> None:
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
@@ -768,7 +776,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_setting_filter_lfs(
         self,
-    ):
+    ) -> None:
         work = self.lfs_consumer(lfs=False)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         self.assertIsNone(shutil.which("git-lfs", path=env["PATH"]))
@@ -780,7 +788,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_push_refuses_a_push_where_a_tracked_gitattributes_sets_filter_lfs_and_git_lfs_is_missing(
         self,
-    ):
+    ) -> None:
         work = self.lfs_consumer(lfs=True)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         result = git("push", "-q", "origin", "feature", cwd=work, env=env, check=False)
@@ -789,7 +797,7 @@ class HookTest(unittest.TestCase):
 
     def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_an_unknown_field(
         self,
-    ):
+    ) -> None:
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env)

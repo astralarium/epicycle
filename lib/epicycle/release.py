@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201
 """Tags HEAD as the kit's next release vMAJOR.MINOR.PATCH and prints the tag's name.
 
 Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major]   (in a checkout holding the
@@ -6,6 +8,8 @@ history and tags since the previous release)
 
 Environment: git with a tagger identity.
 """
+
+from __future__ import annotations
 
 import argparse
 import re
@@ -104,7 +108,7 @@ def release(major):
     return tag
 
 
-def main(argv=None):
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m epicycle.release", description="Tags HEAD as the kit's next release."
     )

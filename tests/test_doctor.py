@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """epc doctor (bin/epc): one scope, the workspace, from anywhere in it."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -24,11 +28,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_epicycle.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
@@ -48,7 +52,7 @@ class DoctorTest(KitTest):
         )
         return folder
 
-    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self):
+    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self) -> None:
         path = self.consumer()
         remote = self.dir / "consumer.git"
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
@@ -59,7 +63,7 @@ class DoctorTest(KitTest):
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
 
-    def test_epc_doctor_names_a_git_below_2_39(self):
+    def test_epc_doctor_names_a_git_below_2_39(self) -> None:
         ws = self.consumer().parent.parent
         self.env = git_reporting(self.dir / "old-git", self.env)
         result = self.epc(ws, "doctor", ok=False)
@@ -68,7 +72,9 @@ class DoctorTest(KitTest):
             "epc doctor: needs git 2.39 or later; found git 2.38.1\nepc doctor: 1 failed\n",
         )
 
-    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(self):
+    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
+        self,
+    ) -> None:
         path = self.consumer()
         remote = self.dir / "consumer.git"
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
@@ -86,7 +92,9 @@ class DoctorTest(KitTest):
         self.epc(ws, "repo", "add", f"consumer={remote}")
         self.assertEqual(self.epc(ws, "doctor").stderr, "")
 
-    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(self):
+    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
@@ -102,7 +110,9 @@ class DoctorTest(KitTest):
             "epc doctor: main/lib: the primary checkout of the repo lib is missing\n", result.stderr
         )
 
-    def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(self):
+    def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         (ws / ".claude" / "skills" / "skill-one").unlink()
@@ -120,7 +130,7 @@ class DoctorTest(KitTest):
         )
         self.assertIn("epc doctor: 2 failed", result.stderr)
 
-    def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self):
+    def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
         config = path.parent.parent / "epicycle.json"
         text = config.read_text()
@@ -133,7 +143,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_repo_pinned_at_another_version_than_the_workspace(self):
+    def test_epc_doctor_names_a_repo_pinned_at_another_version_than_the_workspace(self) -> None:
         path = self.consumer()
         self.epc(path, "update", "v0.10.0")
         result = self.epc(path.parent.parent, "doctor")
@@ -143,7 +153,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         for rel in ("odd/place", ".wts/dot"):
             worktree = path.parent.parent / rel
@@ -164,7 +174,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         self.epc(task, "update", "v0.10.0")
@@ -178,7 +188,9 @@ class DoctorTest(KitTest):
         )
         self.assertNotIn(".epicycle/v0.9.0", result.stdout)
 
-    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(self):
+    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(
+        self,
+    ) -> None:
         path = self.consumer()
         git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=path)
         git("config", "remote.upstream.gh-resolved", "base", cwd=path)
@@ -191,7 +203,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self):
+    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self) -> None:
         path = self.consumer()
         git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
@@ -202,7 +214,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self):
+    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self) -> None:
         path = self.consumer()
         for remote in ("fork", "github"):
             git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
@@ -217,7 +229,9 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(self):
+    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(
+        self,
+    ) -> None:
         path = self.consumer()
         git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
         git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
@@ -231,7 +245,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
+    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self) -> None:
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
@@ -241,7 +255,9 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(self):
+    def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(
+        self,
+    ) -> None:
         path = self.consumer()
         git("config", "core.hooksPath", ".githooks", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
@@ -253,7 +269,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         (path / ".epicycle" / "skills" / "own-skill").mkdir(parents=True)
         (path / ".epicycle" / "skills" / "own-skill" / "SKILL.md").write_text("# Own skill\n")
@@ -271,7 +287,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_names_nothing_for_workspace_agent_settings_holding_the_guard_hook_beside_a_hook_whose_command_is_epc_guard(
         self,
-    ):
+    ) -> None:
         ws = self.consumer().parent.parent
         settings = ws / harness.CLAUDE_SETTINGS
         data = json.loads(settings.read_text())
@@ -285,7 +301,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(
         self,
-    ):
+    ) -> None:
         ws = self.dir / "ws"
         repos = {
             name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
@@ -311,14 +327,14 @@ class DoctorTest(KitTest):
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
 
-    def test_epc_doctor_names_no_claude_md_of_a_repo_without_epicycle_json(self):
+    def test_epc_doctor_names_no_claude_md_of_a_repo_without_epicycle_json(self) -> None:
         path = self.consumer()
         (path / "epicycle.json").unlink()
         (path / "CLAUDE.md").write_text("# Notes\n")
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
 
-    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self):
+    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
@@ -334,7 +350,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_of_an_unmanaged_repo_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
@@ -349,13 +365,13 @@ class DoctorTest(KitTest):
         )
         self.assertNotIn("the harness", result.stdout + result.stderr)
 
-    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self) -> None:
         result = self.epc(self.consumer().parent.parent, "doctor")
         self.assertNotIn("conventions note", result.stdout + result.stderr)
 
     def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").write_text("# Notes\n")
         result = self.epc(path.parent.parent, "doctor", ok=False)
@@ -364,7 +380,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_repo_without_a_check(self):
+    def test_epc_doctor_names_a_repo_without_a_check(self) -> None:
         path = self.consumer()
         config = json.loads((path / "epicycle.json").read_text())
         del config["check"]
@@ -376,7 +392,7 @@ class DoctorTest(KitTest):
             result.stdout,
         )
 
-    def test_epc_doctor_names_a_repo_without_claude_md(self):
+    def test_epc_doctor_names_a_repo_without_claude_md(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
@@ -384,7 +400,7 @@ class DoctorTest(KitTest):
             "epc doctor: main/consumer: CLAUDE.md is missing; run `epc install`\n", result.stderr
         )
 
-    def test_epc_doctor_names_a_claude_md_that_is_a_directory(self):
+    def test_epc_doctor_names_a_claude_md_that_is_a_directory(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").mkdir()
@@ -394,7 +410,7 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self):
+    def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").symlink_to("GONE.md")
@@ -408,7 +424,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
@@ -423,7 +439,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_takes_the_repos_epicycle_json_from_its_default_branch_for_the_workspace_entrys_check(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
@@ -443,7 +459,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         shutil.rmtree(ws / ".epicycle")
@@ -464,7 +480,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         agents = (path / "AGENTS.md").read_text()
@@ -479,7 +495,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_its_pinned_versions(
         self,
-    ):
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         agents = (task / "AGENTS.md").read_text()
@@ -491,7 +507,7 @@ class DoctorTest(KitTest):
         )
         self.epc(task, "doctor")
 
-    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self):
+    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
         plain = self.dir / "plain"
         plain.mkdir()
         kit = self.dir / "kit"
@@ -533,12 +549,12 @@ class AppTest(HostCase):
 
     def test_epc_doctor_names_a_workspace_whose_agents_have_no_app_naming_epc_agent_setup_and_exits_0(
         self,
-    ):
+    ) -> None:
         run = self.epc(self.ws, "doctor")
         self.assertIn(self.NO_APP, run.stdout)
         self.assertEqual(run.stderr, "")
 
-    def test_epc_doctor_names_a_missing_key_and_fails(self):
+    def test_epc_doctor_names_a_missing_key_and_fails(self) -> None:
         key = self.configure()
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
@@ -549,7 +565,7 @@ class AppTest(HostCase):
 
     def test_epc_doctor_names_a_key_wider_than_600_and_a_config_folder_wider_than_700_each_with_its_chmod_and_fails(
         self,
-    ):
+    ) -> None:
         key = self.configure()
         key.chmod(0o644)
         key.parent.chmod(0o755)
@@ -565,7 +581,7 @@ class AppTest(HostCase):
         )
         self.assertIn("epc doctor: 2 failed\n", run.stderr)
 
-    def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self):
+    def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self) -> None:
         key = self.configure()
         key.write_text("no key\n")
         run = self.epc(self.ws, "doctor", ok=False)
@@ -578,7 +594,7 @@ class AppTest(HostCase):
 
     def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(
         self,
-    ):
+    ) -> None:
         tools = self.dir / "tools"
         tools.mkdir()
         for name, path in (
@@ -600,7 +616,9 @@ class AppTest(HostCase):
             run.stderr,
         )
 
-    def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(self):
+    def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(
+        self,
+    ) -> None:
         self.configure()
         self.host.app(installed=["owner/other"])
         run = self.epc(self.ws, "doctor")
@@ -612,7 +630,7 @@ class AppTest(HostCase):
             ],
         )
 
-    def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self):
+    def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
         run = self.epc(self.ws, "doctor")
@@ -621,7 +639,7 @@ class AppTest(HostCase):
 
 
 class ForkTest(HostCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["consumer"]["remotes"]["upstream"] = (
@@ -629,7 +647,7 @@ class ForkTest(HostCase):
         )
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
-    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self):
+    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self) -> None:
         fix = "list the repo origin forks as remotes.upstream in the workspace's epicycle.json, or rename that remote"
         for parent, held in (
             ("other/consumer", "it forks other/consumer"),

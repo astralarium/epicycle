@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN002, ANN201, ANN205
 """The agents' app on GitHub: its configuration, its installation tokens and their cache."""
 
 from __future__ import annotations
@@ -87,7 +89,7 @@ class Failure(config.ConfigError):
     200 for epc's own refusal.
     headers: the host's answer's headers."""
 
-    def __init__(self, message, status=200, headers=None):
+    def __init__(self, message, status=200, headers=None) -> None:
         super().__init__(message)
         self.status, self.headers = status, headers
 
@@ -238,7 +240,7 @@ def default_repo(cwd, data):
     return found
 
 
-def key_problem(app):
+def key_problem(app) -> str | None:
     """None for a sound key or the environment's key text."""
     if app.key_text is not None:
         return None
@@ -256,7 +258,7 @@ def key_problem(app):
     return None
 
 
-def check_key(app):
+def check_key(app) -> None:
     problem = key_problem(app)
     if problem:
         raise Failure(problem)
@@ -266,7 +268,7 @@ def encoded(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def jwt(app):
+def jwt(app) -> str:
     """Signs with the key file;
     the environment's key text goes through a mode 600 file removed after signing."""
     check_key(app)
@@ -379,11 +381,11 @@ def expiry(text):
     return stamp.timestamp()
 
 
-def store(app, repo, token, expires_at):
+def store(app, repo, token, expires_at) -> None:
     write_cache(cache_file(app, repo), {"token": token, "expires_at": expires_at})
 
 
-def write_cache(path, data):
+def write_cache(path, data) -> None:
     """Skips a cache that cannot be written."""
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -430,7 +432,7 @@ def mint(app, repo):
     return minted, expires_at
 
 
-def install_page(slug):
+def install_page(slug) -> str:
     return f"https://github.com/apps/{slug}/installations/new"
 
 
@@ -509,7 +511,7 @@ class Tokens:
     Without the app: the user's token, each write refused in an agent session.
     Each refusal and failure raises provider.HostError."""
 
-    def __init__(self, host, cwd=None):
+    def __init__(self, host, cwd=None) -> None:
         self.host = host
         # lowercased repo -> (token, expiry in epoch seconds), or the NotInstalled that refuses it.
         self.held = {}
@@ -576,7 +578,7 @@ class Tokens:
             raise host_error(error) from None
         return self.held[repo.lower()]
 
-    def renew(self, repo):
+    def renew(self, repo) -> bool:
         """Mints a new token for repo after the host refused the old one;
         True where repo takes the app's token."""
         if (
@@ -614,12 +616,12 @@ def token(repo, cwd):
     return installation_token(app, repo)[0]
 
 
-def main(repo, cwd):
+def main(repo, cwd) -> int:
     print(token(repo, cwd))
     return 0
 
 
-def has_app(cwd):
+def has_app(cwd) -> bool:
     """An app whose config fails counts."""
     try:
         find_app(*workspace_agent(cwd))
@@ -684,7 +686,7 @@ def doctor(cwd, repos):
     return problems, notices
 
 
-def installed(session, repo):
+def installed(session, repo) -> bool:
     """Raises provider.HostError where the host leaves the installation unread."""
     try:
         session.get(f"{session.host.base()}/repos/{repo}/installation")
@@ -695,7 +697,7 @@ def installed(session, repo):
     return True
 
 
-def not_installed(slug, repos):
+def not_installed(slug, repos) -> str:
     return f"the agents' app {slug} is not installed on {repos}; install the app at {install_page(slug)}"
 
 
@@ -752,7 +754,7 @@ def manifest(login, name, redirect):
     }
 
 
-def manifest_page(state, data):
+def manifest_page(state, data) -> str:
     action = html.escape(f"{NEW_APP}?{urllib.parse.urlencode({'state': state})}")
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>epc agent setup</title></head>
@@ -779,7 +781,7 @@ def redirect_query(login, name):
         # Seconds an idle connection holds the one-at-a-time server.
         timeout = 10
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             path, _, query = self.path.partition("?")
             if path == "/":
                 self.reply(200, page, "text/html")
@@ -795,7 +797,7 @@ def redirect_query(login, name):
             else:
                 self.reply(404, "")
 
-        def reply(self, status, text, kind="text/plain"):
+        def reply(self, status, text, kind="text/plain") -> None:
             body = text.encode()
             self.send_response(status)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
@@ -803,7 +805,7 @@ def redirect_query(login, name):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, *args) -> None:
             pass
 
     with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
@@ -823,7 +825,7 @@ def redirect_query(login, name):
     return found[0]
 
 
-def write_private(path, text):
+def write_private(path, text) -> None:
     handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -842,7 +844,7 @@ def names_key(path, key):
         return False
 
 
-def setup(name):
+def setup(name) -> int:
     """Creates the agents' app through GitHub's manifest flow, stores its key and,
     if none exists, agent.json, then opens the install page."""
     host = provider.PROVIDERS[0]

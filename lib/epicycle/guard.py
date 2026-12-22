@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201, ANN204, ANN205
 """The agent guard: blocks the git and gh mistakes the git hooks cannot see."""
 
 from __future__ import annotations
@@ -62,7 +64,7 @@ def options_named(found, names):
     return next((option for option, _ in found if option in names), None)
 
 
-def path_folder(found, arguments, target, checkouts):
+def path_folder(found, arguments, target, checkouts) -> str | None:
     """`git worktree add <path>` alone, which names its new branch after the path's last folder."""
     return (
         ""
@@ -100,7 +102,7 @@ def reads_comments(found, arguments, target, checkouts):
     return options_named(found, ("--comments", "-c"))
 
 
-def removes_checkout(found, arguments, target, checkouts):
+def removes_checkout(found, arguments, target, checkouts) -> str | None:
     flag = options_named(found, ("-f", "--force"))
     path = resolve(arguments[0], target) if flag and arguments else None
     if (
@@ -594,18 +596,18 @@ def scan(text, i=0, nested=False, commands=None):
     word, shape = [], []
     state = {"in_word": False, "quoted": False, "delimiter": False}
 
-    def add(value, quoted=False, shaped=None):
+    def add(value, quoted=False, shaped=None) -> None:
         word.append(value)
         shape.append(value if shaped is None else shaped)
         state["in_word"] = True
         state["quoted"] = state["quoted"] or quoted
 
-    def drop():
+    def drop() -> None:
         word.clear()
         shape.clear()
         state.update(in_word=False, quoted=False)
 
-    def finish():
+    def finish() -> None:
         if state["in_word"]:
             text = "".join(word)
             tokens.append((text, False))
@@ -1033,7 +1035,7 @@ def api_method(found):
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 
-def gh_write(args):
+def gh_write(args) -> str | None:
     """The form of `gh <args>` writing to the host, as the words naming it after gh;
     None for a read.
     A write: a GraphQL mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES.
@@ -1069,7 +1071,7 @@ class Checkouts:
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
     A directory not yet created takes its nearest existing ancestor's kind."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.cache = {}
         self.warnings = []
         # Directories made repos by an earlier `git init` in the command.
@@ -1283,7 +1285,7 @@ def read_payload(args, stdin):
     return cwd, command
 
 
-def main(args, stdin):
+def main(args, stdin) -> int:
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
     checkouts = Checkouts()
     try:

@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Conventional-commit rules: `type(scope): summary`, any well-formed scope."""
+
+from __future__ import annotations
 
 import re
 import sys
@@ -133,7 +137,7 @@ def task_trailers(lines):
     ]
 
 
-def main(argv):
+def main(argv) -> int:
     if len(argv) != 1 or argv[0].startswith("-"):
         print(USAGE, file=sys.stderr)
         return 2

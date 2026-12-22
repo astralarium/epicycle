@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """Paths of a workspace's checkouts, and a directory's place among them."""
 
 from __future__ import annotations
@@ -62,7 +64,7 @@ class Workspace:
     commit   the pin's commit, as written; None where unpinned
     """
 
-    def __init__(self, root, repos, version=None, commit=None):
+    def __init__(self, root, repos, version=None, commit=None) -> None:
         self.root, self.repos, self.version, self.commit = Path(root), repos, version, commit
 
 
@@ -130,7 +132,7 @@ class Place:
     kind       primary, feature, task or peer
     """
 
-    def __init__(self, workspace, root=None, repo=None, folder=None, task=None, kind=None):
+    def __init__(self, workspace, root=None, repo=None, folder=None, task=None, kind=None) -> None:
         self.workspace, self.root, self.repo = workspace, root, repo
         self.folder, self.task, self.kind = folder, task, kind
 

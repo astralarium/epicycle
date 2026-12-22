@@ -1,3 +1,5 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201, ANN202, ANN205
 """The code host, reached through its REST API and its CLI."""
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ class Details:
     conflicts: object = field(default=None, compare=False)
 
     @property
-    def reference(self):
+    def reference(self) -> str:
         return f"{self.repo}#{self.number}"
 
     @property
@@ -160,7 +162,7 @@ class HostError(Exception):
     detail: the answer's body.
     headers: the answer's headers."""
 
-    def __init__(self, message, status=None, detail="", headers=None):
+    def __init__(self, message, status=None, detail="", headers=None) -> None:
         super().__init__(message)
         self.status, self.detail, self.headers = status, detail, headers or {}
 
@@ -204,7 +206,7 @@ class GitHub:
 
     HOST_APPS = "github"
 
-    def app_url(self, slug):
+    def app_url(self, slug) -> str:
         return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
 
     def request_repo(self, url):
@@ -216,19 +218,19 @@ class GitHub:
             return str((data or {}).get("query", "")).lstrip().startswith("mutation")
         return method != "GET"
 
-    def issues_url(self, repo, since):
+    def issues_url(self, repo, since) -> str:
         return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
 
-    def item_url(self, repo, number):
+    def item_url(self, repo, number) -> str:
         return f"{self.api(repo)}/issues/{number}"
 
-    def assignees_url(self, repo, number):
+    def assignees_url(self, repo, number) -> str:
         return f"{self.api(repo)}/issues/{number}/assignees"
 
-    def new_issue_url(self, repo):
+    def new_issue_url(self, repo) -> str:
         return f"{self.api(repo)}/issues"
 
-    def issue_types_url(self, repo):
+    def issue_types_url(self, repo) -> str:
         return f"{self.api(repo)}/issue-types"
 
     def issue_data(self, title, body, kind, milestone=None):
@@ -249,13 +251,13 @@ class GitHub:
     def user_url(self) -> str:
         return environment.GITHUB_API.read().rstrip("/") + "/user"
 
-    def pull_url(self, repo, number):
+    def pull_url(self, repo, number) -> str:
         return f"{self.api(repo)}/pulls/{number}"
 
-    def pulls_url(self, repo):
+    def pulls_url(self, repo) -> str:
         return f"{self.api(repo)}/pulls"
 
-    def reviewers_url(self, repo, number):
+    def reviewers_url(self, repo, number) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
 
     def reviewer_logins(self, data):
@@ -265,28 +267,28 @@ class GitHub:
             else []
         )
 
-    def events_url(self, repo, number):
+    def events_url(self, repo, number) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
 
-    def check_runs_url(self, repo, sha):
+    def check_runs_url(self, repo, sha) -> str:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
 
-    def statuses_url(self, repo, sha):
+    def statuses_url(self, repo, sha) -> str:
         return f"{self.api(repo)}/commits/{sha}/status?per_page=100"
 
-    def commit_url(self, repo, sha):
+    def commit_url(self, repo, sha) -> str:
         return f"{self.api(repo)}/commits/{sha}"
 
-    def workflows_url(self, repo, sha):
+    def workflows_url(self, repo, sha) -> str:
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
 
-    def rules_url(self, repo, branch):
+    def rules_url(self, repo, branch) -> str:
         return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
 
-    def branch_url(self, repo, branch):
+    def branch_url(self, repo, branch) -> str:
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
-    def protection_url(self, repo, branch):
+    def protection_url(self, repo, branch) -> str:
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}/protection"
 
     PULL_REQUESTS = "Settings > General > Pull Requests"
@@ -396,7 +398,7 @@ class GitHub:
         "require_extra_approval_for_unattributed_changes": False,
     }
 
-    def rulesets_url(self, repo):
+    def rulesets_url(self, repo) -> str:
         return f"{self.api(repo)}/rulesets"
 
     BRANCH_RULESET = "default branch rules"
@@ -424,7 +426,7 @@ class GitHub:
             "rules": rules,
         }
 
-    def rulesets_list_url(self, repo):
+    def rulesets_list_url(self, repo) -> str:
         return f"{self.rulesets_url(repo)}?includes_parents=false&per_page=100"
 
     def own_ruleset(self, entry):
@@ -538,13 +540,13 @@ class GitHub:
                 )
         return differs, unread, changes
 
-    def merged_pulls_url(self, repo, branch):
+    def merged_pulls_url(self, repo, branch) -> str:
         return (
             f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
             "&sort=updated&direction=desc&per_page=100"
         )
 
-    def ruleset_url(self, repo, number):
+    def ruleset_url(self, repo, number) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
 
     def rule_types(self, rules):
@@ -627,7 +629,7 @@ class GitHub:
 
         bypassed, admins_unread = [], []
 
-        def unmet(name, line):
+        def unmet(name, line) -> None:
             held = next((read for read in (rulesets, protection) if isinstance(read, Unread)), None)
             if held is not None:
                 unread.append((name, held.reason))
@@ -739,7 +741,7 @@ class GitHub:
             )
         return Settings(tuple(differs), tuple(unread), tuple(changes))
 
-    def approval_words(self, existing):
+    def approval_words(self, existing) -> str:
         rules = (existing or {}).get("rules")
         held = (
             next(
@@ -771,7 +773,7 @@ class GitHub:
         "requests in Settings > Actions > General"
     )
 
-    def workflow_url(self, repo):
+    def workflow_url(self, repo) -> str:
         return f"{self.api(repo)}/actions/permissions/workflow"
 
     def actions_approvals(self, repo, data):
@@ -804,7 +806,7 @@ class GitHub:
             ],
         )
 
-    def secrets_url(self, repo, environment=None):
+    def secrets_url(self, repo, environment=None) -> str:
         place = (
             f"/environments/{urllib.parse.quote(environment, safe='')}"
             if environment
@@ -812,10 +814,10 @@ class GitHub:
         )
         return f"{self.api(repo)}{place}/secrets?per_page=100"
 
-    def environments_url(self, repo):
+    def environments_url(self, repo) -> str:
         return f"{self.api(repo)}/environments?per_page=100"
 
-    def branch_policies_url(self, repo, environment):
+    def branch_policies_url(self, repo, environment) -> str:
         return (
             f"{self.api(repo)}/environments/{urllib.parse.quote(environment, safe='')}"
             "/deployment-branch-policies?per_page=100"
@@ -835,7 +837,7 @@ class GitHub:
             for entry in policies
         )
 
-    def secret_line(self, repo, branch, name, environment=None):
+    def secret_line(self, repo, branch, name, environment=None) -> str:
         where = f" of the environment {environment}" if environment else ""
         reach = "a branch or tag besides " + branch if environment else "any branch"
         return (
@@ -894,10 +896,10 @@ class GitHub:
             urls["review comment"] = f"{self.api(repo)}/pulls/{number}/comments?per_page=100{after}"
         return urls
 
-    def review_comments_url(self, repo, number):
+    def review_comments_url(self, repo, number) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments?per_page=100"
 
-    def review_reply_url(self, repo, number, comment):
+    def review_reply_url(self, repo, number, comment) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
 
     def thread_root(self, data, comment):
@@ -909,10 +911,10 @@ class GitHub:
     def html_url(self, data):
         return data.get("html_url") or ""
 
-    def permission_url(self, repo, login):
+    def permission_url(self, repo, login) -> str:
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
-    def contents_url(self, repo, path, ref):
+    def contents_url(self, repo, path, ref) -> str:
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
     def fork(self, data):
@@ -923,17 +925,17 @@ class GitHub:
         name = parent.get("full_name") if isinstance(parent, dict) else None
         return name if isinstance(name, str) and name else None
 
-    def merge_upstream_url(self, repo):
+    def merge_upstream_url(self, repo) -> str:
         return f"{self.api(repo)}/merge-upstream"
 
-    def forks_url(self, repo):
+    def forks_url(self, repo) -> str:
         return f"{self.api(repo)}/forks"
 
     def fork_url(self, url, repo):
         match = self.URL.match(url)
         return url[: match.start(1)] + repo + url[match.end(1) :]
 
-    def actions_page(self, repo):
+    def actions_page(self, repo) -> str:
         return f"https://github.com/{repo}/actions"
 
     def push_refusal(self, detail):
@@ -951,44 +953,44 @@ class GitHub:
             permissions.get(role) is True for role in ("admin", "maintain", "push")
         )
 
-    def sub_issues_base(self, repo, number):
+    def sub_issues_base(self, repo, number) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
 
-    def sub_issues_url(self, repo, number):
+    def sub_issues_url(self, repo, number) -> str:
         return f"{self.sub_issues_base(repo, number)}?per_page=100"
 
-    def sub_issue_priority_url(self, repo, number):
+    def sub_issue_priority_url(self, repo, number) -> str:
         return f"{self.sub_issues_base(repo, number)}/priority"
 
-    def remove_sub_issue_url(self, repo, number):
+    def remove_sub_issue_url(self, repo, number) -> str:
         return f"{self.item_url(repo, number)}/sub_issue"
 
-    def comments_url(self, repo, number):
+    def comments_url(self, repo, number) -> str:
         return f"{self.api(repo)}/issues/{number}/comments"
 
-    def comment_url(self, repo, comment):
+    def comment_url(self, repo, comment) -> str:
         return f"{self.api(repo)}/issues/comments/{comment}"
 
-    def milestones_url(self, repo, state):
+    def milestones_url(self, repo, state) -> str:
         return f"{self.api(repo)}/milestones?state={state}&per_page=100"
 
-    def open_issues_url(self, repo):
+    def open_issues_url(self, repo) -> str:
         return f"{self.api(repo)}/issues?state=open&per_page=100"
 
-    def milestone_issues_url(self, repo, number):
+    def milestone_issues_url(self, repo, number) -> str:
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
-    def head_pulls_url(self, repo, branch, state="all"):
+    def head_pulls_url(self, repo, branch, state="all") -> str:
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
-    def open_pulls_url(self, repo):
+    def open_pulls_url(self, repo) -> str:
         return f"{self.api(repo)}/pulls?state=open&per_page=100"
 
     def repo_url(self, repo):
         return self.api(repo)
 
-    def api(self, repo):
+    def api(self, repo) -> str:
         return f"{self.base()}/repos/{repo}"
 
     def base(self) -> str:
@@ -1304,7 +1306,7 @@ def association(data):
     return found if isinstance(found, str) else ""
 
 
-def conflict_of(pull):
+def conflict_of(pull) -> bool | None:
     mergeable = (pull or {}).get("mergeable")
     return None if not isinstance(mergeable, bool) else not mergeable
 
@@ -1331,7 +1333,7 @@ class Session:
     now: the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
-    def __init__(self, host, token=None, tokens=None):
+    def __init__(self, host, token=None, tokens=None) -> None:
         self.host, self.token, self.tokens, self.permissions, self.repos = (
             host,
             token,
@@ -1401,7 +1403,7 @@ class Session:
             raise self.host.graphql_error(url, data["errors"])
         return data
 
-    def clock(self, headers):
+    def clock(self, headers) -> None:
         """Sets now, and started at the first answer, from an answer's Date header."""
         import email.utils
 
@@ -1783,7 +1785,7 @@ class Session:
             self.heads[key] = committed, workflows
         return self.heads[key]
 
-    def edit_body(self, repo, number, edit, claim=False):
+    def edit_body(self, repo, number, edit, claim=False) -> bool:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
         a peer's body written in between takes edit and is written again,
@@ -1828,7 +1830,7 @@ class Session:
             before, written = written, repaired
         return True
 
-    def write_back(self, url, reference, peer):
+    def write_back(self, url, reference, peer) -> None:
         try:
             self.get(url, "PATCH", {"body": peer})
         except HostError as error:
@@ -1884,7 +1886,7 @@ class Session:
             )[0]
         return self.host.pull_details(repo, answer)
 
-    def to_draft(self, details):
+    def to_draft(self, details) -> bool:
         """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
         Whether the title took the prefix."""
         try:
@@ -1896,7 +1898,7 @@ class Session:
             return True
         return False
 
-    def ready(self, repo, number):
+    def ready(self, repo, number) -> bool:
         """Whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
         if data.get("draft"):
@@ -1906,31 +1908,31 @@ class Session:
             return True
         return False
 
-    def set_milestone(self, repo, number, milestone):
+    def set_milestone(self, repo, number, milestone) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
 
-    def clear_milestone(self, repo, number):
+    def clear_milestone(self, repo, number) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
 
-    def set_title(self, repo, number, title):
+    def set_title(self, repo, number, title) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
-    def assign(self, repo, number, login):
+    def assign(self, repo, number, login) -> None:
         self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
 
-    def unassign(self, repo, number, login):
+    def unassign(self, repo, number, login) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
     def requested_reviewers(self, repo, number):
         return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
 
-    def request_review(self, repo, number, login):
+    def request_review(self, repo, number, login) -> None:
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
-    def unrequest_review(self, repo, number, login):
+    def unrequest_review(self, repo, number, login) -> None:
         self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
 
-    def set_base(self, repo, number, base):
+    def set_base(self, repo, number, base) -> None:
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 
     def issue_types(self, repo):
@@ -1956,7 +1958,7 @@ class Session:
             data = self.get(url, "POST", self.host.issue_data(title, body, None, milestone))[0]
         return self.host.details(repo, data, None)
 
-    def comment(self, repo, number, text):
+    def comment(self, repo, number, text) -> None:
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
 
     def review_thread(self, repo, number, comment):
@@ -1972,10 +1974,10 @@ class Session:
             self.get(self.host.review_reply_url(repo, number, thread), "POST", {"body": text})[0]
         )
 
-    def edit_comment(self, repo, comment, text):
+    def edit_comment(self, repo, comment, text) -> None:
         self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})
 
-    def add_sub_issue(self, repo, number, sub, before=None):
+    def add_sub_issue(self, repo, number, sub, before=None) -> None:
         self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
         if before is not None:
             self.get(
@@ -1984,10 +1986,10 @@ class Session:
                 {"sub_issue_id": sub.id, "before_id": before.id},
             )
 
-    def remove_sub_issue(self, repo, number, sub):
+    def remove_sub_issue(self, repo, number, sub) -> None:
         self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})
 
-    def advance(self, issue, status):
+    def advance(self, issue, status) -> bool:
         """Best effort: a refused write passes.
         Whether it wrote."""
         if issue.status not in STATUSES or STATUSES.index(issue.status) >= STATUSES.index(status):
@@ -1998,14 +2000,14 @@ class Session:
             return False
         return True
 
-    def set_status(self, issue, status):
+    def set_status(self, issue, status) -> bool:
         """Whether it wrote."""
         if issue.status == status:
             return False
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
-    def reopen(self, issue, status):
+    def reopen(self, issue, status) -> bool:
         """Best effort for the status: a refused write passes.
         Whether the status wrote."""
         self.get(
@@ -2019,10 +2021,10 @@ class Session:
             return False
         return True
 
-    def close_pull(self, repo, number):
+    def close_pull(self, repo, number) -> None:
         self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
 
-    def close_issue(self, repo, number, reason="completed"):
+    def close_issue(self, repo, number, reason="completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
         )
@@ -2080,7 +2082,7 @@ class Session:
     def parent(self, repo):
         return self.host.parent(self.repo(repo))
 
-    def sync_fork(self, repo, branch):
+    def sync_fork(self, repo, branch) -> None:
         self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
 
     def user_fork(self, upstream):
@@ -2114,7 +2116,7 @@ class Session:
             self.repos[data["full_name"].lower()] = data
         return data["full_name"], made
 
-    def serves(self, repo, branch):
+    def serves(self, repo, branch) -> bool:
         try:
             self.get(self.host.branch_url(repo, branch))
         except HostError as error:
@@ -2123,7 +2125,7 @@ class Session:
             raise
         return True
 
-    def turn_on_issues(self, repo):
+    def turn_on_issues(self, repo) -> bool:
         field, value = next(
             (field, value) for field, value, name, _ in self.host.FORK_SETTINGS if name == "issues"
         )
@@ -2139,7 +2141,7 @@ class Session:
             self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
         return self.repos[repo.lower()]
 
-    def holds(self, repo, path, ref):
+    def holds(self, repo, path, ref) -> bool:
         try:
             self.get(self.host.contents_url(repo, path, ref))
         except HostError as error:

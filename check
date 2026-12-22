@@ -34,7 +34,7 @@ pid=$!
 trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-step "ruff, mdformat and Vale (tests/lint)"
+step "ruff, ty, mdformat and Vale (tests/lint)"
 "$ROOT/tests/lint" || failed+=("lint")
 step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 "$ROOT/tests/run-tests" || failed+=("script tests")

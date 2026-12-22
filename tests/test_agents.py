@@ -1,4 +1,8 @@
+# ty: ignore
+# ruff: noqa: ANN001, ANN201
 """`harness.codex_agent` turns each kit agent file into a Codex agent."""
+
+from __future__ import annotations
 
 import re
 import sys
@@ -22,7 +26,7 @@ def body(path):
 
 
 class AgentsTest(unittest.TestCase):
-    def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self):
+    def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self) -> None:
         agents = sorted((ROOT / "agents").glob("*.md"))
         self.assertTrue(agents)
         for path in agents:

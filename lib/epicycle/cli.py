@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Iterable
 from textwrap import fill
 from typing import Any
+from typing import NoReturn
 from typing import Optional
 
 from . import config
@@ -361,13 +363,16 @@ class Parser(argparse.ArgumentParser):
     children: Optional[dict[str, Parser]] = None
     summary: str = ""
 
-    def error(self, message: str) -> Any:
+    def error(self, message: str) -> NoReturn:
         print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
         self.exit(2)
 
-    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+    def parse_known_args(
+        self, args: Optional[Iterable[str]] = None, namespace: object = None
+    ) -> tuple[Any, list[str]]:
         """Intermixed: an option may come between a command's positionals.
         A `--` keeps argparse's own parse, which ends the options there."""
+        args = None if args is None else list(args)
         words = sys.argv[1:] if args is None else args
         if self._subparsers is not None or getattr(self, "_intermixed", False) or "--" in words:
             return super().parse_known_args(args, namespace)
@@ -447,7 +452,7 @@ def add_group(
     )
 
 
-def since_time(text: str) -> Any:
+def since_time(text: str) -> str:
     from epicycle import watch
 
     try:
