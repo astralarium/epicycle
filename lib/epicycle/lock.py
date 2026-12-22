@@ -290,7 +290,8 @@ class Turn:
             child = subprocess.Popen(command, env=env, close_fds=False)
         except OSError as error:
             print(f"epc: cannot run {command[0]}: {error.strerror or error}", file=sys.stderr)
-            # A name searched on PATH whose last entry is a file fails with ENOTDIR; execvp skips it.
+            # A name searched on PATH whose last entry is a file fails with ENOTDIR;
+            # execvp skips it.
             missing = (
                 error.errno == errno.ENOENT
                 or error.errno == errno.ENOTDIR

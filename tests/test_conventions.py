@@ -3,8 +3,8 @@
 import json
 import os
 import re
-import sys
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +28,8 @@ PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
 SHAPES = FIXTURES / "conventions"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
+SET_OFF = "\n" + CONVENTIONS + "\n"
+SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
 
@@ -94,7 +96,7 @@ class ConventionBlocksTest(unittest.TestCase):
                     for _ in range(text.count("<!-- epicycle:conventions -->") // 2)
                 ]
                 self.assertEqual(holders, ["AGENTS.md"])
-                self.assertEqual(block(after["AGENTS.md"], "conventions"), CONVENTIONS)
+                self.assertEqual(block(after["AGENTS.md"], "conventions"), SET_OFF)
                 for name in names:
                     self.assertEqual(without_blocks(after[name]), before[name])
 
@@ -127,7 +129,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 result = self.epc(path, "install", "v0.1.0")
                 self.assertIn("added the conventions block to AGENTS.md", result.stdout)
                 after = (path / "AGENTS.md").read_text()
-                self.assertEqual(block(after, "conventions"), CONVENTIONS)
+                self.assertEqual(block(after, "conventions"), SET_OFF)
                 self.assertEqual(without_blocks(after).replace(PAIR + "\n", ""), before)
                 self.assertNotRegex(without_blocks(after), r"\S\n" + re.escape(PAIR))
                 self.epc(path, "doctor")
@@ -144,7 +146,38 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertIn("created AGENTS.md holding the conventions block", result.stdout)
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), PAIR)
-        self.assertEqual(block(agents, "conventions"), CONVENTIONS)
+        self.assertEqual(block(agents, "conventions"), SET_OFF)
+
+    def test_the_conventions_block_epc_install_adds_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
+        self,
+    ):
+        path = self.consumer(SHAPES / "titled")
+        (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
+        commit(path, "docs: drop the conventions markers")
+        self.epc(path, "install", "v0.1.0")
+        inner = block((path / "AGENTS.md").read_text(), "conventions")
+        self.assertTrue(inner.startswith("\n## "), inner[:30])
+        self.assertTrue(inner.endswith(".\n\n"), inner[-30:])
+
+    def test_the_conventions_block_epc_install_fills_between_markers_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
+        self,
+    ):
+        path = self.installed()
+        inner = block((path / "AGENTS.md").read_text(), "conventions")
+        self.assertTrue(inner.startswith("\n## "), inner[:30])
+        self.assertTrue(inner.endswith(".\n\n"), inner[-30:])
+
+    @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
+    def test_an_agents_md_holding_the_conventions_block_epc_install_adds_passes_mdformat_check(
+        self,
+    ):
+        path = self.consumer(SHAPES / "titled")
+        git("rm", "-q", "AGENTS.md", cwd=path)
+        commit(path, "docs: drop AGENTS.md")
+        self.epc(path, "install", "v0.1.0")
+        shutil.copy(ROOT / ".mdformat.toml", path / ".mdformat.toml")
+        result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
     def test_epc_doctor_fails_on_an_agents_md_without_the_conventions_block(self):
         path = self.installed()
@@ -212,7 +245,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.epc(path, "install", "v0.1.0")
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), "# Project\n\nIntro.\n\n" + PAIR + "\n```\ncode\n")
-        self.assertEqual(block(agents, "conventions"), CONVENTIONS)
+        self.assertEqual(block(agents, "conventions"), SET_OFF)
         self.epc(path, "doctor")
         self.epc(path, "install", "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), agents)
@@ -254,8 +287,10 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertIn("added the conventions block to AGENTS.md", result.stdout)
         self.assertTrue((path / "AGENTS.md").is_symlink())
         after = (path / "CLAUDE.md").read_text()
-        self.assertEqual(block(after, "verify"), (ROOT / "blocks" / "verify.md").read_text())
-        self.assertEqual(block(after, "conventions"), CONVENTIONS)
+        self.assertEqual(
+            block(after, "verify"), "\n" + (ROOT / "blocks" / "verify.md").read_text() + "\n"
+        )
+        self.assertEqual(block(after, "conventions"), SET_OFF)
         self.epc(path, "doctor")
 
     def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(
@@ -294,7 +329,7 @@ class ConventionBlocksTest(unittest.TestCase):
             (config["version"], config["commit"]),
             ("v0.1.0", git("rev-parse", "v0.1.0^{commit}", cwd=KIT)),
         )
-        self.assertEqual(block((path / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
+        self.assertEqual(block((path / "AGENTS.md").read_text(), "conventions"), SET_OFF)
         for name in hooks.NAMES:
             shim = path / ".git" / "hooks" / name
             self.assertEqual(shim.read_text(), hooks.shim(name))

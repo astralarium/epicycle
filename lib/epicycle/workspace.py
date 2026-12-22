@@ -20,8 +20,8 @@ from . import launcher
 from . import layout
 
 CONFIG = layout.CONFIG
-# Seconds --fork waits for the host to serve each fork; the first pause between reads, doubling up to
-# FORK_PAUSE_MAX.
+# Seconds --fork waits for the host to serve each fork; the first pause between reads,
+# doubling up to FORK_PAUSE_MAX.
 FORK_WAIT = 300
 FORK_PAUSE = 0.25
 FORK_PAUSE_MAX = 5
@@ -145,7 +145,8 @@ def teardown(workspace, repo, root):
         run_checkout(workspace, repo, root, "teardown")
 
 
-# gh's default repo: the remote whose remote.<name>.gh-resolved is set; `gh repo set-default` writes base,
+# gh's default repo: the remote whose remote.<name>.gh-resolved is set;
+# `gh repo set-default` writes base,
 # an owner/repo value names that repo.
 GH_RESOLVED = "gh-resolved"
 # The remotes gh reads first, in its order, matched case-blind; the rest follow in git's order.

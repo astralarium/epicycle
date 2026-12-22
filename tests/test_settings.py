@@ -11,11 +11,12 @@ from unittest import mock
 
 import hoststub
 import test_epicycle
-from epicycle import provider
 from hoststub import HostStub
 from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import git
+
+from epicycle import provider
 
 REPO = "owner/consumer"
 SHA = "f" * 40

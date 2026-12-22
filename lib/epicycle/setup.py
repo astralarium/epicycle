@@ -126,7 +126,8 @@ ENDING = "ending"  # its adoption issue open, its task line struck: --end stoppe
 # The stages past setup's part, which the deliver skill takes on.
 DELIVERS = (TASK, LANDED, OPEN)
 
-# A repo's status, beside its place in the adoption: the workflow set up, adoptable, or unmanaged and why.
+# A repo's status, beside its place in the adoption: the workflow set up, adoptable,
+# or unmanaged and why.
 SET_UP = "epicycle workflow set up"
 NOT_SET_UP = "epicycle workflow not set up"
 UNMANAGED = "unmanaged: "
@@ -207,7 +208,8 @@ DOCTOR = {
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
 FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
 
-# (agent, front end) -> (the step resuming this conversation in the workspace folder {ws}, whether it names {ws}).
+# (agent, front end) -> (the step resuming this conversation in the workspace folder {ws},
+# whether it names {ws}).
 RESUMES = {
     ("claude", "cli"): ("exit and run `claude --continue` in {ws}", True),
     ("claude", "vscode"): (

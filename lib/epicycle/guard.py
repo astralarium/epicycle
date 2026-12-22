@@ -1128,7 +1128,8 @@ def judge(words, here, stack, checkouts):
     name = os.path.basename(words[0])
     if name == "cd":
         return None, cd_target(words[1:], here), stack
-    # `pushd <dir>` and `popd` keep a stack of directories; a popd on an empty stack fails and stays;
+    # `pushd <dir>` and `popd` keep a stack of directories;
+    # a popd on an empty stack fails and stays;
     # their other forms rotate the stack, unknown.
     args = [word for word in words[1:] if word != "--"]
     if name == "pushd":

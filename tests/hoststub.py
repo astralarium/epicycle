@@ -286,7 +286,8 @@ class HostStub:
             self.server.writes,
         )
         self.milestones, self.issues, self.pulls = {}, {}, {}
-        # (repo, number) -> its id on the host; (repo, number) -> its sub-issues, each (repo, number).
+        # (repo, number) -> its id on the host; (repo, number) -> its sub-issues,
+        # each (repo, number).
         self.ids, self.subs = {}, {}
         # repo -> the enabled issue types it offers; a repo absent offers none.
         self.types = {}
@@ -323,10 +324,12 @@ class HostStub:
         self.authorizations, self.minted, self.minted_for = [], [], {}
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
-        # owner/repo -> the bare repo git_remote serves; each git request's (method, path with query,
+        # owner/repo -> the bare repo git_remote serves;
+        # each git request's (method, path with query,
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
-        # owner/repo of a fork -> (its bare repo, its upstream's), which merge-upstream fast-forwards.
+        # owner/repo of a fork -> (its bare repo, its upstream's),
+        # which merge-upstream fast-forwards.
         self.forks = {}
         self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
@@ -908,7 +911,8 @@ sys.exit(answer["status"])
         """A PR; its author as a reviewer is refused.
         head_repo names the repo of a fork's head (default: repo).
         A merged PR is closed; merge_commit is its merge_commit_sha.
-        mergeable is the host's answer on the PR's own read: False conflicts, None is not yet judged.
+        mergeable is the host's answer on the PR's own read: False conflicts,
+        None is not yet judged.
         Its head commit sha (default: one of the PR's own) is committed at creation,
         with no checks and no workflow file."""
         if merged:
@@ -1285,7 +1289,8 @@ sys.exit(answer["status"])
         self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"
     ):
         """An open feature issue titled for branch with task lines,
-        and its PR numbered pull when given: ready unless draft, its Closes line naming the issue."""
+        and its PR numbered pull when given: ready unless draft,
+        its Closes line naming the issue."""
         owned = f"- Owner: `{owner}`\n\n" if owner else ""
         self.issue(
             repo,
@@ -1312,7 +1317,8 @@ sys.exit(answer["status"])
         self.sub_issues(repo, number, *subs)
 
     def review_record(self, repo, number, sha):
-        """The feature review record of PR number that lets the review gates of epc pr ready pass on sha."""
+        """The feature review record of PR number that lets the review gates of epc pr ready
+        pass on sha."""
         data = {
             "review": "feature",
             "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],

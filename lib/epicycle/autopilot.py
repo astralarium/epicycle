@@ -1,4 +1,4 @@
-"""`epc autopilot`: runs the due steps that need no judgement and exits once the orchestrator has something to do."""
+"""`epc autopilot`: runs the due judgement-free steps; exits once the orchestrator has a task."""
 
 import contextlib
 import fcntl
@@ -22,7 +22,8 @@ from . import worktree
 from .workspace import Failure
 
 LOCK = "autopilot.lock"
-# A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>), a colon or a space after it.
+# A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
+# a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
 RUN = re.compile(r"run `([^`]*)`")
 # An epic's close or reopen, the lines of its own step that stay.
@@ -56,7 +57,7 @@ def error_of(stderr, code):
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
-    printed   line -> its item or branch, for each line for the orchestrator printed and its item still in the plan
+    printed   line -> its item or branch, for each line printed and its item still in the plan
     told      the lines of steps' output printed in this run
     tried     command -> what held when it last ran, for each command still in the plan
     carry     the lines a step printed, held until the plan after it drops those that plan runs
@@ -101,7 +102,8 @@ class Autopilot:
         self.noted = self.noted or bool(lines)
 
     def fingerprint(self):
-        """The branch tips of each primary and of its origin, as one text; a read that fails counts as its error."""
+        """The branch tips of each primary and of its origin,
+        as one text; a read that fails counts as its error."""
         found = []
         for repo in sorted(self.ws.repos):
             primary = layout.path(self.ws, repo)
@@ -151,7 +153,8 @@ class Autopilot:
         self.tried = {command: held for command, held in self.tried.items() if command in commands}
 
     def release(self, found):
-        """Prints the lines the last step printed that no due step stands for, then each step left."""
+        """Prints the lines the last step printed that no due step stands for,
+        then each step left."""
         for line, item in self.carry:
             match = RUN.search(line)
             try:

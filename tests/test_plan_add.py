@@ -13,12 +13,13 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import body  # noqa: E402
-from epicycle import tracking  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+
+from epicycle import body  # noqa: E402
+from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
 OTHER = "owner/other"
@@ -272,7 +273,7 @@ class PlanAddTest(unittest.TestCase):
         args = (self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n"),)
         run = self.backlog(*args, ok=False)
         self.assertIn(f"{REPO}#34: its task ids failed: ", run.stderr)
-        self.assertIn(f"; run `epc plan add --backlog a.md` again\n", run.stderr)
+        self.assertIn("; run `epc plan add --backlog a.md` again\n", run.stderr)
         self.host.refuse(f"/repos/{REPO}/issues/34", None)
         self.backlog(*args)
         self.assertEqual(len(self.issue_posts()), 1)
@@ -1054,7 +1055,7 @@ class PlanAddPullTest(HostCase):
         )
         run = self.epc("plan", "add", "33", "--pr", "40", ok=False)
         self.assertIn(
-            f"holds no Epic line and the milestone none; run `epc plan add --backlog --pr 40`\n",
+            "holds no Epic line and the milestone none; run `epc plan add --backlog --pr 40`\n",
             run.stderr,
         )
 

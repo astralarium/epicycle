@@ -27,7 +27,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 from epicycle import worktree  # noqa: E402
 
-# `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked, the marker.
+# `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked,
+# the marker.
 PROBE = r"""
 import fcntl, json, os, sys
 record, check = sys.argv[1], sys.argv[2]
@@ -50,7 +51,8 @@ while not os.path.exists(sys.argv[2]):
     time.sleep(0.02)
 """
 
-# `RUNNING <started> <release> [<late>]`: writes its pid to started, waits for release, then writes late.
+# `RUNNING <started> <release> [<late>]`: writes its pid to started, waits for release,
+# then writes late.
 RUNNING = r"""
 import os, sys, time
 with open(sys.argv[1] + ".part", "w") as f:
@@ -62,7 +64,8 @@ if len(sys.argv) > 3:
     open(sys.argv[3], "w").close()
 """
 
-# `IGNORING <started> <release>`: ignores a termination, writes its pid to started, then waits for release.
+# `IGNORING <started> <release>`: ignores a termination, writes its pid to started,
+# then waits for release.
 IGNORING = r"""
 import os, signal, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -74,7 +77,8 @@ while not os.path.exists(sys.argv[2]):
 """
 
 # `CLEANUP <started> <log> <seconds> <release>`: writes its pid to started and waits for release.
-# On a termination or hangup it appends TERM to log, cleans up for seconds, appends exit and exits 1.
+# On a termination or hangup it appends TERM to log, cleans up for seconds,
+# appends exit and exits 1.
 CLEANUP = r"""
 import os, signal, sys, time
 def clean(signum, frame):
@@ -93,7 +97,8 @@ while not os.path.exists(sys.argv[4]):
     time.sleep(0.02)
 """
 
-# `DAEMON <left> <started> <release>`: starts `sleep 60` in its own session through a child that exits,
+# `DAEMON <left> <started> <release>`:
+# starts `sleep 60` in its own session through a child that exits,
 # the sleep holding this process's descriptors.
 # Writes the sleep's pid to left, marks started and waits for release.
 DAEMON = r"""

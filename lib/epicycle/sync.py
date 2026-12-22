@@ -72,7 +72,8 @@ def fetch_primary(primary):
 
 
 def forward_primary(primary, repo, todo):
-    """Fast-forwards primary where todo names its repo; the failures, todo's stuck one or git's refusal."""
+    """Fast-forwards primary where todo names its repo; the failures,
+    todo's stuck one or git's refusal."""
     if repo in todo.stuck:
         return [todo.stuck[repo]]
     if repo not in todo.forward:
@@ -253,7 +254,8 @@ class Work:
     kept       feature branch -> why its folder stays
     unread     repo -> why origin went unread
     listed     repo -> the Listed of its worktrees
-    folders    branch folder -> (feature branch, None), or (None, why it stays); as feature_folders gives
+    folders    branch folder -> (feature branch, None),
+    or (None, why it stays); as feature_folders gives
     """
 
     def __init__(self):
@@ -341,7 +343,8 @@ def forwarding(primary):
 
 def work(ws, heads=(), fetching=True):
     """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
-    heads: (repo, branch) pairs whose origin tips count beside the default branch and the features' bases.
+    heads: (repo, branch) pairs whose origin tips count beside the default branch
+    and the features' bases.
     A primary without an origin or whose origin goes unread (Work.unread) has no fetch due;
     fetching False skips the read of origin.
     A removal is judged on the refs the primaries hold."""

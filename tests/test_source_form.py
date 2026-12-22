@@ -31,19 +31,6 @@ class SourceFormTest(unittest.TestCase):
         result = self.form(path)
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
-    def test_source_form_names_a_python_import_statement_importing_two_names_with_its_path_and_line(
-        self,
-    ):
-        path = self.write("a.py", "import os\nimport re, sys\n")
-        result = self.form(path)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, f"{path}:2: import statement imports more than one name\n")
-
-    def test_source_form_passes_an_import_of_two_names_held_in_a_string(self):
-        self.passes(
-            self.write("a.py", 'CODE = "import os, sys"\nTEXT = """\nfrom x import a, b\n"""\n')
-        )
-
     def test_source_form_names_a_lib_module_whose_docstring_runs_past_one_line(self):
         path = self.write("lib/epicycle/a.py", '"""One line.\n\nMore detail.\n"""\n')
         result = self.form(path)
@@ -62,19 +49,13 @@ class SourceFormTest(unittest.TestCase):
         path = self.write("lib/epicycle/release.py", '"""One line.\n\nMore detail.\n"""\n')
         self.assertEqual(self.form(path).returncode, 1)
 
-    def test_source_form_names_a_markdown_line_and_a_docstring_line_past_100_columns_with_path_and_line(
-        self,
-    ):
+    def test_source_form_names_a_markdown_line_past_100_columns_with_path_and_line(self):
         md = self.write("a.md", f"# Title\n\n{LONG}\n")
-        py = self.write(
-            "b.py", f'"""One line."""\n\n\ndef f():\n    """Short.\n    {LONG}\n    """\n'
-        )
-        result = self.form(md, py)
+        result = self.form(md)
         self.assertEqual(result.returncode, 1)
         lines = result.stdout.splitlines()
-        self.assertEqual(len(lines), 2, result.stdout)
+        self.assertEqual(len(lines), 1, result.stdout)
         self.assertTrue(lines[0].startswith(f"{md}:3: "), lines[0])
-        self.assertTrue(lines[1].startswith(f"{py}:6: "), lines[1])
 
     def test_source_form_passes_front_matter_a_table_row_a_fenced_blocks_line_a_usage_line_opening_with_epc_a_line_holding_one_word_and_a_templates_line_past_100_columns(
         self,

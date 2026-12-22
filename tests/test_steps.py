@@ -14,6 +14,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from test_tracking import ENV  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
+from test_tracking import git  # noqa: E402
+
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -21,10 +26,6 @@ from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
 from epicycle import workspace  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
 
 CHECKED = "epc-checked"
 
@@ -42,7 +43,8 @@ class StepsCase(HostCase):
         return self.ws / ".remotes" / f"{repo}.git"
 
     def make(self, branch, number, pull=None, draft=True, repo="repo", name=None, owner=None):
-        """A feature worktree of branch with one pushed commit, its issue and, where pull is given, its PR.
+        """A feature worktree of branch with one pushed commit, its issue and, where pull is given,
+        its PR.
         Returns (the feature worktree, the head commit)."""
         own = f"owner/{repo}"
         self.host.feature(own, number, branch, owner=owner)
@@ -64,7 +66,8 @@ class StepsCase(HostCase):
             self.host.review_record(own, pull, sha)
 
     def advance(self, branch="main", name=None, fetch=True, forward=True, repo="repo"):
-        """Pushes a commit to origin's branch and returns it; the primary fetches it, and for main forwards to it."""
+        """Pushes a commit to origin's branch and returns it; the primary fetches it,
+        and for main forwards to it."""
         self.count += 1
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin(repo)), str(scratch), cwd=self.ws)

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Runs ruff and mdformat over the kit's Python and Markdown, at the versions the kit pins.
+
+Usage: tests/lint [--fix] [<path>...]
+  Without paths: each tracked Python and Markdown file outside tests/fixtures; the Python files
+  include the scripts without an extension, and a `.md.tmpl` file is no Markdown.
+  A given path under tests/fixtures is skipped.
+  --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
+
+Environment: KIT_LINT=skip skips the lint and says so; the tools come from PATH, and a missing one
+or one at another version than its pin fails.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PINS = {
+    "ruff": "0.17.7",
+    "mdformat": "1.0.0",
+    "mdformat-gfm": "1.0.0",
+    "mdformat-frontmatter": "2.3.0",
+}
+INSTALL = "pip install " + " ".join(f"{name}=={version}" for name, version in PINS.items())
+NOT_FORMATTED = re.compile(
+    r'^Error: File\s+"(.*?)"\s+is\s+not\s+formatted', re.MULTILINE | re.DOTALL
+)
+UNFORMATTED = re.compile(r"^(.+?):\d+:\d+: unformatted:", re.MULTILINE)
+
+
+def read_versions():
+    """{pin name: installed version, or None}."""
+    found = {name: None for name in PINS}
+    ruff = shutil.which("ruff")
+    if ruff:
+        run = subprocess.run([ruff, "--version"], capture_output=True, text=True)
+        match = re.match(r"ruff (\S+)", run.stdout)
+        found["ruff"] = match.group(1) if match else None
+    mdformat = shutil.which("mdformat")
+    if mdformat:
+        run = subprocess.run([mdformat, "--version"], capture_output=True, text=True)
+        match = re.match(r"mdformat (\S+)", run.stdout)
+        found["mdformat"] = match.group(1) if match else None
+        for name in ("mdformat-gfm", "mdformat-frontmatter"):
+            match = re.search(rf"{name.replace('-', '[-_]')} (\S+?)[,)]", run.stdout)
+            found[name] = match.group(1) if match else None
+    return found
+
+
+def tool_problem():
+    """One line naming each missing tool and each version off its pin, and the install command."""
+    found = read_versions()
+    problems = [
+        f"{name} is missing" if found[name] is None else f"{name} is {found[name]}, not {pin}"
+        for name, pin in PINS.items()
+        if found[name] != pin
+    ]
+    if not problems:
+        return None
+    return f"tests/lint: {'; '.join(problems)}; run `{INSTALL}`"
+
+
+def is_fixture(path):
+    parts = Path(path).parts
+    return any(a == "tests" and b == "fixtures" for a, b in zip(parts, parts[1:]))
+
+
+def is_python(path):
+    path = Path(path)
+    if path.suffix == ".py":
+        return True
+    if path.suffix or not path.is_file():
+        return False
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(200)
+    except OSError:
+        return False
+    return first.startswith(b"#!") and b"python" in first
+
+
+def tracked():
+    run = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    return [str(ROOT / name) for name in run.stdout.split("\0") if name]
+
+
+def sources(paths):
+    """(Python files, Markdown files) among paths, else among the tracked files."""
+    chosen = [
+        p
+        for p in map(os.path.abspath, paths or tracked())
+        if not is_fixture(p) and Path(p).is_file()
+    ]
+    return (
+        [p for p in chosen if is_python(p)],
+        [p for p in chosen if p.endswith(".md")],
+    )
+
+
+def run_tool(command, files):
+    return subprocess.run(command + files, cwd=ROOT, capture_output=True, text=True)
+
+
+def fix(python, markdown):
+    if python:
+        run_tool(["ruff", "check", "--fix", "--no-cache", "--quiet"], python)
+        run_tool(["ruff", "format", "--no-cache", "--quiet"], python)
+    if markdown:
+        run_tool(["mdformat"], markdown)
+
+
+def check(python, markdown):
+    """The failure lines of ruff check, ruff format --check and mdformat --check."""
+    lines = []
+    if python:
+        found = run_tool(
+            ["ruff", "check", "--no-cache", "--quiet", "--output-format", "concise"], python
+        )
+        lines += [line for line in found.stdout.splitlines() + found.stderr.splitlines() if line]
+        layout = run_tool(
+            ["ruff", "format", "--check", "--no-cache", "--quiet", "--output-format", "concise"],
+            python,
+        )
+        lines += [f"{p}: ruff format would rewrite it" for p in UNFORMATTED.findall(layout.stdout)]
+        if layout.returncode and not UNFORMATTED.search(layout.stdout):
+            lines += [line for line in layout.stderr.splitlines() if line]
+    if markdown:
+        layout = run_tool(["mdformat", "--check"], markdown)
+        lines += [f"{p}: mdformat would rewrite it" for p in NOT_FORMATTED.findall(layout.stderr)]
+        if layout.returncode and not NOT_FORMATTED.search(layout.stderr):
+            lines += [line for line in layout.stderr.splitlines() if line]
+    return lines
+
+
+def main(argv):
+    do_fix = argv[:1] == ["--fix"]
+    paths = argv[1:] if do_fix else argv
+    if os.environ.get("KIT_LINT") == "skip":
+        print("tests/lint: skipped, KIT_LINT=skip")
+        return 0
+    problem = tool_problem()
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    python, markdown = sources(paths)
+    if do_fix:
+        fix(python, markdown)
+    lines = check(python, markdown)
+    for line in lines:
+        print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
+    return 1 if lines else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

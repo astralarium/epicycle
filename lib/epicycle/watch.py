@@ -132,7 +132,8 @@ class Listed:
 class Target:
     repo: str  # owner/repo
     prs: object  # the numbers --pr names; None watches every item
-    # number -> Details at the start; a compared item's state and assignees come from the last lists.
+    # number -> Details at the start;
+    # a compared item's state and assignees come from the last lists.
     start: dict = field(default_factory=dict)
     advanced: dict = field(
         default_factory=dict
@@ -143,7 +144,8 @@ class Target:
         default_factory=set
     )  # numbers of PRs whose kept verdict the host judges anew
     # The second after began, where the start read answered later:
-    # the first poll reads the start items' events from then on, besides comparing them with their start state.
+    # the first poll reads the start items' events from then on,
+    # besides comparing them with their start state.
     late: str = None
     # With --pr and the agents' app: the numbers of the feature issues named by the PRs' Closes or
     # Feature lines, read for their Owner line alone.
@@ -633,7 +635,8 @@ class Watch:
                     found = session.checks(target.repo, details)
                     if found.verdict != "pending":
                         awaiting.discard(number)
-                        # A push the lists lag behind leaves the stored head superseded; judge the current one.
+                        # A push the lists lag behind leaves the stored head superseded;
+                        # judge the current one.
                         details = self.completed(details)
                         latest[number] = details
                         if details.sha != found.head:
@@ -697,7 +700,8 @@ def targets_of(prs, repo_option, cwd, err, label="epc watch"):
 
 
 class Waiter:
-    """Reads through one Watch, waiting out a host failure and reading again; a refused token raises."""
+    """Reads through one Watch, waiting out a host failure and reading again;
+    a refused token raises."""
 
     def __init__(self, label, err, sleep, clock, schedule):
         self.label, self.err, self.sleep, self.clock, self.schedule = (

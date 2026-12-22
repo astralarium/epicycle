@@ -204,7 +204,6 @@ and role rules go in the agent files.
 Rules that tooling enforces stay out of the conventions block.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
-Each import statement imports one name.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
 A test fails only when behaviour breaks.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.

@@ -6,7 +6,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 from . import body
 from . import commit_message
 from . import config

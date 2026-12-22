@@ -720,7 +720,8 @@ def held(session, pull, cwd):
 
 def task_gates(pull, cwd):
     """One gate for each task worktree of pull's feature standing in the workspace holding cwd,
-    naming the finish and the cancel that clear it, or for a merge under way the continue and the abort.
+    naming the finish and the cancel that clear it,
+    or for a merge under way the continue and the abort.
     None where the workspace lacks the feature."""
     from epicycle import review
     from epicycle import worktree

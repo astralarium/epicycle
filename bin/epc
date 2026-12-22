@@ -105,9 +105,6 @@ from epicycle import listing  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
-from epicycle.launcher import release_key  # noqa: E402
-from epicycle.launcher import short  # noqa: E402
-from epicycle.workspace import gh_default_problem  # noqa: E402
 from epicycle.check import AGENTS_IMPORT  # noqa: E402
 from epicycle.check import AGENTS_MD  # noqa: E402
 from epicycle.check import CLAUDE_MD  # noqa: E402
@@ -118,6 +115,9 @@ from epicycle.check import first_difference  # noqa: E402
 from epicycle.check import outside_code  # noqa: E402
 from epicycle.check import read_lines  # noqa: E402
 from epicycle.check import words  # noqa: E402
+from epicycle.launcher import release_key  # noqa: E402
+from epicycle.launcher import short  # noqa: E402
+from epicycle.workspace import gh_default_problem  # noqa: E402
 
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
@@ -250,7 +250,7 @@ def filled(lines, found, texts):
         at = block.start + 1
         if words("".join(lines[at : block.end])) != words(texts[block.name]):
             newline = "\r\n" if lines[block.start].endswith("\r\n") else "\n"
-            out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
+            out += kit_check.block_body(texts[block.name], newline)
             at = block.end
     return out + lines[at:]
 

@@ -4,8 +4,8 @@ import os
 import unittest
 
 from test_tasks import COMMIT
-from test_tasks import ISSUE
 from test_tasks import DOWN
+from test_tasks import ISSUE
 from test_tasks import TaskStartCase
 from test_tracking import LIB
 from test_tracking import REPO

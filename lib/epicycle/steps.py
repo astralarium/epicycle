@@ -114,7 +114,8 @@ class Epic:
 
 
 class Move:
-    """A head a feature lacks: its branch name, the branch to name in the command (None for the base),
+    """A head a feature lacks: its branch name,
+    the branch to name in the command (None for the base),
     its tip and the paths it conflicts in."""
 
     def __init__(self, name, argument, tip, paths):
@@ -180,7 +181,8 @@ class Reading:
 
     def load(self, feature):
         """Reads a feature's PR and issue and judges whether this workspace owns it.
-        With the agents' app, a feature issue's Owner line names the bot, a patch's PR alone holds it;
+        With the agents' app, a feature issue's Owner line names the bot,
+        a patch's PR alone holds it;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
         pulls = sorted(
@@ -227,9 +229,10 @@ class Reading:
         return found
 
     def epic_of(self, session, repo, number, repos):
-        """The epic's issue, sub-issues and open PRs; None for a PR, an issue of an author outside the core
-        trust level or one the host lacks.
-        Reads two lists in place of one for each sub-issue: the sub-issues and each repo's open PRs."""
+        """The epic's issue, sub-issues and open PRs; None for a PR,
+        an issue of an author outside the core trust level or one the host lacks.
+        Reads two lists in place of one for each sub-issue:
+        the sub-issues and each repo's open PRs."""
         try:
             with unread(session.host):
                 issue = epic.epic_issue(session, repo, number)
@@ -309,7 +312,8 @@ def ready_ahead(feature, epics, pulls):
 
 
 def moves(ws, feature, ahead, left=()):
-    """The moved heads the feature takes, its base first then the PRs of ahead whose head the primary holds:
+    """The moved heads the feature takes,
+    its base first then the PRs of ahead whose head the primary holds:
     each head holding commits the feature lacks, with the paths it conflicts in.
     A base or a head that names no ref in the primary, or whose branch is in left, is left out."""
     primary, local = feature.primary, f"refs/heads/{feature.branch}"
@@ -368,7 +372,8 @@ def next_to_merge(feature, epics):
 
 def takes_clean(feature, epics):
     """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
-    no finish is under way, and it is at its start (no PR, no task branch) or its draft PR is next to merge."""
+    no finish is under way, and it is at its start (no PR, no task branch)
+    or its draft PR is next to merge."""
     root = feature.root
     if git("branch", "--show-current", cwd=root) != feature.branch or git(
         "status", "--porcelain", cwd=root

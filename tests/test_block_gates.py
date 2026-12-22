@@ -10,8 +10,8 @@ from pathlib import Path
 
 import test_epicycle
 from hoststub import HostStub
-from test_epicycle import EPC
 from test_epicycle import ENV
+from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import commit
 from test_epicycle import git

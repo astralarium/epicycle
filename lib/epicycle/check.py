@@ -132,6 +132,11 @@ def find_blocks(rel, lines):
 SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
 
 
+def block_body(text, newline):
+    """The lines between a block's markers: text set off from each marker by a blank line."""
+    return [newline, *(line + newline for line in text.rstrip("\n").split("\n")), newline]
+
+
 def with_block(lines, name, text):
     """The lines with the block name holding text added before the first section,
     else before a fence left open to the end, else at the end, set off by blank lines."""
@@ -144,7 +149,7 @@ def with_block(lines, name, text):
     if before and not before[-1].endswith("\n"):
         before[-1] += newline
     marker = f"<!-- epicycle:{name} -->{newline}"
-    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
+    block = [marker, *block_body(text, newline), marker]
     gap_before = [newline] if before and before[-1].strip() else []
     gap_after = [newline] if after and after[0].strip() else []
     return before + gap_before + block + gap_after + after

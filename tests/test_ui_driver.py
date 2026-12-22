@@ -90,7 +90,7 @@ class UiDriverBlocksTest(unittest.TestCase):
 
                 after = {rel: (path / rel).read_text() for rel in holders}
                 for rel, name in holders.items():
-                    self.assertEqual(block(after[rel], name), kit_block(name), rel)
+                    self.assertEqual(block(after[rel], name), "\n" + kit_block(name) + "\n", rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
                 self.epc(path, "install", "v0.1.0")

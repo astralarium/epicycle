@@ -49,7 +49,8 @@ SEVERAL = (
     "epc setup: alice/lib#5 and alice/lib#6 are each titled for chore/epicycle; ask the user which adoption "
     "stays, close the others, then run `epc setup` again\n"
 )
-# The stop at lib, whose adoption issue alice/lib#5 is open while the run converts lib or adds it by URL.
+# The stop at lib, whose adoption issue alice/lib#5 is open while the run converts lib or adds it
+# by URL.
 ELSEWHERE = (
     "epc setup: lib's adoption issue https://github.com/alice/lib/issues/5 is open, begun in another "
     "workspace; continue the adoption there, or on the user's word close the issue, then run `epc setup` again\n"

@@ -10,9 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 from test_clone import SETUP
 from test_clone import release_kit
@@ -25,8 +25,6 @@ from test_epicycle import git_reporting
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks  # noqa: E402
-from epicycle import worktree  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
@@ -34,6 +32,9 @@ from test_tracking import LIB  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
+
+from epicycle import hooks  # noqa: E402
+from epicycle import worktree  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"

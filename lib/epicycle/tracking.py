@@ -276,7 +276,8 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=Fa
             )
             raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
         fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
-        # epc task add takes no --repo: a qualified item's branch is a fix of epc worktree add alone.
+        # epc task add takes no --repo:
+        # a qualified item's branch is a fix of `epc worktree add` alone.
         fixable = not found.fork and (bare or command == "worktree add")
         raise Failure(
             f"{found.reference} is a PR; name its feature issue"
@@ -766,8 +767,9 @@ def base_branch(issues, issue, ws, repo, branch=None):
 
 
 def feature_base(ws, repo, branch):
-    """The base branch of branch, a branch without a feature issue read as base_branch reads a patch:
-    its held base, down the chain of merged features; None where no host serves repo."""
+    """The base branch of branch, a branch without a feature issue read as a patch is by
+    base_branch: its held base, down the chain of merged features;
+    None where no host serves repo."""
     host, own = served(ws, repo)
     if host is None:
         return None

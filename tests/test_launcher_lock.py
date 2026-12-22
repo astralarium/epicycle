@@ -57,7 +57,8 @@ with open(sys.argv[1], "w") as f:
 time.sleep(600)
 """
 
-# `DESCRIPTORS <fd> <check> <holder>`: writes to descriptor fd and prints the descriptors it holds open on check
+# `DESCRIPTORS <fd> <check> <holder>`:
+# writes to descriptor fd and prints the descriptors it holds open on check
 # and on holder, as a JSON object of two lists.
 DESCRIPTORS = r"""
 import json, os, sys

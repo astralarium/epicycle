@@ -98,7 +98,9 @@ class InstallScaffoldTest(unittest.TestCase):
             json.loads((feature / "epicycle.json").read_text()),
             {"version": "v0.1.0", "commit": COMMIT, "check": "true"},
         )
-        self.assertEqual(block((feature / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
+        self.assertEqual(
+            block((feature / "AGENTS.md").read_text(), "conventions"), "\n" + CONVENTIONS + "\n"
+        )
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
 

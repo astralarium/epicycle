@@ -66,7 +66,8 @@ def tearDownModule():
 
 
 def snapshot(folder):
-    """{relative path: (link target or bytes, mode, mtime)} of every file and folder under folder."""
+    """{relative path: (link target or bytes, mode, mtime)}
+    of every file and folder under folder."""
     out = {}
     for item in sorted(Path(folder).rglob("*")):
         stat = item.lstat()

@@ -114,7 +114,8 @@ time.sleep(600)
 # Seconds a test allows a process to act: on a signal, on its parent's death,
 # or from its waiting line to its lock call where /proc/locks is missing.
 MARGIN = 0.5
-# Linux's table of file locks: a held lock's line, then a `->` line for each waiter in serving order.
+# Linux's table of file locks: a held lock's line,
+# then a `->` line for each waiter in serving order.
 # A line ends in the pid, `<major>:<minor>:<inode>` and the range.
 LOCKS = Path("/proc/locks")
 TIMEOUT = 20
@@ -544,7 +545,8 @@ class TakeTest(LockTest):
         self,
     ):
         inner = self.driver(self.probe("inner", release=False, env=str(self.dir / "env-inner")))
-        # The shell forks the inner take, as it runs a command after it: the holder is a grandparent.
+        # The shell forks the inner take,
+        # as it runs a command after it: the holder is a grandparent.
         take = self.start(["sh", "-c", '"$@"; true', "sh", "env", "-u", lock.MARKER, *inner])
         self.assertEqual(self.finish(take), 0, take.stderr())
         self.assertEqual(take.stderr(), "")

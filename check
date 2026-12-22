@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The kit's check: marked blocks, script tests and distribution test; --full adds package tests.
+# The kit's check: marked blocks, lint, script tests and distribution test;
+# --full adds package tests.
 #
 # Usage: ./check [--full]
 #
-# Environment: KIT_TEST_JOBS (tests/run-tests) and DIST_* (tests/test-distribution) pass through.
+# Environment: KIT_TEST_JOBS (tests/run-tests), DIST_* (tests/test-distribution)
+# and KIT_LINT (tests/lint) pass through.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,6 +34,8 @@ pid=$!
 trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+step "ruff and mdformat (tests/lint)"
+"$ROOT/tests/lint" || failed+=("lint")
 step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 "$ROOT/tests/run-tests" || failed+=("script tests")
 step "distribution into fixture consumers (tests/test-distribution)"

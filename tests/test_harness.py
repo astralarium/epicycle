@@ -538,7 +538,7 @@ class HarnessTest(unittest.TestCase):
     ):
         ws = self.workspace()
         agents = (ws / "AGENTS.md").read_text()
-        self.assertIn("\n@main/app/AGENTS.md\n<!-- epicycle:workspace -->\n", agents)
+        self.assertIn("\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->\n", agents)
         before, after = "# My workspace\n\nMy  own *text*.\n\n", "\n## Mine\n\n- a note \n"
         (ws / "AGENTS.md").write_text(before + agents + after)
         settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
@@ -812,6 +812,17 @@ class HarnessTest(unittest.TestCase):
             "epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n", out
         )
         self.assertEqual(list((ws / ".epicycle/skills").iterdir()), [])
+
+    def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self):
+        ws = self.workspace()
+        marker = "<!-- epicycle:workspace -->"
+        agents = (ws / "AGENTS.md").read_text()
+        head, _, rest = agents.partition(marker + "\n\n")
+        body, _, tail = rest.rpartition("\n\n" + marker)
+        self.assertTrue(body)
+        (ws / "AGENTS.md").write_text(f"{head}{marker}\n{body}\n{marker}{tail}")
+        self.epc("sync", cwd=ws)
+        self.assertEqual((ws / "AGENTS.md").read_text(), agents)
 
     def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):
         ws = self.workspace()

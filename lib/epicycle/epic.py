@@ -117,7 +117,8 @@ def advance(session, epic, subs, patches, out=sys.stdout):
 
 
 def feature_head(session, issue):
-    """The branch a feature issue's title names; None for another issue or one by an author outside the core."""
+    """The branch a feature issue's title names;
+    None for another issue or one by an author outside the core."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return None
@@ -157,7 +158,8 @@ def patches_of(session, epic, pulls, claimed):
 
 
 def listable(session, repo, other):
-    """Whether a list of repo's epic names an item of other: a public epic lists no item of a private repo."""
+    """Whether a list of repo's epic names an item of other:
+    a public epic lists no item of a private repo."""
     return not session.public(repo) or session.public(other)
 
 
@@ -189,7 +191,8 @@ def ordered(pulls, subs, patches):
 
 
 def merge_order(session, epic, repos):
-    """Returns the open PRs of the epic's features in sub-issue order, then its open patches by number."""
+    """Returns the open PRs of the epic's features in sub-issue order,
+    then its open patches by number."""
     subs, pulls, patches = gather(session, epic, repos)
     return ordered(pulls, subs, patches)
 

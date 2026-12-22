@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the form of Markdown and Python source and prints one line per failure.
+"""Checks the Markdown width and front matter and the docstring of a `lib/` module.
 
 Usage: tests/source_form.py <path>...   (exit 0 when every path passes, 1 when any fails)
        tests/source_form.py --same-code <rev> <path>...
@@ -83,29 +83,15 @@ def lib_module_problem(path, doc):
 
 
 def check_python(path, text):
-    found = []
+    if "lib" not in path.parts[:-1]:
+        return []
     try:
         tree = ast.parse(text, str(path))
-    except SyntaxError as error:
-        return [(error.lineno or 1, f"syntax error: {error.msg}")]
-    lines = text.split("\n")
-    in_lib = "lib" in path.parts[:-1]
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)) and len(node.names) > 1:
-            found.append((node.lineno, "import statement imports more than one name"))
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            doc = docstring_of(node)
-            if doc is None:
-                continue
-            for n in range(doc.lineno, doc.end_lineno + 1):
-                line = lines[n - 1]
-                if len(line) > WIDTH and not exempt_line(line):
-                    found.append((n, f"docstring line past {WIDTH} columns ({len(line)})"))
-            if isinstance(node, ast.Module) and in_lib:
-                problem = lib_module_problem(path, node)
-                if problem:
-                    found.append((doc.lineno, problem))
-    return found
+    except SyntaxError:
+        return []
+    doc = docstring_of(tree)
+    problem = lib_module_problem(path, tree) if doc is not None else None
+    return [(doc.lineno, problem)] if problem else []
 
 
 def is_python(path, text):

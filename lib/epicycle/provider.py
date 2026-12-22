@@ -176,7 +176,8 @@ class GitHub:
         r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
     )
     WRITE_ROLES = ("admin", "maintain", "write")
-    # The author associations of the team trust level: a relation to the repo, collaborators at any level.
+    # The author associations of the team trust level: a relation to the repo,
+    # collaborators at any level.
     TEAM = ("OWNER", "MEMBER", "COLLABORATOR")
     VERDICTS = {
         "APPROVED": "approved",
@@ -368,7 +369,8 @@ class GitHub:
         f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     )
     ADMIN_READ = "a token with admin access reads these settings"
-    # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API the repo's plan lacks.
+    # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API
+    # the repo's plan lacks.
     PLAN_LACKS = (
         "the repository's plan lacks the API; upgrade the plan or make the repository public"
     )
@@ -385,8 +387,8 @@ class GitHub:
         "required_review_thread_resolution": False,
         "require_extra_approval_for_unattributed_changes": False,
     }
-    # The pull_request parameters of the approval rule: one approval, of the last push too, dismissed
-    # by a new push; no extra approval, whatever the host attributes.
+    # The pull_request parameters of the approval rule: one approval, of the last push too,
+    # dismissed by a new push; no extra approval, whatever the host attributes.
     APPROVAL = {
         "required_approving_review_count": 1,
         "require_last_push_approval": True,
@@ -402,7 +404,8 @@ class GitHub:
     AGENT_RULESET = "agent limits"
     # The agent limits ruleset's one bypass actor: the repository admin role, id 5 on GitHub.
     ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
-    # The line of a default branch without an approval rule; {bypass} words the bypass list it asks for.
+    # The line of a default branch without an approval rule;
+    # {bypass} words the bypass list it asks for.
     AGENT_LIMITS = (
         "holds no rule requiring an approval of a PR's last push that the repository admin role alone "
         "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
@@ -525,13 +528,13 @@ class GitHub:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
-        for field, value, name, line in expected:
-            if not isinstance(data.get(field), bool):
+        for setting, value, name, line in expected:
+            if not isinstance(data.get(setting), bool):
                 unread.append((name, self.ADMIN_READ))
-            elif data[field] is not value:
+            elif data[setting] is not value:
                 differs.append(f"{repo} {line}")
                 changes.append(
-                    Change(f"{repo}: turn {name} {'on' if value else 'off'}", {field: value}, {})
+                    Change(f"{repo}: turn {name} {'on' if value else 'off'}", {setting: value}, {})
                 )
         return differs, unread, changes
 
@@ -635,9 +638,9 @@ class GitHub:
         enforced = isinstance(protection, dict) and self.protects(
             protection, "enforce_admins", True
         )
-        for kind, field, value, name, line in self.BRANCH_RULES:
+        for kind, setting, value, name, line in self.BRANCH_RULES:
             given = () if isinstance(rulesets, Unread) else rulesets.get(kind, ())
-            classic = isinstance(protection, dict) and self.protects(protection, field, value)
+            classic = isinstance(protection, dict) and self.protects(protection, setting, value)
             if not given and not classic:
                 unmet(name, line)
                 continue
@@ -1602,11 +1605,11 @@ class Session:
         )
         if failed:
             return failed
-        for environment in environments:
-            name = environment.get("name") if isinstance(environment, dict) else None
+        for found in environments:
+            name = found.get("name") if isinstance(found, dict) else None
             if not isinstance(name, str):
                 return Unread(f"{listing}: malformed answer")
-            if self.host.custom_policies(environment):
+            if self.host.custom_policies(found):
                 url = self.host.branch_policies_url(repo, name)
                 policies, failed = self.read(
                     lambda: self.pages(url, "branch_policies"), url, admin=True

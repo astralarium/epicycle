@@ -116,7 +116,8 @@ class Field:
 
 # The model sizes from the fastest, lowest-cost model to the most capable.
 SIZES = ("sm", "md", "lg", "xl")
-# Each harness's built-in model table, size -> model; a size left out runs the harness's default model.
+# Each harness's built-in model table,
+# size -> model; a size left out runs the harness's default model.
 BUILT_IN_MODELS = {
     "claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"},
     "codex": {},

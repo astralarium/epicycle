@@ -10,8 +10,6 @@ from pathlib import Path
 import hoststub
 import test_epicycle
 from test_clone import snapshot
-from test_settings import REPO
-from test_settings import HostCase
 from test_epicycle import ROOT
 from test_epicycle import KitTest
 from test_epicycle import block
@@ -19,6 +17,8 @@ from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import run
 from test_epicycle import with_block
+from test_settings import REPO
+from test_settings import HostCase
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402

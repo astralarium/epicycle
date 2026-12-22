@@ -1133,7 +1133,7 @@ class EpicTest(unittest.TestCase):
 
     def test_an_epic_stops_short_of_done_while_a_patch_of_it_is_open(self):
         self.statused((12, "Done"))
-        self.host.pull(REPO, 40, "alice", head="fix/y", body=f"Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 40, "alice", head="fix/y", body="Epic: #33\n\n## Needs attention")
         self.refresh()
         self.assertEqual(self.statuses(33), ["In progress"])
 

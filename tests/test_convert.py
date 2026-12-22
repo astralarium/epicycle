@@ -27,7 +27,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
-
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
 
@@ -546,7 +545,8 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_worktrees_folds_a_bare_repo_that_keeps_core_bare_in_its_worktree_config(
         self,
     ):
-        """Git before 2.48, run in a linked worktree, lists such a repo's own entry without "bare"."""
+        """Git before 2.48, run in a linked worktree,
+        lists such a repo's own entry without "bare"."""
         proj = self.outside / "proj"
         self.bare_project(proj, worktree_config=True)
         self.assert_folds_a_bare_project(proj, dropped_reflog=False)
@@ -2005,7 +2005,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (ws / "feat-x").iterdir()), ["app", "lib"])
         self.assertEqual(sorted(p.name for p in (ws / "feat-y").iterdir()), ["lib"])
         main = ws / "main" / "lib"
-        self.assertIn(f"locked epicycle peer", git("worktree", "list", "--porcelain", cwd=main))
+        self.assertIn("locked epicycle peer", git("worktree", "list", "--porcelain", cwd=main))
         self.assertEqual(
             git("rev-parse", "HEAD", cwd=peer), git("rev-parse", "origin/main", cwd=main)
         )

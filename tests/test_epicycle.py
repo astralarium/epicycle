@@ -128,7 +128,8 @@ def commit(path, message):
 
 
 def serve(kit, folder):
-    """(bare remote, archives folder) serving the release tags of the kit checkout kit, in folder."""
+    """(bare remote, archives folder) serving the release tags of the kit checkout kit,
+    in folder."""
     remote = folder / f"{kit.name}.git"
     run("git", "clone", "-q", "--bare", kit, remote, cwd=folder)
     archives = folder / f"{kit.name}-archives"
@@ -280,7 +281,8 @@ class EpicycleTest(KitTest):
 
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(
-            block(agents, "block-one"), (FIXTURES / "kit/blocks/block-one.md").read_text()
+            block(agents, "block-one"),
+            "\n" + (FIXTURES / "kit/blocks/block-one.md").read_text() + "\n",
         )
         self.assertEqual(without_blocks(agents), before)
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
@@ -344,7 +346,7 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
+            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
         )
 
     def test_epc_install_in_a_linked_worktree_off_the_layouts_places_pins_that_worktree_alone(self):
@@ -427,7 +429,7 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
+            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
         )
         self.epc(path, "doctor")
 
@@ -721,16 +723,36 @@ class EpicycleTest(KitTest):
         self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
+            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
         )
 
         (path / "CLAUDE.md").write_text(claude.replace("other command", "second command"))
         self.epc(path, "install")
         self.assertEqual(
             block((path / "CLAUDE.md").read_text(), "block-two"),
-            (FIXTURES / "kit/blocks/block-two.md").read_text(),
+            "\n" + (FIXTURES / "kit/blocks/block-two.md").read_text() + "\n",
         )
         self.epc(path, "doctor")
+
+    def test_the_block_epc_install_rewrites_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
+        self,
+    ):
+        path = self.consumer()
+        agents = (path / "AGENTS.md").read_text()
+        (path / "AGENTS.md").write_text(with_block(agents, "block-one", "Stale words.\n"))
+        self.epc(path, "install")
+        inner = block((path / "AGENTS.md").read_text(), "block-one")
+        self.assertTrue(inner.startswith("\n## Block one"), inner)
+        self.assertTrue(inner.endswith("| 2 |\n\n"), inner)
+
+    def test_the_block_epc_update_rewrites_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
+        self,
+    ):
+        path = self.consumer()
+        self.epc(path, "update", "v0.10.0")
+        inner = block((path / "AGENTS.md").read_text(), "block-one")
+        self.assertTrue(inner.startswith("\n"), inner)
+        self.assertTrue(inner.endswith("\n\n"), inner)
 
     def test_install_and_doctor_name_a_file_holding_a_marker_that_is_not_utf_8(self):
         path = self.consumer()
@@ -819,7 +841,7 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
+            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
         )
         for name, text in outside.items():
             self.assertEqual(without_blocks((path / name).read_text()), text)

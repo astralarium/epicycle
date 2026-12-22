@@ -40,7 +40,8 @@ from .workspace import git
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
 BASE_COMMIT_KEY = "epicycleBaseCommit"
-# Branch config key of a feature: the commit a new branch was created at; unset for a branch taken as it is.
+# Branch config key of a feature: the commit a new branch was created at;
+# unset for a branch taken as it is.
 START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
 PEERS_KEY = "epicyclePeers"
@@ -2670,7 +2671,6 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
     built: the commit was just built, so its folder's merge test is skipped.
     A waiting writer skips the push and the host steps.
     Returns the exit status; a failure raises, naming the epc task finish that redoes it."""
-    primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
     rerun = tracking.finish_command(
         task, feature, None, opening and tracking.SECTIONS, opening and opening.given
     )
@@ -2723,7 +2723,8 @@ def open_pulls(ws, repo, feature):
 
 
 def check_draft(pulls, rerun, cwd=None):
-    """Refuses where one of pulls, the open PRs of a feature, is ready, naming epc pr draft and rerun."""
+    """Refuses where one of pulls, the open PRs of a feature, is ready,
+    naming epc pr draft and rerun."""
     ready = next((pull for pull in pulls if pull.state == "open"), None)
     if ready is not None:
         raise Failure(
@@ -2771,7 +2772,8 @@ def merge_message(base, feature):
 
 
 def merge_steps(ref):
-    """The merges epc worktree merge makes, in order: (commit, strategy) pairs for conflicts.steps_clean."""
+    """The merges epc worktree merge makes,
+    in order: (commit, strategy) pairs for conflicts.steps_clean."""
     return [(ref, None)]
 
 
@@ -2885,7 +2887,7 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False, cle
                 cwd=checkout,
                 echo=True,
             )
-    except Failure as error:
+    except Failure:
         unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
         if not unmerged:
             raise
@@ -2946,7 +2948,8 @@ def land_merge(ws, repo, feature, checked, writer):
     Where unchecked, takes origin's feature first (follow_origin);
     a merge commit holding the base that feature holds then finishes.
     Refuses unless the branch holds one merge commit on the head of feature
-    whose second parent sits on the base commit the merge recorded, and refuses one whose check fails.
+    whose second parent sits on the base commit the merge recorded,
+    and refuses one whose check fails.
     checked: the merge's check already ran.
     A push refused where origin's feature moved takes origin's and names the redo.
     Any refusal keeps the task folder.

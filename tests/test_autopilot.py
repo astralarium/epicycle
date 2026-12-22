@@ -22,6 +22,7 @@ from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+
 from epicycle import autopilot  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.workspace import Failure  # noqa: E402
@@ -44,7 +45,8 @@ class Quiet(Exception):
 
 
 class Run:
-    """What one autopilot run left: its status (None while it still waited), stdout's lines, stderr and the object."""
+    """What one autopilot run left: its status (None while it still waited), stdout's lines,
+    stderr and the object."""
 
     def __init__(self, status, out, err, pilot):
         self.status, self.lines, self.err, self.pilot = status, out.splitlines(), err, pilot
@@ -82,7 +84,8 @@ class PilotCase(StepsCase):
         return super().make(branch, number, pull, draft, repo, name, owner)
 
     def pilot(self, *moves, polls=2, since=None, cwd=None, epc=None, patched=(), keep=None):
-        """Runs the autopilot in the workspace, calling moves[i] during its i-th wait, then polls more waits."""
+        """Runs the autopilot in the workspace, calling moves[i] during its i-th wait,
+        then polls more waits."""
         out, err, waits = io.StringIO(), io.StringIO(), []
         self.host.now = T0
 

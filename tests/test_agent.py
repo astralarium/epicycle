@@ -27,13 +27,14 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import Handler  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from test_epicycle import isolated_env  # noqa: E402
+
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import provider  # noqa: E402
-from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
 MINT = "/app/installations/{}/access_tokens"

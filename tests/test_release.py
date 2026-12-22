@@ -8,12 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_commit_message import FOOTER_CASES
+from test_commit_message import bang_message
 from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
-from test_commit_message import FOOTER_CASES
-from test_commit_message import bang_message
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 

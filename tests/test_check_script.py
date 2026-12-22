@@ -23,6 +23,7 @@ class CheckScriptTest(unittest.TestCase):
         (package / "__init__.py").write_text("")
         self.stub_blocks(0)
         (self.root / "tests").mkdir()
+        self.stub("lint", 0)
         self.stub("run-tests", 0)
         self.stub("test-distribution", 0)
 
@@ -69,6 +70,13 @@ class CheckScriptTest(unittest.TestCase):
         self.assertIn("marked blocks", last)
         self.assertIn("script tests", last)
         self.assertNotIn("distribution", last)
+
+    def test_a_failing_lint_step_is_named_last_and_the_script_tests_still_run(self):
+        self.stub("lint", 1)
+        result, ran = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("lint", result.stderr.splitlines()[-1])
+        self.assertIn("run-tests", ran)
 
     def test_all_steps_passing_exits_0(self):
         result, _ = self.run_check()

@@ -672,7 +672,7 @@ class Harness:
             lines = check.with_block(lines, BLOCK, text)
         else:
             newline = "\r\n" if lines[found[0].start].endswith("\r\n") else "\n"
-            content = [line + newline for line in text.rstrip("\n").split("\n")]
+            content = check.block_body(text, newline)
             for block in reversed(found):
                 lines = lines[: block.start + 1] + content + lines[block.end :]
         self.write_file(path, "".join(lines))

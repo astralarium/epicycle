@@ -17,15 +17,16 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
-from epicycle import body  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
 from test_review import FINDINGS  # noqa: E402
 from test_review import ReviewCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+
+from epicycle import body  # noqa: E402
+from epicycle import items  # noqa: E402
+from epicycle import provider  # noqa: E402
+from epicycle import review  # noqa: E402
 
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
@@ -302,7 +303,8 @@ class ItemsTest(HostCase):
         self.host.association(REPO, "carol", "OWNER")
         self.host.comment(REPO, 8, "carol", "The owner's note.", T2)
         self.host.comment(REPO, 8, "eve", "The stranger's note.", T3)
-        # A 403 naming the token's lack of push access, one where the repo grants the token none, and a 404.
+        # A 403 naming the token's lack of push access, one where the repo grants the token none,
+        # and a 404.
         for status, message, push in (
             (403, PUSH_REFUSAL, True),
             (403, "Forbidden", False),
@@ -477,10 +479,10 @@ class ItemsTest(HostCase):
 
     def test_epc_asks_the_host_once_per_author_and_repo_in_a_run(self):
         self.host.pull(REPO, 8, "alice")
-        for time in (T1, T2):
-            self.host.comment(REPO, 8, "mallory", "Again.", time)
-            self.host.review(REPO, 8, "bob", "Fine.", time)
-            self.host.review_comment(REPO, 8, "alice", "Here.", time)
+        for stamp in (T1, T2):
+            self.host.comment(REPO, 8, "mallory", "Again.", stamp)
+            self.host.review(REPO, 8, "bob", "Fine.", stamp)
+            self.host.review_comment(REPO, 8, "alice", "Here.", stamp)
         self.view("pr", f"{REPO}#8")
         for login in ("alice", "bob", "mallory"):
             self.assertEqual(self.host.permission_requests(REPO, login), 1, login)
