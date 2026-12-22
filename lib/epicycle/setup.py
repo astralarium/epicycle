@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import re
@@ -11,6 +12,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import traceback
+from collections.abc import Callable
 from collections.abc import Collection
 from collections.abc import Generator
 from collections.abc import Sequence
@@ -36,6 +39,7 @@ from . import worktree
 if TYPE_CHECKING:
     from .workspace import Plan
 
+KIT = Path(__file__).resolve().parents[2]
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
 PYTHON_FLOOR = (3, 9)
@@ -195,7 +199,7 @@ ASK, PLAN, APPLY = "ask", "plan", "apply"
 ASK_LINE = "Ask the user all of them in one message, then run `epc setup --plan` with the answers as JSON on stdin."
 ASK_COMMAND = "`epc setup --plan` with the default answers as JSON on stdin"
 
-# The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
+# The text setup reads of the lines of epc doctor, each beside the line it stands for.
 DOCTOR = {
     "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
     "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
@@ -859,32 +863,57 @@ class Doctor:
         )
 
 
+def called(label: str, command: Callable[[], int]) -> int:
+    """The exit status of an epc command run in this process,
+    its errors printed as the command's own process prints them."""
+    try:
+        return command()
+    except (config.ConfigError, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
+        for line in filter(None, str(error).splitlines()):
+            print(f"epc {label}: {line}", file=sys.stderr)
+    except Exception:
+        traceback.print_exc()
+    return 1
+
+
+def doctor_here(root: Path) -> tuple[int, str, str]:
+    """(exit status, stdout, stderr) of epc doctor at root, run in this process."""
+    from . import doctor
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = called("doctor", lambda: doctor.report(*doctor.doctor(Path(root))))
+    return status, out.getvalue(), err.getvalue()
+
+
 def run_doctor(held: layout.Workspace) -> Doctor:
     try:
         tree = launcher.pinned_tree(held)
     except launcher.Failure as error:
         return Doctor([str(error)], [])
-    env = environment.copy(without=(launcher.INSTALLER,))
-    run = subprocess.run(
-        [str(tree / launcher.COMMAND), "doctor"],
-        cwd=held.root,
-        capture_output=True,
-        text=True,
-        env=env,
-        stdin=subprocess.DEVNULL,
-    )
+    if launcher.same_kit(tree, KIT):
+        status, stdout, stderr = doctor_here(held.root)
+    else:
+        env = environment.copy(without=(launcher.INSTALLER,))
+        run = subprocess.run(
+            [str(tree / launcher.COMMAND), "doctor"],
+            cwd=held.root,
+            capture_output=True,
+            text=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+        status, stdout, stderr = run.returncode, run.stdout, run.stderr
 
     prefix = DOCTOR["prefix"]
-    errors = [line for line in run.stderr.splitlines() if line.strip()]
-    if run.returncode != 0 and (not errors or any(not prefix.match(line) for line in errors)):
-        return Doctor(
-            [f"epc doctor exited {run.returncode}" + (f": {errors[-1]}" if errors else "")], []
-        )
+    errors = [line for line in stderr.splitlines() if line.strip()]
+    if status != 0 and (not errors or any(not prefix.match(line) for line in errors)):
+        return Doctor([f"epc doctor exited {status}" + (f": {errors[-1]}" if errors else "")], [])
     problems = [line[match.end() :] for line in errors if (match := prefix.match(line))]
     problems = [line for line in problems if not DOCTOR["failed"].fullmatch(line)]
     notices = [
         line[match.end() :] if (match := prefix.match(line)) else line
-        for line in run.stdout.splitlines()
+        for line in stdout.splitlines()
         if line.strip() and not DOCTOR["ok"].search(line)
     ]
     return Doctor(problems, notices)
@@ -1683,12 +1712,34 @@ def run_step(
     env = {**config.project_env(), config.IN_SETUP: "1"}
     ran = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
     if ran.returncode != 0 and refuse:
-        raise Failure(f"`{shown}` exited {ran.returncode}; fix what it names, then run {rerun}")
+        raise step_failure(shown, ran.returncode, rerun)
     return ran.returncode
+
+
+def step_failure(shown: str, status: int, rerun: str) -> Failure:
+    return Failure(f"`{shown}` exited {status}; fix what it names, then run {rerun}")
 
 
 def run_epc(args: list[str], cwd: str | Path, rerun: str) -> int:
     return run_step([*epc_argv(), *args], cwd, rerun, shlex.join(["epc", *args]))
+
+
+def install_worktree(held: layout.Workspace, path: Path, rerun: str) -> None:
+    """epc install in path: in this process where the workspace pins this kit."""
+    try:
+        here = launcher.same_kit(launcher.pinned_tree(held), KIT)
+    except launcher.Failure:
+        here = False
+    if not here:
+        run_epc(["install"], path, rerun)
+        return
+    from . import install
+
+    print("run: epc install", flush=True)
+    status = called("install", lambda: install.install(path, in_setup=True))
+    sys.stdout.flush()
+    if status:
+        raise step_failure("epc install", status, rerun)
 
 
 def build(state: State, answers: Answers, rerun: str) -> int:
@@ -1965,7 +2016,7 @@ def adopt(state: State, repos: list[Repo], answers: Answers, host: Host, rerun: 
     for repo in built:
         if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = repo.task_worktree
-            run_epc(["install"], path, rerun)
+            install_worktree(ws, path, rerun)
             commit(path, INSTALLED, rerun)
     for repo in built:
         set_check(repo, answers, rerun)

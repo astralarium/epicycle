@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -40,6 +38,7 @@ from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -2244,11 +2243,22 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_relays_a_doctor_run_that_fails_as_one_problem_with_its_last_line(
         self,
     ) -> None:
-        (self.ws / ".epicycle" / "v0.9.0" / "blocks" / "workspace.md").unlink()
+        folder = self.ws / ".epicycle" / "v0.9.0"
+        (folder / "lib" / "epicycle" / "added.py").write_text("")  # another kit: doctor is spawned
+        (folder / "blocks" / "workspace.md").unlink()
         out = self.setup()
         self.assertRegex(
             out, r"\n  epc doctor: epc doctor exited 1: FileNotFoundError: .*workspace\.md'\n"
         )
+        self.assertNotIn("Traceback", out)
+        self.assertNotIn(READY, out)
+
+    def test_epc_setup_relays_an_in_process_doctor_that_fails_as_one_problem_with_its_last_line(
+        self,
+    ) -> None:
+        (self.ws / ".epicycle" / "v0.9.0" / "blocks" / "workspace.md").write_bytes(b"\xff")
+        out = self.setup()
+        self.assertRegex(out, r"\n  epc doctor: epc doctor exited 1: UnicodeDecodeError: .*\n")
         self.assertNotIn("Traceback", out)
         self.assertNotIn(READY, out)
 
@@ -2729,6 +2739,36 @@ class AdoptTestCase(WorkspaceTestCase):
 
 
 class AdoptTest(AdoptTestCase):
+    def traced_apply(self) -> list[list[str]]:
+        """The argv of each Python process of epc setup --apply adopting lib."""
+        self.adoptable("lib")
+        trace = self.dir / "trace"
+        trace.mkdir()
+        log = trace / "argv"
+        (trace / "sitecustomize.py").write_text(
+            "import atexit, json, sys\n"
+            f"atexit.register(lambda: open({str(log)!r}, 'a').write(json.dumps(sys.argv) + '\\n'))\n"
+        )
+        self.apply(adopting("lib"), env=dict(self.env, PYTHONPATH=str(trace)))
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+    def test_epc_setup_in_a_workspace_pinning_the_running_kit_starts_no_install_or_doctor_process(
+        self,
+    ) -> None:
+        commands = [argv[1:] for argv in self.traced_apply()]
+        self.assertIn(["setup", "--apply"], commands)
+        self.assertEqual([c for c in commands if c[:1] in (["install"], ["doctor"])], [])
+
+    def test_epc_setup_in_a_workspace_pinning_another_release_runs_that_releases_install_and_doctor(
+        self,
+    ) -> None:
+        folder = self.ws / ".epicycle" / "v0.9.0"
+        (folder / "lib" / "epicycle" / "added.py").write_text("")
+        ran = self.traced_apply()
+        release = str(folder / "bin" / "epc")
+        self.assertIn([release, "doctor"], ran)
+        self.assertIn([release, "install", "v0.9.0"], ran)
+
     def test_epc_setup_plan_names_the_install_page_for_each_repo_the_apps_installation_leaves_out(
         self,
     ) -> None:
@@ -4552,11 +4592,6 @@ class RefusedWriteTest(AdoptTestCase):
 
 class DoctorLineTest(unittest.TestCase):
     def test_each_doctor_line_setup_reads_matches_its_pattern(self) -> None:
-        loader = importlib.machinery.SourceFileLoader("epc_script", str(EPC))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        epc = importlib.util.module_from_spec(spec)
-        loader.exec_module(epc)
         github = provider.PROVIDERS[0]
         root = Path(tempfile.mkdtemp(dir=TMP))
         (root / "epicycle.json").write_text(json.dumps({"repos": {}}))
@@ -4568,39 +4603,41 @@ class DoctorLineTest(unittest.TestCase):
         )
         found = types.SimpleNamespace(differs=tuple(differs), unread=tuple(unread))
         ws = layout.Workspace(root, {"app": {"remotes": {"origin": GITHUB_URL}}}, "v0.9.0", None)
-        with mock.patch.object(epc, "repo_settings", return_value=(None, "alice/app", found)):
-            settings = epc.settings_lines(ws, "app", "main/app", {})
+        with mock.patch.object(doctor, "repo_settings", return_value=(None, "alice/app", found)):
+            settings = doctor.settings_lines(ws, "app", "main/app", {})
         with mock.patch.object(
             layout, "moved_worktrees", return_value=[(root / "feat-x" / "app", "/elsewhere")]
         ):
-            moved = epc.moved_worktrees(ws, "app", "main/app")
+            moved = doctor.moved_worktrees(ws, "app", "main/app")
         stale = types.SimpleNamespace(stale=("CLAUDE.md, which differs",), notes=())
         with (
-            mock.patch.object(epc, "workspace_pin_problems", return_value=([], root)),
-            mock.patch.object(epc.harness, "Harness", return_value=mock.Mock(write=lambda: stale)),
+            mock.patch.object(doctor, "workspace_pin_problems", return_value=([], root)),
+            mock.patch.object(
+                doctor.harness, "Harness", return_value=mock.Mock(write=lambda: stale)
+            ),
         ):
             harness = [
                 line
-                for line in epc.workspace_doctor(layout.Workspace(root, {}, "v0.9.0", None))[0]
+                for line in doctor.workspace_doctor(layout.Workspace(root, {}, "v0.9.0", None))[0]
                 if line.startswith("the harness's")
             ]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            epc.report(["a problem"], ["a notice"], "v0.9.0")
-            epc.report([], [], "v0.9.0")
+            doctor.report(["a problem"], ["a notice"], "v0.9.0")
+            doctor.report([], [], "v0.9.0")
         lines = {
             "prefix": out.getvalue().splitlines() + err.getvalue().splitlines(),
             "failed": [err.getvalue().splitlines()[-1].removeprefix("epc doctor: ")],
             "ok": [out.getvalue().splitlines()[-1]],
-            "sync": epc.unused_versions(layout.Workspace(root, {}, "v0.9.0", None)) + moved,
-            "install": epc.workspace_pin_problems(layout.Workspace(root, {}, None, None))[0]
+            "sync": doctor.unused_versions(layout.Workspace(root, {}, "v0.9.0", None)) + moved,
+            "install": doctor.workspace_pin_problems(layout.Workspace(root, {}, None, None))[0]
             + harness,
             "differs": settings[:1],
             "unread": settings[1:]
-            + epc.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
+            + doctor.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
             "admin": settings[1:],
             "no check": [f"main/app: {config.no_check('app', Path('main/app'))}"],
-            "no note": [f"main/app: {epc.no_note(ws, 'app')}"],
+            "no note": [f"main/app: {doctor.no_note(ws, 'app')}"],
             "not installed": [f"main/app: {agent.not_installed('agents', 'alice/app')}"],
             "secret": [
                 f"main/app: {line}"
