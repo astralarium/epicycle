@@ -145,17 +145,44 @@ ADMIN_READ = {
 
 
 TMP: Path
+TEMPLATE: Path | None
 
 
 def setUpModule() -> None:
-    global TMP
+    global TMP, TEMPLATE
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-setup-test.")).resolve()
+    TEMPLATE = None
     test_epicycle.setUpModule()
 
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
     test_epicycle.tearDownModule()
+
+
+def template() -> Path:
+    """The folder holding ws/ and cache/ that each WorkspaceTestCase copies,
+    built at the first call.
+    Its workspace root holds no harness: a harness names the lock folder of its cache.
+    """
+    global TEMPLATE
+    if TEMPLATE is None:
+        builder = KitTest()
+        builder.dir = TMP / "template"
+        builder.dir.mkdir()
+        builder.env = test_epicycle.served(
+            test_epicycle.REMOTE, test_epicycle.ARCHIVES, builder.dir / "cache"
+        )
+        ws = builder.consumer().parent.parent
+        for item in ws.iterdir():
+            if item.name in ("epicycle.json", "main", ".epicycle"):
+                continue
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        TEMPLATE = builder.dir
+    return TEMPLATE
 
 
 class EndedBodyTest(unittest.TestCase):
@@ -1527,7 +1554,16 @@ class WorkspaceTestCase(KitTest):
         self.host.answers["/repos/alice/consumer"].update(ADMIN_READ)
         self.host.app(installed=True)
         self.env.update(self.host.app_env())
-        self.primary = self.consumer()
+        for folder in ("ws", "cache"):
+            # Bytecode names the folder it was compiled in, so the copy leaves it out.
+            shutil.copytree(
+                template() / folder,
+                self.dir / folder,
+                symlinks=True,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        self.primary = self.dir / "ws" / "main" / "consumer"
+        self.harness(self.primary)
         self.ws = self.primary.parent.parent.resolve()
         self.origin("consumer", "https://github.com/alice/consumer.git")
 
@@ -1640,6 +1676,28 @@ class WorkspaceTestCase(KitTest):
                 (tools / name).symlink_to(found)
         env = {key: value for key, value in self.env.items() if key != "GH_TOKEN"}
         return dict(env, PATH=f"{test_epicycle.KIT_BIN}:{tools}")
+
+
+class WorkspaceTemplateTest(WorkspaceTestCase):
+    def test_a_copied_workspaces_harness_names_the_tests_own_lock_folder(self) -> None:
+        lock = os.path.realpath(self.dir / "cache" / "lock")
+        settings = json.loads((self.ws / ".claude" / "settings.json").read_text())
+        self.assertEqual(settings["sandbox"]["filesystem"]["allowWrite"], [lock])
+        codex = (self.ws / ".codex" / "config.toml").read_text()
+        self.assertIn(f"writable_roots = [{json.dumps(lock)}]", codex)
+
+    def test_no_file_or_link_of_a_copied_workspace_names_the_templates_path(self) -> None:
+        names = {str(template()).encode(), os.path.realpath(template()).encode()}
+        for folder in (self.ws, self.dir / "cache"):
+            for item in folder.rglob("*"):
+                if item.is_symlink():
+                    content = os.fsencode(os.readlink(item))
+                elif item.is_file():
+                    content = item.read_bytes()
+                else:
+                    continue
+                for name in names:
+                    self.assertNotIn(name, content, item)
 
 
 class WorkspaceSetupTest(WorkspaceTestCase):
