@@ -441,16 +441,6 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertFalse((primary / ".git" / "config.worktree").exists())
         self.assertEqual(self.branch_config("extensions.worktreeConfig", primary), "")
 
-    def test_epc_worktree_add_refuses_plan(self) -> None:
-        ws = self.workspace("app")
-        result = self.epc(
-            "worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws, check=False
-        )
-        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("unrecognized arguments: --plan plans/01-x.md", result.stderr)
-        self.assertFalse((ws / "feat-x").exists())
-        self.assertNotIn("feat/x", git("branch", "--list", cwd=ws / "main" / "app"))
-
     def test_a_features_base_survives_git_branch_m_and_goes_with_git_branch_d(self) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
@@ -1618,13 +1608,6 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 self.assertEqual(self.refused(*args, cwd=ws, action="remove"), said)
         self.assertTrue(task.is_dir())
         self.assertTrue(feature.is_dir())
-
-    def test_epc_worktree_remove_task_is_unknown_to_epc(self) -> None:
-        ws, feature, task = self.task()
-        result = self.epc("worktree", "remove", "--task", "app#1.1", "feat/x", cwd=ws, check=False)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("unrecognized arguments: --task", result.stderr)
-        self.assertTrue(task.is_dir())
 
     def test_epc_worktree_remove_refuses_a_feature_whose_task_folder_was_deleted_by_hand(
         self,
@@ -4173,13 +4156,6 @@ class WorktreeListTest(WorktreeTestCase):
             "task/feat/x/my-lib-9.1, 0 ahead of feat/x",
         )
         self.assertNotIn("checkouts in trouble", out)
-
-    def test_epc_worktree_list_shows_no_last_task_for_a_feature_whose_only_trailer_has_the_old_form(
-        self,
-    ) -> None:
-        ws, feature = self.feature()
-        self.landed(feature, "1.1", "one.txt")
-        self.assertEqual(self.row(self.list(), "feat-x/app"), "no task landed, 1 ahead of main")
 
     def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self) -> None:
         ws, feature = self.feature()

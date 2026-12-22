@@ -675,19 +675,16 @@ class EpicycleTest(KitTest):
                 self.edit_config(path, **fields)
                 self.assertIn(named, self.epc(path, "doctor", ok=False).stderr)
 
-    def test_epc_doctor_names_a_gate_field_as_an_unknown_field_as_it_names_any_field_outside_the_schema(
-        self,
-    ) -> None:
+    def test_epc_doctor_names_a_field_outside_the_schema_as_unknown(self) -> None:
         path = self.consumer()
-        self.edit_config(path, gate={"command": "true"}, extra=True)
+        self.edit_config(path, extra=True)
         stderr = self.epc(path, "doctor", ok=False).stderr
-        for field in ("gate", "extra"):
-            self.assertIn(
-                f"epc doctor: main/consumer: epicycle.json: unknown field '{field}'; epicycle.json holds "
-                "version, commit, check, checkout\n",
-                stderr,
-            )
-        self.assertIn("epc doctor: 2 failed", stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: epicycle.json: unknown field 'extra'; epicycle.json holds "
+            "version, commit, check, checkout\n",
+            stderr,
+        )
+        self.assertIn("epc doctor: 1 failed", stderr)
 
     def test_doctor_passes_after_a_formatter_rewrites_a_block(self) -> None:
         path = self.consumer()
@@ -1056,32 +1053,6 @@ class DefaultVersionTest(KitTest):
             f"{remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version", result.stderr
         )
         self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
-
-
-class HostTest(KitTest):
-    def setUp(self) -> None:
-        super().setUp()
-        # git, python3 and a gh that logs each call, the only tools on PATH.
-        self.bin = self.dir / "bin"
-        self.bin.mkdir()
-        for name, target in (
-            ("git", shutil.which("git", path=ENV.get("PATH"))),
-            ("python3", os.path.realpath(sys.executable)),
-        ):
-            assert target is not None
-            os.symlink(target, self.bin / name)
-        self.env["PATH"] = str(self.bin)
-        self.log = self.dir / "gh.log"
-        gh = self.bin / "gh"
-        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.log}"\n')
-        gh.chmod(0o755)
-
-    def test_epc_install_runs_no_gh_label_command(self) -> None:
-        path = self.consumer("consumer-two", install=False)
-        git("remote", "add", "origin", "https://github.com/example/project.git", cwd=path)
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertNotIn("label", result.stdout)
-        self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":

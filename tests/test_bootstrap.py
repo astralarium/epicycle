@@ -918,9 +918,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
 
-    def test_the_package_installs_epc_and_no_epicycle_command(self) -> None:
+    def test_the_installed_epc_runs_each_folders_kit_version(self) -> None:
         venv = self.venv("epicycle")
-        self.assertFalse((venv / "bin" / "epicycle").exists())
         env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),

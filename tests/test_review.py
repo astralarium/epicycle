@@ -1796,17 +1796,6 @@ class SizesKindsAndRulingsTest(ReviewCase):
         )
         self.assertIn("**F3 defect** lib/x.py:3 (lg's F1)", comment["body"])
 
-    def test_epc_review_record_refuses_senior_and_worker_as_unknown_options_and_records_nothing(
-        self,
-    ) -> None:
-        self.feature_pull()
-        for option in ("--senior", "--worker"):
-            with self.subTest(option=option):
-                run = self.epc("review", "record", "12", option, self.file("f", FINDINGS), ok=False)
-                self.assertNotEqual(run.returncode, 0)
-                self.assertIn("unrecognized arguments", run.stderr)
-        self.assertEqual(self.comments(13), [])
-
     def test_epc_review_record_refuses_an_output_opening_f1_blocking_naming_f1_defect_and_f1_suggestion(
         self,
     ) -> None:
@@ -1866,24 +1855,20 @@ class SizesKindsAndRulingsTest(ReviewCase):
             [(word, f"{word} why") for word in words],
         )
 
-    def test_epc_review_record_refuses_the_rulings_declined_upheld_overruled_and_the_users_naming_the_rulings(
-        self,
-    ) -> None:
+    def test_epc_review_record_refuses_an_unknown_ruling_naming_the_rulings(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
-        for old in ("declined", "upheld", "overruled", "the user's"):
-            with self.subTest(old=old):
-                path = self.file("r", f"F1 {old}: why\n")
-                self.refused(
-                    "record",
-                    "12",
-                    "--round",
-                    "1",
-                    "--file",
-                    path,
-                    said=f"--file {path}: F1 reads {old!r}; a ruling is fixed, disputed, stands, refuted, "
-                    "documented, answered or confirmed",
-                )
+        path = self.file("r", "F1 rejected: why\n")
+        self.refused(
+            "record",
+            "12",
+            "--round",
+            "1",
+            "--file",
+            path,
+            said=f"--file {path}: F1 reads 'rejected'; a ruling is fixed, disputed, stands, refuted, "
+            "documented, answered or confirmed",
+        )
 
     def test_epc_review_record_refuses_documented_without_a_reason_and_records_nothing(
         self,

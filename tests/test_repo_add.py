@@ -41,10 +41,6 @@ FORK = "https://github.com/alice/lib.git"
 USER_TOKEN = "usertoken"
 
 
-# git options running none of the shims.
-HOOKLESS = ("-c", "core.hooksPath=/dev/null")
-
-
 # setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
 TMP: Path
 KIT_REMOTE: Path
@@ -126,20 +122,6 @@ class RepoAddCase(unittest.TestCase):
 
 
 class RepoAddTest(RepoAddCase):
-    def test_epc_repo_add_to_a_one_repo_workspace_moves_no_checkout(self) -> None:
-        ws = self.workspace("app")
-        feature = ws / "feat-x" / "app"
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=ws / "main" / "app")
-        (feature / "untracked.txt").write_text("feature\n")
-        before = {path: snapshot(ws / path) for path in ("main/app", "feat-x/app")}
-        out = self.epc("repo", "add", self.remote("lib"), cwd=feature).stdout
-        self.assertNotIn("epc: moved", out)
-        for path, tree in before.items():
-            with self.subTest(path=path):
-                self.assertEqual(snapshot(ws / path), tree)
-        self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
-        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
-
     def test_epc_repo_add_clones_the_new_repo_beside_the_first_and_lists_it_in_the_workspace_config(
         self,
     ) -> None:

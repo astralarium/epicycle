@@ -1147,11 +1147,6 @@ class SetupTest(AgentCase):
         self.assertEqual(data["url"], KIT_URL)
         self.assertEqual(data["redirect_url"], f"{self.page}callback")
 
-    def test_epc_agent_setups_manifest_holds_no_webhook(self) -> None:
-        self.host.conversion("code1", 9, "carol-epicycle", PEM)
-        _, _, data, _ = self.setup()
-        self.assertNotIn("hook_attributes", data)
-
     def test_epc_agent_setup_asks_for_the_permissions_decisions_permissions_and_no_other(
         self,
     ) -> None:

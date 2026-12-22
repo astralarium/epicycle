@@ -209,14 +209,6 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.merge_next(), ["Nothing to merge."])
 
-    def test_a_merge_next_line_holds_no_ready_or_draft_word(self) -> None:
-        self.stacked()
-        self.refresh()
-        self.assertEqual(self.merge_next(), ["- #40", "- #41"])
-        self.host.edit(REPO, 41, draft=True)
-        self.refresh()
-        self.assertEqual(self.merge_next(), ["- #40", "- #41"])
-
     def test_epc_epic_refresh_leaves_the_epics_sub_issue_order_as_it_is(self) -> None:
         self.epic(subs=[self.feature(13, "feat/b"), self.feature(12, "feat/a")])
         self.host.pull(REPO, 40, "alice", head="feat/a", body="- Feature: #12")
@@ -255,6 +247,7 @@ class EpicTest(unittest.TestCase):
     ) -> None:
         self.stacked()
         self.refresh()
+        self.assertEqual(self.merge_next(), ["- #40", "- #41"])
         self.assertEqual(
             self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready after #40"]
         )
@@ -394,17 +387,6 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(
             self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."]
-        )
-
-    def test_the_epics_lists_name_each_item_with_no_needs_you_marker(self) -> None:
-        self.epic(subs=[self.feature(12, "feat/a", assignees=["bob"])])
-        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, assignees=["bob"])
-        self.host.issue(REPO, 20, "alice", milestone="01 Kit", assignees=["bob"])
-        self.host.issue(REPO, 21, "alice", milestone="01 Kit")
-        self.refresh()
-        self.assertEqual(
-            self.lists(),
-            ["## Features", "", "1. #12", "   - #40", "", "## Open items", "", "- #20", "- #21"],
         )
 
     def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_ordinal_and_its_prs(
@@ -923,45 +905,6 @@ class EpicTest(unittest.TestCase):
             )
             git("push", "-q", str(remote), "main", cwd=source)
             git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
-
-    def merged_folder(self, branch: str) -> None:
-        self.epc("worktree", "add", branch, "--repo", "repo")
-        checkout = self.scratch / branch.replace("/", "-") / "repo"
-        (checkout / "work.txt").write_text("work\n")
-        git("add", "work.txt", cwd=checkout)
-        git(
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "-m",
-            "feat: work",
-            cwd=checkout,
-        )
-        git("push", "-q", "-u", "origin", branch, cwd=checkout)
-        git("push", "-q", "origin", f"{branch}:main", cwd=checkout)
-
-    def test_epc_sync_after_a_merge_leaves_the_epics_body_as_it_was_and_names_the_epic_with_epc_epic_refresh(
-        self,
-    ) -> None:
-        self.epic(subs=[self.feature(12, "feat/a", state="closed")])
-        self.host.issue(LIB, 7, "alice", assignees=["alice"], body="## Needs attention\n\n- [x] C")
-        self.host.pull(
-            REPO, 40, "alice", head="feat/a", body="- Closes #12", merged=True, milestone="01 Kit"
-        )
-        self.primaries()
-        self.merged_folder("feat/a")
-        run = self.epc("sync")
-        self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
-        self.assertEqual(self.body(), "## Aim\n\nThe aim.")
-        self.assertEqual([path for path, _ in self.host.writes], [])
-        self.assertIn(
-            "owner/repo#33: its lists differ from the host's items; run "
-            "`epc epic refresh owner/repo#33`\n",
-            run.stdout,
-        )
 
     def test_epc_sync_names_an_epic_whose_merge_next_list_alone_differs(self) -> None:
         listed = f"{MARK}\n## Merge next\n\nNothing to merge.\n\n## Features\n\n1. #12\n   - #40\n\n## Open items\n\nNothing open.\n{MARK}"

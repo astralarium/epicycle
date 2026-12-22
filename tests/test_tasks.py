@@ -686,19 +686,6 @@ class TaskStartTest(TaskStartCase):
         )
         self.no_task()
 
-    def test_epc_worktree_add_task_and_epc_worktree_squash_are_unknown_to_epc(self) -> None:
-        self.workspace("repo")
-        unknown = {
-            ("worktree", "add", "--task", "repo#12.2", "feat/x"): "unrecognized arguments: --task",
-            ("worktree", "squash", "repo#12.2", "-m", "x"): "invalid choice: 'squash'",
-        }
-        for args, said in unknown.items():
-            with self.subTest(args=args):
-                run = self.epc(*args, ok=False)
-                self.assertEqual(run.returncode, 2, run.stderr)
-                self.assertIn(said, run.stderr)
-        self.no_task()
-
 
 OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
 ELSEWHERE = (

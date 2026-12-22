@@ -72,7 +72,8 @@ class CheckCommandTest(TurnCase):
         self,
     ) -> None:
         path = self.standalone({"check": self.every_check()})
-        self.epc_check(cwd=path)
+        result = self.epc_check(cwd=path)
+        self.assertEqual((result.stdout, result.stderr), ("", ""))
         self.assertEqual(self.lines(), [f"feature {path.resolve()}"])
         self.in_turn()
 
@@ -235,11 +236,6 @@ class CheckCommandTest(TurnCase):
             "this checkout; run `epc convert --worktrees "
             f"{self.ws.resolve()}`\n",
         )
-
-    def test_epc_check_prints_no_rename_hint(self) -> None:
-        checkout = self.task_checkout(check="true")
-        result = self.epc_check(cwd=checkout)
-        self.assertEqual((result.stdout, result.stderr), ("", ""))
 
 
 if __name__ == "__main__":

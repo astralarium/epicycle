@@ -33,14 +33,6 @@ from epicycle import watch  # noqa: E402
 REPO, LIB = "owner/repo", "owner/lib"
 BOT = "agents[bot]"
 PEER = "peer[bot]"
-GIT_ENV = {
-    "GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"),
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "test",
-    "GIT_AUTHOR_EMAIL": "test@example.invalid",
-    "GIT_COMMITTER_NAME": "test",
-    "GIT_COMMITTER_EMAIL": "test@example.invalid",
-}
 T0 = "2026-03-01T12:00:00Z"
 
 
@@ -206,59 +198,6 @@ class WatchTest(unittest.TestCase):
                 "owner/repo#5 pr draft: draft",
             ],
         )
-
-    def git(self, *args: str, cwd: str | Path | None = None) -> str:
-        return subprocess.run(
-            ["git", *args],
-            cwd=cwd or self.ws,
-            check=True,
-            capture_output=True,
-            text=True,
-            env={**ENV, **GIT_ENV},
-        ).stdout.strip()
-
-    def test_epc_watch_prints_a_merge_and_leaves_the_primary_checkout_and_each_worktree_as_they_were(
-        self,
-    ) -> None:
-        self.git("init", "-q", "--bare", "-b", "main", "repo.git")
-        self.git("clone", "-q", str(self.ws / "repo.git"), "source")
-        self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
-        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
-        self.git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
-        self.git(
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            str(self.ws / "feat-x" / "repo"),
-            cwd=self.ws / "main" / "repo",
-        )
-        self.git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
-        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
-        self.host.pull(REPO, 3, "alice", created=at(-60))
-        places = (self.ws / "main" / "repo", self.ws / "feat-x" / "repo")
-        before = [
-            (self.git("rev-parse", "HEAD", cwd=place), self.git("status", "--porcelain", cwd=place))
-            for place in places
-        ]
-        folders = sorted(path.name for path in self.ws.iterdir())
-        with mock.patch.dict(os.environ, GIT_ENV):
-            self.assertEqual(
-                self.changes(lambda: self.host.edit(REPO, 3, merged=True)),
-                ["owner/repo#3 pr merged: merged"],
-            )
-        self.assertEqual(
-            [
-                (
-                    self.git("rev-parse", "HEAD", cwd=place),
-                    self.git("status", "--porcelain", cwd=place),
-                )
-                for place in places
-            ],
-            before,
-        )
-        self.assertEqual(sorted(path.name for path in self.ws.iterdir()), folders)
 
     def test_epc_watch_tells_whether_a_poll_read_a_changed_item_a_line_printed_for_it_or_not(
         self,

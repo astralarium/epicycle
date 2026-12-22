@@ -208,24 +208,17 @@ class ConventionBlocksTest(unittest.TestCase):
         result = self.epc(path, "doctor", ok=False)
         self.assertIn("AGENTS.md is missing; run `epc install`", result.stderr)
 
-    def test_epc_doctor_and_epc_install_name_a_marker_of_a_retired_block_as_any_block_the_kit_lacks(
-        self,
-    ) -> None:
+    def test_epc_doctor_and_epc_install_name_a_marker_of_a_block_the_kit_lacks(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         line = len(agents.splitlines()) + 2
-        for name in ("prose", "unheard-of"):
-            with self.subTest(block=name):
-                (path / "AGENTS.md").write_text(
-                    f"{agents}\n<!-- epicycle:{name} -->\n<!-- epicycle:{name} -->\n"
-                )
-                result = self.epc(path, "doctor", ok=False)
-                self.assertIn(f"AGENTS.md:{line}: block {name} is not in ", result.stderr)
-                self.assertNotIn("retired", result.stderr)
-                result = self.epc(path, "install", "v0.1.0", ok=False)
-                self.assertIn(
-                    f"epc install: AGENTS.md: kit v0.1.0 has no block {name}\n", result.stderr
-                )
+        (path / "AGENTS.md").write_text(
+            f"{agents}\n<!-- epicycle:unheard-of -->\n<!-- epicycle:unheard-of -->\n"
+        )
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn(f"AGENTS.md:{line}: block unheard-of is not in ", result.stderr)
+        result = self.epc(path, "install", "v0.1.0", ok=False)
+        self.assertIn("epc install: AGENTS.md: kit v0.1.0 has no block unheard-of\n", result.stderr)
 
     def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self) -> None:
         path = self.installed()

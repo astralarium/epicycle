@@ -203,18 +203,6 @@ class PlanAddTest(unittest.TestCase):
                     "the type one of feat, fix, ",
                 )
 
-    def test_epc_plan_post_and_close_are_unknown_to_epc(self) -> None:
-        self.file("a.md", "`feat/a`: one")
-        for args, said in (
-            (("plan", "post", "33", "a.md"), "invalid choice: 'post'"),
-            (("plan", "add", "33", "--close", "12", "a.md"), "unrecognized arguments: --close"),
-        ):
-            with self.subTest(args=args):
-                run = self.epc(*args, ok=False)
-                self.assertEqual(run.returncode, 2)
-                self.assertIn(said, run.stderr)
-        self.assertEqual(self.issue_posts(), [])
-
     def test_epc_plan_add_refuses_before_with_backlog_a_file_with_pr_and_neither_naming_its_usage(
         self,
     ) -> None:

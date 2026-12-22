@@ -213,9 +213,10 @@ Test names state the behaviour, briefly; a test name is no copy of the doc sente
 A test fails only when behaviour breaks.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.
 A test of a message checks the values its reader acts on: an item, a path, the command to run.
-Unit tests call functions of `lib/epicycle`;
+Unit tests call functions of `lib/epicycle` and hold the cases of each rule;
 end-to-end tests run `bin/epc`, a hook or git
-where the exit status, output, hooks, environment or git are the behaviour.
+where the exit status, output, hooks, environment or git are the behaviour,
+one test for each path.
 Tests go through `epc`'s commands and each module's public functions.
 A test reads kit prose in two cases:
 a program parses the prose (a marked block, an agent's front matter, a template);
