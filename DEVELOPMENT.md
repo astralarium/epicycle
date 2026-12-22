@@ -61,14 +61,16 @@ a missing tool, or one at another version, fails the check:
 | `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
 | `mdformat-frontmatter` | 2.3.0 | mdformat keeping front matter as written |
 | `vale` | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
+| `shellcheck-py` | 0.12.0.1 | ShellCheck 0.12.0: the shell scripts, and the workflows' `run:` scripts |
+| `actionlint-py` | 1.7.12.25 | actionlint 1.7.12: the workflows |
 
 Install them once per machine,
 the Python tools into a venv outside the checkout and any temporary folder
-(mdformat needs Python 3.10 or later), and put that venv's `bin` on `PATH`:
+(`shellcheck-py` needs Python 3.11 or later), and put that venv's `bin` on `PATH`:
 
 ```sh
 python3 -m venv <lint venv>
-<lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0
+<lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0 shellcheck-py==0.12.0.1 actionlint-py==1.7.12.25
 npm install -g @vale-cli/vale@3.32.0
 ```
 

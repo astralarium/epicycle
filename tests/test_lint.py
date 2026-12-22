@@ -1,4 +1,4 @@
-"""tests/lint: the ruff, ty, mdformat and Vale checks of the kit's Python and Markdown."""
+"""tests/lint: the checks of the kit's Python, Markdown, shell scripts and workflows."""
 
 from __future__ import annotations
 
@@ -188,7 +188,7 @@ class ToolTest(ValeTest):
     ) -> None:
         self.project.write("a.py", "x=1\n", track=True)
         self.project.write("bin/tool", "#!/usr/bin/env python3\ny=2\n", track=True)
-        self.project.write("hook", "#!/bin/sh\nz=3\n", track=True)
+        self.project.write("hook", "#!/bin/sh\necho 3\n", track=True)
         self.project.write("tests/fixtures/f.py", "w=4\n", track=True)
         self.project.write("untracked.py", "v=5\n")
         result = self.project.lint()
@@ -197,11 +197,31 @@ class ToolTest(ValeTest):
         for name in ("hook", "f.py", "untracked.py"):
             self.assertNotIn(name, output)
 
-    def test_given_paths_ruff_mdformat_and_vale_read_those_paths_alone(self) -> None:
+    def test_given_paths_each_tool_reads_those_of_its_kind_alone(self) -> None:
         self.project.write("bad.py", "x=1\n", track=True)
         self.project.write("bad.md", "* One. Two.\n", track=True)
+        self.project.write("bin/bad", "#!/bin/sh\necho $1\n", track=True)
+        self.project.write(".github/workflows/bad.yml", "on: push\n", track=True)
         good = self.project.write("good.py", "x = 1\n", track=True)
         self.passes(self.project.lint(str(good)))
+
+    def test_the_lint_fails_naming_a_shellcheck_finding_of_a_script_without_an_extension(
+        self,
+    ) -> None:
+        self.project.write("bin/tool", "#!/usr/bin/env bash\necho $1\n", track=True)
+        self.project.write("bin/other", "#!/bin/sh\necho $1\n", track=True)
+        result = self.project.lint(env={"SHELLCHECK_OPTS": "--exclude=SC2086"})
+        self.fails_naming(result, "bin/tool:2:", "bin/other:2:", "SC2086")
+
+    def test_the_lint_fails_naming_an_actionlint_finding_of_a_workflow(self) -> None:
+        self.project.write(
+            ".github/workflows/a.yml",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: echo ${{ nope }}\n      - run: echo $1\n",
+            track=True,
+        )
+        # The second step's finding is ShellCheck's, which actionlint runs.
+        self.fails_naming(self.project.lint(), "a.yml:6:", "a.yml:7:", "SC2086")
 
     def test_the_lint_skips_a_given_path_under_tests_fixtures(self) -> None:
         path = self.project.write("tests/fixtures/f.py", "x=1\n")
@@ -598,7 +618,9 @@ class ToolVersionTest(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def pinned(self, **versions: str) -> None:
-        pins = dict(self.pins, **versions)
+        pins = dict(self.lint_module.tool_versions(), **versions)
+        self.fake("shellcheck", f"version: {pins['shellcheck']}")
+        self.fake("actionlint", pins["actionlint"])
         self.fake("ruff", f"ruff {pins['ruff']}")
         self.fake("ty", f"ty {pins['ty']}")
         self.fake(
@@ -655,12 +677,12 @@ class ToolVersionTest(unittest.TestCase):
     def test_the_lint_fails_in_one_line_naming_the_pin_where_a_tool_is_at_another_version(
         self,
     ) -> None:
-        for name in self.pins:
+        for name, version in self.lint_module.tool_versions().items():
             with self.subTest(tool=name):
                 self.pinned(**{name: "0.0.1"})
                 result = self.lint()
                 self.one_line(result)
-                self.assertIn(f"{name} is 0.0.1, not {self.pins[name]}", result.stderr)
+                self.assertIn(f"{name} is 0.0.1, not {version}", result.stderr)
 
     def test_the_lint_installs_vales_grammar_for_python_alone_and_names_vale_sync_where_that_fails(
         self,
@@ -686,6 +708,8 @@ class ToolVersionTest(unittest.TestCase):
         files = [
             str(self.project.write("a.py", "x = 1\n")),
             str(self.project.write("a.md", "Text.\n")),
+            str(self.project.write("a.sh", "true\n")),
+            str(self.project.write(".github/workflows/a.yml", "on: push\n")),
         ]
         for tool, call, status in (
             ("ruff", "check ", 101),
@@ -693,15 +717,17 @@ class ToolVersionTest(unittest.TestCase):
             ("ty", "check ", 101),
             ("mdformat", "--check ", 1),
             ("vale", "--no-global --output ", 1),
+            ("shellcheck", "--norc ", 1),
+            ("actionlint", "-pyflakes= ", 1),
         ):
             with self.subTest(tool=tool, call=call):
                 self.pinned()
-                for name in ("ruff", "ty", "mdformat", "vale"):
+                for name in ("ruff", "ty", "mdformat", "vale", "shellcheck", "actionlint"):
                     path = self.bin / name
                     version = path.read_text().splitlines()[1]
                     failing = f'"{call}"*) exit {status};;' if name == tool else ""
                     path.write_text(
-                        f'#!/bin/sh\ncase "$*" in\n--version) {version};;\n{failing}\nesac\n'
+                        f'#!/bin/sh\ncase "$*" in\n--version | -version) {version};;\n{failing}\nesac\n'
                     )
                 result = self.project.lint(*files, path=str(self.bin))
                 self.assertEqual(result.returncode, 1, result.stderr)

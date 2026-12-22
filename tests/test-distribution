@@ -4,6 +4,10 @@
 # Usage: tests/test-distribution   (a ./check step)
 #
 # Environment: DIST_KEEP=1 keeps the temp dir.
+
+# The conditions of t are quoted for t to evaluate later:
+# SC2016 reads them as expansions that never happen, SC2034 their variables as unused.
+# shellcheck disable=SC2016,SC2034
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -49,10 +53,16 @@ cp "$root/blocks/workspace.md" "$kit/blocks/"
 for name in pre-push post-commit post-merge; do # each hook a shim runs records itself
   sed "s/commit-msg/$name/" "$kit/hooks/commit-msg" >"$kit/hooks/$name" && chmod +x "$kit/hooks/$name"
 done
-git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit" && git -C "$kit" tag -a v0.1.0 -m "First release" || die "kit v0.1.0"
+if ! { git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit" &&
+  git -C "$kit" tag -a v0.1.0 -m "First release"; }; then
+  die "kit v0.1.0"
+fi
 cp -R "$fixtures/kit-update/." "$kit/"
 while read -r p; do git -C "$kit" rm -q "$p" || die "kit rm $p"; done <"$fixtures/kit-update.remove"
-git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && git -C "$kit" tag -a v0.2.0 -m "- block-one revised" || die "kit v0.2.0"
+if ! { git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" &&
+  git -C "$kit" tag -a v0.2.0 -m "- block-one revised"; }; then
+  die "kit v0.2.0"
+fi
 kit_first=$(git -C "$kit" rev-parse 'v0.1.0^{commit}')
 kit_second=$(git -C "$kit" rev-parse 'v0.2.0^{commit}')
 git clone -q --bare "$kit" "$T/kit.git" || die "kit remote"
@@ -73,14 +83,19 @@ export PATH="$T/bin:$PATH"
 
 # --- the consumer: a bare origin whose main is a pre-kit commit, then the kit at v0.1.0 ----------
 work=$T/build-consumer
-git init -q -b main "$work" && printf '# consumer\n' >"$work/README.md" && mkdir "$work/docs" && : >"$work/docs/.keep" &&
-  git -C "$work" add -A && git -C "$work" commit -qm "chore: start" || die "consumer start"
+if ! { git init -q -b main "$work" && printf '# consumer\n' >"$work/README.md" && mkdir "$work/docs" &&
+  : >"$work/docs/.keep" && git -C "$work" add -A && git -C "$work" commit -qm "chore: start"; }; then
+  die "consumer start"
+fi
 git clone -q --bare "$work" "$T/consumer.git" || die "consumer origin"
 (cd "$T" && epc clone "$T/consumer.git" --dir build >/dev/null) || die "build workspace"
 build=$T/build/main/consumer
 cp -R "$fixtures/consumers/consumer/." "$build/"
 (cd "$build" && epc install v0.1.0 >/dev/null) || die "install v0.1.0"
-git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" && git -C "$build" push -q origin main || die "take epicycle"
+if ! { git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" &&
+  git -C "$build" push -q origin main; }; then
+  die "take epicycle"
+fi
 
 # --- 1. a fresh workspace and its primary checkout ----------------------------------------------
 (cd "$T" && epc clone "$T/consumer.git" --dir ws >/dev/null) || die "clone"

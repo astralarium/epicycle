@@ -69,7 +69,7 @@ Run from the checkout root; `epicycle.json` names them.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
   (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
-- `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat and Vale alone
+- `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat, Vale, ShellCheck and actionlint alone
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.

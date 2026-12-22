@@ -90,11 +90,11 @@ if [ -n "$changed" ]; then
   fi
   verify_blocks
   if [ "${#paths[@]}" -gt 0 ]; then
-    step "ruff, ty, mdformat and Vale on the changed paths (tests/lint)"
+    step "the lint on the changed paths (tests/lint)"
     (cd "$ROOT" && tests/lint "${paths[@]}") || failed+=("lint")
   elif [ -n "$deleted" ]; then
     # ty reads the kit: an import of a deleted module fails.
-    step "ruff, ty, mdformat and Vale (tests/lint)"
+    step "the lint (tests/lint)"
     "$ROOT/tests/lint" || failed+=("lint")
   fi
   report
@@ -113,7 +113,7 @@ pid=$!
 trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-step "ruff, ty, mdformat and Vale (tests/lint)"
+step "the lint (tests/lint)"
 "$ROOT/tests/lint" || failed+=("lint")
 step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 "$ROOT/tests/run-tests" || failed+=("script tests")
