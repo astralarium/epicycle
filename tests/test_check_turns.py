@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import test_worktree
+from hoststub import HostStub
 from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import ROOT
@@ -166,6 +167,19 @@ subprocess.Popen([sys.executable, "-c", write + wait, sys.argv[2], sys.argv[3]],
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                  pass_fds=lock.turn_fds())
 time.sleep(60)
+"""
+
+# Kills with SIGKILL the nearest ancestor that is the process of a finish's or a merge's steps.
+KILL_STEPS = r"""
+import os, signal, subprocess
+pid = os.getpid()
+while pid > 1:
+    listed = subprocess.run(["ps", "-ww", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True)
+    parent, command = listed.stdout.split(None, 1)
+    if "from epicycle import worktree" in command:
+        os.kill(pid, signal.SIGKILL)
+        break
+    pid = int(parent)
 """
 
 TIMEOUT = 60
@@ -408,6 +422,36 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
+class MergeAndFinishCase(TurnCase):
+    def blocking(self, record: str = "true") -> tuple[str, Path, Path]:
+        """(a command whose first run writes record and waits for the release,
+        the file it then makes, the release)."""
+        flag, started, release = self.dir / "first", self.dir / "blocked", self.dir / "unblock"
+        self.releases.append(release)
+        q = shlex.quote
+        return (
+            f"{record} && if mkdir {q(str(flag))} 2>/dev/null; then touch {q(str(started))}; "
+            f"while [ ! -e {q(str(release))} ]; do sleep 0.02; done; fi",
+            started,
+            release,
+        )
+
+    def queued(self, *argvs: Sequence[object]) -> list[tuple[int, str]]:
+        """Starts each argv while another command holds the turn, releasing it once each waits;
+        returns (exit status, stdout and stderr) of each."""
+        release = self.hold()
+        started = []
+        for argv in argvs:
+            process, out, err = self.start(argv, cwd=self.ws)
+            self.until(lambda: WAITING in err.read_text(), "the waiting line")
+            started.append((process, out, err))
+        release.touch()
+        return [
+            (process.wait(timeout=TIMEOUT), out.read_text() + err.read_text())
+            for process, out, err in started
+        ]
+
+
 class WorktreeCheckTurnTest(TurnCase):
     def checked_merge(self) -> Path:
         """The feature worktree."""
@@ -465,7 +509,7 @@ class WorktreeCheckTurnTest(TurnCase):
         self.assertEqual(records(self.record), [])
 
 
-class MergeTurnTest(TurnCase):
+class MergeTurnTest(MergeAndFinishCase):
     def merged(self, feature: Path, name: str) -> str:
         """feat/x's head."""
         self.commit(feature)
@@ -492,8 +536,141 @@ class MergeTurnTest(TurnCase):
         self.assertEqual(git("rev-parse", "HEAD~", cwd=feature), head)
         self.in_turn()
 
+    def conflicting(self, feature: Path, name: str) -> str:
+        """feat/x's head, main holding a change that conflicts with feat/x's."""
+        self.commit(feature)
+        head = self.head("HEAD", feature)
+        self.push_commit(name, path="work.txt")
+        return head
 
-class TaskFinishTurnTest(TurnCase):
+    def test_a_merge_waiting_behind_one_that_conflicts_refuses_naming_the_merge_under_way(
+        self,
+    ) -> None:
+        feature = self.plain(check="true")[0]
+        self.conflicting(feature, "plain")
+        argv = self.epc_argv("worktree", "merge", "feat/x")
+        (first, one), (second, two) = self.queued(argv, argv)
+        self.assertEqual((first, second), (1, 1), one + two)
+        conflict, refusal = sorted((one, two), key=lambda text: "under way" in text)
+        self.assertIn("conflicts in work.txt", conflict)
+        self.assertIn("plain holds task/feat/x/merge, a merge under way", refusal)
+
+    def test_epc_worktree_merge_continue_checks_and_pushes_its_merge_inside_one_turn(
+        self,
+    ) -> None:
+        feature = self.plain(check=self.probe())[0]
+        self.conflicting(feature, "plain")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "plain"
+        (checkout / "work.txt").write_text("both\n")
+        git("add", "-A", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        hook = self.dir / "plain.git" / "hooks" / "pre-receive"
+        hook.write_text(f"#!/bin/sh\n{self.probe()}\n")
+        hook.chmod(0o755)
+        self.epc("worktree", "merge", "--continue", "feat/x", cwd=self.ws)
+        checked, pushed = records(self.record)
+        self.assertTrue(checked["held"] and pushed["held"])
+        self.assertEqual(checked["marker"], pushed["marker"])
+
+    def test_a_merge_the_lock_refuses_keeps_the_feature_and_names_its_rerun(self) -> None:
+        feature = self.plain(check=self.probe())[0]
+        head = self.merged(feature, "plain")
+        blocked = self.dir / "blocked"
+        blocked.write_text("a file\n")
+        self.env["EPICYCLE_CACHE"] = str(blocked / "cache")
+        stderr = self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False).stderr
+        self.assertTrue(
+            stderr.endswith(
+                f"; feat/x stays at {head[:12]}; run `epc worktree merge feat/x --repo plain` "
+                "again\n"
+            ),
+            stderr,
+        )
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "merge").exists())
+
+    def test_a_merge_whose_steps_are_killed_during_its_check_names_continue_and_abort(
+        self,
+    ) -> None:
+        script = self.dir / "kill-steps.py"
+        script.write_text(KILL_STEPS)
+        feature = self.plain(check=shlex.join([sys.executable, "-B", str(script)]))[0]
+        head = self.merged(feature, "plain")
+        stderr = self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False).stderr
+        self.assertTrue(
+            stderr.endswith(
+                f"; feat/x is at {head[:12]}; run `epc worktree merge --continue feat/x`, or "
+                "`epc worktree merge --abort feat/x`\n"
+            ),
+            stderr,
+        )
+        self.epc("worktree", "merge", "--abort", "feat/x", cwd=self.ws)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.free()
+
+    def test_epc_worktree_merge_pushes_a_merge_held_unpushed_beside_a_dirty_feature_worktree(
+        self,
+    ) -> None:
+        feature = self.plain(check="true")[0]
+        self.merged(feature, "plain")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
+        head = self.head("HEAD", feature)
+        remote = self.dir / "plain.git"
+        git("update-ref", "-d", "refs/heads/feat/x", cwd=remote)
+        (feature / "work.txt").write_text("edited\n")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
+        self.assertEqual(git("rev-parse", "feat/x", cwd=remote), head)
+        self.assertEqual((feature / "work.txt").read_text(), "edited\n")
+
+    def test_a_termination_of_a_merges_group_during_its_checkout_setup_ends_the_setup_in_the_turn(
+        self,
+    ) -> None:
+        arm, log = self.dir / "arm", self.dir / "setup-log"
+        started, release = self.dir / "setup-started", self.dir / "setup-release"
+        self.releases.append(release)
+        run = [sys.executable, "-B", "-c", CLEANUP, started, log, 4, release]
+        setup = f"if [ -e {shlex.quote(str(arm))} ]; then exec {shlex.join(map(str, run))}; fi"
+        feature = self.plain(check="true", checkout={"setup": setup})[0]
+        self.commit(feature, "own.txt")
+        head = self.head("HEAD", feature)
+        self.push_commit("plain")
+        arm.touch()
+        process, out, err = self.start(
+            self.epc_argv("worktree", "merge", "feat/x"), cwd=self.ws, group=True
+        )
+        self.until(started.exists, "the running setup")
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
+        self.ended_before_the_next_take(int(started.read_text()))
+        self.assertEqual(log.read_text().splitlines()[-1], "exit")
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def test_a_finish_started_while_a_merge_holds_the_turn_builds_on_the_merge(self) -> None:
+        check, started, release = self.blocking()
+        feature = self.plain(check=check)[0]
+        self.commit(feature, "own.txt")
+        self.push_commit("plain")
+        merging, _, merge_err = self.start(
+            self.epc_argv("worktree", "merge", "feat/x"), cwd=self.ws
+        )
+        self.until(started.exists, "the merge's check")
+        finishing, _, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        release.touch()
+        self.assertEqual(merging.wait(timeout=TIMEOUT), 0, merge_err.read_text())
+        self.assertEqual(finishing.wait(timeout=TIMEOUT), 0, err.read_text())
+        self.assertEqual(
+            len(git("rev-list", "--parents", "-n", "1", "HEAD~", cwd=feature).split()), 3
+        )
+
+
+class TaskFinishTurnTest(MergeAndFinishCase):
     def test_epc_task_finish_runs_the_check_feature_of_a_workspaces_entry_in_a_turn(
         self,
     ) -> None:
@@ -524,15 +701,160 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
 
-    def test_epc_task_finish_shows_the_launchers_waiting_line_while_it_waits(self) -> None:
+    def test_a_finish_waiting_for_the_turn_leaves_its_task_worktree_on_the_task_branch(
+        self,
+    ) -> None:
         feature, checkout = self.hooked(self.probe())
         head = self.head("HEAD", feature)
-        status, out, err = self.waits(
-            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws
+        release = self.hold()
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
         )
-        self.assertEqual(status, 0, out + err)
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        self.kept(feature, checkout, "app#1.1", head)
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
+
+    def test_finishes_started_together_each_check_once_the_tree_each_pushes(self) -> None:
+        ran = shlex.quote(str(self.dir / "ran"))
+        feature = self.hooked(f'echo "$(git rev-parse HEAD) $(git write-tree)" >>{ran}')[0]
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=self.ws)
+        self.commit(self.ws / ".tasks" / "feat-x" / "app-1.2" / "app", "other.txt")
+        base = self.head("HEAD", feature)
+        (self.dir / "ran").unlink(missing_ok=True)
+        results = self.queued(
+            *(
+                self.epc_argv("task", "finish", task, "feat/x", "-m", MESSAGE)
+                for task in ("app#1.1", "app#1.2")
+            )
+        )
+        self.assertEqual([status for status, _ in results], [0, 0], results)
+        first, second = git("rev-list", "--reverse", f"{base}..HEAD", cwd=feature).split()
+        self.assertEqual(
+            (self.dir / "ran").read_text().splitlines(),
+            [
+                f"{parent} {git('rev-parse', f'{commit}^{{tree}}', cwd=feature)}"
+                for parent, commit in ((base, first), (first, second))
+            ],
+        )
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), second)
+
+    def test_a_finish_rebuilds_and_checks_once_more_in_the_same_turn_where_origins_branch_moved(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.publish(feature)
+        self.set_check(feature, f"{self.probe()} && {self.mover(1)}")
+        self.publish(feature)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        self.commit(ws / ".tasks" / "feat-x" / "app-1.1" / "app")
+        out = self.finish("app#1.1").stdout
+        self.assertIn("building the task again onto its new head", out)
+        first, second = records(self.record)
+        self.assertTrue(first["held"] and second["held"])
+        self.assertEqual(first["marker"], second["marker"])
+        self.assertEqual(git("log", "-1", "--format=%s", "HEAD~", cwd=feature), "feat: move 0")
+
+    def test_a_finish_refuses_its_message_while_another_command_holds_the_turn(self) -> None:
+        self.hooked(self.probe())
+        self.hold()
+        stderr = subprocess.run(
+            [str(a) for a in self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", "no type")],
+            cwd=self.ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        ).stderr
+        self.assertIn("the commit message fails its check", stderr)
+        self.assertNotIn(WAITING, stderr)
+
+    def test_a_finish_whose_pr_turns_ready_while_it_waits_is_refused_in_the_turn(self) -> None:
+        feature, checkout = self.plain(check=self.probe())
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/plain")
+        host.permission("example/plain", "alice", "write")
+        body = "## Tasks\n\n- [ ] plain#1.1 First: Planned"
+        host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+        head = self.head("HEAD", feature)
+        release = self.hold()
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        host.pull("example/plain", 7, "alice", head="feat/x")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn("run `epc pr draft 7`", err.read_text())
+        self.kept(feature, checkout, "plain#1.1", head)
+        self.assertEqual(records(self.record), [])
+
+    def test_a_task_worktree_edited_while_its_finish_waits_is_refused_and_keeps_the_edit(
+        self,
+    ) -> None:
+        feature, checkout = self.hooked(self.probe())
+        head = self.head("HEAD", feature)
+        release = self.hold()
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        (checkout / "work.txt").write_text("edited\n")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn(f"{checkout} holds uncommitted changes", err.read_text())
+        self.assertEqual((checkout / "work.txt").read_text(), "edited\n")
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(records(self.record), [])
+
+    def test_a_finish_hung_up_during_its_commits_check_ends_that_check_and_commits_nothing(
+        self,
+    ) -> None:
+        check, started = self.running()
+        feature, checkout = self.hooked({"feature": "true", "commit": check})
+        head = self.head("HEAD", feature)
+        pid = self.ended_while_running(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE),
+            self.ws,
+            started,
+            signal.SIGHUP,
+        )
+        self.ended_before_the_next_take(pid)
+        self.kept(feature, checkout, "app#1.1", head)
+
+    def test_after_a_kill_of_a_finishs_group_the_next_take_waits_for_the_job_its_check_left(
+        self,
+    ) -> None:
+        started, release = self.dir / "job-started", self.dir / "job-release"
+        self.releases.append(release)
+        job = [sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started), str(release)]
+        self.plain(check=shlex.join(job))
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+            cwd=self.ws,
+            env=dict(self.env, TMPDIR=str(self.dir)),
+            group=True,
+        )
+        self.until(started.exists, "the job")
+        pid = int(started.read_text())
+        self.addCleanup(self.end, pid)
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=TIMEOUT)
+        next_take, next_out, next_err = self.start(
+            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED, pid]
+        )
+        self.until(lambda: "waiting for" in next_err.read_text(), "the next take's waiting line")
+        self.assertIsNone(next_take.poll())
+        release.touch()
+        self.assertEqual(next_take.wait(timeout=TIMEOUT), 0, next_err.read_text())
+        self.assertEqual(next_out.read_text(), "ended\n")
 
     def test_epc_task_finish_whose_check_commit_fails_leaves_both_branches_as_they_were(
         self,

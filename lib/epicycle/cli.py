@@ -79,6 +79,7 @@ Add writes the line where the issue has none and refuses another bot's feature;
 --take rewrites it."""
 WORKTREE_MERGE = """Finish a checked merge of <base> in a task folder.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
+Where a check.feature is named, the merge holds the check turn from its build to its push.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so it lands after the base's branch goes.
@@ -105,6 +106,7 @@ and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
 as one checked commit with `Task: <task>`.
+Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
 Finish pushes the commit to origin's branch before the local branch moves,
 then checks the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.

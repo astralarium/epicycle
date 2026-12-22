@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 import re
 import select
@@ -12,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from collections.abc import Callable
@@ -21,13 +23,17 @@ from collections.abc import Iterator
 from collections.abc import Sequence
 from pathlib import Path
 from types import FrameType
+from types import FunctionType
 from typing import IO
+from typing import Any
+from typing import TypeVar
 
 from . import agent
 from . import body
 from . import commit_message
 from . import config
 from . import conflicts
+from . import environment
 from . import hooks
 from . import items
 from . import launcher
@@ -66,6 +72,8 @@ HELPER = (
     "f"
 )
 TURN_REFUSED = 75
+# What the steps of run_held return.
+Value = TypeVar("Value")
 # Exits with the command's status: 75 becomes 1; a command ended by signal n gives 128 + n.
 # A termination or hangup ends the command's whole tree.
 # A second one kills each process instead:
@@ -176,6 +184,14 @@ sys.exit(128 - status if status < 0 else 1 if status == 75 else status)
 """
 MAPPING = f"exec {shlex.quote(sys.executable or 'python3')} -I -c {shlex.quote(MAP)}"
 CHECK_SHELL = f'{MAPPING} /bin/sh -c "$1"'
+# `HELD <lib> <payload>`: the steps of a finish or a base merge, as a process of the kit.
+HELD = (
+    "import sys; sys.path.insert(0, sys.argv[1]); from epicycle import worktree; "
+    "sys.exit(worktree.held_main(sys.argv[2]))"
+)
+HELD_SHELL = (
+    f'{MAPPING} {shlex.quote(sys.executable or "python3")} -I -B -c {shlex.quote(HELD)} "$@"'
+)
 # Seconds the last complete line of epc lock's stderr waits before it shows.
 # A refusal's line, from a launcher that exits at once, then shows in the failure alone.
 HOLD = 0.2
@@ -2066,7 +2082,8 @@ class Passing:
 def in_turn(
     shell: str, args: list[str], checkout: str | Path, env: dict[str, str]
 ) -> tuple[int, str, bool]:
-    """Runs the launcher, found as epc on env's PATH.
+    """Runs `sh -c shell sh args` through the launcher, found as epc on env's PATH,
+    handing it the descriptors of a turn this process is in.
     Its stderr shows as it comes, a refusal's line held back for the failure.
     Once the launcher exits, its stderr is read DRAIN seconds more at most,
     so a process the command leaves running holds nothing.
@@ -2078,6 +2095,8 @@ def in_turn(
     epc = shutil.which("epc", path=env.get("PATH", os.defpath))
     if epc is None:
         raise TurnRefused(f"epc is missing from PATH; run `{hooks.INSTALL}`")
+    from . import lock
+
     sys.stdout.flush()
     sys.stderr.flush()
     passing = Passing()
@@ -2087,6 +2106,7 @@ def in_turn(
             cwd=checkout,
             env=env,
             stderr=subprocess.PIPE,
+            pass_fds=lock.turn_fds(),
         )
         passing.started(process)
         assert process.stderr is not None
@@ -2125,14 +2145,18 @@ def check_in_turn(command: str, checkout: str | Path) -> None:
         raise CheckFailed(f"the check `{command}` failed (exit {status})")
 
 
+def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Config:
+    try:
+        return config.checkout_commands(ws, repo, checkout)
+    except config.ConfigError as error:
+        raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
+
+
 def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> None:
     """Runs check.<kind>, "feature" or "pr", in the machine's check turn.
     Warns where the checkout holds no check, and names a check.pr it alone lacks.
     A failing check raises CheckFailed."""
-    try:
-        commands = config.checkout_commands(ws, repo, checkout)
-    except config.ConfigError as error:
-        raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
+    commands = commands_at(ws, repo, checkout)
     command = commands.check_pr if kind == "pr" else commands.check_feature
     if command is None:
         if not commands.holds_check:
@@ -2142,6 +2166,95 @@ def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feat
         return
     print(f"epc: running the check `{command}` in {checkout}")
     check_in_turn(command, checkout)
+
+
+class StepsEnded(Failure):
+    """The process of a finish's or a base merge's steps ended without reporting an error."""
+
+
+class Report:
+    """What the steps of a finish or a base merge reached, which their caller reads once they end.
+    path: the file that carries the values out of a process of their own; None for none."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        self.values: dict[str, Any] = {}
+
+    def note(self, **values: object) -> None:
+        self.values.update(values)
+        if self.path is not None:
+            part = self.path.with_suffix(".part")
+            part.write_text(json.dumps(self.values), encoding="utf-8")
+            os.replace(part, self.path)
+
+    def read(self, path: Path) -> None:
+        if path.exists():
+            self.values = json.loads(path.read_text(encoding="utf-8"))
+
+
+def run_held(
+    command: str | None,
+    ws: layout.Workspace,
+    checkout: Path,
+    report: Report,
+    steps: Callable[..., Value],
+    **args: object,
+) -> Value:
+    """steps(ws, report, **args), its value returned.
+    Where command, the check.feature that steps runs, is named,
+    steps runs in a process of its own that epc lock starts in checkout,
+    so that one check turn spans the steps; args and the value pass as JSON.
+    A refusal by the lock raises TurnRefused;
+    a process that ends without reporting an error, StepsEnded."""
+    if command is None:
+        return steps(ws, report, **args)
+    assert isinstance(steps, FunctionType)
+    with tempfile.TemporaryDirectory(prefix="epicycle-steps.") as folder:
+        path = Path(folder) / "report.json"
+        payload = json.dumps(
+            {"cwd": os.getcwd(), "report": str(path), "steps": steps.__name__, "args": args}
+        )
+        lib = str(Path(__file__).resolve().parent.parent)
+        env = environment.copy(without=config.HOOK_GIT_VARIABLES)
+        try:
+            status, line, seen = in_turn(HELD_SHELL, [lib, payload], checkout, env)
+        finally:
+            report.read(path)
+    if status == TURN_REFUSED:
+        raise refused(f"the check `{command}`", line, seen)
+    if "error" in report.values:
+        raise Failure(report.values["error"])
+    if status != 0:
+        raise StepsEnded(f"the steps in the check turn ended with exit status {status}")
+    return report.values["value"]
+
+
+def await_children(signum: int, frame: FrameType | None) -> None:
+    """Exits once no child of this process runs:
+    a child's processes then stay in the tree that MAP ends."""
+    with contextlib.suppress(ChildProcessError):
+        while True:
+            os.wait()
+    with contextlib.suppress(RuntimeError):
+        sys.stdout.flush()
+    os._exit(128 + signum)
+
+
+def held_main(payload: str) -> int:
+    """Runs the steps that payload names, writing their Report."""
+    for signum in ENDING:
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, await_children)
+    data = json.loads(payload)
+    os.chdir(data["cwd"])
+    report = Report(Path(data["report"]))
+    steps = {found.__name__: found for found in (finish_steps, merge_base_steps, continue_steps)}
+    try:
+        report.note(value=steps[data["steps"]](load(data["cwd"]), report, **data["args"]))
+    except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
+        report.note(error=str(error))
+        return 1
+    return 0
 
 
 def build(
@@ -2611,11 +2724,10 @@ def land_task(
     opening: tracking.Opening | None = None,
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: <task>.
+    Where the task's checkout names a check.feature, one check turn spans finish_steps.
     Refuses a feature another bot owns (check_owner).
     Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
     A repo without origin, or a waiting writer, commits locally.
-    A feature that moves during the build, locally or on origin,
-    takes one rebuild onto its new head.
     A failure puts the task worktree back on its branch and leaves the feature branch unchanged,
     unless origin holds the task commit:
     then the task worktree stays at it for the finish that removes it.
@@ -2646,45 +2758,34 @@ def land_task(
         "diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary
     ):
         raise Failure(f"{branch} holds no changes to land")
-    check_draft(open_pulls(ws, repo, feature), rerun)
+    check_draft(open_pulls(ws, repo, feature, warn=False), rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
-    for rebuild in (False, True):
-        if remote:
-            follow_origin(repo, primary, feature, landing_at, rerun)
-        head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
-        try:
-            commit = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
-        except BaseException as error:
+    head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+    report = Report()
+    try:
+        commit = run_held(
+            commands_at(ws, repo, checkout).check_feature,
+            ws,
+            checkout,
+            report,
+            finish_steps,
+            repo=repo,
+            task=task,
+            feature=feature,
+            paragraphs=paragraphs,
+            rerun=rerun,
+        )
+    except BaseException as error:
+        held = report.values.get("commit")
+        if report.values.get("dirty") and not (held and pushed(primary, feature, held)):
             restore(checkout, branch)
-            if isinstance(error, TurnRefused):
-                raise Failure(
-                    f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again"
-                ) from None
-            if not isinstance(error, Failure):
-                raise
-            raise Failure(
-                f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
-                f"fix the failure there, then run `{rerun}` again"
-            ) from None
-        try:
-            settle(ws, repo, feature, task, head, commit, remote, author, rerun)
-            break
-        except Moved as error:
-            restore(checkout, branch)
-            if rebuild:
-                detail = f": {error.detail}" if error.detail else ""
-                raise Failure(
-                    f"{error.ref} moved again after the rebuild{detail}; {feature} stays at "
-                    f"{git('rev-parse', f'refs/heads/{feature}', cwd=primary)[:12]}, the task in "
-                    f"{checkout}: run `{rerun}` again"
-                ) from None
-            print(f"epc: {error}; building the task again onto its new head", flush=True)
-        except BaseException:
-            if not pushed(primary, feature, commit):
-                restore(checkout, branch)
-            raise
-    print(f"epc: landed task {task} on {feature} as {commit[:12]}")
+        if isinstance(error, TurnRefused):
+            raise Failure(f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again") from None
+        if isinstance(error, StepsEnded):
+            now = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+            raise Failure(f"{error}; {feature} is at {now[:12]}; run `{rerun}` again") from None
+        raise
     return after_landing(
         ws,
         repo,
@@ -2697,6 +2798,61 @@ def land_task(
         True,
         author,
     )
+
+
+def finish_steps(
+    ws: layout.Workspace,
+    report: Report,
+    repo: str,
+    task: str,
+    feature: str,
+    paragraphs: list[str],
+    rerun: str,
+) -> str:
+    """Builds the task commit on the feature's head, checks it,
+    pushes it and fast-forwards the feature worktree; returns the commit.
+    A feature that moves during the build, locally or on origin,
+    takes one rebuild onto its new head.
+    A failure leaves the task worktree as it is, for the caller to restore:
+    report holds dirty once the worktree changed, and the commit once built."""
+    primary = layout.path(ws, repo)
+    checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
+    branch = task_branch(feature, task)
+    check_landing(repo, feature, checkout, landing_at)
+    check_draft(open_pulls(ws, repo, feature), rerun)
+    author = writer_of(ws, repo, rerun)
+    remote = has_origin(primary) and not author.waiting
+    for rebuild in (False, True):
+        if remote:
+            follow_origin(repo, primary, feature, landing_at, rerun)
+        head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+        report.note(dirty=True, commit=None)
+        try:
+            commit = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
+        except TurnRefused as error:
+            raise Failure(f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again") from None
+        except Failure as error:
+            raise Failure(
+                f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
+                f"fix the failure there, then run `{rerun}` again"
+            ) from None
+        report.note(commit=commit)
+        try:
+            settle(ws, repo, feature, task, head, commit, remote, author, rerun)
+            break
+        except Moved as error:
+            if rebuild:
+                detail = f": {error.detail}" if error.detail else ""
+                raise Failure(
+                    f"{error.ref} moved again after the rebuild{detail}; {feature} stays at "
+                    f"{git('rev-parse', f'refs/heads/{feature}', cwd=primary)[:12]}, the task in "
+                    f"{checkout}: run `{rerun}` again"
+                ) from None
+            restore(checkout, branch)
+            report.note(dirty=False)
+            print(f"epc: {error}; building the task again onto its new head", flush=True)
+    print(f"epc: landed task {task} on {feature} as {commit[:12]}", flush=True)
+    return commit
 
 
 def settle(
@@ -2834,9 +2990,12 @@ def after_landing(
     return 0
 
 
-def open_pulls(ws: layout.Workspace, repo: str, feature: str) -> list[provider.Details]:
+def open_pulls(
+    ws: layout.Workspace, repo: str, feature: str, warn: bool = True
+) -> list[provider.Details]:
     """The open PRs of feature in ws's repo by a core author, oldest first.
-    Empty for a repo without a provider, and for a host that leaves them unread, which warns."""
+    Empty for a repo without a provider, and for a host that leaves them unread,
+    which warns where warn."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
@@ -2846,10 +3005,11 @@ def open_pulls(ws: layout.Workspace, repo: str, feature: str) -> list[provider.D
             pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)
         ]
     except provider.HostError as error:
-        print(
-            f"epc: the PR of {feature} went unread: {one_line(error)}; going on without its state",
-            flush=True,
-        )
+        if warn:
+            print(
+                f"epc: the PR of {feature} went unread: {one_line(error)}; going on without its state",
+                flush=True,
+            )
         return []
 
 
@@ -2933,7 +3093,9 @@ def merge(
     A feature holding base already, its head a merge on no ref of origin, is pushed:
     the push of a finished merge, redone.
     clean_only refuses, before anything changes, a base whose merges conflict with feature.
-    Refuses a missing or unclean feature worktree before the task is cut."""
+    Refuses a missing or unclean feature worktree before the task is cut.
+    Where the feature worktree, or for resume the task worktree, names a check.feature,
+    one check turn spans the steps from the read of the feature's head to its fast-forward."""
     ws = load(cwd)
     if clean_only and (resume or abort):
         raise Failure("--clean-only takes a new merge, not --continue or --abort")
@@ -2943,18 +3105,20 @@ def merge(
         if abort:
             return abort_merge(ws, feature)
         repo = task_repo(ws, feature, MERGE_TASK)
-        check_draft(open_pulls(ws, repo, feature), continue_command(feature), cwd)
-        return land_merge(ws, repo, feature, False, writer_of(ws, repo, continue_command(feature)))
+        rerun = continue_command(feature)
+        check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
+        author = writer_of(ws, repo, rerun)
+        check_continue(ws, repo, feature)
+        checkout = layout.path(ws, repo, feature, MERGE_TASK)
+        command = commands_at(ws, repo, checkout).check_feature
+        merged = merge_turn(command, ws, repo, feature, checkout, continue_steps, rerun)
+        return after_merge(ws, repo, feature, merged, author)
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     if len(chosen) > 1:
         raise Failure(f"a merge changes one repo; name one of {', '.join(chosen)}")
     repo = chosen[0]
     primary = layout.path(ws, repo)
-    branch = task_branch(feature, MERGE_TASK)
-    if has_ref(primary, f"refs/heads/{branch}"):
-        raise Failure(
-            f"{repo} holds {branch}, a merge under way; {task_fixes(MERGE_TASK, feature)}"
-        )
+    check_merging(ws, repo, feature)
     if not has_ref(primary, f"refs/heads/{feature}"):
         raise Failure(
             f"{repo} holds no branch {feature}; run `epc worktree add {feature} --repo {repo}`"
@@ -2971,8 +3135,88 @@ def merge(
             repo,
         ]
     )
+    check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
+    author = writer_of(ws, repo, rerun)
+    landing_at = layout.path(ws, repo, feature)
+    command = None
+    if (landing_at / ".git").exists():
+        command = commands_at(ws, repo, landing_at).check_feature
+    merged = merge_turn(
+        command,
+        ws,
+        repo,
+        feature,
+        landing_at,
+        merge_base_steps,
+        rerun,
+        base=base,
+        clean_only=clean_only,
+    )
+    return after_merge(ws, repo, feature, merged, author)
+
+
+def check_merging(ws: layout.Workspace, repo: str, feature: str) -> None:
+    """Refuses a merge into feature under way."""
+    branch = task_branch(feature, MERGE_TASK)
+    if has_ref(layout.path(ws, repo), f"refs/heads/{branch}"):
+        raise Failure(
+            f"{repo} holds {branch}, a merge under way; {task_fixes(MERGE_TASK, feature)}"
+        )
+
+
+def merge_turn(
+    command: str | None,
+    ws: layout.Workspace,
+    repo: str,
+    feature: str,
+    checkout: Path,
+    steps: Callable[..., Value],
+    rerun: str,
+    **args: object,
+) -> Value:
+    """run_held for a base merge.
+    A refusal by the lock names the feature's head and rerun.
+    Steps that end without an error name the head, and rerun or, where the merge's branch exists,
+    the commands that continue or drop the merge."""
+    primary = layout.path(ws, repo)
+    head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+    try:
+        return run_held(
+            command,
+            ws,
+            checkout,
+            Report(),
+            steps,
+            repo=repo,
+            feature=feature,
+            rerun=rerun,
+            **args,
+        )
+    except TurnRefused as error:
+        raise Failure(f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again") from None
+    except StepsEnded as error:
+        now = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+        merging = has_ref(primary, f"refs/heads/{task_branch(feature, MERGE_TASK)}")
+        fix = task_fixes(MERGE_TASK, feature) if merging else f"run `{rerun}` again"
+        raise Failure(f"{error}; {feature} is at {now[:12]}; {fix}") from None
+
+
+def merge_base_steps(
+    ws: layout.Workspace,
+    report: Report,
+    repo: str,
+    feature: str,
+    base: str | None,
+    clean_only: bool,
+    rerun: str,
+) -> dict[str, Any] | None:
+    """The steps of a new merge, to the feature worktree's fast-forward; returns as land_merge does.
+    None too where the feature held base already and was pushed."""
+    primary = layout.path(ws, repo)
+    branch = task_branch(feature, MERGE_TASK)
+    check_merging(ws, repo, feature)
     pulls = open_pulls(ws, repo, feature)
-    check_draft(pulls, rerun, cwd)
+    check_draft(pulls, rerun)
     author = writer_of(ws, repo, rerun)
     if has_origin(primary) and not author.waiting:
         follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
@@ -2992,7 +3236,7 @@ def merge(
         failed = push_merged(ws, repo, feature, name, author)
         if failed:
             raise Failure("; ".join(failed))
-        return 0
+        return None
     if clean_only:
         paths = conflicts.steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
         if paths:
@@ -3090,8 +3334,38 @@ def merge_redo(checkout: Path, base: str, feature: str, ref: str) -> str:
     )
 
 
-def land_merge(ws: layout.Workspace, repo: str, feature: str, checked: bool, writer: Writer) -> int:
-    """Finishes the merge's task branch on feature, with writer as the author.
+def check_continue(ws: layout.Workspace, repo: str, feature: str) -> str:
+    """Refuses a task or feature worktree unfit to finish the merge; returns the base."""
+    checkout = layout.path(ws, repo, feature, MERGE_TASK)
+    if in_progress(checkout, "MERGE_HEAD"):
+        raise Failure(
+            f"{checkout} holds a merge under way; resolve the merge, then run "
+            f"`git -C {shlex.quote(str(checkout))} commit --no-edit`"
+        )
+    check_landing(repo, feature, checkout, layout.path(ws, repo, feature))
+    branch = task_branch(feature, MERGE_TASK)
+    base = branch_config(layout.path(ws, repo), branch, BASE_KEY)
+    if base is None:
+        raise Failure(
+            f"{branch} of {repo} names no merged base; run "
+            f"`epc worktree merge --abort {shlex.quote(feature)}`"
+        )
+    return base
+
+
+def continue_steps(
+    ws: layout.Workspace, report: Report, repo: str, feature: str, rerun: str
+) -> dict[str, Any]:
+    """The steps of --continue; returns as land_merge does."""
+    check_draft(open_pulls(ws, repo, feature), rerun)
+    return land_merge(ws, repo, feature, False, writer_of(ws, repo, rerun))
+
+
+def land_merge(
+    ws: layout.Workspace, repo: str, feature: str, checked: bool, writer: Writer
+) -> dict[str, Any]:
+    """Moves feature to the merge on its task branch, with writer as the author,
+    and returns what after_merge takes: the base, and whether the push is left to it.
     Where unchecked, takes origin's feature first (follow_origin);
     a merge commit holding the base that feature holds then finishes.
     Refuses unless the branch holds one merge commit on the head of feature
@@ -3100,25 +3374,14 @@ def land_merge(ws: layout.Workspace, repo: str, feature: str, checked: bool, wri
     checked: the merge's check already ran.
     A push refused where origin's feature moved takes origin's and names the redo.
     Any refusal keeps the task folder.
-    A repo without origin, or a waiting writer, merges locally (push_merged)."""
+    A repo without origin, or a waiting writer, merges locally."""
     primary = layout.path(ws, repo)
     checkout, landing_at = (
         layout.path(ws, repo, feature, MERGE_TASK),
         layout.path(ws, repo, feature),
     )
     branch = task_branch(feature, MERGE_TASK)
-    if in_progress(checkout, "MERGE_HEAD"):
-        raise Failure(
-            f"{checkout} holds a merge under way; resolve the merge, then run "
-            f"`git -C {shlex.quote(str(checkout))} commit --no-edit`"
-        )
-    check_landing(repo, feature, checkout, landing_at)
-    base = branch_config(primary, branch, BASE_KEY)
-    if base is None:
-        raise Failure(
-            f"{branch} of {repo} names no merged base; run "
-            f"`epc worktree merge --abort {shlex.quote(feature)}`"
-        )
+    base = check_continue(ws, repo, feature)
     ref = branch_config(primary, branch, BASE_COMMIT_KEY) or base_of(primary, repo, base)[1]
     remote = has_origin(primary) and not writer.waiting
     if remote and not checked:
@@ -3130,8 +3393,7 @@ def land_merge(ws: layout.Workspace, repo: str, feature: str, checked: bool, wri
         and is_ancestor(primary, held[0], f"refs/heads/{feature}")
     ):
         print(f"epc: the merge of {base} landed on {feature} as {held[0][:12]} already")
-        remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
-        return 0
+        return {"base": base, "push": False}
     commits = git(
         "rev-list", "--first-parent", f"refs/heads/{feature}..refs/heads/{branch}", cwd=primary
     ).splitlines()
@@ -3189,8 +3451,18 @@ def land_merge(ws: layout.Workspace, repo: str, feature: str, checked: bool, wri
         raise Failure(
             unmoved(primary, feature, landing_at, commit, error, continue_command(feature))
         ) from None
-    print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}")
-    failed = [] if remote else push_merged(ws, repo, feature, base, writer)
+    print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}", flush=True)
+    return {"base": base, "push": not remote}
+
+
+def after_merge(
+    ws: layout.Workspace, repo: str, feature: str, merged: dict[str, Any] | None, writer: Writer
+) -> int:
+    """Pushes feature where its steps left that, and removes the merge's task folder.
+    merged: land_merge's value; None for nothing left."""
+    if merged is None:
+        return 0
+    failed = push_merged(ws, repo, feature, merged["base"], writer) if merged["push"] else []
     try:
         remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
     except Failure as error:
