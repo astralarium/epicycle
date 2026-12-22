@@ -51,6 +51,8 @@ HOLD = r"""
 import os, sys, time
 open(sys.argv[1], "w").close()
 while not os.path.exists(sys.argv[2]):
+    if not os.path.isdir(os.path.dirname(sys.argv[2])):
+        sys.exit(1)
     time.sleep(0.02)
 """
 
@@ -62,6 +64,8 @@ with open(sys.argv[1] + ".part", "w") as f:
     f.write(str(os.getpid()))
 os.replace(sys.argv[1] + ".part", sys.argv[1])
 while not os.path.exists(sys.argv[2]):
+    if not os.path.isdir(os.path.dirname(sys.argv[2])):
+        sys.exit(1)
     time.sleep(0.02)
 if len(sys.argv) > 3:
     open(sys.argv[3], "w").close()
@@ -76,6 +80,8 @@ with open(sys.argv[1] + ".part", "w") as f:
     f.write(str(os.getpid()))
 os.replace(sys.argv[1] + ".part", sys.argv[1])
 while not os.path.exists(sys.argv[2]):
+    if not os.path.isdir(os.path.dirname(sys.argv[2])):
+        sys.exit(1)
     time.sleep(0.02)
 """
 
@@ -97,6 +103,8 @@ with open(sys.argv[1] + ".part", "w") as f:
     f.write(str(os.getpid()))
 os.replace(sys.argv[1] + ".part", sys.argv[1])
 while not os.path.exists(sys.argv[4]):
+    if not os.path.isdir(os.path.dirname(sys.argv[4])):
+        sys.exit(1)
     time.sleep(0.02)
 """
 
@@ -113,6 +121,8 @@ with open(sys.argv[1], "w") as f:
     f.write(left.strip())
 open(sys.argv[2], "w").close()
 while not os.path.exists(sys.argv[3]):
+    if not os.path.isdir(os.path.dirname(sys.argv[3])):
+        sys.exit(1)
     time.sleep(0.02)
 """
 
@@ -161,7 +171,12 @@ JOB = r"""
 import subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from epicycle import lock
-wait = "import os, sys, time\nwhile not os.path.exists(sys.argv[2]):\n    time.sleep(0.02)"
+wait = '''import os, sys, time
+while not os.path.exists(sys.argv[2]):
+    if not os.path.isdir(os.path.dirname(sys.argv[2])):
+        sys.exit(1)
+    time.sleep(0.02)
+'''
 write = "import os, sys\nopen(sys.argv[1], 'w').write(str(os.getpid()))\n"
 subprocess.Popen([sys.executable, "-c", write + wait, sys.argv[2], sys.argv[3]], start_new_session=True,
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -449,7 +464,8 @@ class MergeAndFinishCase(TurnCase):
         q = shlex.quote
         return (
             f"{record} && if mkdir {q(str(flag))} 2>/dev/null; then touch {q(str(started))}; "
-            f"while [ ! -e {q(str(release))} ]; do sleep 0.02; done; fi",
+            f"while [ ! -e {q(str(release))} ]; do [ -d {q(str(self.dir))} ] || exit 1; "
+            "sleep 0.02; done; fi",
             started,
             release,
         )
@@ -1268,7 +1284,7 @@ class CheckTurnTest(TurnCase):
         started, head = self.dir / "stream-started", str(self.dir / "stre")
         check = (
             f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
-            "while :; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; done"
+            "n=0; while [ $n -lt 1000 ]; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; n=$((n + 1)); done"
         )
         checkout = self.plain(check=check)[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
@@ -1327,10 +1343,10 @@ class CheckTurnTest(TurnCase):
     ) -> None:
         self.killed_with_its_group(signal.SIGKILL)
 
-    def test_epc_check_sent_sigquit_with_its_process_group_leaves_no_check_running_when_the_next_take_gets_the_turn(
+    def test_epc_check_sent_sigusr1_with_its_process_group_leaves_no_check_running_when_the_next_take_gets_the_turn(
         self,
     ) -> None:
-        self.killed_with_its_group(signal.SIGQUIT)
+        self.killed_with_its_group(signal.SIGUSR1)
 
     def test_a_group_kill_of_the_caller_leaves_no_job_of_a_checks_own_session_running_beside_the_next_turn(
         self,

@@ -50,6 +50,8 @@ HOLD = r"""
 import os, sys, time
 open(sys.argv[1], "w").close()
 while not os.path.exists(sys.argv[2]):
+    if not os.path.isdir(os.path.dirname(sys.argv[2])):
+        sys.exit(1)
     time.sleep(0.02)
 """
 

@@ -39,6 +39,8 @@ Where the repo names no check, report that under Open.
   run any other check of the task before the commit.
   Before the commit, run the verify skill's Quick runs direct, else the tests the change touches.
   Run each suite-wide run under `epc check` or `epc lock`.
+  Run a command that can outlast its timeout, as each of those two can, in the background,
+  and wait for its completion notice; poll no process.
   Leave `epc task finish` to the orchestrator.
 - Return with each step committed and the runs above passed.
 - Answer each finding by its ID: `F<n>`,
