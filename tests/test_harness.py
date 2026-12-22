@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`."""
 
 from __future__ import annotations
@@ -11,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -29,6 +29,12 @@ from epicycle import harness  # noqa: E402
 from epicycle import launcher  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+
+
+TMP: Path
+KIT_REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
 
 
 def setUpModule() -> None:
@@ -96,7 +102,12 @@ class HarnessTest(unittest.TestCase):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def remote(self, name="app", files=None, config=None):
+    def remote(
+        self,
+        name: str = "app",
+        files: Mapping[str, str | None] | None = None,
+        config: Mapping[str, object] | None = None,
+    ) -> Path:
         """files map path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -118,12 +129,20 @@ class HarnessTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def epc(self, *args, cwd, env=None):
+    def epc(
+        self, *args: object, cwd: str | Path, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env or self.env, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def piped(self, argv, cwd, input, env=None):
+    def piped(
+        self,
+        argv: Sequence[object],
+        cwd: str | Path,
+        input: str,
+        env: Mapping[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(a) for a in argv],
             cwd=cwd,
@@ -133,14 +152,20 @@ class HarnessTest(unittest.TestCase):
             text=True,
         )
 
-    def workspace(self, files=None, env=None):
+    def workspace(
+        self, files: Mapping[str, str | None] | None = None, env: Mapping[str, str] | None = None
+    ) -> Path:
         self.epc("clone", self.remote(files=files), "--dir", "ws", cwd=self.outside, env=env)
         return self.outside / "ws"
 
-    def guard(self, cwd, *args, input=""):
+    def guard(
+        self, cwd: str | Path, *args: object, input: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         return self.piped(["epc", "guard", *args], cwd, input)
 
-    def hook(self, ws, rel, command, cwd):
+    def hook(
+        self, ws: Path, rel: str, command: str, cwd: str | Path
+    ) -> subprocess.CompletedProcess[str]:
         settings = json.loads((ws / rel).read_text())
         hooks = [
             h["command"]
@@ -154,7 +179,7 @@ class HarnessTest(unittest.TestCase):
         )
         return self.piped(["sh", "-c", hooks[0]], cwd, payload)
 
-    def link(self, path):
+    def link(self, path: Path) -> str:
         self.assertTrue(path.is_symlink(), path)
         self.assertTrue(path.exists(), path)
         return os.readlink(path)
@@ -256,7 +281,7 @@ class HarnessTest(unittest.TestCase):
                     self.guard(ws, "--cwd", ws / "main" / "app", "--", command).returncode, 2
                 )
 
-    def launched_guard(self, ws, command):
+    def launched_guard(self, ws: Path, command: str) -> subprocess.CompletedProcess[str]:
         return self.piped(
             [
                 sys.executable,
@@ -273,7 +298,7 @@ class HarnessTest(unittest.TestCase):
             "",
         )
 
-    def assert_warned_once(self, result, error) -> None:
+    def assert_warned_once(self, result: subprocess.CompletedProcess[str], error: str) -> None:
         self.assertEqual(result.returncode, 0, result.stderr)
         (line,) = result.stderr.splitlines()
         self.assertRegex(
@@ -897,7 +922,7 @@ class HarnessTest(unittest.TestCase):
             self.assertIn(entry, ask)
 
 
-def agent_parts(text):
+def agent_parts(text: str) -> tuple[str, str, str]:
     _, front, body = text.split("---\n", 2)
     fields = dict(line.split(": ", 1) for line in front.splitlines())
     return fields["name"], fields["description"], body.strip("\n") + "\n"
@@ -923,7 +948,7 @@ class CodexAgentTest(unittest.TestCase):
                     text,
                 )
                 try:
-                    import tomllib
+                    import tomllib  # ty: ignore[import-not-found]
                 except ImportError:  # Python before 3.11
                     continue
                 name, description, body = agent_parts(agent.read_text())

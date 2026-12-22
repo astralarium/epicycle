@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """epc epic refresh, and epc sync's refresh and check of epics."""
 
 from __future__ import annotations
@@ -10,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -25,7 +25,7 @@ MARK = "<!-- epc-lists -->"
 EPIC = f"/repos/{REPO}/issues/33"
 
 
-def git(*args, cwd) -> None:
+def git(*args: str, cwd: str | Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
 
 
@@ -50,7 +50,14 @@ class EpicTest(unittest.TestCase):
         )
         self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {REPO}#33")
 
-    def epc(self, *args, cwd=None, ok=True, token=True, gh=False):
+    def epc(
+        self,
+        *args: str,
+        cwd: str | Path | None = None,
+        ok: bool = True,
+        token: bool = True,
+        gh: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
         """gh: the stub's gh first on PATH."""
         env = {
             k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
@@ -78,10 +85,10 @@ class EpicTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
 
-    def refresh(self):
+    def refresh(self) -> str:
         return self.epc("epic", "refresh", f"{REPO}#33").stdout
 
-    def recorded(self, number) -> None:
+    def recorded(self, number: int) -> None:
         primary = self.scratch / "main" / "lib"
         if not primary.exists():
             git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
@@ -117,27 +124,27 @@ class EpicTest(unittest.TestCase):
             "2026-01-01T00:00:00Z",
         )
 
-    def epic(self, body="## Aim\n\nThe aim.", subs=()) -> None:
+    def epic(self, body: str = "## Aim\n\nThe aim.", subs: Sequence[tuple[str, int]] = ()) -> None:
         self.host.issue(REPO, 33, "alice", title="The epic", body=body, milestone="01 Kit")
         self.host.sub_issues(REPO, 33, *subs)
 
-    def feature(self, number, branch, repo=REPO, **fields):
+    def feature(self, number: int, branch: str, repo: str = REPO, **fields: Any) -> tuple[str, int]:
         self.host.issue(repo, number, "alice", title=f"`{branch}`: a feature", **fields)
         return repo, number
 
-    def body(self):
+    def body(self) -> str:
         return self.host.answers[EPIC]["body"]
 
-    def all_lists(self):
+    def all_lists(self) -> list[str]:
         text = self.body()
         return text[text.index(MARK) + len(MARK) + 1 : text.rindex(MARK) - 1].split("\n")
 
-    def lists(self):
+    def lists(self) -> list[str]:
         """The Features and Open items lists."""
         found = self.all_lists()
         return found[found.index("## Features") :]
 
-    def merge_next(self):
+    def merge_next(self) -> list[str]:
         found = self.all_lists()
         return found[found.index("## Merge next") + 2 : found.index("## Features") - 1]
 
@@ -917,7 +924,7 @@ class EpicTest(unittest.TestCase):
             git("push", "-q", str(remote), "main", cwd=source)
             git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
 
-    def merged_folder(self, branch) -> None:
+    def merged_folder(self, branch: str) -> None:
         self.epc("worktree", "add", branch, "--repo", "repo")
         checkout = self.scratch / branch.replace("/", "-") / "repo"
         (checkout / "work.txt").write_text("work\n")
@@ -1024,7 +1031,7 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.body(), "Kept.")
         self.assertEqual(self.host.requests, [])
 
-    def statused(self, *numbers_statuses) -> None:
+    def statused(self, *numbers_statuses: tuple[int, str]) -> None:
         subs = [
             self.feature(number, f"feat/{number}", state="closed" if held == "Done" else "open")
             for number, held in numbers_statuses
@@ -1034,7 +1041,7 @@ class EpicTest(unittest.TestCase):
         for number, held in numbers_statuses:
             self.host.set_status(REPO, number, held)
 
-    def statuses(self, *numbers):
+    def statuses(self, *numbers: int) -> list[str]:
         return [self.host.status_name(REPO, number) for number in numbers]
 
     def test_epc_epic_refresh_counts_no_patch_for_a_features_pr_whose_issue_is_closed_its_epic_line_naming_the_epic(
@@ -1107,7 +1114,7 @@ class EpicTest(unittest.TestCase):
         self.assertNotIn("closed: its features merged", self.refresh())
         self.assertNotIn(EPIC, [path for path, data in self.host.writes if "state" in data])
 
-    def closed_then_added(self, *numbers_statuses) -> None:
+    def closed_then_added(self, *numbers_statuses: tuple[int, str]) -> None:
         self.statused((12, "Done"))
         self.refresh()
         added = [self.feature(number, f"feat/{number}") for number, _ in numbers_statuses]

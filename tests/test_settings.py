@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """epc doctor's read of each repo's settings on its code host, and epc doctor --fix's changes."""
 
 from __future__ import annotations
@@ -11,11 +9,15 @@ import select
 import shutil
 import subprocess
 import unittest
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import hoststub
 import test_epicycle
 from hoststub import HostStub
+from hoststub import Json
 from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import git
@@ -53,7 +55,7 @@ class HostCase(KitTest):
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.env = dict(self.env, **self.host.env())
 
-    def doctor(self):
+    def doctor(self) -> list[str]:
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.host.writes, [])
         self.assertEqual(run.stderr, "")
@@ -236,7 +238,7 @@ class SettingsTest(HostCase):
 
     SECRET_FIX = "move the secret to an environment deploying from main alone"
 
-    def environment_secret(self, environment) -> str:
+    def environment_secret(self, environment: str) -> str:
         return (
             f"epc doctor: main/consumer: {REPO}'s Actions secret DEPLOY of the environment {environment} is "
             f"readable by a workflow on a branch or tag besides main; {self.SECRET_FIX}"
@@ -559,7 +561,9 @@ class SettingsTest(HostCase):
         )
 
 
-def on_terminal(command, cwd, env, answer=None):
+def on_terminal(
+    command: list[str], cwd: str | Path, env: Mapping[str, str], answer: str | None = None
+) -> tuple[int, str, str]:
     """Returns (exit status, what the terminal shows, stderr)."""
     main, terminal = pty.openpty()
     try:
@@ -583,10 +587,12 @@ def on_terminal(command, cwd, env, answer=None):
                 break
             shown += chunk
             if not typed and shown.endswith(b"[y/N] "):
+                assert answer is not None
                 os.write(main, answer.encode())
                 typed = True
     finally:
         os.close(main)
+    assert process.stderr is not None
     stderr = process.stderr.read().decode()
     process.stderr.close()
     return process.wait(60), shown.decode().replace("\r\n", "\n"), stderr
@@ -611,13 +617,15 @@ class DoctorFixTest(HostCase):
     ]
     IN_SESSION = "ask the user to run `epc doctor --fix`"
 
-    def fix(self, *args, answer=None, ok=True):
+    def fix(
+        self, *args: str, answer: str | None = None, ok: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         command = [str(EPC), "doctor", "--fix", *args]
         run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, self.env, answer))
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
         return run
 
-    def piped(self, *args, ok=True):
+    def piped(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         run = subprocess.run(
             [str(EPC), "doctor", "--fix", *args],
             cwd=self.ws,
@@ -630,7 +638,7 @@ class DoctorFixTest(HostCase):
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
         return run
 
-    def differing(self, **fields) -> None:
+    def differing(self, **fields: Any) -> None:
         self.host.settings(
             REPO,
             reported=["test"],
@@ -724,10 +732,8 @@ class DoctorFixTest(HostCase):
         for on in ("stdin", "stdout"):
             with self.subTest(terminal=on):
                 main, terminal = pty.openpty()
-                streams = (
-                    {"stdin": terminal, "stdout": subprocess.PIPE}
-                    if on == "stdin"
-                    else {"input": "y\n", "stdout": terminal}
+                stdin, typed, stdout = (
+                    (terminal, None, subprocess.PIPE) if on == "stdin" else (None, "y\n", terminal)
                 )
                 try:
                     run = subprocess.run(
@@ -737,7 +743,9 @@ class DoctorFixTest(HostCase):
                         stderr=subprocess.PIPE,
                         text=True,
                         timeout=60,
-                        **streams,
+                        stdin=stdin,
+                        input=typed,
+                        stdout=stdout,
                     )
                 finally:
                     os.close(main)
@@ -850,7 +858,7 @@ class DoctorFixTest(HostCase):
     )
     UPDATE = f"{REPO}'s main: update ruleset 0, agent limits, to require"
 
-    def ruleset_write(self, name):
+    def ruleset_write(self, name: str) -> Json:
         return next(data for _, data in self.host.writes if data.get("name") == name)
 
     def test_epc_doctor_fix_creates_the_default_branch_rules_where_the_agent_limits_ruleset_alone_gives_a_pull_request_rule(

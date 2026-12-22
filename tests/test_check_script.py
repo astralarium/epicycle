@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """./check on a copy of the script with stub steps."""
 
 from __future__ import annotations
@@ -31,19 +29,19 @@ class CheckScriptTest(unittest.TestCase):
         self.stub("run-tests", 0)
         self.stub("test-distribution", 0)
 
-    def stub_blocks(self, code) -> None:
+    def stub_blocks(self, code: int) -> None:
         (self.root / "lib" / "epicycle" / "check.py").write_text(
             f"import sys\nopen('ran', 'a').write('blocks\\n')\nsys.exit({code})\n"
         )
 
-    def stub(self, name, code, delay=0) -> None:
+    def stub(self, name: str, code: int, delay: float = 0) -> None:
         path = self.root / "tests" / name
         path.write_text(
             f"#!/bin/sh\nsleep {delay}\necho {name} ran | tee -a '{self.root}/ran'\nexit {code}\n"
         )
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def run_check(self):
+    def run_check(self) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
         result = subprocess.run(
             [str(self.root / "check")], capture_output=True, text=True, env=env, timeout=60

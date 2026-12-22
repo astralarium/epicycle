@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """epc watch against a stub GitHub API on 127.0.0.1, its clock stepped by each wait."""
 
 from __future__ import annotations
@@ -13,7 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from collections.abc import Generator
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -42,14 +44,14 @@ GIT_ENV = {
 T0 = "2026-03-01T12:00:00Z"
 
 
-def at(minutes, start=T0):
+def at(minutes: float, start: str = T0) -> str:
     return (
         datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
         + datetime.timedelta(minutes=minutes)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def epoch(stamp):
+def epoch(stamp: str) -> float:
     return (
         datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
         .replace(tzinfo=datetime.timezone.utc)
@@ -57,7 +59,7 @@ def epoch(stamp):
     )
 
 
-def owned(login) -> str:
+def owned(login: str) -> str:
     return f"- Owner: `{login}`\n\n## Tasks\n"
 
 
@@ -79,7 +81,7 @@ class WatchTest(unittest.TestCase):
                 self.host.permission(repo, login, "write")
             self.host.permission(repo, "mallory", "read")
 
-    def workspace(self, **origins) -> None:
+    def workspace(self, **origins: str) -> None:
         (self.ws / "epicycle.json").write_text(
             json.dumps(
                 {
@@ -97,11 +99,19 @@ class WatchTest(unittest.TestCase):
             )
         )
 
-    def watch(self, *steps, prs=(), repo=None, since=None, polls=3):
+    def watch(
+        self,
+        *steps: Callable[[], object],
+        prs: Sequence[str] = (),
+        repo: str | None = None,
+        since: str | None = None,
+        polls: int = 3,
+    ) -> tuple[int | None, list[str] | None, str]:
         """Returns (the status, stdout's lines or None for a watch still waiting, stderr)."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
+        assert start is not None
 
-        def sleep(seconds) -> None:
+        def sleep(seconds: float) -> None:
             if len(waits) >= len(steps) + polls:
                 raise Quiet
             self.host.now = at(len(waits) + 0.5, start)
@@ -130,18 +140,19 @@ class WatchTest(unittest.TestCase):
             os.chdir(held)
         return status, out.getvalue().splitlines(), err.getvalue()
 
-    def changes(self, *steps, **options):
+    def changes(self, *steps: Callable[[], object], **options: Any) -> list[str]:
         status, lines, err = self.watch(*steps, **options)
         self.assertIsNotNone(lines, "the watch kept waiting")
+        assert lines is not None
         self.assertEqual(status, 0, err)
         self.assertTrue(lines[-1].startswith("since "), lines)
         return lines[:-1]
 
-    def assertWaits(self, *steps, **options) -> None:
+    def assertWaits(self, *steps: Callable[[], object], **options: Any) -> None:
         status, lines, err = self.watch(*steps, **options)
         self.assertIsNone(lines, f"the watch exited {status}: {lines} {err}")
 
-    def check_runs(self, repo, number):
+    def check_runs(self, repo: str, number: int) -> int:
         return sum(
             path.startswith(f"/repos/{repo}/commits/{number:040x}/check-runs")
             for path in self.host.requests
@@ -166,6 +177,7 @@ class WatchTest(unittest.TestCase):
         self.workspace(repo=REPO, other="https://gitlab.com/owner/other.git")
         self.host.issue(REPO, 1, "alice", created=at(-60))
         status, lines, err = self.watch(lambda: self.host.edit(REPO, 1, state="closed"))
+        assert lines is not None
         self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
         self.assertEqual(
             err,
@@ -195,7 +207,7 @@ class WatchTest(unittest.TestCase):
             ],
         )
 
-    def git(self, *args, cwd=None):
+    def git(self, *args: str, cwd: str | Path | None = None) -> str:
         return subprocess.run(
             ["git", *args],
             cwd=cwd or self.ws,
@@ -256,7 +268,7 @@ class WatchTest(unittest.TestCase):
         found = []
         original = watch.Watch.poll
 
-        def poll(this):
+        def poll(this: watch.Watch) -> list[str]:
             lines = original(this)
             found.append((this.changed, lines))
             return lines
@@ -413,6 +425,7 @@ class WatchTest(unittest.TestCase):
         for number in (3, 4):
             self.host.check_run(REPO, f"{number:040x}", "build", time=at(-30))
         status, lines, err = self.watch(since=at(-60))
+        assert lines is not None
         self.assertEqual(lines[:-1], ["owner/repo#3 pr open: checks passed (build success)"], err)
 
     def test_epc_watch_names_no_command_in_the_failed_line_of_a_community_authors_pr(self) -> None:
@@ -519,7 +532,13 @@ class WatchTest(unittest.TestCase):
         )
 
     def conflicted(
-        self, number, draft=False, author="alice", created=-1, committed=None, **fields
+        self,
+        number: int,
+        draft: bool = False,
+        author: str = "alice",
+        created: float = -1,
+        committed: float | None = None,
+        **fields: Any,
     ) -> None:
         """A PR whose head holds a workflow file and no check, its mergeable not yet judged."""
         self.host.pull(
@@ -532,7 +551,7 @@ class WatchTest(unittest.TestCase):
             workflows=["ci.yml"],
         )
 
-    def judge(self, number, mergeable=False):
+    def judge(self, number: int, mergeable: bool | None = False) -> Callable[[], None]:
         return lambda: self.host.judge(REPO, number, mergeable)
 
     def test_epc_watch_names_the_merge_for_a_conflicting_draft_pr(self) -> None:
@@ -542,7 +561,7 @@ class WatchTest(unittest.TestCase):
             ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x`"],
         )
 
-    def recompute(self, number, mergeable):
+    def recompute(self, number: int, mergeable: bool | None) -> Callable[[], None]:
         """The host recomputes mergeable after a base move, which stamps the PR."""
 
         def step() -> None:
@@ -630,6 +649,7 @@ class WatchTest(unittest.TestCase):
         self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-90))
         self.host.event(REPO, 3, "ready_for_review", at(-20))
         status, lines, err = self.watch(since=at(-60))
+        assert lines is not None
         self.assertEqual(
             sorted(lines[:-1]),
             [
@@ -730,6 +750,7 @@ class WatchTest(unittest.TestCase):
         for number in (3, 4):
             self.host.judge(REPO, number, False)
         status, lines, err = self.watch(since=at(-60))
+        assert lines is not None
         self.assertEqual(
             lines[:-1],
             ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feature`"],
@@ -768,6 +789,7 @@ class WatchTest(unittest.TestCase):
             self.host.event(REPO, 3, "assigned", assignee="alice")
 
         status, lines, err = self.watch(needs)
+        assert lines is not None
         self.assertEqual(
             lines,
             [
@@ -872,6 +894,7 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(
             lambda: self.host.comment(REPO, 3, "bob", "One.", self.host.now)
         )
+        assert lines is not None
         self.assertEqual(lines[-1], f"since {at(1)}")
         self.host.edit(REPO, 3, at(1.5), body=body.replace("[ ]", "[x]"))
         self.host.now = at(2)
@@ -1062,7 +1085,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/lib#2 issue closed: closed", f"since {at(2)}"])
         self.assertWaits(since=at(2))
 
-    def between_the_reads(self, change):
+    def between_the_reads(self, change: Callable[[], object]) -> list[str]:
         self.workspace(repo=REPO, lib=LIB)
 
         def made() -> None:
@@ -1189,7 +1212,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(REPO, 1, "alice", created=at(-60))
         with (
             mock.patch.dict(os.environ, self.host.app_env()),
-            mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)),
+            mock.patch.object(agent.time, "time", self.epoch_now),
         ):
             self.assertWaits(polls=8)
         self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
@@ -1200,12 +1223,16 @@ class WatchTest(unittest.TestCase):
         ]
         self.assertEqual((reads[0], reads[-1]), ("Bearer ghs_minted1", "Bearer ghs_minted2"))
 
+    def epoch_now(self) -> float:
+        assert self.host.now is not None
+        return epoch(self.host.now)
+
     @contextlib.contextmanager
-    def app(self):
+    def app(self) -> Generator[None]:
         self.host.app(installed=[REPO])
         with (
             mock.patch.dict(os.environ, self.host.app_env()),
-            mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)),
+            mock.patch.object(agent.time, "time", self.epoch_now),
         ):
             yield
 
@@ -1822,7 +1849,7 @@ class WatchTest(unittest.TestCase):
                 lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=BOT), prs=("3",), repo=REPO
             )
 
-    def peer_push(self, number, sha, author=PEER) -> None:
+    def peer_push(self, number: int, sha: str, author: str | None = PEER) -> None:
         self.host.push(REPO, number, sha, PEER)
         self.host.answers[f"/repos/{REPO}/commits/{sha}"].update(
             author={"login": author} if author else None, committer={"login": "alice"}
@@ -1948,6 +1975,7 @@ class WatchTest(unittest.TestCase):
             self.host.edit(REPO, 1, state="closed")
 
         status, lines, err = self.watch(lambda: self.host.down(), back)
+        assert lines is not None
         self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
         self.assertEqual(err.count("epc watch: retrying after 503"), 1)
 

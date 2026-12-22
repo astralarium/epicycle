@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """Marked-block verification by `python3 -m epicycle.check`."""
 
 from __future__ import annotations
@@ -25,14 +23,14 @@ ENV = {
 }
 
 
-def reword(text, index):
+def reword(text: str, index: int) -> tuple[str, str]:
     """The file content with its word at index changed, and that word."""
     words = list(re.finditer(r"\S+", text))
     word = words[index]
     return text[: word.start()] + "changed" + text[word.end() :], word.group()
 
 
-def marked(name, text) -> str:
+def marked(name: str, text: str) -> str:
     marker = f"<!-- epicycle:{name} -->\n"
     return f"{marker}{text}{marker}"
 

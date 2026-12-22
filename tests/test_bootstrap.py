@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """The installed epc command (packaging/epicycle_bootstrap.py) and its package."""
 
 from __future__ import annotations
@@ -9,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -17,6 +16,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
+from typing import Any
 
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
@@ -50,7 +50,7 @@ REPIN = (
 BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
 
 
-def copy_package_files(root, source) -> None:
+def copy_package_files(root: Path, source: Path) -> None:
     for name in PACKAGE_FILES:
         if (root / name).is_dir():
             shutil.copytree(
@@ -63,7 +63,7 @@ def copy_package_files(root, source) -> None:
             shutil.copy2(root / name, source / name)
 
 
-def missing_build_tools():
+def missing_build_tools() -> list[str]:
     """The build tools this Python lacks, as `name>=version`."""
     missing = []
     for name, major in BUILD_TOOLS.items():
@@ -76,13 +76,19 @@ def missing_build_tools():
     return missing
 
 
-def build_tools_path():
+def build_tools_path() -> str:
     return os.pathsep.join(
         dict.fromkeys(
             str(importlib.metadata.distribution(name).locate_file(""))
             for name in ("setuptools", "setuptools-scm")
         )
     )
+
+
+TMP: Path
+REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
 
 
 def setUpModule() -> None:
@@ -119,7 +125,7 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def checkout(path, *, pin=None, kit=None):
+def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None = None) -> Path:
     """pin (version, commit) writes its epicycle.json;
     kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
     """
@@ -142,7 +148,7 @@ def checkout(path, *, pin=None, kit=None):
     return path
 
 
-def workspace(root, version, commit=None, **primary):
+def workspace(root: Path, version: str, commit: str | None = None, **primary: Any) -> Path:
     """A one-repo workspace at root pinned at version, holding primary's checkout() options."""
     pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
@@ -194,21 +200,21 @@ class BootstrapTest(unittest.TestCase):
             EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
         )
 
-    def run_epc(self, *args, cwd):
+    def run_epc(self, *args: object, cwd: str | Path) -> subprocess.CompletedProcess[str]:
         return run(sys.executable, "-B", BOOTSTRAP, *args, cwd=cwd, env=self.env, check=False)
 
-    def epc(self, *args, cwd):
+    def epc(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def refused(self, *args, cwd):
+    def refused(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def versions(self, ws):
+    def versions(self, ws: Path) -> list[str]:
         return (
             sorted(p.name for p in (ws / ".epicycle").iterdir())
             if (ws / ".epicycle").exists()
@@ -485,7 +491,7 @@ class BootstrapTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(whole[: len(whole) // 2])
 
-            def log_message(self, *args) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         server = HTTPServer(("127.0.0.1", 0), Cut)
@@ -600,7 +606,7 @@ class PackageTest(unittest.TestCase):
         cls.dists = cls.source / "dist"
         cls.venvs = 0
 
-    def venv(self, *requirements):
+    def venv(self, *requirements: str) -> Path:
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
@@ -619,7 +625,7 @@ class PackageTest(unittest.TestCase):
         )
         return path
 
-    def installed(self, venv, name):
+    def installed(self, venv: Path, name: str) -> str:
         return run(
             venv / "bin" / "python",
             "-c",
@@ -636,7 +642,7 @@ class PackageTest(unittest.TestCase):
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
 
-    def editable(self):
+    def editable(self) -> tuple[Path, Path]:
         type(self).venvs += 1
         source, venv = self.dir / f"checkout-{self.venvs}", self.dir / f"venv-{self.venvs}"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -661,7 +667,7 @@ class PackageTest(unittest.TestCase):
         )
         return source, venv
 
-    def epc_module(self, venv, module):
+    def epc_module(self, venv: Path, module: str) -> Path:
         python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!") :]
         found = run(
             python, "-c", f"import {module} as m; print(m.__file__)", cwd=self.dir, env=ENV

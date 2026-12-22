@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The parser of bin/epc: the paths that print help and the text each command must carry."""
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import cli  # noqa: E402
 
 
-def every_parser(parser):
+def every_parser(parser: cli.Parser) -> list[cli.Parser]:
     """The parser, its groups and its commands."""
     found = [parser]
     for child in (parser.children or {}).values():
@@ -25,7 +23,7 @@ def every_parser(parser):
     return found
 
 
-def epc(*args):
+def epc(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-B", str(EPC), *args],
         cwd=ROOT,
@@ -46,7 +44,9 @@ class HelpTest(unittest.TestCase):
                 with self.subTest(command=parser.prog, width=width):
                     self.assertTrue(parser.format_help())
                     for action in parser._actions:
-                        self.assertNotRegex(action.metavar or "", r"[()]")
+                        metavar = action.metavar or ""
+                        assert isinstance(metavar, str)
+                        self.assertNotRegex(metavar, r"[()]")
 
     def test_epc_h_and_epc_help_exit_0_and_print_a_row_per_command(self) -> None:
         rows = cli.rows(cli.parser())

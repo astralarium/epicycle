@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """The sizes of the deliver skill's role table are the sizes epc maps to models."""
 
 from __future__ import annotations
@@ -16,7 +14,7 @@ from epicycle import config  # noqa: E402
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 
 
-def role_table(text):
+def role_table(text: str) -> list[list[str]]:
     lines = text.splitlines()
     for i, line in enumerate(lines):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]

@@ -1,11 +1,10 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """epc task start and epc task view of a task whose section holds `- **Waits for**:`."""
 
 from __future__ import annotations
 
 import os
 import unittest
+from pathlib import Path
 
 from test_tasks import COMMIT
 from test_tasks import DOWN
@@ -21,7 +20,13 @@ THIRD = "## repo#12.3 Third\n\nThe third.\n"
 FIX = "run `epc task edit repo#12.3 --file <section>` to re-plan the task"
 
 
-def feature_body(waits, lines="", base="", second="Planned", third="Planned") -> str:
+def feature_body(
+    waits: str | None,
+    lines: str = "",
+    base: str = "",
+    second: str = "Planned",
+    third: str = "Planned",
+) -> str:
     tasks = (
         f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: {second}\n- [ ] repo#12.3 Third: {third}\n"
         + lines
@@ -30,42 +35,44 @@ def feature_body(waits, lines="", base="", second="Planned", third="Planned") ->
     return f"{base}## Tasks\n\n{tasks}\n{section}"
 
 
-def other_issue(number, line, branch="feat/w", state="open", base=""):
+def other_issue(
+    number: int, line: str, branch: str = "feat/w", state: str = "open", base: str = ""
+) -> dict[str, str]:
     return dict(
         title=f"`{branch}`: another feature", body=f"{base}## Tasks\n\n{line}\n", state=state
     )
 
 
 class TaskWaitsCase(TaskStartCase):
-    def waiting(self, waits, lines="", **statuses):
+    def waiting(self, waits: str | None, lines: str = "", **statuses: str) -> Path:
         return self.started(feature_body(waits, lines, **statuses))
 
-    def issue_of(self, number, line, **fields) -> None:
+    def issue_of(self, number: int, line: str, **fields: str) -> None:
         self.host.issue(REPO, number, "alice", **other_issue(number, line, **fields))
 
-    def third(self):
+    def third(self) -> Path:
         return self.checkout("repo#12.3")
 
-    def starts(self, *args) -> None:
+    def starts(self, *args: str) -> None:
         self.epc("task", "start", "repo#12.3", *args)
         self.assertEqual(git("branch", "--show-current", cwd=self.third()), "task/feat/x/repo-12.3")
         self.assertIn(
             "- [ ] repo#12.3 Third: In progress (`task/feat/x/repo-12.3`)", self.body(ISSUE)
         )
 
-    def refuses(self, said, *args) -> None:
+    def refuses(self, said: str, *args: str) -> None:
         self.refused("start", "repo#12.3", *args, said=said)
         self.no_task()
         self.unwritten()
 
-    def primary(self):
+    def primary(self) -> Path:
         return self.ws / "main" / "repo"
 
-    def worktree(self, branch, base):
+    def worktree(self, branch: str, base: str) -> Path:
         self.epc("worktree", "add", branch, "--base", base)
         return self.ws / branch.replace("/", "-") / "repo"
 
-    def landed(self, checkout, name):
+    def landed_commit(self, checkout: Path, name: str) -> str:
         """Returns the commit's twelve-digit name."""
         return self.commit(checkout, f"feat: {name}", name=f"{name}.txt")[:12]
 
@@ -179,7 +186,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(17, "- [ ] repo#17.1 Base work: Planned")
         base = self.worktree("feat/w", "main")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed(base, "base work")
+        landed = self.landed_commit(base, "base work")
         self.host.edit(REPO, 17, body=f"## Tasks\n\n- [x] repo#17.1 Base work: {landed}\n")
         self.refuses(
             "feat/x lacks the work of repo#17.1, which repo#12.3 waits for and feat/w holds; run "
@@ -200,7 +207,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         lowest = self.worktree("feat/v", "main")
         self.worktree("feat/w", "feat/v")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed(lowest, "lowest work")
+        landed = self.landed_commit(lowest, "lowest work")
         self.host.edit(REPO, 16, body=f"## Tasks\n\n- [x] repo#16.1 Lowest work: {landed}\n")
         self.refuses(
             "feat/x lacks the work of repo#16.1, which repo#12.3 waits for and feat/v holds; run "
@@ -215,7 +222,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(17, "- [ ] repo#17.1 Base work: Planned")
         base = self.worktree("feat/w", "main")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed(base, "base work")
+        landed = self.landed_commit(base, "base work")
         git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat-x" / "repo")
         source = self.ws / ".remotes" / "repo-source"
         squash = self.commit(source, "feat: base work", name="squash.txt")
@@ -231,7 +238,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
             "`epc worktree merge feat/x main`"
         )
 
-    def squashed(self, held) -> None:
+    def squashed(self, held: bool) -> None:
         self.waiting("repo#14.1")
         source, remote = (
             self.ws / ".remotes" / "repo-source",
@@ -242,7 +249,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         if held:
             git("fetch", "-q", "origin", cwd=self.primary())
             git("merge", "-q", "--no-edit", "origin/main", cwd=self.ws / "feat-x" / "repo")
-        landed = self.landed(source, "later work")
+        landed = self.landed_commit(source, "later work")
         git("push", "-q", remote, "main", cwd=source)
         self.issue_of(14, f"- [x] repo#14.1 Other: {landed}", state="closed")
         self.host.pull(

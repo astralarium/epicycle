@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """epc setup: its questions and its plan, outside a workspace and in one."""
 
 from __future__ import annotations
@@ -18,11 +16,15 @@ import sys
 import tempfile
 import types
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
+from typing import cast
 from unittest import mock
 
 import test_epicycle
 from hoststub import HostStub
+from hoststub import Json
 from test_clone import snapshot
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -65,7 +67,7 @@ NEEDS = "## Needs attention\n\nNothing: agents are working.\n\n"
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
 
 
-def no_answers(mode) -> str:
+def no_answers(mode: str) -> str:
     source = "the JSON `epc setup --plan` prints" if mode == "apply" else "the JSON"
     return (
         f"epc setup: --{mode} reads the answers as JSON on stdin; pass {source} in a heredoc: `epc setup "
@@ -73,26 +75,33 @@ def no_answers(mode) -> str:
     )
 
 
-def feed(*args, cwd, env, answers=None):
+def feed(
+    *args: object, cwd: str | Path, env: Mapping[str, str], answers: Json | str | None = None
+) -> subprocess.CompletedProcess[str]:
     """answers: a dict goes as its JSON, a str as it is; None sends no stdin."""
     text = json.dumps(answers) if isinstance(answers, dict) else answers
-    stdin = {"input": text} if text is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run(
-        [str(arg) for arg in args], cwd=cwd, env=env, capture_output=True, text=True, **stdin
+        [str(arg) for arg in args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        input=text,
+        stdin=None if text is not None else subprocess.DEVNULL,
     )
 
 
-def command(answers) -> str:
+def command(answers: Json) -> str:
     return f"epc setup --apply <<'EOF'\n{json.dumps(answers)}\nEOF"
 
 
-def closed_with(out):
+def closed_with(out: str) -> Json:
     lines = out.splitlines()
     assert lines[-3].endswith("epc setup --apply <<'EOF'") and lines[-1] == "EOF", lines[-3:]
     return json.loads(lines[-2])
 
 
-def adopting(names, **checks):
+def adopting(names: str, **checks: str) -> Json:
     return {
         "repos": {
             name: {"adopt": {"check": checks[name]} if name in checks else {}}
@@ -101,16 +110,16 @@ def adopting(names, **checks):
     }
 
 
-def changes(host, start=0):
+def changes(host: HostStub, start: int = 0) -> list[tuple[str, Json]]:
     return [(path, data) for path, data in host.writes[start:] if not MINT.fullmatch(path)]
 
 
-def app_reads_no_permissions(host, repo) -> None:
+def app_reads_no_permissions(host: HostStub, repo: str) -> None:
     """GET /repos/<repo> answers every permission false for a token the agents' app minted,
     as GitHub does."""
     held = host.answers[f"/repos/{repo}"]
 
-    def answer(params):
+    def answer(params: dict[str, str]) -> Json:
         token = (host.authorizations[-1][2] or "").removeprefix("Bearer ")
         return (
             dict(held, permissions={key: False for key in held["permissions"]})
@@ -121,7 +130,7 @@ def app_reads_no_permissions(host, repo) -> None:
     host.answers[f"/repos/{repo}"] = answer
 
 
-def url_answers(url, adopt=False, name="app"):
+def url_answers(url: str, adopt: bool | Json = False, name: str = "app") -> Json:
     return {"repos": {name: {"url": url, "adopt": adopt}}}
 
 
@@ -133,6 +142,9 @@ ADMIN_READ = {
     "delete_branch_on_merge": True,
     "has_issues": True,
 }
+
+
+TMP: Path
 
 
 def setUpModule() -> None:
@@ -183,7 +195,7 @@ class FolderTest(unittest.TestCase):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def remote(self, name="app"):
+    def remote(self, name: str = "app") -> Path:
         source = Path(tempfile.mkdtemp(dir=self.dir)) / name
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         (source / "README.md").write_text(f"# {name}\n")
@@ -193,38 +205,44 @@ class FolderTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def checkout(self, path, name="app", origin=None):
+    def checkout(self, path: Path, name: str = "app", origin: str | None = None) -> Path:
         run("git", "clone", "-q", self.remote(name), path, cwd=self.dir)
         if origin:
             git("remote", "set-url", "origin", origin, cwd=path)
         return path
 
-    def folder(self, name, **files):
+    def folder(self, name: str, **files: str) -> Path:
         path = self.outside / name
         path.mkdir()
         for file, text in files.items():
             (path / file).write_text(text)
         return path
 
-    def run_setup(self, *args, cwd, env=None, answers=None):
+    def run_setup(
+        self,
+        *args: str,
+        cwd: str | Path,
+        env: Mapping[str, str] | None = None,
+        answers: Json | str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return feed(EPC, "setup", *args, cwd=cwd, env=env or self.env, answers=answers)
 
-    def setup(self, *args, cwd, answers=None):
+    def setup(self, *args: str, cwd: str | Path, answers: Json | str | None = None) -> str:
         result = self.run_setup(*args, cwd=cwd, answers=answers)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "")
         return result.stdout
 
-    def plan(self, answers=None, *, cwd):
+    def plan(self, answers: Json | str | None = None, *, cwd: str | Path) -> str:
         return self.setup("--plan", cwd=cwd, answers={} if answers is None else answers)
 
-    def refused(self, *args, cwd, answers=None):
+    def refused(self, *args: str, cwd: str | Path, answers: Json | str | None = None) -> str:
         result = self.run_setup(*args, cwd=cwd, answers=answers)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def questions(self, out):
+    def questions(self, out: str) -> list[str]:
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
 
@@ -905,7 +923,7 @@ class SetupTest(FolderTest):
         }
         for env, step in cases.items():
             with self.subTest(env=env):
-                resume = setup.resume_step(dict(env), "/ws")
+                resume = setup.resume_step(dict(env), Path("/ws"))
                 self.assertEqual(resume and resume[0], step)
 
     def test_epc_setup_plan_in_a_folder_converted_in_place_closes_its_building_with_the_resume_step(
@@ -985,7 +1003,7 @@ class FrontEndTest(unittest.TestCase):
         env = {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "sdk-py"}
         self.assertEqual(setup.front_end(env), ("claude", "cli"))
         self.assertEqual(
-            setup.resume_step(env, "/ws"), setup.resume_step({"CLAUDECODE": "1"}, "/ws")
+            setup.resume_step(env, Path("/ws")), setup.resume_step({"CLAUDECODE": "1"}, Path("/ws"))
         )
 
     def test_front_end_names_codex_from_codex_session_id_or_codex_thread_id(self) -> None:
@@ -1011,28 +1029,28 @@ class ApplyTest(FolderTest):
         )
         self.cli = dict(self.env, CLAUDECODE="1")
 
-    def apply(self, answers, cwd, env=None):
+    def apply(self, answers: Json, cwd: str | Path, env: Mapping[str, str] | None = None) -> str:
         result = self.run_setup("--apply", cwd=cwd, env=env, answers=answers)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "")
         return result.stdout
 
-    def last(self, out):
+    def last(self, out: str) -> str:
         return out.splitlines()[-1]
 
-    def resume(self, out):
+    def resume(self, out: str) -> str:
         return out.splitlines()[-4]
 
-    def ran(self, out):
+    def ran(self, out: str) -> list[str]:
         return [line for line in out.splitlines() if line.startswith("run: ")]
 
-    def assertWorkspace(self, root, *repos) -> None:
+    def assertWorkspace(self, root: Path, *repos: str) -> None:
         listed = json.loads((root / "epicycle.json").read_text())["repos"]
         self.assertEqual(sorted(listed), sorted(repos))
         for name in repos:
             self.assertTrue((root / "main" / name / ".git").is_dir(), name)
 
-    def doctor_passes(self, root) -> None:
+    def doctor_passes(self, root: Path) -> None:
         result = run(EPC, "doctor", cwd=root, env=self.env, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1191,7 +1209,7 @@ class ApplyTest(FolderTest):
         )
         self.assertWorkspace(folder, "app", "lib")
 
-    def resumed(self, env):
+    def resumed(self, env: Mapping[str, str]) -> tuple[str, Path]:
         app = self.checkout(self.outside / "app")
         return self.resume(self.apply({}, app, env=env)), app
 
@@ -1513,18 +1531,18 @@ class WorkspaceTestCase(KitTest):
         self.ws = self.primary.parent.parent.resolve()
         self.origin("consumer", "https://github.com/alice/consumer.git")
 
-    def config(self):
+    def config(self) -> Json:
         return json.loads((self.ws / "epicycle.json").read_text())
 
-    def write_config(self, data) -> None:
+    def write_config(self, data: Json) -> None:
         (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
 
-    def origin(self, name, url) -> None:
+    def origin(self, name: str, url: str) -> None:
         data = self.config()
         data["repos"][name]["remotes"]["origin"] = url
         self.write_config(data)
 
-    def unmanaged(self, name, url=None, **repo):
+    def unmanaged(self, name: str, url: str | None = None, **repo: Any) -> Path:
         url = url or f"https://github.com/alice/{name}.git"
         if "github.com" in url:
             self.host.repo(f"alice/{name}", **repo)
@@ -1540,16 +1558,30 @@ class WorkspaceTestCase(KitTest):
         self.harness(self.primary)
         return self.ws / "main" / name
 
-    def run_setup(self, *args, cwd=None, env=None, answers=None):
+    def run_setup(
+        self,
+        *args: str,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        answers: Json | str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return feed(EPC, "setup", *args, cwd=cwd or self.ws, env=env or self.env, answers=answers)
 
-    def setup(self, *args, cwd=None, env=None, answers=None):
+    def setup(
+        self,
+        *args: str,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        answers: Json | str | None = None,
+    ) -> str:
         result = self.run_setup(*args, cwd=cwd, env=env, answers=answers)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "")
         return result.stdout
 
-    def stopped(self, *args, answers=None):
+    def stopped(
+        self, *args: str, answers: Json | str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         writes = len(self.host.writes)
         result = self.run_setup(*args, answers=answers)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1557,13 +1589,13 @@ class WorkspaceTestCase(KitTest):
         self.assertEqual(changes(self.host, writes), [])
         return result
 
-    def plan(self, answers=None, env=None):
+    def plan(self, answers: Json | str | None = None, env: Mapping[str, str] | None = None) -> str:
         return self.setup("--plan", env=env, answers={} if answers is None else answers)
 
-    def questions(self, out):
+    def questions(self, out: str) -> list[str]:
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
-    def adoption(self, name, number=5, status="In progress") -> None:
+    def adoption(self, name: str, number: int = 5, status: str = "In progress") -> None:
         self.host.issue(
             f"alice/{name}",
             number,
@@ -1572,14 +1604,14 @@ class WorkspaceTestCase(KitTest):
             body=f"## Needs attention\n\n## Tasks\n\n- [ ] {name}#{number}.1 {setup.TASK_TITLE}: {status}\n",
         )
 
-    def feature_pull(self, repo, number, **fields) -> None:
+    def feature_pull(self, repo: str, number: int, **fields: Any) -> None:
         primary = self.ws / "main" / repo.partition("/")[2]
         if not git("branch", "--list", setup.FEATURE, cwd=primary):
             git("branch", setup.FEATURE, cwd=primary)
         sha = git("rev-parse", f"refs/heads/{setup.FEATURE}", cwd=primary)
         self.host.pull(repo, number, "alice", head=setup.FEATURE, title="adopt", sha=sha, **fields)
 
-    def task_branch(self, repo, task, installed=True):
+    def task_branch(self, repo: str, task: str, installed: bool = True) -> Path:
         path = self.ws / ".tasks" / "chore-epicycle" / f"{repo}-{task}" / repo
         git(
             "worktree",
@@ -1595,15 +1627,17 @@ class WorkspaceTestCase(KitTest):
             commit(path, "chore: adopt the epicycle workflow")
         return path
 
-    def logged_out(self):
+    def logged_out(self) -> dict[str, str]:
         return {key: value for key, value in self.env.items() if key != "GH_TOKEN"}
 
-    def without_gh(self):
+    def without_gh(self) -> dict[str, str]:
         tools = self.dir / "no-gh"
         if not tools.exists():
             tools.mkdir()
             for name in ("git", "python3"):
-                (tools / name).symlink_to(shutil.which(name, path=ENV["PATH"]))
+                found = shutil.which(name, path=ENV["PATH"])
+                assert found is not None
+                (tools / name).symlink_to(found)
         env = {key: value for key, value in self.env.items() if key != "GH_TOKEN"}
         return dict(env, PATH=f"{test_epicycle.KIT_BIN}:{tools}")
 
@@ -1930,7 +1964,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual([path for path, _ in changes(self.host) if path != "/stub/gh"], [])
 
     def test_setup_lists_a_python_below_its_floor_and_gh_missing_each_on_its_line(self) -> None:
-        host = types.SimpleNamespace(gh=False, session=None)
+        host = cast("setup.Host", types.SimpleNamespace(gh=False, session=None))
         with mock.patch.dict(os.environ, self.env):
             self.assertEqual(
                 setup.prerequisite_lines(host, self.ws, (3, 8)),
@@ -1942,7 +1976,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             session = types.SimpleNamespace(token_user={})
             self.assertEqual(
                 setup.prerequisite_lines(
-                    types.SimpleNamespace(gh=True, session=session), self.ws, (3, 9)
+                    cast("setup.Host", types.SimpleNamespace(gh=True, session=session)),
+                    self.ws,
+                    (3, 9),
                 ),
                 [],
             )
@@ -2525,7 +2561,7 @@ class AdoptTestCase(WorkspaceTestCase):
         run("git", "remote", "set-head", "origin", "main", cwd=self.primary, env=self.env)
         run("git", "branch", "--set-upstream-to", "origin/main", cwd=self.primary, env=self.env)
 
-    def adoptable(self, name, default="main"):
+    def adoptable(self, name: str, default: str = "main") -> Path:
         source = self.dir / "sources" / name
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         (source / "README.md").write_text(f"# {name}\n")
@@ -2546,31 +2582,37 @@ class AdoptTestCase(WorkspaceTestCase):
         self.harness(self.primary)
         return self.ws / "main" / name
 
-    def apply(self, answers, cwd=None, env=None, ok=True):
+    def apply(
+        self,
+        answers: Json,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        ok: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
         result = self.run_setup("--apply", cwd=cwd, env=env, answers=answers)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def end(self, name, ok=True):
+    def end(self, name: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = self.run_setup("--end", name)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def ran(self, result):
+    def ran(self, result: subprocess.CompletedProcess[str]) -> list[str]:
         return [line for line in result.stdout.splitlines() if line.startswith("run: ")]
 
-    def last(self, result):
+    def last(self, result: subprocess.CompletedProcess[str]) -> str:
         return result.stdout.splitlines()[-1]
 
-    def items(self, result, whose):
+    def items(self, result: subprocess.CompletedProcess[str], whose: str) -> list[str]:
         prefix = f"  the {whose}: "
         return [
             line[len(prefix) :] for line in result.stdout.splitlines() if line.startswith(prefix)
         ]
 
-    def finish(self, task, check=True):
+    def finish(self, task: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         """The task's push reaches the bare repo under github/,
         which a push as the app's bot passes by."""
         env = {key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")}
@@ -2587,31 +2629,31 @@ class AdoptTestCase(WorkspaceTestCase):
             check=check,
         )
 
-    def start_fix(self, name, title):
+    def start_fix(self, name: str, title: str) -> subprocess.CompletedProcess[str]:
         run(EPC, "task", "add", f"alice/{name}#1", "--title", title, cwd=self.ws, env=self.env)
         return run(EPC, "task", "start", f"{name}#1.2", setup.FEATURE, cwd=self.ws, env=self.env)
 
-    def task(self, name, task):
+    def task(self, name: str, task: str) -> Path:
         folder = task if task == worktree.MERGE_TASK else f"{name}-{task}"
         return self.ws / ".tasks" / "chore-epicycle" / folder / name
 
-    def issue(self, repo="alice/lib", number=1):
+    def issue(self, repo: str = "alice/lib", number: int = 1) -> Json:
         return self.host.issues[repo][number]
 
-    def created(self, repo="alice/lib", number=1):
+    def created(self, repo: str = "alice/lib", number: int = 1) -> str:
         return next(
             data["body"]
             for path, data in self.host.writes
             if path == f"/repos/{repo}/issues/{number}" and "body" in data
         )
 
-    def subject(self, ref, checkout):
+    def subject(self, ref: str, checkout: Path) -> str:
         return git("log", "-1", "--format=%s", ref, cwd=checkout)
 
-    def pulls(self, repo):
+    def pulls(self, repo: str) -> list[Json]:
         return list(self.host.pulls.get(repo, {}).values())
 
-    def close(self, name, number) -> None:
+    def close(self, name: str, number: int) -> None:
         repo = f"alice/{name}"
         sha = git(
             "rev-parse", f"refs/heads/{setup.FEATURE}", cwd=self.github / "alice" / f"{name}.git"
@@ -3177,7 +3219,7 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, setup_command))
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
-    def failed_check(self):
+    def failed_check(self) -> subprocess.CompletedProcess[str]:
         self.adoptable("lib")
         return self.apply(adopting("lib", lib="false"))
 
@@ -3482,7 +3524,7 @@ class FinishTest(AdoptTestCase):
     LIB = "https://github.com/alice/lib/pull/2"
     WEB = "https://github.com/alice/web/pull/2"
 
-    def landed(self, *names, checks=True) -> None:
+    def landed(self, *names: str, checks: bool = True) -> None:
         for name in names:
             self.adoptable(name)
         self.apply(
@@ -3491,7 +3533,14 @@ class FinishTest(AdoptTestCase):
         for name in names:
             self.finish(f"{name}#1.1")
 
-    def check_run(self, repo, number, conclusion="failure", status="completed", ref=None) -> None:
+    def check_run(
+        self,
+        repo: str,
+        number: int,
+        conclusion: str = "failure",
+        status: str = "completed",
+        ref: str | None = None,
+    ) -> None:
         sha = ref or self.host.pulls[repo][number]["head"]["sha"]
         if ref is not None:
             self.host.commit(repo, ref, "2026-01-01T00:00:00Z")
@@ -3499,7 +3548,7 @@ class FinishTest(AdoptTestCase):
             repo, sha, "ci", status=status, conclusion=conclusion, time="2026-01-01T00:00:00Z"
         )
 
-    def merge(self, name, number) -> None:
+    def merge(self, name: str, number: int) -> None:
         bare = self.github / "alice" / f"{name}.git"
         git(
             "update-ref",
@@ -3675,7 +3724,7 @@ class FinishTest(AdoptTestCase):
         )
         self.assertNotIn("delete lib's remote branch", result.stdout)
 
-    def ended(self):
+    def ended(self) -> subprocess.CompletedProcess[str]:
         self.landed("lib", "web")
         self.close("web", 2)
         return self.end("web")
@@ -4160,7 +4209,7 @@ class FinishTest(AdoptTestCase):
             [(2, "closed", True), (4, "open", True)],
         )
 
-    def without_feature_branch(self, name) -> None:
+    def without_feature_branch(self, name: str) -> None:
         primary = self.ws / "main" / name
         git("worktree", "remove", "--force", self.ws / "chore-epicycle" / name, cwd=primary)
         git("branch", "-q", "-D", "chore/epicycle", cwd=primary)
@@ -4439,7 +4488,9 @@ class RefusedWriteTest(AdoptTestCase):
 class DoctorLineTest(unittest.TestCase):
     def test_each_doctor_line_setup_reads_matches_its_pattern(self) -> None:
         loader = importlib.machinery.SourceFileLoader("epc_script", str(EPC))
-        epc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        epc = importlib.util.module_from_spec(spec)
         loader.exec_module(epc)
         github = provider.PROVIDERS[0]
         root = Path(tempfile.mkdtemp(dir=TMP))

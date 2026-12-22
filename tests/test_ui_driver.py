@@ -1,11 +1,10 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The kit's UI-driver blocks installed into a fixture simulator project and a browser project."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,7 +22,7 @@ from test_epicycle import without_blocks
 from test_epicycle import workspace
 
 try:
-    import tomllib
+    import tomllib  # ty: ignore[import-not-found]
 except ImportError:  # Python before 3.11
     tomllib = None
 
@@ -41,6 +40,12 @@ HOLDERS = {
         "docs/agents/browser-driver.toml": "ui-driver",
     },
 }
+
+
+# setUpModule's folder, fixture kit and the environment serving its release.
+TMP: Path
+KIT: Path
+RELEASES: dict[str, str]
 
 
 def setUpModule() -> None:
@@ -62,12 +67,12 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def kit_block(name):
+def kit_block(name: str) -> str:
     return (ROOT / "blocks" / f"{name}.md").read_text(encoding="utf-8")
 
 
 class UiDriverBlocksTest(unittest.TestCase):
-    def consumer(self, shape):
+    def consumer(self, shape: Path) -> Path:
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
@@ -75,7 +80,7 @@ class UiDriverBlocksTest(unittest.TestCase):
         self.epc(path.parent.parent, "install")
         return path
 
-    def epc(self, cwd, *args):
+    def epc(self, cwd: Path, *args: object) -> subprocess.CompletedProcess[str]:
         result = run(EPC, *args, cwd=cwd, env=RELEASES, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
@@ -106,6 +111,7 @@ class UiDriverBlocksTest(unittest.TestCase):
     ) -> None:
         path = self.consumer(SHAPES / "browser")
         self.epc(path, "install", "v0.1.0")
+        assert tomllib is not None
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

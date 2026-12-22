@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """`epc guard` verdicts on agent commands, by the checkout each targets."""
 
 from __future__ import annotations
@@ -16,6 +14,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
@@ -463,9 +465,15 @@ FAILS_CLOSED = [
 ]
 
 
-def run(*args, cwd, env=None, check=True, **kwargs):
+def run(
+    *args: object,
+    cwd: str | Path,
+    env: Mapping[str, str] | None = None,
+    check: bool = True,
+    input: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True, **kwargs
+        [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True, input=input
     )
     if check and result.returncode != 0:
         raise AssertionError(
@@ -474,39 +482,41 @@ def run(*args, cwd, env=None, check=True, **kwargs):
     return result
 
 
-def git(*args, cwd):
+def git(*args: object, cwd: str | Path) -> str:
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def payload(shape, command, cwd):
+def payload(shape: Mapping[str, object], command: str, cwd: str | Path) -> str:
     data = json.loads(json.dumps(shape))
     data["cwd"] = str(cwd)
     data["tool_input"]["command"] = command
     return json.dumps(data)
 
 
-def claude_form(command, cwd):
+def claude_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
     """(arguments, stdin) of the Claude Code hook."""
     return [], payload(CLAUDE_PAYLOAD, command, cwd)
 
 
-def codex_form(command, cwd):
+def codex_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
     """(arguments, stdin) of the Codex hook."""
     return [], payload(CODEX_PAYLOAD, command, cwd)
 
 
-def codex_bash_lc_form(command, cwd):
+def codex_bash_lc_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
     """(arguments, stdin) of the Codex hook on a command Codex wraps in bash -lc."""
     return codex_form(f"bash -lc {shlex.quote(command)}", cwd)
 
 
-def cwd_args(command, cwd):
+def cwd_args(command: str, cwd: str | Path) -> tuple[list[str], str]:
     """(arguments, stdin) of another agent's pre-command hook."""
     return ["--cwd", str(cwd), "--", command], ""
 
 
-def in_process(form):
-    def verdict(command, cwd):
+def in_process(
+    form: Callable[[str, str | Path], tuple[list[str], str]],
+) -> Callable[[str, str | Path], subprocess.CompletedProcess[str]]:
+    def verdict(command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
         args, stdin = form(command, cwd)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -520,7 +530,9 @@ judged = in_process(claude_form)
 cwd_judged = in_process(cwd_args)
 
 
-def claude(session, command, cwd, env=None):
+def claude(
+    session: Path, command: str, cwd: str | Path, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return run(
         "sh",
         "-c",
@@ -532,19 +544,27 @@ def claude(session, command, cwd, env=None):
     )
 
 
-def codex(command, cwd, env=None):
+def codex(
+    command: str, cwd: str | Path, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return run("sh", "-c", HOOK, cwd=cwd, input=codex_form(command, cwd)[1], env=env, check=False)
 
 
-def cwd_form(command, cwd, env=None):
+def cwd_form(
+    command: str, cwd: str | Path, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return run("epc", "guard", *cwd_args(command, cwd)[0], cwd=ROOT, env=env, check=False)
 
 
-def wrong_verdicts(cases, verdict, processes=False):
+def wrong_verdicts(
+    cases: Sequence[tuple[int, str, str]],
+    verdict: Callable[[str, Path], subprocess.CompletedProcess[str]],
+    processes: bool = False,
+) -> list[str]:
     """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed);
     processes runs the verdicts as parallel processes."""
 
-    def judge(case):
+    def judge(case: tuple[int, str, str]) -> subprocess.CompletedProcess[str]:
         return verdict(case[2], PLACES[case[1]])
 
     if processes:
@@ -562,7 +582,7 @@ def wrong_verdicts(cases, verdict, processes=False):
     return out
 
 
-def peer(primary, folder, rev="HEAD"):
+def peer(primary: Path, folder: Path, rev: str = "HEAD") -> Path:
     git(
         "worktree",
         "add",
@@ -576,6 +596,23 @@ def peer(primary, folder, rev="HEAD"):
         cwd=primary,
     )
     return folder
+
+
+# setUpModule's folder, checkouts and environment patch.
+ENVIRON: mock._patch_dict
+TMP: Path
+WS: Path
+MAIN: Path
+LIB: Path
+FEATURE: Path
+TASK: Path
+FEATURE_PEER: Path
+TASK_PEER: Path
+PLAIN: Path
+MANAGED: Path
+PLACES: dict[str, Path]
+BARE: Path
+SITE: Path
 
 
 def setUpModule() -> None:
@@ -651,7 +688,7 @@ def tearDownModule() -> None:
 
 
 class VerdictTest(unittest.TestCase):
-    def assert_no_failures(self, failures) -> None:
+    def assert_no_failures(self, failures: list[str]) -> None:
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self) -> None:
@@ -705,12 +742,12 @@ class VerdictTest(unittest.TestCase):
 
 
 class RuleTest(unittest.TestCase):
-    def assert_verdicts(self, cases) -> None:
+    def assert_verdicts(self, cases: Sequence[tuple[int, str, Path]]) -> None:
         for want, command, cwd in cases:
             with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                 self.assertEqual(judged(command, cwd).returncode, want, command)
 
-    def checkouts(self):
+    def checkouts(self) -> tuple[Path, ...]:
         return (MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB)
 
     def test_the_guard_blocks_git_commit_m_with_a_message_breaking_the_format_naming_each_error(
@@ -956,7 +993,7 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds_of_cpu_time(
         self,
     ) -> None:
-        def cpu():
+        def cpu() -> float:
             """User and system seconds of this process, which runs the guard, and its children."""
             return sum(
                 usage.ru_utime + usage.ru_stime
@@ -1191,7 +1228,7 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_passes_epc_lock_h(self) -> None:
         self.assert_verdicts([(0, "epc lock -h", cwd) for cwd in self.checkouts()])
 
-    def assert_blocked_naming(self, command, cwd, *named) -> None:
+    def assert_blocked_naming(self, command: str, cwd: Path, *named: str) -> None:
         result = judged(command, cwd)
         self.assertEqual(result.returncode, 2, command)
         for value in named:
@@ -1968,7 +2005,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def assert_doctor_fix_blocked(self, commands) -> None:
+    def assert_doctor_fix_blocked(self, commands: Iterable[str]) -> None:
         for command in commands:
             for cwd in (*self.checkouts(), WS, SITE, PLAIN):
                 with self.subTest(command=command, cwd=cwd.name):
@@ -2187,7 +2224,9 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         empty = Path(tempfile.mkdtemp(dir=TMP))
-        (empty / "sh").symlink_to(shutil.which("sh"))
+        sh = shutil.which("sh")
+        assert sh is not None
+        (empty / "sh").symlink_to(sh)
         for result in (
             claude(MAIN, "git status", MAIN, env=dict(ENV, PATH=str(empty))),
             codex("git status", MAIN, env=dict(ENV, PATH=str(empty))),

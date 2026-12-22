@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN202
 """Bare epc, epc -h, the refusals epc prints and the Python the kit runs under."""
 
 from __future__ import annotations
@@ -61,7 +59,7 @@ class EssentialsTest(KitTest):
                 self.assertRegex(line, r"^epc [a-z]+( [a-z]+)? +\S")
 
     def test_epc_host_setup_is_refused_as_an_unknown_command(self) -> None:
-        def refusal(word):
+        def refusal(word: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, "-B", str(EPC), word, "setup"],
                 cwd=self.dir,

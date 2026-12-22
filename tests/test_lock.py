@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """The machine's check turn (lib/epicycle/lock.py): one command at a time under the cache folder."""
 
 from __future__ import annotations
@@ -16,8 +14,15 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
+from collections.abc import Collection
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+from typing import TextIO
 from unittest import mock
 
 from test_bootstrap import checkout
@@ -128,11 +133,14 @@ CLEAN = {k: v for k, v in ENV.items() if k not in (lock.MARKER, "XDG_CACHE_HOME"
 
 
 class Take:
-    def __init__(self, process, out, err) -> None:
+    def __init__(
+        self, process: subprocess.Popen[bytes], out: Path | None, err: Path | None
+    ) -> None:
         self.process, self.out, self.err = process, out, err
         self.pid = process.pid
 
-    def stderr(self):
+    def stderr(self) -> str:
+        assert self.err is not None
         return self.err.read_text() if self.err.exists() else ""
 
 
@@ -162,20 +170,27 @@ class LockTest(unittest.TestCase):
             except (ValueError, OSError):
                 pass
 
-    def probe(self, name, release=True, **spec):
+    def probe(self, name: str, release: bool = True, **spec: object) -> list[str]:
         (self.dir / f"spec-{name}").touch()
         spec = dict(dict(name=name, log=str(self.log), check=str(self.check)), **spec)
         if release:
             spec["release"] = str(self.dir / f"release-{name}")
         return [sys.executable, "-B", "-c", PROBE, json.dumps(spec)]
 
-    def release(self, name) -> None:
+    def release(self, name: str) -> None:
         (self.dir / f"release-{name}").touch()
 
-    def driver(self, command, flags=()):
+    def driver(self, command: Sequence[str | Path], flags: Sequence[str] = ()) -> list[str | Path]:
         return [sys.executable, "-B", "-c", DRIVER, *flags, "--", *command]
 
-    def start(self, command, flags=(), cwd=None, env=None, parent=None):
+    def start(
+        self,
+        command: Sequence[str | Path],
+        flags: Sequence[str] = (),
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        parent: Path | str | None = None,
+    ) -> Take:
         self.takes += 1
         out, err = self.dir / f"out-{self.takes}", self.dir / f"err-{self.takes}"
         argv = self.driver(command, flags)
@@ -193,32 +208,32 @@ class LockTest(unittest.TestCase):
         self.processes.append(process)
         return Take(process, out, err)
 
-    def finish(self, take):
+    def finish(self, take: Take) -> int:
         return take.process.wait(timeout=TIMEOUT)
 
-    def until(self, predicate, what) -> None:
+    def until(self, predicate: Callable[[], object], what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not predicate():
             if time.monotonic() > deadline:
                 raise AssertionError(f"timed out waiting for {what}")
             time.sleep(0.02)
 
-    def logged(self):
+    def logged(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def started(self, name) -> None:
+    def started(self, name: str) -> None:
         self.until(
             lambda: any(line.startswith(f"start {name} ") for line in self.logged()),
             f"{name} to start",
         )
 
-    def waiting(self, take) -> None:
+    def waiting(self, take: Take) -> None:
         self.until(lambda: "waiting for" in take.stderr(), "the waiting line")
 
-    def starts(self):
+    def starts(self) -> list[str]:
         return [line.split()[1] for line in self.logged() if line.startswith("start ")]
 
-    def held(self, check=None) -> bool | None:
+    def held(self, check: Path | None = None) -> bool | None:
         fd = os.open(check or self.check, os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -230,7 +245,7 @@ class LockTest(unittest.TestCase):
         finally:
             os.close(fd)
 
-    def hold(self, cache=None, line=""):
+    def hold(self, cache: Path | None = None, line: str = "") -> TextIO:
         """Returns the open lock file, whose closing frees the lock."""
         folder = (cache or self.cache) / "lock"
         folder.mkdir(parents=True, exist_ok=True)
@@ -240,16 +255,16 @@ class LockTest(unittest.TestCase):
         self.addCleanup(held.close)
         return held
 
-    def holding(self, name="holder", **kwargs):
-        take = self.start(self.probe(name), **kwargs)
+    def holding(self, name: str = "holder", cwd: Path | None = None) -> Take:
+        take = self.start(self.probe(name), cwd=cwd)
         self.started(name)
         return take
 
-    def queue(self, pids):
+    def queue(self, pids: Collection[int]) -> list[int]:
         fields = (line.split() for line in LOCKS.read_text().splitlines())
         return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
 
-    def queued(self, *pids, gone=()) -> None:
+    def queued(self, *pids: int, gone: Iterable[int] = ()) -> None:
         """Waits until the waiters of pids hold their places in that order, and gone have left."""
         # After a kill Linux wakes every waiter behind it, each re-queuing once it runs.
         # A lock freed or a second kill meanwhile serves them out of arrival order.
@@ -262,7 +277,7 @@ class LockTest(unittest.TestCase):
         else:
             time.sleep(MARGIN)
 
-    def paced(self, *names, ahead=()):
+    def paced(self, *names: str, ahead: Iterable[int] = ()) -> dict[str, Take]:
         takes, pids = {}, list(ahead)
         for name in names:
             takes[name] = self.start(self.probe(name, release=False, sleep=0.1))
@@ -271,10 +286,10 @@ class LockTest(unittest.TestCase):
             self.queued(*pids)
         return takes
 
-    def environment(self, name):
+    def environment(self, name: str) -> dict[str, Any]:
         return json.loads((self.dir / f"env-{name}").read_text())
 
-    def marker(self, pid, check=None) -> str:
+    def marker(self, pid: int, check: Path | None = None) -> str:
         return f"{pid}:{os.path.realpath(check or self.check)}"
 
 
@@ -366,7 +381,7 @@ class TakeTest(LockTest):
         self.assertEqual(self.finish(take), 0)
         self.assertEqual(take.stderr(), "")
 
-    def assert_waiting_line(self, where, cwd) -> None:
+    def assert_waiting_line(self, where: str, cwd: Path) -> None:
         before = datetime.now().replace(microsecond=0)
         take = self.holding(cwd=cwd)
         waiter = self.start(self.probe("waiter", release=False))
@@ -376,6 +391,7 @@ class TakeTest(LockTest):
         line = waiter.stderr()
         match = re.fullmatch(rf"epc: waiting for the check of {HOLDER_LINE}\n", line)
         self.assertIsNotNone(match, line)
+        assert match is not None
         self.assertEqual(match["where"], where)
         self.assertEqual(int(match["pid"]), take.pid)
         self.assertTrue(
@@ -745,7 +761,7 @@ class OrderTest(LockTest):
         self.assertEqual(self.finish(takes["b"]), 0)
         self.assertEqual(self.starts(), ["b"])
 
-    def child_pid(self, name):
+    def child_pid(self, name: str) -> int:
         pid_file = self.dir / f"parent-{name}"
         self.until(lambda: pid_file.exists() and pid_file.read_text(), f"the pid of {name}")
         return int(pid_file.read_text())

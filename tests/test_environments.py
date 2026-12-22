@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """The environments the tests pass to git and epc, each with the lock's folder temporary."""
 
 from __future__ import annotations
@@ -10,8 +8,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from collections.abc import Callable
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -75,22 +77,23 @@ HELPER_CALLS = (
 )
 
 
-def load(name):
+def load(name: str) -> types.ModuleType:
     spec = importlib.util.spec_from_file_location(f"fresh_{name}", HERE / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def lock_folder(env):
+def lock_folder(env: Mapping[str, str]) -> Path:
     with mock.patch.dict(os.environ, env, clear=True):
         return Path(layout.cache_folder()) / lock.FOLDER
 
 
-def epc_envs(call, case):
+def epc_envs(call: Callable[[Any], object], case: unittest.TestCase) -> list[dict[str, str]]:
     envs, run = [], subprocess.run
 
-    def record(command, *args, **kwargs):
+    def record(command: list[str], *args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if EPC in command:
             envs.append(kwargs["env"])
         return run(command, *args, **kwargs)
@@ -134,7 +137,7 @@ class EnvironmentsTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         shutil.rmtree(cls.caller, ignore_errors=True)
 
-    def assert_temporary(self, env, where) -> None:
+    def assert_temporary(self, env: Mapping[str, str], where: str) -> None:
         folder = lock_folder(env)
         self.assertTrue(
             folder.is_relative_to(Path(tempfile.gettempdir()).resolve()), (where, folder)

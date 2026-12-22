@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc)."""
 
 from __future__ import annotations
@@ -12,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,7 +77,9 @@ except config.ConfigError as error:
 """
 
 
-def run(*args, cwd, env, check=True):
+def run(
+    *args: object, cwd: Path, env: Mapping[str, str], check: bool = True
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True
     )
@@ -88,6 +89,10 @@ def run(*args, cwd, env, check=True):
             f"{result.stdout}{result.stderr}"
         )
     return result
+
+
+# setUpModule's folder.
+TMP: Path
 
 
 def setUpModule() -> None:
@@ -120,10 +125,17 @@ class ShimTest(unittest.TestCase):
             EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
         )
 
-    def git(self, *args, cwd, env=None, check=True):
+    def git(
+        self, *args: object, cwd: Path, env: Mapping[str, str] | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         return run("git", *args, cwd=cwd, env=env or self.env, check=check)
 
-    def workspace(self, version="v2.0.0", pin="v1.0.0", entry=None):
+    def workspace(
+        self,
+        version: str = "v2.0.0",
+        pin: str | None = "v1.0.0",
+        entry: Mapping[str, object] | None = None,
+    ) -> Path:
         ws = self.dir / "ws"
         (ws / "main" / "app").mkdir(parents=True)
         repo = {"remotes": {"origin": "https://example.invalid/app.git"}, **(entry or {})}
@@ -139,10 +151,10 @@ class ShimTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "chore: start", cwd=main)
         return ws
 
-    def pin(self, checkout, version) -> None:
+    def pin(self, checkout: Path, version: str) -> None:
         (checkout / "epicycle.json").write_text(json.dumps({"version": version, "check": CHECK}))
 
-    def version_folder(self, ws, version) -> None:
+    def version_folder(self, ws: Path, version: str) -> None:
         folder = ws / ".epicycle" / version
         for path in KIT_PATHS:
             shutil.copytree(
@@ -154,7 +166,7 @@ class ShimTest(unittest.TestCase):
             hook.write_text(LOGGING_HOOK.format(version=version, name=name))
             hook.chmod(0o755)
 
-    def write_shims(self, checkout, ok=True):
+    def write_shims(self, checkout: Path, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = run(
             sys.executable,
             "-B",
@@ -169,18 +181,20 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def hooks_dir(self, checkout):
+    def hooks_dir(self, checkout: Path) -> Path:
         common = self.git("rev-parse", "--git-common-dir", cwd=checkout).stdout.strip()
         return (checkout / common).resolve() / "hooks"
 
-    def commit(self, checkout, ok=True, env=None):
+    def commit(
+        self, checkout: Path, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = self.git(
             "commit", "-q", "--allow-empty", "-m", "chore: x", cwd=checkout, env=env, check=False
         )
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def logged(self):
+    def logged(self) -> list[str]:
         lines = self.log.read_text().splitlines() if self.log.exists() else []
         self.log.unlink(missing_ok=True)
         return lines
@@ -254,7 +268,9 @@ class ShimTest(unittest.TestCase):
         self.write_shims(main)
         tools = self.dir / "git-alone"
         tools.mkdir()
-        (tools / "git").symlink_to(shutil.which("git", path=ENV.get("PATH")))
+        real = shutil.which("git", path=ENV.get("PATH"))
+        assert real is not None
+        (tools / "git").symlink_to(real)
         result = self.commit(main, ok=False, env=dict(self.env, PATH=str(tools)))
         self.assertEqual(
             result.stderr,
@@ -401,7 +417,7 @@ class ShimTest(unittest.TestCase):
         self.write_shims(main)
         git_dir = main / ".git"
 
-        def files():
+        def files() -> dict[str, tuple[bytes, int, int]]:
             return {
                 p.relative_to(git_dir).as_posix(): (
                     p.read_bytes(),

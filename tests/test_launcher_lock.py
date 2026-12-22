@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """`epc lock` and the turn around `epc hook pre-commit`, run through an installed epc."""
 
 from __future__ import annotations
@@ -14,7 +12,11 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -128,14 +130,14 @@ class LauncherLockTest(unittest.TestCase):
                     process.kill()
                     process.wait()
 
-    def until(self, predicate, what) -> None:
+    def until(self, predicate: Callable[[], object], what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not predicate():
             if time.monotonic() > deadline:
                 raise AssertionError(f"timed out waiting for {what}")
             time.sleep(0.02)
 
-    def probe(self, record, status=0):
+    def probe(self, record: Path, status: int = 0) -> list[str]:
         return [
             sys.executable,
             "-B",
@@ -145,14 +147,20 @@ class LauncherLockTest(unittest.TestCase):
             str(status),
         ]
 
-    def records(self, record):
+    def records(self, record: Path) -> list[dict[str, Any]]:
         return (
             [json.loads(line) for line in record.read_text().splitlines()]
             if record.exists()
             else []
         )
 
-    def run_epc(self, *args, cwd=None, env=None, epc=None):
+    def run_epc(
+        self,
+        *args: object,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        epc: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(epc or self.epc), *map(str, args)],
             cwd=cwd or self.dir,
@@ -162,7 +170,13 @@ class LauncherLockTest(unittest.TestCase):
             timeout=TIMEOUT,
         )
 
-    def start(self, argv, cwd=None, env=None, name="start"):
+    def start(
+        self,
+        argv: Sequence[object],
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        name: str = "start",
+    ) -> tuple[subprocess.Popen[bytes], Path]:
         """Returns (the process, its stderr file)."""
         err = self.dir / f"{name}-{len(self.processes)}.err"
         with open(err, "w") as stderr:
@@ -177,7 +191,7 @@ class LauncherLockTest(unittest.TestCase):
         self.processes.append(process)
         return process, err
 
-    def hold(self):
+    def hold(self) -> tuple[subprocess.Popen[bytes], Path]:
         """Returns (the process, the release file)."""
         n = len(self.releases)
         started, release = self.dir / f"held-{n}", self.dir / f"release-{n}"
@@ -189,10 +203,10 @@ class LauncherLockTest(unittest.TestCase):
         self.until(started.exists, "the held turn")
         return process, release
 
-    def waiting(self, err) -> None:
+    def waiting(self, err: Path) -> None:
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
 
-    def repo(self, name, config):
+    def repo(self, name: str, config: Mapping[str, object] | str) -> Path:
         self.repos[name] = {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
         (self.ws / "epicycle.json").write_text(
             json.dumps({"repos": self.repos, "version": "v0.9.0"})
@@ -211,15 +225,17 @@ class LauncherLockTest(unittest.TestCase):
             shim.chmod(0o755)
         return path
 
-    def checked(self, record, status=0):
+    def checked(self, record: Path, status: int = 0) -> dict[str, dict[str, str]]:
         return {"check": {"commit": shlex.join(self.probe(record, status))}}
 
-    def stage(self, path, text="change") -> None:
+    def stage(self, path: Path, text: str = "change") -> None:
         with open(path / "changes.txt", "a") as f:
             f.write(f"{text}\n")
         git("add", "changes.txt", cwd=path)
 
-    def commit(self, path, env=None):
+    def commit(
+        self, path: Path, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         self.stage(path)
         return subprocess.run(
             ["git", "commit", "-q", "-m", "test: change"],
@@ -230,7 +246,7 @@ class LauncherLockTest(unittest.TestCase):
             timeout=TIMEOUT,
         )
 
-    def launcher_pid(self, hook="pre-commit"):
+    def launcher_pid(self, hook: str = "pre-commit") -> list[int]:
         lines = self.pids.read_text().splitlines() if self.pids.exists() else []
         return [int(line.split()[0]) for line in lines if line.split()[1:] == ["hook", hook]]
 
@@ -598,7 +614,7 @@ class LauncherLockTest(unittest.TestCase):
         self.assertTrue(usage.stdout.startswith("usage: epc lock "), usage.stdout)
 
 
-def ended(pid):
+def ended(pid: int) -> bool:
     """A zombie awaiting its reaper counts as gone."""
     if os.path.isdir("/proc/self"):
         try:

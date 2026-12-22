@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The deliver skill's `epc` commands and PR template match `epc`."""
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from epicycle import cli  # noqa: E402
 SPAN = re.compile(r"`([^`]*)`")
 
 
-def epc_command(*words):
+def epc_command(*words: str) -> cli.Parser | None:
     """The parser of the `epc` command or group of commands `words` name, else None."""
     found = cli.parser()
     for word in words:
@@ -29,7 +27,7 @@ def epc_command(*words):
     return found
 
 
-def epc_options(command):
+def epc_options(command: cli.Parser) -> set[str]:
     return {option for action in command._actions for option in action.option_strings}
 
 
@@ -52,6 +50,7 @@ class DeliverTest(unittest.TestCase):
             with self.subTest(span=span):
                 parser = epc_command(*command)
                 self.assertIsNotNone(parser)
+                assert parser is not None
                 for option in (o for w in words for o in w.split("|") if o.startswith("-")):
                     self.assertIn(option, epc_options(parser))
 
@@ -64,6 +63,7 @@ class PrTemplateTest(unittest.TestCase):
         self.assertEqual(tuple(re.findall(r"(?m)^#+ (.+)$", text)), body.PR_SECTIONS)
         lines = text.splitlines()
         span = body.section(lines, body.NEEDS_ATTENTION)
+        assert span is not None
         self.assertEqual(
             [line for line in lines[span[0] + 1 : span[1]] if line], [body.EMPTY_NEEDS]
         )

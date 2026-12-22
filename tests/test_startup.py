@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The modules each command loads, read from python3's -X importtime report."""
 
 from __future__ import annotations
@@ -10,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 
 from test_bootstrap import BOOTSTRAP
@@ -40,7 +41,9 @@ CLI = "epicycle.cli"
 LOCK = "epicycle.lock"
 
 
-def import_report(args, cwd, stdin, env):
+def import_report(
+    args: Sequence[object], cwd: Path, stdin: str | None, env: Mapping[str, str]
+) -> tuple[subprocess.CompletedProcess[str], set[str]]:
     """Returns (the run, the modules the report names)."""
     result = subprocess.run(
         [sys.executable, "-B", "-X", "importtime", *map(str, args)],
@@ -57,7 +60,9 @@ def import_report(args, cwd, stdin, env):
     }
 
 
-def imported(*args, cwd, stdin=None, env=None):
+def imported(
+    *args: object, cwd: Path, stdin: str | None = None, env: Mapping[str, str] | None = None
+) -> tuple[subprocess.CompletedProcess[str], set[str]]:
     """Returns (the run, its imports beyond `python3 -c pass`: site, sitecustomize and .pth
     imports)."""
     env = env or ENV
@@ -72,7 +77,7 @@ class StartupTest(unittest.TestCase):
         self.ws = workspace(self.dir / "ws", "v0.9.0")
         self.primary = self.ws / "main" / "app"
 
-    def assertNoneImported(self, modules, names) -> None:
+    def assertNoneImported(self, modules: set[str], names: Iterable[str]) -> None:
         self.assertEqual(sorted(modules & set(names)), [])
 
     def test_epc_guard_imports_neither_the_workspace_commands_the_launcher_nor_a_network_module(

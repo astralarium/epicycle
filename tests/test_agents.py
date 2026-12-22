@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """`harness.codex_agent` turns each kit agent file into a Codex agent."""
 
 from __future__ import annotations
@@ -10,7 +8,7 @@ import unittest
 from pathlib import Path
 
 try:
-    import tomllib
+    import tomllib  # ty: ignore[import-not-found]
 except ImportError:
     tomllib = None
 
@@ -21,7 +19,7 @@ from epicycle import harness  # noqa: E402
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
-def body(path):
+def body(path: Path) -> str:
     return FRONT_MATTER.sub("", path.read_text(encoding="utf-8"))
 
 

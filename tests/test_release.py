@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """lib/epicycle/release.py in a throwaway repository, and the shape of the release workflow."""
 
 from __future__ import annotations
@@ -7,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +19,10 @@ from test_epicycle import git
 from test_epicycle import run
 
 WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+# setUpModule's folder.
+TMP: Path
 
 
 def setUpModule() -> None:
@@ -42,15 +45,17 @@ class ReleaseTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "feat: start", cwd=self.repo)
         tools = self.dir / "bin"
         tools.mkdir()
-        os.symlink(shutil.which("git", path=ENV["PATH"]), tools / "git")
+        found = shutil.which("git", path=ENV["PATH"])
+        assert found is not None
+        os.symlink(found, tools / "git")
         os.symlink(sys.executable, tools / "python3")
         self.env = dict(ENV, PATH=str(tools), PYTHONPATH=str(ROOT / "lib"))
 
-    def commit(self, message):
+    def commit(self, message: str) -> str:
         git("commit", "-q", "--allow-empty", "-m", message, cwd=self.repo)
         return git("rev-parse", "HEAD", cwd=self.repo)
 
-    def release(self, *args):
+    def release(self, *args: str) -> subprocess.CompletedProcess[str]:
         return run(
             "python3",
             "-B",
@@ -62,23 +67,23 @@ class ReleaseTest(unittest.TestCase):
             check=False,
         )
 
-    def released(self, tag, *args):
+    def released(self, tag: str, *args: str) -> subprocess.CompletedProcess[str]:
         result = self.release(*args)
         self.assertEqual((result.returncode, result.stdout), (0, f"{tag}\n"), result.stderr)
         return result
 
-    def tag(self, name) -> None:
+    def tag(self, name: str) -> None:
         git("tag", "-a", name, "-m", f"Release {name}", cwd=self.repo)
 
-    def tags(self):
+    def tags(self) -> list[str]:
         return git("tag", "--list", "--sort=version:refname", cwd=self.repo).split()
 
-    def assert_released(self, tag, commit, notes) -> None:
+    def assert_released(self, tag: str, commit: str, notes: str) -> None:
         self.assertEqual(git("cat-file", "-t", tag, cwd=self.repo), "tag")
         self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.repo), commit)
         self.assertEqual(git("tag", "--list", "--format=%(contents)", tag, cwd=self.repo), notes)
 
-    def assert_refused(self, reason, tags):
+    def assert_refused(self, reason: str, tags: list[str]) -> subprocess.CompletedProcess[str]:
         result = self.release()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(reason, result.stderr)
@@ -157,6 +162,7 @@ class ReleaseTest(unittest.TestCase):
         for case, paragraph, footers, refusal in FOOTER_CASES:
             if refusal:
                 continue
+            assert footers is not None
             with self.subTest(case=case):
                 minor += 1
                 head = self.commit(bang_message(paragraph))
@@ -229,14 +235,14 @@ class ReleaseTest(unittest.TestCase):
         self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
 
 
-def section(text, key, indent=0):
+def section(text: str, key: str, indent: int = 0) -> str | None:
     """Returns None where text lacks key."""
     pad = " " * indent
     match = re.search(rf"^{pad}{re.escape(key)}:[^\n]*\n((?:{pad}  .*\n|[ \t]*\n)*)", text, re.M)
     return match and match.group(1)
 
 
-def keys(text, indent):
+def keys(text: str, indent: int) -> list[str]:
     return re.findall(rf"^{' ' * indent}([\w-]+):", text, re.M)
 
 
@@ -244,15 +250,22 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self) -> None:
         self.text = (WORKFLOWS / "release.yml").read_text()
         jobs = section(self.text, "jobs")
-        self.jobs = {name: section(jobs, name, 2) for name in keys(jobs, 2)}
+        assert jobs is not None
+        self.jobs = {}
+        for name in keys(jobs, 2):
+            job = section(jobs, name, 2)
+            assert job is not None
+            self.jobs[name] = job
 
-    def needs(self, job):
+    def needs(self, job: str) -> set[str]:
         match = re.search(r"^    needs: \[?([\w, -]+?)\]?$", self.jobs[job], re.M)
         direct = [name.strip() for name in match.group(1).split(",")] if match else []
         return set(direct).union(*(self.needs(name) for name in direct))
 
     def test_the_release_workflow_checks_main_before_it_tags(self) -> None:
-        self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
+        on = section(self.text, "on")
+        assert on is not None
+        self.assertEqual(keys(on, 2), ["workflow_dispatch"])
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
         self.assertEqual(
@@ -261,7 +274,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
         )
         self.assertIn("check", self.needs("tag"))
         steps = section(self.jobs["tag"], "steps", 4)
+        assert steps is not None
         checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
+        assert checkout is not None
         self.assertRegex(
             checkout.group(1),
             r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$",
@@ -274,6 +289,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.jobs["main"],
             re.M,
         )
+        assert guard is not None
         script = "".join(line[10:] + "\n" for line in guard.group(1).splitlines())
         for ref, status, said in (
             ("refs/heads/main", 0, ""),
@@ -288,11 +304,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self,
     ) -> None:
         on = section((WORKFLOWS / "check.yml").read_text(), "on")
+        assert on is not None
         self.assertEqual(set(keys(on, 2)), {"pull_request", "push", "workflow_call"})
         self.assertEqual(section(on, "push", 2), "    branches:\n      - main\n")
 
     def test_the_release_workflow_takes_a_major_input_for_the_major_flag(self) -> None:
-        major = section(section(self.text, "on"), "major", 6)
+        on = section(self.text, "on")
+        assert on is not None
+        major = section(on, "major", 6)
+        assert major is not None
         self.assertRegex(major, r"(?m)^        type: boolean$")
         self.assertRegex(major, r"(?m)^        default: false$")
         self.assertRegex(self.jobs["tag"], r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")

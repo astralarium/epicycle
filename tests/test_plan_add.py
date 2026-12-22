@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """epc plan add against a stub GitHub API on 127.0.0.1."""
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -53,7 +52,9 @@ class PlanAddTest(unittest.TestCase):
         self.host.issue(REPO, 13, "alice", title="`feat/next`: a later feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13))
 
-    def epc(self, *args, ok=True, env=None):
+    def epc(
+        self, *args: str, ok: bool = True, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         given = env or {}
         env = {
             k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
@@ -74,22 +75,26 @@ class PlanAddTest(unittest.TestCase):
         return run
 
     def file(
-        self, name, title, base="- Base: `main`", rest="## Tasks\n\n- [ ] N.1 The first: Planned\n"
-    ):
+        self,
+        name: str,
+        title: str,
+        base: str | None = "- Base: `main`",
+        rest: str = "## Tasks\n\n- [ ] N.1 The first: Planned\n",
+    ) -> str:
         text = f"{title}\n\n" + (f"{base}\n\n" if base else "") + rest
         (self.scratch / name).write_text(text)
         return name
 
-    def post(self, *args, ok=True):
+    def post(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc("plan", "add", EPIC, *args, ok=ok)
 
-    def entry(self, number):
+    def entry(self, number: int) -> dict[str, Any]:
         return self.host.issues[REPO][number]
 
-    def subs(self):
+    def subs(self) -> list[int]:
         return [number for _, number in self.host.subs[(REPO, 33)]]
 
-    def issue_posts(self):
+    def issue_posts(self) -> list[dict[str, Any]]:
         return [data for path, data in self.host.writes if path == f"/repos/{REPO}/issues"]
 
     def test_epc_plan_add_posts_each_file_as_an_issue_titled_by_its_first_line_in_the_order_given(
@@ -152,7 +157,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"/repos/{REPO}/issue-types", self.host.requests)
         self.assertEqual([path for path in self.host.requests if path.startswith("/orgs/")], [])
 
-    def assert_refused(self, run, *said) -> None:
+    def assert_refused(self, run: subprocess.CompletedProcess[str], *said: str) -> None:
         self.assertEqual(run.returncode, 1)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         for text in said:
@@ -238,7 +243,7 @@ class PlanAddTest(unittest.TestCase):
                 self.assertIn(said, run.stderr)
         self.assertEqual(self.issue_posts(), [])
 
-    def backlog(self, *args, ok=True):
+    def backlog(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc("plan", "add", "--backlog", *args, ok=ok)
 
     def test_epc_plan_add_refuses_an_empty_before_in_one_line_posting_nothing(self) -> None:
@@ -376,7 +381,7 @@ class PlanAddTest(unittest.TestCase):
         create = self.host.server.posts[f"/repos/{REPO}/issues"]
         calls = []
 
-        def failing(data):
+        def failing(data: dict[str, Any]) -> tuple[int, object]:
             calls.append(data)
             return (500, {"message": "boom"}) if len(calls) == 2 else create(data)
 
@@ -403,7 +408,7 @@ class PlanAddTest(unittest.TestCase):
         create = self.host.server.posts[f"/repos/{REPO}/issues"]
         calls = []
 
-        def failing(data):
+        def failing(data: dict[str, Any]) -> tuple[int, object]:
             calls.append(data)
             return (500, {"message": "boom"}) if len(calls) == 2 else create(data)
 
@@ -526,7 +531,7 @@ class PlanAddTest(unittest.TestCase):
         run = self.post("--before", "20", self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "--before owner/repo#20 names no sub-issue")
 
-    def other_repo(self, milestone=True) -> None:
+    def other_repo(self, milestone: bool = True) -> None:
         self.host.repo(OTHER)
         self.host.permission(OTHER, "alice", "write")
         (self.scratch / "epicycle.json").write_text(
@@ -711,24 +716,24 @@ class PlanAddPullTest(HostCase):
         self.epc("worktree", "add", "fix/y")
         self.feature = self.ws / "fix-y" / "repo"
 
-    def landed_patch(self, **fields):
+    def landed_patch(self, **fields: Any) -> str:
         """Returns the task commit."""
         commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(commit, **fields)
         return commit[:12]
 
-    def pull(self, sha, author="alice", **fields) -> None:
-        fields = {"title": "fix(epicycle): y", "body": PULL_BODY, "draft": True, **fields}
-        self.host.pull(REPO, 40, author, head="fix/y", sha=sha, **fields)
+    def pull(self, sha: str, author: str = "alice", **fields: Any) -> None:
+        defaults: dict[str, Any] = {"title": "fix(epicycle): y", "body": PULL_BODY, "draft": True}
+        self.host.pull(REPO, 40, author, head="fix/y", sha=sha, **{**defaults, **fields})
 
-    def add(self, *args, ok=True):
+    def add(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc("plan", "add", "33", "--pr", "40", *args, ok=ok)
 
-    def issue_posts(self):
+    def issue_posts(self) -> list[dict[str, Any]]:
         return [data for path, data in self.host.writes if path == f"/repos/{REPO}/issues"]
 
-    def refused(self, said) -> None:
+    def refused(self, said: str) -> None:
         run = self.add(ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc plan add: {said}\n"), run.stdout)
         self.assertEqual(self.issue_posts(), [])
@@ -840,7 +845,7 @@ class PlanAddPullTest(HostCase):
         self.host.app(installed=True)
         app = self.host.answers["/app"]
 
-        def malformed_once(params):
+        def malformed_once(params: dict[str, str]) -> dict[str, object]:
             self.host.answers["/app"] = app
             return {}
 

@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """tests/run-tests on fixture suites from tests/fixtures/run-tests/."""
 
 from __future__ import annotations
@@ -109,18 +107,22 @@ class RunTestsTest(unittest.TestCase):
         self.log = self.dir / "log"
         self.log.touch()
 
-    def command(self, fixture, *args, jobs="4"):
+    def command(
+        self, fixture: str | None, *args: str, jobs: str = "4"
+    ) -> tuple[list[str], dict[str, str]]:
         """Returns (the runner's command, its environment)."""
         for path in (FIXTURES / fixture).iterdir() if fixture else ():
             shutil.copy2(path, self.suite / path.name)
         env = dict(ENV, KIT_TEST_JOBS=jobs, TMPDIR=str(self.tmp), RUN_TESTS_LOG=str(self.log))
         return [sys.executable, str(self.suite / "run-tests"), *args], env
 
-    def run_tests(self, fixture, *args, jobs="4"):
+    def run_tests(
+        self, fixture: str | None, *args: str, jobs: str = "4"
+    ) -> subprocess.CompletedProcess[str]:
         command, env = self.command(fixture, *args, jobs=jobs)
         return subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
 
-    def logged(self):
+    def logged(self) -> list[list[str]]:
         return [line.split(" ", 1) for line in self.log.read_text().splitlines()]
 
     def test_run_tests_runs_every_discovered_test_once(self) -> None:
@@ -306,7 +308,7 @@ class RunTestsTest(unittest.TestCase):
             os.kill(job, 0)
         self.assertEqual(list(self.tmp.iterdir()), [])
 
-    def slowest(self, result):
+    def slowest(self, result: subprocess.CompletedProcess[str]) -> list[tuple[float, str]]:
         """Returns the (seconds, module) of each line the run printed for --durations."""
         return [
             (float(m.group(1)), m.group(2))
@@ -352,9 +354,9 @@ class RunTestsTest(unittest.TestCase):
         self,
     ) -> None:
         loader = importlib.machinery.SourceFileLoader("run_tests_module", str(RUNNER))
-        module = importlib.util.module_from_spec(
-            importlib.util.spec_from_loader(loader.name, loader)
-        )
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
         refusal = module.durations_refusal((3, 11, 9))
         self.assertEqual(len(refusal.splitlines()), 1)

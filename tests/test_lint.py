@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """tests/lint: the ruff, ty, mdformat and Vale checks of the kit's Python and Markdown."""
 
 from __future__ import annotations
@@ -15,7 +13,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from test_epicycle import ROOT
@@ -29,9 +29,10 @@ IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=f
 COMMAND_MODULES = {"check.py", "launcher.py", "release.py"}
 
 
-def load_lint():
+def load_lint() -> types.ModuleType:
     loader = importlib.machinery.SourceFileLoader("kit_lint", str(LINT))
     spec = importlib.util.spec_from_loader("kit_lint", loader)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -40,7 +41,7 @@ def load_lint():
 class Project:
     """A throwaway git repository holding a copy of the lint and its configs."""
 
-    def __init__(self, test) -> None:
+    def __init__(self, test: unittest.TestCase) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="lint-test-"))
         test.addCleanup(shutil.rmtree, self.root)
         git("init", "-q", cwd=self.root)
@@ -51,7 +52,7 @@ class Project:
         (self.root / "tests" / "lint").chmod(0o755)
         (self.root / "lib").mkdir()
 
-    def write(self, name, text, track=False):
+    def write(self, name: str, text: str, track: bool = False) -> Path:
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -59,13 +60,15 @@ class Project:
             git("add", name, cwd=self.root)
         return path
 
-    def commit(self, *names):
+    def commit(self, *names: str) -> str:
         """Commits the named files, the lint and its configs aside; the commit."""
         git("add", *names, cwd=self.root)
         git(*IDENTITY, "commit", "-q", "-m", "x", cwd=self.root)
         return git("rev-parse", "HEAD", cwd=self.root)
 
-    def lint(self, *args, env=None, path=None):
+    def lint(
+        self, *args: str, env: Mapping[str, str] | None = None, path: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         environment = {
             k: v for k, v in os.environ.items() if k not in ("KIT_LINT", "EPICYCLE_CHECK_BASE")
         }
@@ -100,12 +103,12 @@ class ToolTest(ValeTest):
     def setUp(self) -> None:
         self.project = Project(self)
 
-    def fails_naming(self, result, *names) -> None:
+    def fails_naming(self, result: subprocess.CompletedProcess[str], *names: str) -> None:
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for name in names:
             self.assertIn(name, result.stdout + result.stderr)
 
-    def passes(self, result) -> None:
+    def passes(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
     def test_the_lint_fails_naming_the_file_and_line_of_a_statement_importing_two_names(
@@ -194,7 +197,7 @@ class ToolTest(ValeTest):
         for name in ("hook", "f.py", "untracked.py"):
             self.assertNotIn(name, output)
 
-    def test_given_paths_ruff_mdformat_and_vale_read_those_paths_alone(self):
+    def test_given_paths_ruff_mdformat_and_vale_read_those_paths_alone(self) -> None:
         self.project.write("bad.py", "x=1\n", track=True)
         self.project.write("bad.md", "* One. Two.\n", track=True)
         good = self.project.write("good.py", "x = 1\n", track=True)
@@ -207,30 +210,30 @@ class ToolTest(ValeTest):
 
 @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
 class TypeTest(ValeTest):
-    def setUp(self):
+    def setUp(self) -> None:
         self.project = Project(self)
 
-    def fails_naming(self, result, *names):
+    def fails_naming(self, result: subprocess.CompletedProcess[str], *names: str) -> None:
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for name in names:
             self.assertIn(name, result.stdout)
 
-    def passes(self, result):
+    def passes(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
     def test_the_lint_fails_naming_the_file_and_line_of_a_call_whose_argument_has_the_wrong_type(
         self,
-    ):
+    ) -> None:
         path = self.project.write("a.py", 'def f(x: int) -> None:\n    pass\n\n\nf("a")\n')
         self.fails_naming(self.project.lint(str(path)), "a.py:5:")
 
-    def test_the_lint_fails_naming_a_type_finding_in_a_script_without_an_extension(self):
+    def test_the_lint_fails_naming_a_type_finding_in_a_script_without_an_extension(self) -> None:
         path = self.project.write("bin/tool", '#!/usr/bin/env python3\nx: int = "a"\n')
         self.fails_naming(self.project.lint(str(path)), "bin/tool:2:")
 
     def test_the_lint_given_one_path_names_a_call_in_another_tracked_file_that_the_change_breaks(
         self,
-    ):
+    ) -> None:
         changed = self.project.write("a.py", "def f(x: int) -> None:\n    pass\n", track=True)
         self.project.write("b.py", "from a import f\n\nf(1)\n", track=True)
         self.passes(self.project.lint(str(changed)))
@@ -239,40 +242,45 @@ class TypeTest(ValeTest):
 
     def test_the_lint_fails_naming_the_file_and_line_of_a_parameter_and_of_a_return_unannotated(
         self,
-    ):
+    ) -> None:
         path = self.project.write(
             "a.py",
             "def f(x) -> None:\n    pass\n\n\ndef g(x: int):\n    return x\n",
         )
         self.fails_naming(self.project.lint(str(path)), "a.py:1:", "a.py:5:")
 
-    def test_the_lint_fails_naming_a_bare_dict_annotation_and_a_parameter_annotated_any(self):
+    def test_the_lint_fails_naming_a_bare_dict_annotation_and_a_parameter_annotated_any(
+        self,
+    ) -> None:
         bare = self.project.write("a.py", "def f(x: dict) -> None:\n    pass\n")
         loose = self.project.write(
             "b.py", "from typing import Any\n\n\ndef f(x: Any) -> None:\n    pass\n"
         )
         self.fails_naming(self.project.lint(str(bare), str(loose)), "a.py:1:", "b.py:4:")
 
-    def test_the_lint_passes_keyword_arguments_annotated_any(self):
+    def test_the_lint_passes_keyword_arguments_annotated_any(self) -> None:
         path = self.project.write(
             "a.py", "from typing import Any\n\n\ndef f(**options: Any) -> None:\n    pass\n"
         )
         self.passes(self.project.lint(str(path)))
 
-    def test_the_lint_passes_a_file_that_opens_with_the_gates_two_lines(self):
-        path = self.project.write(
-            "a.py",
-            "# ty: ignore\n# ruff: noqa: ANN001, ANN201\n"
-            'def f(x):\n    return x\n\n\ny: int = "a"\n',
-        )
-        self.passes(self.project.lint(str(path)))
+    def test_the_lint_fails_naming_a_blanket_ignore_comment_and_one_that_hides_no_finding(
+        self,
+    ) -> None:
+        blanket = self.project.write("a.py", 'x: int = "a"  # ty: ignore\n')
+        unused = self.project.write("b.py", "x = 1  # ty: ignore[invalid-assignment]\n")
+        self.fails_naming(self.project.lint(str(blanket), str(unused)), "a.py:1:", "b.py:1:")
 
-    def test_the_lint_fails_naming_a_type_finding_marked_type_ignore_on_its_line_or_file(self):
+    def test_the_lint_fails_naming_a_type_finding_marked_type_ignore_on_its_line_or_file(
+        self,
+    ) -> None:
         line = self.project.write("a.py", 'x: int = "a"  # type: ignore\n')
         file = self.project.write("b.py", '# type: ignore\nx: int = "a"\n')
         self.fails_naming(self.project.lint(str(line), str(file)), "a.py:1:", "b.py:2:")
 
-    def test_the_lint_fails_naming_a_read_through_os_environ_os_getenv_and_a_name_from_os(self):
+    def test_the_lint_fails_naming_a_read_through_os_environ_os_getenv_and_a_name_from_os(
+        self,
+    ) -> None:
         paths = [
             self.project.write("a.py", "import os\n\nprint(os.environ)\n"),
             self.project.write("b.py", 'import os\n\nprint(os.getenv("A"))\n'),
@@ -282,14 +290,14 @@ class TypeTest(ValeTest):
         self.fails_naming(result, "a.py:3:", "b.py:3:", "c.py:1:")
         self.assertIn("lib/epicycle/environment.py", result.stdout)
 
-    def test_the_lint_passes_os_environ_in_the_environment_module_and_under_tests(self):
+    def test_the_lint_passes_os_environ_in_the_environment_module_and_under_tests(self) -> None:
         paths = [
             self.project.write(name, "import os\n\nprint(os.environ)\n")
             for name in ("lib/epicycle/environment.py", "tests/a.py")
         ]
         self.passes(self.project.lint(*map(str, paths)))
 
-    def test_the_lint_fails_naming_a_type_finding_that_the_users_ty_config_turns_off(self):
+    def test_the_lint_fails_naming_a_type_finding_that_the_users_ty_config_turns_off(self) -> None:
         path = self.project.write("a.py", 'x: int = "a"\n')
         config = self.project.write("user/ty/ty.toml", '[rules]\nall = "ignore"\n')
         for name, value in (
@@ -300,7 +308,7 @@ class TypeTest(ValeTest):
                 result = self.project.lint(str(path), env={name: str(value)})
                 self.fails_naming(result, "a.py:1:")
 
-    def test_the_lint_skips_a_type_finding_under_tests_fixtures(self):
+    def test_the_lint_skips_a_type_finding_under_tests_fixtures(self) -> None:
         self.project.write("tests/fixtures/f.py", 'x: int = "a"\n', track=True)
         self.project.write("a.py", "x = 1\n", track=True)
         self.passes(self.project.lint())
@@ -311,12 +319,12 @@ class ProseTest(ValeTest):
     def setUp(self) -> None:
         self.project = Project(self)
 
-    def fails_naming(self, result, *names) -> None:
+    def fails_naming(self, result: subprocess.CompletedProcess[str], *names: str) -> None:
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for name in names:
             self.assertIn(name, result.stdout)
 
-    def passes(self, result) -> None:
+    def passes(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
     def test_the_lint_fails_naming_the_file_and_line_of_a_markdown_sentence_that_starts_mid_line(
@@ -498,7 +506,7 @@ class ScriptListTest(unittest.TestCase):
     def test_vale_reads_each_tracked_python_script_without_an_extension_as_python(self) -> None:
         lint = load_lint()
         config = configparser.ConfigParser(interpolation=None)
-        config.optionxform = str
+        config.optionxform = lambda optionstr: optionstr
         config.read_string("[core]\n" + (ROOT / ".vale.ini").read_text(encoding="utf-8"))
         scripts = [
             Path(p).relative_to(lint.ROOT).as_posix()
@@ -512,7 +520,7 @@ class ScriptListTest(unittest.TestCase):
 
 
 class DocstringTest(unittest.TestCase):
-    def problem(self, name, text) -> str | None:
+    def problem(self, name: str, text: str) -> str | None:
         """What the docstring of a `lib/` module breaks, else None."""
         doc = ast.get_docstring(ast.parse(text))
         if doc is None:
@@ -549,16 +557,18 @@ class ToolVersionTest(unittest.TestCase):
         self.bin = Path(tempfile.mkdtemp(prefix="lint-bin-"))
         self.addCleanup(shutil.rmtree, self.bin)
         # The lint lists the tracked sources for ty, so the fake tools' folder holds git too.
-        (self.bin / "git").symlink_to(shutil.which("git"))
+        git_path = shutil.which("git")
+        assert git_path is not None
+        (self.bin / "git").symlink_to(git_path)
         self.lint_module = load_lint()
         self.pins = self.lint_module.PINS
 
-    def fake(self, name, output) -> None:
+    def fake(self, name: str, output: str) -> None:
         path = self.bin / name
         path.write_text(f"#!/bin/sh\necho '{output}'\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def pinned(self, **versions) -> None:
+    def pinned(self, **versions: str) -> None:
         pins = dict(self.pins, **versions)
         self.fake("ruff", f"ruff {pins['ruff']}")
         self.fake("ty", f"ty {pins['ty']}")
@@ -569,11 +579,11 @@ class ToolVersionTest(unittest.TestCase):
         )
         self.fake("vale", f"vale version {pins['vale']}")
 
-    def lint(self):
+    def lint(self) -> subprocess.CompletedProcess[str]:
         target = self.project.write("a.py", "x = 1\n")
         return self.project.lint(str(target), path=str(self.bin))
 
-    def one_line(self, result) -> None:
+    def one_line(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
 

@@ -1,14 +1,14 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """epc install in a task worktree of a repo new to the kit, finished through epc task finish."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from test_epicycle import EPC
@@ -25,6 +25,12 @@ from epicycle import hooks  # noqa: E402
 
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
+
+
+TMP: Path
+KIT: Path
+RELEASES: dict[str, str]
+COMMIT: str
 
 
 def setUpModule() -> None:
@@ -53,13 +59,15 @@ class InstallScaffoldTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.ws = self.dir / "ws"
 
-    def epc(self, *args, cwd, ok=True):
+    def epc(
+        self, *args: object, cwd: str | Path, ok: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         result = run(EPC, *args, cwd=cwd, env=RELEASES, check=False)
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def task(self, files=None, **entry):
+    def task(self, files: Mapping[str, str] | None = None, **entry: object) -> Path:
         source = self.dir / "plain-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         for path, text in {"README.md": "# plain\n", **(files or {})}.items():

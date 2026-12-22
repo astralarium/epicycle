@@ -27,7 +27,7 @@ class PlanTest(unittest.TestCase):
             command = [w for w in words[:2] if re.fullmatch(r"[a-z]+", w)]
             with self.subTest(span=span):
                 parser = epc_command(*command)
-                self.assertIsNotNone(parser)
+                assert parser is not None
                 for option in (
                     o for w in words for o in w.strip("[]()").split("|") if o.startswith("--")
                 ):

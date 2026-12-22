@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """epc autopilot against a stub host and a throwaway workspace, its clock stepped by each wait."""
 
 from __future__ import annotations
@@ -15,7 +13,11 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -37,7 +39,7 @@ T0 = "2026-03-01T12:00:00Z"
 BEFORE = "2026-01-01T00:00:00Z"
 
 
-def at(minutes, start=T0):
+def at(minutes: float, start: str = T0) -> str:
     return (
         datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
         + datetime.timedelta(minutes=minutes)
@@ -52,13 +54,15 @@ class Run:
     """What one autopilot run left: its status (None while it still waited), stdout's lines,
     stderr and the object."""
 
-    def __init__(self, status, out, err, pilot) -> None:
+    def __init__(
+        self, status: int | None, out: str, err: str, pilot: autopilot.Autopilot | None
+    ) -> None:
         self.status, self.lines, self.err, self.pilot = status, out.splitlines(), err, pilot
 
-    def ran(self):
+    def ran(self) -> list[str]:
         return [line.split("`")[1] for line in self.lines if line.startswith("ran `")]
 
-    def failed(self):
+    def failed(self) -> list[str]:
         return [line for line in self.lines if line.startswith("failed `")]
 
 
@@ -69,7 +73,7 @@ class PilotCase(StepsCase):
         self.host.app(installed=True)
         self.host.git_remote(REPO, self.origin())
 
-    def pushing(self):
+    def pushing(self) -> dict[str, str]:
         """The environment with which the app's pushes reach origin through the host stub."""
         return {
             **self.host.app_env(),
@@ -81,19 +85,39 @@ class PilotCase(StepsCase):
             "no_proxy": "127.0.0.1,localhost",
         }
 
-    def epc(self, *args, ok=True, env=None):
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return super().epc(*args, ok=ok, env={**self.pushing(), **(env or {})})
 
-    def make(self, branch, number, pull=None, draft=True, repo="repo", name=None, owner=BOT):
+    def make(
+        self,
+        branch: str,
+        number: int,
+        pull: int | None = None,
+        draft: bool = True,
+        repo: str = "repo",
+        name: str | None = None,
+        owner: str | None = BOT,
+    ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
 
-    def pilot(self, *moves, polls=2, since=None, cwd=None, epc=None, patched=(), keep=None):
+    def pilot(
+        self,
+        *moves: Callable[[], object],
+        polls: int = 2,
+        since: str | None = None,
+        cwd: str | Path | None = None,
+        epc: list[str] | None = None,
+        patched: Sequence[object] = (),
+        keep: list[autopilot.Autopilot] | None = None,
+    ) -> Run:
         """Runs the autopilot in the workspace, calling moves[i] during its i-th wait,
         then polls more waits."""
         out, err, waits = io.StringIO(), io.StringIO(), []
         self.host.now = T0
 
-        def sleep(seconds) -> None:
+        def sleep(seconds: float) -> None:
             if len(waits) >= len(moves) + polls:
                 raise Quiet
             self.host.now = at(len(waits) + 0.5)
@@ -127,7 +151,7 @@ class PilotCase(StepsCase):
             os.chdir(held)
         return Run(status, out.getvalue(), err.getvalue(), made[0] if made else None)
 
-    def contains(self, branch, sha, repo="repo"):
+    def contains(self, branch: str, sha: str, repo: str = "repo") -> bool:
         run = subprocess.run(
             ["git", "merge-base", "--is-ancestor", sha, f"refs/heads/{branch}"],
             cwd=self.ws / "main" / repo,
@@ -135,14 +159,14 @@ class PilotCase(StepsCase):
         )
         return run.returncode == 0
 
-    def stub_epc(self, body, name="stub-epc"):
+    def stub_epc(self, body: str, name: str = "stub-epc") -> list[str]:
         """The step prefix of a script running body in place of epc."""
         script = self.ws / name
         script.write_text(f"#!/bin/sh\n{body}\n")
         script.chmod(0o755)
         return [str(script)]
 
-    def failing_check(self, command="false") -> None:
+    def failing_check(self, command: str = "false") -> None:
         path = self.ws / "epicycle.json"
         config = json.loads(path.read_text())
         config["repos"]["repo"]["check"] = command
@@ -587,7 +611,7 @@ class StateTest(PilotCase):
     def test_epc_autopilot_interrupted_before_the_watch_began_names_the_command_to_run_again(
         self,
     ) -> None:
-        def interrupt(*args) -> None:
+        def interrupt(*args: object) -> None:
             signal.raise_signal(signal.SIGINT)
 
         for since, rerun in (
@@ -633,7 +657,7 @@ class StateTest(PilotCase):
         script.chmod(0o755)
         popen = subprocess.Popen
 
-        def start_then_terminate(*args, **kwargs):
+        def start_then_terminate(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
             proc = popen(*args, **kwargs)
             if args[0][0] != str(script):
                 return proc

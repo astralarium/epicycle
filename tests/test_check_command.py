@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """`epc check` runs the checkout's check.commit, or with --merge its check.merge."""
 
 from __future__ import annotations
@@ -8,6 +6,8 @@ import json
 import shlex
 import subprocess
 import unittest
+from collections.abc import Mapping
+from pathlib import Path
 
 import test_check_turns
 from test_check_turns import TIMEOUT
@@ -28,7 +28,9 @@ def tearDownModule() -> None:
 
 
 class CheckCommandTest(TurnCase):
-    def epc_check(self, *args, cwd, ok=True, env=None):
+    def epc_check(
+        self, *args: str, cwd: Path, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         """The result of `epc check` with args; its exit status is 0 where ok, else 1."""
         result = subprocess.run(
             [str(a) for a in self.epc_argv("check", *args)],
@@ -42,18 +44,18 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
 
-    def logged(self, name) -> str:
+    def logged(self, name: str) -> str:
         return f'echo {name} "$(pwd -P)" >>{shlex.quote(str(self.log))} && {self.probe()}'
 
-    def lines(self):
+    def lines(self) -> list[str]:
         return self.log.read_text().splitlines()
 
-    def task_checkout(self, **entry):
+    def task_checkout(self, **entry: object) -> Path:
         checkout = self.plain_task(**entry)[2]
         self.log.unlink(missing_ok=True)
         return checkout
 
-    def standalone(self, config=None):
+    def standalone(self, config: Mapping[str, object] | None = None) -> Path:
         path = self.dir / "alone"
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         if config is not None:

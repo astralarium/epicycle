@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """conflicts.merge_tree and conflicts.steps_clean on throwaway repositories."""
 
 from __future__ import annotations
@@ -30,24 +28,24 @@ class ConflictsTest(unittest.TestCase):
         self.write("b.txt", LINES)
         self.commit("chore: start")
 
-    def write(self, name, text) -> None:
+    def write(self, name: str, text: str) -> None:
         (self.repo / name).write_text(text)
 
-    def commit(self, message):
+    def commit(self, message: str) -> str:
         git("add", "-A", cwd=self.repo)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message, cwd=self.repo)
         return git("rev-parse", "HEAD", cwd=self.repo)
 
-    def branch(self, name, start="main") -> None:
+    def branch(self, name: str, start: str = "main") -> None:
         git("checkout", "-q", "-B", name, start, cwd=self.repo)
 
-    def change(self, files, branch, start="main"):
+    def change(self, files: dict[str, str], branch: str, start: str = "main") -> str:
         self.branch(branch, start)
         for name, text in files.items():
             self.write(name, text)
         return self.commit(f"feat: change {', '.join(files)} on {branch}")
 
-    def snapshot(self):
+    def snapshot(self) -> tuple[str, str, str, str]:
         return (
             git("for-each-ref", cwd=self.repo),
             git("status", "--porcelain", cwd=self.repo),

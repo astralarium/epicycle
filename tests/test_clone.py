@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote."""
 
 from __future__ import annotations
@@ -8,10 +6,13 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from hoststub import HostStub
 from test_epicycle import ENV
@@ -29,7 +30,7 @@ STUB = FIXTURES / "bootstrap" / "epc"
 SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
-def release_kit(tmp):
+def release_kit(tmp: Path) -> tuple[Path, Path, dict[str, str]]:
     """(bare remote, archives folder, {version: commit})."""
     kit = tmp / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=tmp)
@@ -59,6 +60,13 @@ def release_kit(tmp):
     return remote, archives, commits
 
 
+# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+TMP: Path
+KIT_REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
+
+
 def setUpModule() -> None:
     global TMP, KIT_REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-clone-test.")).resolve()
@@ -69,7 +77,7 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def snapshot(folder):
+def snapshot(folder: str | Path) -> dict[str, tuple[str | bytes | None, int, int]]:
     """{relative path: (link target or bytes, mode, mtime)}
     of every file and folder under folder."""
     out = {}
@@ -82,7 +90,7 @@ def snapshot(folder):
     return out
 
 
-class CloneTest(unittest.TestCase):
+class CloneCase(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
@@ -96,7 +104,12 @@ class CloneTest(unittest.TestCase):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def remote(self, config=None, name="app", files=None):
+    def remote(
+        self,
+        config: Mapping[str, object] | None = None,
+        name: str = "app",
+        files: Mapping[str, Path] | None = None,
+    ) -> Path:
         """config is the epicycle.json; files map path -> source file copied in."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -112,7 +125,7 @@ class CloneTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def pinned(self, version="v0.9.0"):
+    def pinned(self, version: str = "v0.9.0") -> Path:
         return self.remote(
             {
                 "version": version,
@@ -122,7 +135,9 @@ class CloneTest(unittest.TestCase):
             }
         )
 
-    def run_clone(self, *args, cwd=None, env=None):
+    def run_clone(
+        self, *args: object, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return run(
             sys.executable,
             "-B",
@@ -134,23 +149,27 @@ class CloneTest(unittest.TestCase):
             check=False,
         )
 
-    def clone(self, *args, cwd=None, env=None):
+    def clone(
+        self, *args: object, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = self.run_clone(*args, cwd=cwd, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def refused(self, *args, cwd=None):
+    def refused(self, *args: object, cwd: Path | None = None) -> str:
         result = self.run_clone(*args, cwd=cwd)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def config(self, ws):
+    def config(self, ws: Path) -> dict[str, Any]:
         return json.loads((ws / "epicycle.json").read_text())
 
-    def hooks_dir(self, checkout):
+    def hooks_dir(self, checkout: Path) -> Path:
         return checkout / git("rev-parse", "--git-common-dir", cwd=checkout) / "hooks"
 
+
+class CloneTest(CloneCase):
     def test_epc_clone_with_a_git_below_2_39_on_path_refuses_and_names_git_2_39(self) -> None:
         remote = self.pinned()
         result = self.run_clone(remote, env=git_reporting(self.dir / "old-git", self.env))
@@ -248,7 +267,7 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in hooks_dir.iterdir()), ["pre-commit"])
         self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
 
-    def gh_resolved(self, checkout):
+    def gh_resolved(self, checkout: Path) -> list[str]:
         return run(
             "git",
             "config",
@@ -426,16 +445,9 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
 
 
-class ForkCloneTest(unittest.TestCase):
-    setUp_plain = CloneTest.setUp
-    remote = CloneTest.remote
-    clone = CloneTest.clone
-    run_clone = CloneTest.run_clone
-    refused = CloneTest.refused
-    config = CloneTest.config
-
+class ForkCloneTest(CloneCase):
     def setUp(self) -> None:
-        self.setUp_plain()
+        super().setUp()
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
         self.github = self.dir / "github"

@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """epc agent token and the agents' app against a stub GitHub API on 127.0.0.1."""
 
 from __future__ import annotations
@@ -22,7 +20,9 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +49,10 @@ KIT_URL = "https://github.com/astralarium/epicycle"
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+# setUpModule's folder of the app's key pair.
+KEYS: Path
+
+
 def setUpModule() -> None:
     global KEYS
     KEYS = Path(tempfile.mkdtemp(prefix="epicycle-keys."))
@@ -68,11 +72,11 @@ def tearDownModule() -> None:
     shutil.rmtree(KEYS)
 
 
-def decoded(part):
+def decoded(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
-def agent_cache(env):
+def agent_cache(env: Mapping[str, str]) -> Path:
     with mock.patch.dict(os.environ, env, clear=True):
         return agent.cache_folder()
 
@@ -90,13 +94,18 @@ class AgentCase(unittest.TestCase):
         self.user_config = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
         self.cache = agent_cache(self.env)
 
-    def configure(self, app=1, key=None) -> None:
+    def configure(self, app: int = 1, key: str | Path | None = None) -> None:
         self.user_config.mkdir(parents=True, exist_ok=True)
         (self.user_config / "agent.json").write_text(
             json.dumps({"app": app, "key": str(key or self.key)})
         )
 
-    def workspace(self, *names, agent=None, models=None):
+    def workspace(
+        self,
+        *names: str,
+        agent: dict[str, object] | None = None,
+        models: dict[str, dict[str, str]] | None = None,
+    ) -> Path:
         data = {
             "repos": {
                 name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
@@ -111,7 +120,13 @@ class AgentCase(unittest.TestCase):
         (self.scratch / "ws" / "epicycle.json").write_text(json.dumps(data))
         return self.scratch / "ws"
 
-    def epc(self, *args, cwd=None, env=None, ok=True):
+    def epc(
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        ok: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "token", *args],
             cwd=cwd or self.scratch,
@@ -126,10 +141,10 @@ class AgentCase(unittest.TestCase):
             self.assertTrue(run.stderr.startswith("epc agent token: "), run.stderr)
         return run
 
-    def jwts(self):
+    def jwts(self) -> list[str]:
         return [header.split(" ", 1)[1] for _, _, header in self.host.authorizations if header]
 
-    def claims(self, token):
+    def claims(self, token: str) -> dict[str, Any]:
         return json.loads(decoded(token.split(".")[1]))
 
 
@@ -380,7 +395,9 @@ class RefusalTest(AgentCase):
         self.host.app(installed=[REPO])
         tools = self.scratch / "tools"
         tools.mkdir()
-        (tools / "git").symlink_to(shutil.which("git"))
+        git = shutil.which("git")
+        assert git is not None
+        (tools / "git").symlink_to(git)
         run = self.epc("-R", REPO, env={"PATH": str(tools)}, ok=False)
         self.assertIn("openssl", run.stderr)
         self.assertEqual(self.host.requests, [])
@@ -601,7 +618,7 @@ class EnvTest(AgentCase):
     CLAUDE = {"CLAUDECODE": "1"}
     CODEX = {"CODEX_THREAD_ID": "t"}
 
-    def agent_run(self, cwd, session):
+    def agent_run(self, cwd: Path, session: dict[str, str]) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "CODEX"))}
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"],
@@ -614,10 +631,10 @@ class EnvTest(AgentCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run
 
-    def agent_env(self, cwd, session=None):
+    def agent_env(self, cwd: Path, session: dict[str, str] | None = None) -> list[str]:
         return self.agent_run(cwd, session or {}).stdout.splitlines()
 
-    def models_line(self, cwd, session):
+    def models_line(self, cwd: Path, session: dict[str, str]) -> list[str]:
         return [line for line in self.agent_env(cwd, session) if "EPICYCLE_MODELS" in line]
 
     def test_epc_agent_env_in_a_claude_code_session_of_a_workspace_with_no_models_field_prints_the_built_in_table(
@@ -797,7 +814,7 @@ class ShimTest(AgentCase):
         (tools / "gh").chmod(0o755)
         self.env["PATH"] = os.pathsep.join((str(shim.parent), str(tools), self.env["PATH"]))
 
-    def checkout(self, repo):
+    def checkout(self, repo: str) -> Path:
         folder = self.ws / "main" / repo.split("/")[1]
         subprocess.run(["git", "init", "-q", str(folder)], check=True, env=self.env)
         subprocess.run(
@@ -808,7 +825,7 @@ class ShimTest(AgentCase):
         )
         return folder
 
-    def gh(self, *args, cwd=None):
+    def gh(self, *args: str, cwd: Path | None = None) -> tuple[str, str | None]:
         """(the token gh ran with, the account it was minted for);
         asserts gh got args and the shim printed nothing.
         """
@@ -1038,17 +1055,17 @@ class ShimTest(AgentCase):
 
 
 class Form(html.parser.HTMLParser):
-    def __init__(self, page) -> None:
+    def __init__(self, page: str) -> None:
         super().__init__()
         self.action, self.fields = None, {}
         self.feed(page)
 
-    def handle_starttag(self, tag, attrs) -> None:
-        attrs = dict(attrs)
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
         if tag == "form":
-            self.action = attrs.get("action")
+            self.action = values.get("action")
         elif tag == "input":
-            self.fields[attrs.get("name")] = attrs.get("value")
+            self.fields[values.get("name")] = values.get("value")
 
 
 class SetupTest(AgentCase):
@@ -1062,7 +1079,9 @@ class SetupTest(AgentCase):
         self.env["BROWSER"] = str(browser)
         self.pem = self.user_config / "carol-epicycle.pem"
 
-    def setup(self, *args, state=None, code="code1", ok=True):
+    def setup(
+        self, *args: str, state: str | None = None, code: str | None = "code1", ok: bool = True
+    ) -> tuple[str, str, dict[str, Any], str | None]:
         """(the run's output, its errors, the manifest its page posts, the form's action):
         follows the redirect with code, None for none, and the page's state, else state.
         """
@@ -1077,6 +1096,7 @@ class SetupTest(AgentCase):
         timer = threading.Timer(60, process.kill)
         timer.start()
         self.addCleanup(timer.cancel)
+        assert process.stdout is not None
         first = process.stdout.readline()
         found = re.search(r"http://127\.0\.0\.1:[0-9]+/", first)
         if found is None:
@@ -1085,6 +1105,7 @@ class SetupTest(AgentCase):
         with LOCAL.open(self.page, timeout=30) as response:
             form = Form(response.read().decode())
         data = json.loads(form.fields["manifest"])
+        assert form.action is not None
         given = state or urllib.parse.parse_qs(urllib.parse.urlsplit(form.action).query)["state"][0]
         query = {"state": given} if code is None else {"code": code, "state": given}
         try:
@@ -1100,7 +1121,7 @@ class SetupTest(AgentCase):
             self.assertTrue(err.startswith("epc agent setup: "), err)
         return first + out, err, data, form.action
 
-    def opened_urls(self):
+    def opened_urls(self) -> list[str]:
         return self.opened.read_text().splitlines() if self.opened.exists() else []
 
     def test_epc_agent_setup_posts_a_manifest_naming_the_app_user_epicycle_with_its_description_public_and_no_events(
@@ -1108,6 +1129,7 @@ class SetupTest(AgentCase):
     ) -> None:
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         _, _, data, action = self.setup()
+        assert action is not None
         self.assertTrue(action.startswith("https://github.com/settings/apps/new?state="), action)
         self.assertEqual(data["name"], "carol-epicycle")
         self.assertEqual(
@@ -1309,7 +1331,7 @@ class SetupTest(AgentCase):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         sent = Handler.answer
 
-        def answer(handler, status, data):
+        def answer(handler: Handler, status: int, data: object) -> None:
             if handler.path.partition("?")[0] != CONVERSION:
                 return sent(handler, status, data)
             handler.send_response(201)

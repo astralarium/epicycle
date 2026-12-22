@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The kit consuming its own working tree: a throwaway repository, workspace and release."""
 
 from __future__ import annotations
@@ -8,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,7 +29,7 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
-def kit_files():
+def kit_files() -> list[str]:
     """Leaves out files the root .gitignore ignores (`.claude/settings.local.json`)."""
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=ROOT)
     return sorted(
@@ -38,7 +37,7 @@ def kit_files():
     )
 
 
-def copy_kit(target) -> None:
+def copy_kit(target: Path) -> None:
     for rel in kit_files():
         source, path = ROOT / rel, target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,14 +51,19 @@ def copy_kit(target) -> None:
     commit(target, "feat: kit")
 
 
-def changed(text):
+def changed(text: str) -> str:
     """The file content with its first level-2 heading changed."""
     return re.sub(r"(?m)^## ", "## Changed ", text, count=1)
 
 
-def line_of(path, block):
+def line_of(path: Path, block: str) -> str:
     lines = path.read_text().splitlines()
     return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
+
+
+# setUpModule's folder, and the folder in it holding the epc on PATH.
+TMP: Path
+BIN: Path
 
 
 def setUpModule() -> None:
@@ -90,10 +94,10 @@ class SelfConsumptionTest(unittest.TestCase):
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         self.assert_ok(self.epc("install", cwd=self.kit.parent.parent))
 
-    def epc(self, *args, cwd=None):
+    def epc(self, *args: object, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return run(self.kit / "bin" / "epc", *args, cwd=cwd or self.kit, env=self.env, check=False)
 
-    def commit(self, message):
+    def commit(self, message: str) -> subprocess.CompletedProcess[str]:
         return run(
             "git", "commit", "--allow-empty", "-m", message, cwd=self.kit, env=self.env, check=False
         )
@@ -104,14 +108,14 @@ class SelfConsumptionTest(unittest.TestCase):
             path.write_text(f"#!/bin/sh\necho {name} >> '{self.dir}/steps'\n")
             path.chmod(0o755)
 
-    def steps_run(self):
+    def steps_run(self) -> list[str]:
         return (
             sorted((self.dir / "steps").read_text().split())
             if (self.dir / "steps").exists()
             else []
         )
 
-    def assert_ok(self, result) -> None:
+    def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_epc_doctor_passes_on_the_kits_own_checkout(self) -> None:
@@ -241,7 +245,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by epc guard", result.stderr)
 
-    def consumer(self, verify=True):
+    def consumer(self, verify: bool = True) -> Path:
         git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
         self.serve("v0.1.0")
         consumer = workspace(
@@ -263,12 +267,12 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
         return consumer
 
-    def serve(self, version) -> None:
+    def serve(self, version: str) -> None:
         folder = self.dir / f"served-{version}"
         folder.mkdir()
         self.env = dict(served(*serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
 
-    def release(self, version, old, new) -> None:
+    def release(self, version: str, old: str, new: str) -> None:
         run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
@@ -278,7 +282,7 @@ class SelfConsumptionTest(unittest.TestCase):
         git("tag", "-a", version, "-m", f"- the installer of {version}", cwd=self.kit)
         self.serve(version)
 
-    def installed_epc(self, consumer, *args):
+    def installed_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return run("epc", *args, cwd=consumer, env=self.env, check=False)
 
     def test_update_hands_the_checkout_to_the_new_versions_installer(self) -> None:

@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """epc repo add: a repo joining a workspace."""
 
 from __future__ import annotations
@@ -9,13 +7,19 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
+from typing import Literal
 from unittest import mock
 
 from hoststub import HostStub
+from hoststub import Json
 from test_clone import SETUP
 from test_clone import release_kit
 from test_clone import snapshot
@@ -41,6 +45,13 @@ USER_TOKEN = "usertoken"
 HOOKLESS = ("-c", "core.hooksPath=/dev/null")
 
 
+# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+TMP: Path
+KIT_REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
+
+
 def setUpModule() -> None:
     global TMP, KIT_REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-repo-add-test.")).resolve()
@@ -51,7 +62,7 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-class RepoAddTest(unittest.TestCase):
+class RepoAddCase(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
@@ -66,7 +77,9 @@ class RepoAddTest(unittest.TestCase):
         self.outside.mkdir()
         self.ws = self.outside / "ws"
 
-    def remote(self, name, pinned=True, config=None):
+    def remote(
+        self, name: str, pinned: bool = True, config: Mapping[str, object] | None = None
+    ) -> Path:
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if pinned or config is not None:
@@ -90,27 +103,29 @@ class RepoAddTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def epc(self, *args, cwd, check=True):
+    def epc(self, *args: object, cwd: Path, check: bool = True) -> subprocess.CompletedProcess[str]:
         result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=self.env, check=False)
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def workspace(self, *names):
+    def workspace(self, *names: str) -> Path:
         self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
         return self.ws
 
-    def refused(self, *args, cwd):
+    def refused(self, *args: object, cwd: Path) -> str:
         result = self.epc("repo", "add", *args, cwd=cwd, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def config(self):
+    def config(self) -> dict[str, Any]:
         return json.loads((self.ws / "epicycle.json").read_text())
 
+
+class RepoAddTest(RepoAddCase):
     def test_epc_repo_add_to_a_one_repo_workspace_moves_no_checkout(self) -> None:
         ws = self.workspace("app")
         feature = ws / "feat-x" / "app"
@@ -345,16 +360,9 @@ class RepoAddTest(unittest.TestCase):
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
 
-class ForkTest(unittest.TestCase):
-    setUp_plain = RepoAddTest.setUp
-    remote = RepoAddTest.remote
-    epc = RepoAddTest.epc
-    refused = RepoAddTest.refused
-    workspace = RepoAddTest.workspace
-    config = RepoAddTest.config
-
+class ForkTest(RepoAddCase):
     def setUp(self) -> None:
-        self.setUp_plain()
+        super().setUp()
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
         self.github = self.dir / "github"
@@ -380,24 +388,24 @@ class ForkTest(unittest.TestCase):
         self.host.repo("up/lib")
         self.workspace("app")
 
-    def held_fork(self, issues=True, unserved=0, name="alice/lib") -> None:
+    def held_fork(self, issues: bool = True, unserved: int = 0, name: str = "alice/lib") -> None:
         self.host.repo(name, parent="up/lib")
         self.host.answers[f"/repos/{name}"].update(
             has_issues=issues, created_at="2020-01-01T00:00:00Z"
         )
         self.host.served(name, unserved)
 
-    def read(self, name) -> str:
+    def read(self, name: str) -> str:
         return f"{self.github}/{name}.git"
 
-    def with_app(self, installed) -> None:
+    def with_app(self, installed: Literal[True] | Sequence[str]) -> None:
         self.host.app(installed=installed)
         self.env.update(self.host.app_env())
 
-    def add(self):
+    def add(self) -> str:
         return self.epc("repo", "add", "--fork", UPSTREAM, cwd=self.ws).stdout
 
-    def fork_writes(self):
+    def fork_writes(self) -> list[tuple[str, Json]]:
         return [write for write in self.host.writes if write[0] == "/repos/up/lib/forks"]
 
     def test_epc_repo_add_fork_clones_the_users_fork_as_origin_and_lists_upstream(self) -> None:

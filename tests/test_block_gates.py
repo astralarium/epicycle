@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """Marked blocks where they change or merge: epc sync, epc pr ready and epc doctor."""
 
 from __future__ import annotations
@@ -10,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 import test_epicycle
@@ -33,19 +32,19 @@ def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
-def line_of(path, name):
+def line_of(path: str | Path, name: str) -> int:
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     return lines.index(f"<!-- epicycle:{name} -->") + 1
 
 
-def edited(path, old, new) -> None:
+def edited(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")
     assert old in text, (path, old)
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
 class HostedCase(unittest.TestCase):
-    def host_setUp(self, scratch, repo) -> None:
+    def host_setUp(self, scratch: Path, repo: str) -> None:
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
         self.host.repo(repo)
@@ -53,7 +52,7 @@ class HostedCase(unittest.TestCase):
         stubs = Path(tempfile.mkdtemp(dir=scratch))
         self.path = self.host.cli(stubs)
 
-    def pull(self, repo, primary, head, sha) -> None:
+    def pull(self, repo: str, primary: Path, head: str, sha: str) -> None:
         self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True)
         git("config", f"branch.{head}.epc-checked", sha, cwd=primary)
         data = {
@@ -64,7 +63,9 @@ class HostedCase(unittest.TestCase):
             repo, 8, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1
         )
 
-    def ready(self, repo, cwd, env, ok):
+    def ready(
+        self, repo: str, cwd: Path, env: Mapping[str, str], ok: bool
+    ) -> subprocess.CompletedProcess[str]:
         result = run(
             sys.executable,
             "-B",
@@ -102,7 +103,7 @@ class BlockCase(KitTest, HostedCase):
         self.agents = self.main / "AGENTS.md"
         self.line = line_of(self.agents, "block-one")
 
-    def epc_at(self, cwd, *args, ok=True):
+    def epc_at(self, cwd: Path, *args: object, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = run(
             sys.executable,
             "-B",
@@ -116,10 +117,10 @@ class BlockCase(KitTest, HostedCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def kit_at(self, version) -> str:
+    def kit_at(self, version: str) -> str:
         return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
 
-    def feature(self):
+    def feature(self) -> Path:
         path = self.ws / "feat-x" / "consumer"
         git(
             "-c",
@@ -134,14 +135,14 @@ class BlockCase(KitTest, HostedCase):
         )
         return path
 
-    def head(self, checkout):
+    def head(self, checkout: Path) -> str:
         return git("rev-parse", "HEAD", cwd=checkout)
 
 
 class SyncTest(BlockCase):
     hosted = False
 
-    def sync(self, ok=True):
+    def sync(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc_at(self.ws, "sync", ok=ok)
 
     def test_epc_sync_reports_a_primary_checkouts_marked_block_that_differs_from_the_kit_its_checkout_pins_naming_the_fix_and_exits_1(
@@ -199,18 +200,22 @@ class DoctorTest(BlockCase):
 
 
 class ReadyTest(BlockCase):
-    def ready_on(self, sha, ok, head="feat/x"):
+    def ready_on(
+        self, sha: str, ok: bool, head: str = "feat/x"
+    ) -> subprocess.CompletedProcess[str]:
         self.pull(REPO, self.main, head, sha)
         return self.ready(REPO, self.ws, self.env, ok)
 
-    def gate_line(self, sha, version, fix="run `epc install` in a task worktree of feat/x"):
+    def gate_line(
+        self, sha: str, version: str, fix: str = "run `epc install` in a task worktree of feat/x"
+    ) -> tuple[str, str]:
         return (
             f"the head {sha[:12]} holds AGENTS.md:{self.line}: block block-one differs from {self.kit_at(version)} "
             f"at word ",
             fix,
         )
 
-    def assert_gate(self, result, sha, version) -> None:
+    def assert_gate(self, result: subprocess.CompletedProcess[str], sha: str, version: str) -> None:
         opening, fix = self.gate_line(sha, version)
         self.assertIn(opening, result.stderr)
         self.assertIn(f"here: {fix}", result.stderr)
@@ -311,7 +316,7 @@ class PlainRepoTest(HostedCase):
         self.addCleanup(shutil.rmtree, self.ws, True)
         self.host_setUp(self.ws, "owner/kit")
 
-    def checkout(self, files):
+    def checkout(self, files: Mapping[str, str | bytes]) -> Path:
         (self.ws / "epicycle.json").write_text(
             json.dumps(
                 {"repos": {"kit": {"remotes": {"origin": "https://github.com/owner/kit.git"}}}}
@@ -322,7 +327,7 @@ class PlainRepoTest(HostedCase):
         self.write(main, files)
         return main
 
-    def write(self, checkout, files):
+    def write(self, checkout: Path, files: Mapping[str, str | bytes]) -> str:
         for rel, text in files.items():
             (checkout / rel).parent.mkdir(parents=True, exist_ok=True)
             (checkout / rel).write_bytes(text if isinstance(text, bytes) else text.encode())

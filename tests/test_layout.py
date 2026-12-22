@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """lib/epicycle/layout.py and the workspace config: checkout paths, places and kinds, commands."""
 
 from __future__ import annotations
@@ -12,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
@@ -38,21 +38,21 @@ ENV.update(
 )
 
 
-def git(*args, cwd) -> None:
+def git(*args: str, cwd: Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True)
 
 
-def workspace_config(repos):
+def workspace_config(repos: list[str]) -> dict[str, Any]:
     return dict(FIXTURE, repos={name: FIXTURE["repos"][name] for name in repos})
 
 
-def write_workspace(root, data):
+def write_workspace(root: Path, data: Mapping[str, object]) -> layout.Workspace:
     root.mkdir(parents=True, exist_ok=True)
     (root / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
     return config.load_workspace(root)
 
 
-def build(root, repos):
+def build(root: Path, repos: list[str]) -> layout.Workspace:
     ws = write_workspace(root, workspace_config(repos))
     for repo in repos:
         primary = layout.path(ws, repo)
@@ -97,7 +97,7 @@ def build(root, repos):
     return ws
 
 
-def off_layout_worktrees(folder):
+def off_layout_worktrees(folder: Path) -> dict[str, tuple[Path, Path]]:
     """Returns {shape: (workspace root, linked worktree of app off the layout's places)}."""
     out = {}
     for shape, repos, rel, branch in (
@@ -113,8 +113,16 @@ def off_layout_worktrees(folder):
     return out
 
 
-def place(directory):
+def located(directory: Path) -> layout.Place:
     found = layout.locate(directory)
+    assert found is not None
+    return found
+
+
+def place(
+    directory: Path,
+) -> tuple[Path, str | None, str | None, str | None, str | None, Path | None]:
+    found = located(directory)
     return (found.workspace.root, found.repo, found.kind, found.folder, found.task, found.root)
 
 
@@ -184,7 +192,7 @@ class LayoutTest(unittest.TestCase):
 
         for directory in (self.ws, self.ws / ".notes", self.ws / ".tasks", self.ws / "feat-data"):
             directory.mkdir(exist_ok=True)
-            found = layout.locate(directory)
+            found = located(directory)
             self.assertEqual(
                 (found.workspace.root, found.repo, found.kind, found.root),
                 (self.ws, None, None, None),
@@ -206,7 +214,7 @@ class LayoutTest(unittest.TestCase):
             (self.ws, "lib", "peer", "feat-data", "1.1", folder / "lib"),
         )
         git("worktree", "unlock", str(folder / "lib"), cwd=self.ws / "main" / "lib")
-        self.assertEqual(layout.locate(folder / "lib").kind, "task")
+        self.assertEqual(located(folder / "lib").kind, "task")
 
     def test_the_layout_names_a_worktree_locked_for_another_reason_by_its_place(self) -> None:
         build(self.ws, ["app", "lib"])
@@ -220,15 +228,13 @@ class LayoutTest(unittest.TestCase):
             cwd=primary,
         )
         git("worktree", "lock", str(self.ws / ".tasks" / "feat-data" / "1.1" / "app"), cwd=primary)
-        self.assertEqual(layout.locate(self.ws / "feat-data" / "app").kind, "feature")
-        self.assertEqual(
-            layout.locate(self.ws / ".tasks" / "feat-data" / "1.1" / "app").kind, "task"
-        )
+        self.assertEqual(located(self.ws / "feat-data" / "app").kind, "feature")
+        self.assertEqual(located(self.ws / ".tasks" / "feat-data" / "1.1" / "app").kind, "task")
 
     def test_the_layout_names_a_feature_worktree_with_a_detached_head_a_feature(self) -> None:
         build(self.ws, ["app", "lib"])
         git("checkout", "-q", "--detach", cwd=self.ws / "feat-data" / "app")
-        self.assertEqual(layout.locate(self.ws / "feat-data" / "app" / "src").kind, "feature")
+        self.assertEqual(located(self.ws / "feat-data" / "app" / "src").kind, "feature")
 
     def test_the_layout_follows_a_relative_gitdir_path_in_a_worktree_s_git_file(self) -> None:
         build(self.ws, ["app", "lib"])
@@ -236,7 +242,7 @@ class LayoutTest(unittest.TestCase):
         gitdir = Path((peer / ".git").read_text().split(":", 1)[1].strip())
         (peer / ".git").write_text(f"gitdir: {os.path.relpath(gitdir, peer)}\n")
         git("rev-parse", "--git-dir", cwd=peer)
-        self.assertEqual(layout.locate(peer / "src").kind, "peer")
+        self.assertEqual(located(peer / "src").kind, "peer")
 
     def test_the_layout_names_a_checkout_s_kind_while_git_is_absent_from_path(self) -> None:
         build(self.ws, ["app", "lib"])
@@ -276,8 +282,8 @@ class LayoutTest(unittest.TestCase):
                     place(worktree / "src" / "deep"), (ws, "app", "feature", None, None, worktree)
                 )
                 primary = ws / "main" / "app"
-                self.assertEqual(layout.locate(primary / "src").root, primary.resolve())
-                self.assertEqual(layout.locate(primary / "src").kind, "primary")
+                self.assertEqual(located(primary / "src").root, primary.resolve())
+                self.assertEqual(located(primary / "src").kind, "primary")
 
     def test_the_layout_gives_no_kind_to_a_clone_a_submodule_or_a_separate_git_dir_checkout_in_a_workspace(
         self,
@@ -312,7 +318,7 @@ class LayoutTest(unittest.TestCase):
                 )
         (self.ws / ".scratch").mkdir()
         git("clone", "-q", str(primary), str(self.ws / ".scratch" / "foo"), cwd=self.tmp)
-        self.assertIsNone(layout.locate(self.ws / ".scratch" / "foo").root)
+        self.assertIsNone(located(self.ws / ".scratch" / "foo").root)
 
     def test_the_layout_lists_each_linked_worktree_of_a_primary_checkout_wherever_it_sits(
         self,
@@ -390,11 +396,11 @@ class LayoutTest(unittest.TestCase):
         git("init", "-q", cwd=home)
         ws = home / "code" / "ws"
         build(ws, ["app", "lib"])
-        found = layout.locate(ws / "feat-data" / "app" / "src")
+        found = located(ws / "feat-data" / "app" / "src")
         self.assertEqual((found.workspace.root, found.repo, found.kind), (ws, "app", "feature"))
         one = home / "one"
         build(one, ["app"])
-        self.assertEqual(layout.locate(one / "main" / "app").kind, "primary")
+        self.assertEqual(located(one / "main" / "app").kind, "primary")
 
     def test_the_layout_finds_a_workspace_whose_repos_are_empty_or_whose_primary_checkouts_are_absent(
         self,
@@ -407,7 +413,7 @@ class LayoutTest(unittest.TestCase):
         absent = self.tmp / "absent"
         ws = write_workspace(absent, workspace_config(["app", "lib"]))
         layout.path(ws, "app").mkdir(parents=True)
-        found = layout.locate(layout.path(ws, "app"))
+        found = located(layout.path(ws, "app"))
         self.assertEqual((found.workspace.root, found.root, found.kind), (absent, None, None))
         self.assertEqual(sorted(found.workspace.repos), ["app", "lib"])
 

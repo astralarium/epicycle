@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """bin/check-commit-message, and the commit-msg hook running it."""
 
 from __future__ import annotations
@@ -77,7 +75,7 @@ FOOTER_CASES = (
 )
 
 
-def bang_message(paragraph) -> str:
+def bang_message(paragraph: str) -> str:
     return f"feat(app)!: change the format\n\nWhat changed.\n\n{paragraph}\n"
 
 
@@ -88,21 +86,21 @@ class CommitMessageTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.dir)], env=ENV, check=True)
         (self.dir / "epicycle.json").write_text(json.dumps(CONFIG))
 
-    def checker(self, *args):
+    def checker(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(CHECKER), *args], cwd=self.dir, env=ENV, capture_output=True, text=True
         )
 
-    def check(self, message):
+    def check(self, message: str) -> subprocess.CompletedProcess[str]:
         (self.dir / "message").write_text(message)
         return self.checker(str(self.dir / "message"))
 
-    def assert_accepts(self, *messages) -> None:
+    def assert_accepts(self, *messages: str) -> None:
         for message in messages:
             result = self.check(message)
             self.assertEqual(result.returncode, 0, f"{message!r}: {result.stderr}")
 
-    def assert_refuses(self, message, reason) -> None:
+    def assert_refuses(self, message: str, reason: str) -> None:
         result = self.check(message)
         self.assertEqual(result.returncode, 1, f"{message!r} passed")
         self.assertIn(f"commit message: {reason}", result.stderr)

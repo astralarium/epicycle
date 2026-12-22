@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """The feature issue's task lines, base and PRs, as worktree add and task commands keep them."""
 
 from __future__ import annotations
@@ -13,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -21,6 +21,8 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 BIN = ROOT / "tests" / "bin"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
+from hoststub import Json  # noqa: E402
+from hoststub import Reply  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import tracking  # noqa: E402
@@ -46,13 +48,13 @@ ENV.update(
 COMMIT = re.compile(r"[0-9a-f]{12}")
 
 
-def git(*args, cwd):
+def git(*args: str | Path, cwd: str | Path) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=ENV
     ).stdout.strip()
 
 
-def epc_env(env):
+def epc_env(env: Mapping[str, str]) -> dict[str, str]:
     path = env.get("PATH", os.defpath).split(os.pathsep)
     return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
 
@@ -108,7 +110,9 @@ class TaskLineTest(unittest.TestCase):
         text = "## Tasks\n\n- [ ] 1 A: Blocked by #30\n- ~~2 B~~: Cancelled: covered"
         self.assertEqual(tracking.put(text, "1", tracking.STARTED, "In progress"), text)
         self.assertEqual(tracking.put(text, "2", tracking.DONE, "0123456789ab", "B"), text)
-        self.assertEqual(tracking.task_lines(text.split("\n"))["2"], (3, "B", tracking.CANCELLED))
+        self.assertEqual(
+            tracking.task_lines(list(text.split("\n")))["2"], (3, "B", tracking.CANCELLED)
+        )
 
     def test_a_new_line_follows_the_last_task_line_ahead_of_the_next_section(self) -> None:
         self.assertEqual(
@@ -173,7 +177,7 @@ class HostCase(unittest.TestCase):
             self.host.repo(repo)
             self.host.permission(repo, "alice", "write")
 
-    def workspace(self, *names) -> None:
+    def workspace(self, *names: str) -> None:
         (self.ws / "epicycle.json").write_text(
             json.dumps(
                 {
@@ -198,7 +202,9 @@ class HostCase(unittest.TestCase):
             git("push", "-q", str(remote), "main", cwd=source)
             git("clone", "-q", str(remote), str(self.ws / "main" / name), cwd=self.ws)
 
-    def epc(self, *args, ok=True, env=None):
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=self.ws,
@@ -213,24 +219,31 @@ class HostCase(unittest.TestCase):
 
     def feature_issue(
         self,
-        body="## Tasks\n\n- [ ] repo#18.1 First: Planned",
-        number=18,
-        branch="feat/x",
-        repo=REPO,
-        author="alice",
+        body: str = "## Tasks\n\n- [ ] repo#18.1 First: Planned",
+        number: int = 18,
+        branch: str = "feat/x",
+        repo: str = REPO,
+        author: str = "alice",
     ) -> None:
         self.host.issue(repo, number, author, title=f"`{branch}`: a feature", body=body)
 
-    def body(self, path=ISSUE):
+    def body(self, path: str = ISSUE) -> str:
         return self.host.answers[path]["body"]
 
-    def commit(self, checkout, message, name="work.txt"):
+    def commit(self, checkout: Path, message: str, name: str = "work.txt") -> str:
         (checkout / name).write_text(f"{message}\n")
         git("add", "-A", cwd=checkout)
         git("commit", "-q", "-m", message, cwd=checkout)
         return git("rev-parse", "HEAD", cwd=checkout)
 
-    def task(self, k="1", repo="repo", branch="feat/x", *args, number=18):
+    def task(
+        self,
+        k: int | str = "1",
+        repo: str = "repo",
+        branch: str = "feat/x",
+        *args: str,
+        number: int = 18,
+    ) -> Path:
         task = f"{repo}#{number}.{k}"
         folder = branch.replace("/", "-")
         if not (self.ws / folder / repo).exists():
@@ -240,17 +253,24 @@ class HostCase(unittest.TestCase):
         self.commit(checkout, f"wip {task}", name=f"{task}.txt")
         return checkout
 
-    def landed(self, repo="repo"):
+    def landed(self, repo: str = "repo") -> str:
         return git("rev-parse", "refs/heads/feat/x", cwd=self.ws / "main" / repo)[:12]
 
-    def unchecked(self, task, commit, branch="feat/x", issue=f"{REPO}#18", missing="") -> str:
+    def unchecked(
+        self,
+        task: str,
+        commit: str,
+        branch: str = "feat/x",
+        issue: str = f"{REPO}#18",
+        missing: str = "",
+    ) -> str:
         missing = f", and {branch} of {missing} has no PR" if missing else ""
         return (
             f"{issue}: task {task} landed as {commit} and its line is unchecked{missing}; run "
             f"`epc task finish {task} {branch}`\n"
         )
 
-    def based(self, base_line):
+    def based(self, base_line: str) -> str:
         self.workspace("repo")
         self.feature_issue(number=17)
         self.feature_issue(
@@ -264,7 +284,7 @@ class HostCase(unittest.TestCase):
         self.epc("worktree", "add", "feat/y", "--base", "feat/x")
         return self.commit(self.ws / "feat-y" / "repo", "feat: second\n\nTask: repo#18.2")[:12]
 
-    def drop_feature(self, branch) -> None:
+    def drop_feature(self, branch: str) -> None:
         primary = self.ws / "main" / "repo"
         git("worktree", "remove", str(self.ws / branch.replace("/", "-") / "repo"), cwd=primary)
         git("branch", "-q", "-D", branch, cwd=primary)
@@ -1059,15 +1079,22 @@ PATCH_BODY = (
 
 
 class FeaturePullTest(HostCase):
-    def pulls(self, repo=REPO):
+    def pulls(self, repo: str = REPO) -> dict[int, Json]:
         return dict(self.host.pulls.get(repo, {}))
 
-    def made(self, repo=REPO):
+    def made(self, repo: str = REPO) -> Json:
         posted = [path for path, _ in self.host.writes if path == f"/repos/{repo}/pulls"]
         self.assertEqual(len(posted), 1, self.host.writes)
         return max(self.host.pulls[repo].values(), key=lambda entry: entry["number"])
 
-    def land(self, k="1", repo="repo", ok=True, number=18, sections=True):
+    def land(
+        self,
+        k: str = "1",
+        repo: str = "repo",
+        ok: bool = True,
+        number: int = 18,
+        sections: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
         self.task(k, repo, number=number)
         given = ["--file", self.sections()] if number == 0 and sections else []
         return self.epc(
@@ -1081,12 +1108,12 @@ class FeaturePullTest(HostCase):
             ok=ok,
         )
 
-    def sections(self):
+    def sections(self) -> str:
         path = self.ws / "sections.md"
         path.write_text(PATCH_SECTIONS)
         return str(path)
 
-    def epic(self, *repos) -> None:
+    def epic(self, *repos: str) -> None:
         self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(REPO, 33, (REPO, 18))
         for number, repo in enumerate(repos, 1):
@@ -1153,7 +1180,7 @@ class FeaturePullTest(HostCase):
         self.land()
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
-    def epic_of_12(self, epic_repo=REPO) -> None:
+    def epic_of_12(self, epic_repo: str = REPO) -> None:
         self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {epic_repo}#33")
         self.host.issue(epic_repo, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(epic_repo, 33, (REPO, 12))
@@ -1449,7 +1476,13 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["head"]["repo"]["full_name"], REPO)
 
     def chained(
-        self, base, w_state="closed", w_pull=(), draft_w=False, v_author="alice", v_pull=()
+        self,
+        base: str,
+        w_state: str = "closed",
+        w_pull: Mapping[str, Any] | tuple[()] = (),
+        draft_w: bool = False,
+        v_author: str = "alice",
+        v_pull: Mapping[str, Any] | tuple[()] = (),
     ) -> None:
         self.workspace("repo")
         if base != "main":
@@ -1467,13 +1500,14 @@ class FeaturePullTest(HostCase):
             created="2026-01-03T00:00:00Z",
             **dict(v_pull),
         )
+        w_fields: dict[str, Any] = {"body": "- Feature: #17", **dict(w_pull)}
         self.host.pull(
             REPO,
             21,
             "alice",
             head="feat/w",
             merged=True,
-            **{"body": "- Feature: #17", **dict(w_pull)},
+            **w_fields,
         )
         if draft_w:
             self.host.pull(REPO, 22, "alice", head="feat/w", body="- Feature: #17", draft=True)
@@ -1650,7 +1684,7 @@ class FeaturePullTest(HostCase):
             "`epc task finish repo#0.1 feat/x --file <sections> [--epic <n>]`\n",
         )
 
-    def pushed_patch(self):
+    def pushed_patch(self) -> str:
         self.workspace("repo")
         self.epc("worktree", "add", "feat/x")
         head = self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: repo#0.1")
@@ -2035,15 +2069,15 @@ class FeaturePullTest(HostCase):
 
 
 class SettleTest(HostCase):
-    def base(self, number):
+    def base(self, number: int) -> str:
         return self.host.pulls[REPO][number]["base"]["ref"]
 
-    def closed(self, path=ISSUE):
+    def closed(self, path: str = ISSUE) -> bool:
         return any(
             written == path and data.get("state") == "closed" for written, data in self.host.writes
         )
 
-    def stacked(self, base_state="merged") -> None:
+    def stacked(self, base_state: str = "merged") -> None:
         self.workspace("repo")
         self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
         self.feature_issue(number=17)
@@ -2423,7 +2457,7 @@ class SettleTest(HostCase):
 
 
 class StatusTest(HostCase):
-    def epic(self, *features) -> None:
+    def epic(self, *features: tuple[int, str]) -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(
             REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
@@ -2545,7 +2579,9 @@ class OwnerLineTest(HostCase):
         self.primary = self.ws / "main" / "repo"
         self.host.app(installed=True)
 
-    def add(self, *args, ok=True, app=True):
+    def add(
+        self, *args: str, ok: bool = True, app: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc(
             "worktree", "add", "feat/x", *args, ok=ok, env=self.host.app_env() if app else None
         )
@@ -2555,7 +2591,7 @@ class OwnerLineTest(HostCase):
         git("push", "-q", "origin", "HEAD:refs/heads/feat/x", cwd=self.primary)
         git("reset", "-q", "--hard", "HEAD~1", cwd=self.primary)
 
-    def issue_writes(self):
+    def issue_writes(self) -> list[str]:
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues")]
 
     def test_epc_worktree_add_writes_the_owner_line_naming_the_agents_bot_where_the_feature_issue_holds_none_after_its_base_and_repos_lines(
@@ -2612,7 +2648,7 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED)
         self.published()
 
-        def raced(data):
+        def raced(data: Json) -> Reply:
             self.host.answers[ISSUE]["body"] = data["body"].replace("agents[bot]", "third[bot]")
             return 200, self.host.answers[ISSUE]
 
@@ -2783,7 +2819,7 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED)
         self.published()
 
-        def dropped(data):
+        def dropped(data: Json) -> Reply:
             self.host.answers[ISSUE]["body"] = "## Tasks\n\n- [ ] repo#18.1 First: Planned"
             return 200, self.host.answers[ISSUE]
 
@@ -2813,7 +2849,7 @@ class BodyCheckTest(HostCase):
         super().setUp()
         self.workspace("repo")
 
-    def body_writes(self):
+    def body_writes(self) -> list[str]:
         return [data["body"] for path, data in self.host.writes if path == ISSUE and "body" in data]
 
     def test_epc_task_finish_keeps_a_needs_attention_item_a_peer_adds_between_its_read_and_its_write(

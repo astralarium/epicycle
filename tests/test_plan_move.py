@@ -1,13 +1,13 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """epc plan move and epc plan cancel against a stub GitHub API on 127.0.0.1."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -47,7 +47,9 @@ class PlanMoveCase(HostCase):
         self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 12), (REPO, 13))
         self.host.sub_issues(REPO, 34, (REPO, 14))
 
-    def feature(self, number, branch, body, milestone, status="Todo") -> None:
+    def feature(
+        self, number: int, branch: str, body: str, milestone: str | None, status: str = "Todo"
+    ) -> None:
         self.host.issue(
             REPO,
             number,
@@ -65,23 +67,23 @@ class PlanMoveCase(HostCase):
             )
         )
 
-    def entry(self, number):
+    def entry(self, number: int) -> dict[str, Any]:
         return self.host.issues[REPO][number]
 
-    def subs(self, epic=33):
+    def subs(self, epic: int = 33) -> list[int]:
         return [number for _, number in self.host.subs[(REPO, epic)]]
 
-    def milestone(self, number):
+    def milestone(self, number: int) -> str | None:
         return (self.entry(number)["milestone"] or {}).get("title")
 
-    def refused(self, *args, said):
+    def refused(self, *args: str, said: str) -> subprocess.CompletedProcess[str]:
         run = self.epc("plan", *args, ok=False)
         self.assertEqual(
             (run.returncode, run.stderr), (1, f"epc plan {args[0]}: {said}\n"), run.stdout
         )
         return run
 
-    def epic_writes(self):
+    def epic_writes(self) -> list[str]:
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues/")]
 
 

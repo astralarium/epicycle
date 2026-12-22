@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """The conventions block in fixture consumers, and epc doctor's demands on its files."""
 
 from __future__ import annotations
@@ -8,9 +6,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from test_epicycle import EPC
@@ -37,6 +37,11 @@ SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
 
+TMP: Path
+KIT: Path
+RELEASES: dict[str, str]
+
+
 def setUpModule() -> None:
     global TMP, KIT, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-conventions."))
@@ -58,7 +63,7 @@ def tearDownModule() -> None:
 
 
 class ConventionBlocksTest(unittest.TestCase):
-    def consumer(self, shape):
+    def consumer(self, shape: Path) -> Path:
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         verify = path / ".claude" / "skills" / "verify" / "SKILL.md"
@@ -69,12 +74,14 @@ class ConventionBlocksTest(unittest.TestCase):
         self.epc(path.parent.parent, "install")
         return path
 
-    def epc(self, cwd, *args, ok=True, env=None):
+    def epc(
+        self, cwd: str | Path, *args: object, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = run(EPC, *args, cwd=cwd, env=env or RELEASES, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def installed(self, shape="titled"):
+    def installed(self, shape: str = "titled") -> Path:
         path = self.consumer(SHAPES / shape)
         self.epc(path, "install", "v0.1.0")
         return path

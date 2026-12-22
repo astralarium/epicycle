@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN205
 """The checks `epc` runs in the machine's check turn (lib/epicycle/worktree.py)."""
 
 from __future__ import annotations
@@ -14,7 +12,11 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import test_worktree
 from test_epicycle import EPC
@@ -183,7 +185,7 @@ def tearDownModule() -> None:
     test_worktree.tearDownModule()
 
 
-def records(record):
+def records(record: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
 
 
@@ -207,19 +209,25 @@ class TurnCase(test_worktree.WorktreeTestCase):
                 process.kill()
                 process.wait()
 
-    def until(self, predicate, what) -> None:
+    def until(self, predicate: Callable[[], object], what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
         while not predicate():
             if time.monotonic() > deadline:
                 raise AssertionError(f"timed out waiting for {what}")
             time.sleep(0.02)
 
-    def probe(self):
+    def probe(self) -> str:
         return shlex.join(
             [sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)]
         )
 
-    def start(self, argv, cwd=None, env=None, group=False):
+    def start(
+        self,
+        argv: Sequence[object],
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        group: bool = False,
+    ) -> tuple[subprocess.Popen[bytes], Path, Path]:
         """(the process, the stdout file, the stderr file)."""
         n = len(self.processes)
         out, err = self.dir / f"started-{n}.out", self.dir / f"started-{n}.err"
@@ -236,7 +244,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.processes.append(process)
         return process, out, err
 
-    def hold(self):
+    def hold(self) -> Path:
         """The release file: making it ends the turn."""
         n = len(self.releases)
         started, release = self.dir / f"held-{n}", self.dir / f"release-{n}"
@@ -247,7 +255,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.until(started.exists, "the held turn")
         return release
 
-    def waits(self, argv, cwd):
+    def waits(self, argv: Sequence[object], cwd: Path | None) -> tuple[int, str, str]:
         """(its exit status, its stdout, its stderr)."""
         release = self.hold()
         process, out, err = self.start(argv, cwd=cwd)
@@ -265,10 +273,17 @@ class TurnCase(test_worktree.WorktreeTestCase):
             found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"]
         )
 
-    def epc_argv(self, *args):
+    def epc_argv(self, *args: object) -> list[object]:
         return [sys.executable, "-B", EPC, *args]
 
-    def finish(self, task, *args, ok=True, env=None, cwd=None):
+    def finish(
+        self,
+        task: str,
+        *args: object,
+        ok: bool = True,
+        env: Mapping[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
             [str(a) for a in self.epc_argv("task", "finish", task, "feat/x", "-m", MESSAGE, *args)],
             cwd=cwd or self.ws,
@@ -281,7 +296,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
 
-    def hooked(self, check):
+    def hooked(self, check: str) -> tuple[Path, Path]:
         """(the feature worktree, the task worktree)."""
         ws, feature = self.feature()
         self.set_check(feature, check)
@@ -290,17 +305,17 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.commit(checkout)
         return feature, checkout
 
-    def set_check(self, feature, check) -> None:
+    def set_check(self, feature: Path, check: str) -> None:
         data = json.loads((feature / "epicycle.json").read_text())
         data["check"] = check
         (feature / "epicycle.json").write_text(json.dumps(data))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "chore: set the check", cwd=feature)
 
-    def plain(self, **entry):
+    def plain(self, **entry: object) -> tuple[Path, Path]:
         """(the feature worktree, the task worktree)."""
         return self.plain_task(**entry)[1:]
 
-    def kept(self, feature, checkout, task, head):
+    def kept(self, feature: Path, checkout: Path, task: str, head: str) -> str:
         """The task worktree's branch."""
         self.assertEqual(self.head("HEAD", feature), head)
         branch = f"task/feat/x/{task.replace('#', '-')}"
@@ -308,7 +323,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
         return branch
 
-    def unchanged(self, feature, checkout, task, head, stderr) -> None:
+    def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
         branch = self.kept(feature, checkout, task, head)
         self.assertIn(
             f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}, fix the failure there, then "
@@ -316,7 +331,9 @@ class TurnCase(test_worktree.WorktreeTestCase):
             stderr,
         )
 
-    def refused(self, feature, checkout, task, head, stderr) -> None:
+    def finish_refused(
+        self, feature: Path, checkout: Path, task: str, head: str, stderr: str
+    ) -> None:
         self.kept(feature, checkout, task, head)
         self.assertTrue(
             stderr.endswith(
@@ -327,7 +344,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         )
         self.assertNotIn("fix the failure there", stderr)
 
-    def running(self, *late):
+    def running(self, *late: object) -> tuple[str, Path]:
         """(the command, its started file)."""
         started, release = self.dir / "running-started", self.dir / "running-release"
         self.releases.append(release)
@@ -335,7 +352,9 @@ class TurnCase(test_worktree.WorktreeTestCase):
             [sys.executable, "-B", "-c", RUNNING, str(started), str(release), *map(str, late)]
         ) + "; true", started
 
-    def ended_while_running(self, argv, cwd, started, signum=signal.SIGTERM):
+    def ended_while_running(
+        self, argv: Sequence[object], cwd: Path, started: Path, signum: int = signal.SIGTERM
+    ) -> int:
         """Asserts argv exits 128 + signum; returns the check's pid."""
         process, out, err = self.start(argv, cwd=cwd)
         self.until(started.exists, "the running check")
@@ -346,7 +365,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertNotIn("Traceback", err.read_text())
         return int(started.read_text())
 
-    def ended_before_the_next_take(self, pid) -> None:
+    def ended_before_the_next_take(self, pid: int) -> None:
         result = subprocess.run(
             [str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
             cwd=self.dir,
@@ -357,7 +376,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         )
         self.assertEqual((result.returncode, result.stdout), (0, "ended\n"), result.stderr)
 
-    def end(self, pid) -> None:
+    def end(self, pid: int) -> None:
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -365,7 +384,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.until(lambda: self.gone(pid), f"the process {pid} to end")
 
     @staticmethod
-    def gone(pid):
+    def gone(pid: int) -> bool:
         try:
             with open(f"/proc/{pid}/stat") as stat:
                 data = stat.read()
@@ -394,7 +413,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
 
 
 class WorktreeCheckTurnTest(TurnCase):
-    def checked_merge(self):
+    def checked_merge(self) -> Path:
         """The feature worktree."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
@@ -451,7 +470,7 @@ class WorktreeCheckTurnTest(TurnCase):
 
 
 class MergeTurnTest(TurnCase):
-    def merged(self, feature, name):
+    def merged(self, feature: Path, name: str) -> str:
         """feat/x's head."""
         self.commit(feature)
         head = self.head("HEAD", feature)
@@ -605,7 +624,7 @@ class TaskFinishTurnTest(TurnCase):
         self.assertIn(f"; allow writes to {blocked / 'cache' / 'lock'}", stderr)
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertNotIn("failed (exit", stderr)
-        self.refused(feature, checkout, "plain#1.1", head, stderr)
+        self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_a_landing_the_lock_refuses_keeps_the_feature_branch_and_names_the_rerun_alone(
@@ -708,7 +727,7 @@ class TaskFinishTurnTest(TurnCase):
             ),
             stderr,
         )
-        self.refused(feature, checkout, "app#1.1", head, stderr)
+        self.finish_refused(feature, checkout, "app#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_where_epc_is_missing_from_path_a_landing_refuses_naming_pipx_install_epicycle(
@@ -725,7 +744,7 @@ class TaskFinishTurnTest(TurnCase):
             ),
             stderr,
         )
-        self.refused(feature, checkout, "plain#1.1", head, stderr)
+        self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_a_process_a_check_leaves_running_holds_no_landing(self) -> None:
@@ -761,7 +780,7 @@ class TaskFinishTurnTest(TurnCase):
             f"epc task finish: epc lock refused the check `{self.probe()}`: its line above; feat/x stays at ",
             stderr,
         )
-        self.refused(feature, checkout, "plain#1.1", head, stderr)
+        self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_epc_task_finish_run_inside_a_turn_runs_its_check_inside_that_turn(self) -> None:
@@ -863,7 +882,7 @@ class CheckTurnTest(TurnCase):
         self.assertFalse(self.gone(daemon))
         self.free()
 
-    def killed_with_its_group(self, signum) -> None:
+    def killed_with_its_group(self, signum: int) -> None:
         check, started = self.running()
         checkout = self.plain(check=check)[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
@@ -961,7 +980,7 @@ class CheckTurnTest(TurnCase):
             (1, "epc check: the check `exit 75` failed (exit 1)\n"),
         )
 
-    def script(self, name, script, *args):
+    def script(self, name: str, script: str, *args: object) -> tuple[str, Path]:
         """(the command, its started file)."""
         started, release = self.dir / f"{name}-started", self.dir / f"{name}-release"
         self.releases.append(release)
@@ -1000,7 +1019,7 @@ class CheckTurnTest(TurnCase):
         self.assertLess(time.monotonic() - begun, 5)
         self.ended_before_the_next_take(int(started.read_text()))
 
-    def cleaned_up_when_its_group_is_signalled(self, signum) -> None:
+    def cleaned_up_when_its_group_is_signalled(self, signum: int) -> None:
         log = self.dir / "group-cleanup-log"
         check, started = self.script("group-cleanup", CLEANUP, log, 1)
         checkout = self.plain(check=check)[1]
@@ -1043,7 +1062,7 @@ class CheckTurnTest(TurnCase):
         self.ended_before_the_next_take(pid)
         self.assertEqual(log.read_text(), "TERM\nexit\n")
 
-    def tagged(self, head):
+    def tagged(self, head: str) -> int:
         return int(
             subprocess.run(
                 [sys.executable, "-B", "-c", TAGGED, head, "am"],
@@ -1075,10 +1094,12 @@ class HostTurnTest(HostCase):
         )
         self.git_env = {}
 
-    def epc(self, *args, ok=True, env=None):
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return super().epc(*args, ok=ok, env={**self.git_env, **(env or {})})
 
-    def finish(self):
+    def finish(self) -> subprocess.CompletedProcess[str]:
         return self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
 
     def in_turn(self) -> None:
@@ -1170,13 +1191,15 @@ class ProcessTableTest(unittest.TestCase):
         self.namespace = {}
         exec(worktree.MAP.split("def send")[0], self.namespace)
 
-    def stat(self, pid, ppid, state="S", start=100, name="(a b) c)") -> None:
+    def stat(
+        self, pid: int, ppid: int, state: str = "S", start: int = 100, name: str = "(a b) c)"
+    ) -> None:
         folder = self.proc / str(pid)
         folder.mkdir()
         fields = [state, str(ppid)] + ["0"] * 17 + [str(start)] + ["0"] * 10
         (folder / "stat").write_text(f"{pid} {name} {' '.join(fields)}\n")
 
-    def tree(self, roots=None, proc=None):
+    def tree(self, roots: dict[int, str] | None = None, proc: Path | None = None) -> dict[int, str]:
         self.namespace["PROC"] = str(proc or self.proc)
         return self.namespace["tree"](roots or {})
 
@@ -1238,7 +1261,7 @@ class SignalPassingTest(unittest.TestCase):
                 return 100.0
 
         class Child:
-            def send_signal(self, signum) -> None:
+            def send_signal(self, signum: int) -> None:
                 sent.append(signum)
 
         namespace.update(time=Clock(), child=Child(), end=ended.append)

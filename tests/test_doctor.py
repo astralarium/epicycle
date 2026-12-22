@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """epc doctor (bin/epc): one scope, the workspace, from anywhere in it."""
 
 from __future__ import annotations
@@ -7,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -37,7 +36,7 @@ def tearDownModule() -> None:
 
 
 class DoctorTest(KitTest):
-    def task(self, path, branch="feat/x", task="1.1"):
+    def task(self, path: Path, branch: str = "feat/x", task: str = "1.1") -> Path:
         folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
         git(
             "-c",
@@ -530,7 +529,7 @@ class AppTest(HostCase):
         "and EPICYCLE_APP_KEY\n"
     )
 
-    def configure(self):
+    def configure(self) -> Path:
         """The key's path."""
         folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(mode=0o700)
@@ -540,7 +539,7 @@ class AppTest(HostCase):
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
         return key
 
-    def app_lines(self, run):
+    def app_lines(self, run: subprocess.CompletedProcess[str]) -> list[str]:
         return [
             line
             for line in (run.stdout + run.stderr).splitlines()
@@ -603,6 +602,7 @@ class AppTest(HostCase):
             ("dirname", shutil.which("dirname")),
             ("true", shutil.which("true")),
         ):
+            assert path is not None
             (tools / name).symlink_to(path)
         # The tests' epc, which finds its lib through dirname, serves doctor's `epc lock -- true`.
         (tools / "epc").write_text(f'#!/bin/sh\nexec "{test_epicycle.KIT_BIN / "epc"}" "$@"\n')

@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """The lock folder's sandbox entries the harness writes and the check lock epc doctor takes."""
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ import subprocess
 import sys
 import time
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 import test_epicycle
@@ -34,11 +33,11 @@ def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
-def lock_folder(cache):
+def lock_folder(cache: str | Path) -> Path:
     return Path(os.path.realpath(cache)) / "lock"
 
 
-def roots_table(folder) -> str:
+def roots_table(folder: Path) -> str:
     return f'[sandbox_workspace_write]\nwritable_roots = ["{folder}"]\n'
 
 
@@ -50,19 +49,21 @@ class SandboxSettingsTest(KitTest):
         self.claude = self.ws / harness.CLAUDE_SETTINGS
         self.codex = self.ws / harness.CODEX_CONFIG
 
-    def allowed(self):
+    def allowed(self) -> list[str]:
         return json.loads(self.claude.read_text())["sandbox"]["filesystem"]["allowWrite"]
 
-    def install(self):
+    def install(self) -> subprocess.CompletedProcess[str]:
         return self.epc(self.ws, "install")
 
-    def doctor(self, ok=True, env=None):
+    def doctor(
+        self, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = test_epicycle.run(EPC, "doctor", cwd=self.ws, env=env or self.env, check=False)
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def path_epc(self, script):
+    def path_epc(self, script: str) -> dict[str, str]:
         folder = self.dir / "path-epc"
         folder.mkdir(exist_ok=True)
         epc = folder / "epc"
@@ -112,7 +113,7 @@ class SandboxSettingsTest(KitTest):
         self.install()
         self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
 
-    def assert_reports(self, text, add) -> None:
+    def assert_reports(self, text: str, add: str) -> None:
         report = (
             f"{harness.CODEX_CONFIG} names sandbox_workspace_write and lacks the lock folder in its "
             f"writable_roots; the harness leaves it as it is: add {add}"

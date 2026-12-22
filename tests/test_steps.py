@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """epc next, sync.work and the steps the workspace's state calls for."""
 
 from __future__ import annotations
@@ -43,10 +41,19 @@ class StepsCase(HostCase):
         self.primary = self.ws / "main" / "repo"
         self.count = 0
 
-    def origin(self, repo="repo"):
+    def origin(self, repo: str = "repo") -> Path:
         return self.ws / ".remotes" / f"{repo}.git"
 
-    def make(self, branch, number, pull=None, draft=True, repo="repo", name=None, owner=None):
+    def make(
+        self,
+        branch: str,
+        number: int,
+        pull: int | None = None,
+        draft: bool = True,
+        repo: str = "repo",
+        name: str | None = None,
+        owner: str | None = None,
+    ) -> tuple[Path, str]:
         """A feature worktree of branch with one pushed commit, its issue and, where pull is given,
         its PR.
         Returns (the feature worktree, the head commit)."""
@@ -61,7 +68,16 @@ class StepsCase(HostCase):
             self.pr(branch, number, pull, draft, sha, repo, owner)
         return checkout, sha
 
-    def pr(self, branch, number, pull, draft, sha, repo="repo", owner=None) -> None:
+    def pr(
+        self,
+        branch: str,
+        number: int,
+        pull: int,
+        draft: bool,
+        sha: str,
+        repo: str = "repo",
+        owner: str | None = None,
+    ) -> None:
         """The PR of branch; a ready one passes the gates of epc pr ready."""
         own = f"owner/{repo}"
         self.host.feature(own, number, branch, pull=pull, draft=draft, sha=sha, owner=owner)
@@ -69,7 +85,14 @@ class StepsCase(HostCase):
             git("config", f"branch.{branch}.{CHECKED}", sha, cwd=self.ws / "main" / repo)
             self.host.review_record(own, pull, sha)
 
-    def advance(self, branch="main", name=None, fetch=True, forward=True, repo="repo"):
+    def advance(
+        self,
+        branch: str = "main",
+        name: str | None = None,
+        fetch: bool = True,
+        forward: bool = True,
+        repo: str = "repo",
+    ) -> str:
         """Pushes a commit to origin's branch and returns it; the primary fetches it,
         and for main forwards to it."""
         self.count += 1
@@ -88,24 +111,26 @@ class StepsCase(HostCase):
                 git("merge", "-q", "--ff-only", "origin/main", cwd=primary)
         return sha
 
-    def next(self, ok=True):
+    def next(self, ok: bool = True) -> list[str]:
         run = self.epc("next", ok=ok)
         return run.stdout.splitlines()
 
-    def commands(self, lines=None):
-        return [
-            re.search(r"run `(.*)`$", line).group(1)
-            for line in (self.next() if lines is None else lines)
-        ]
+    def commands(self, lines: list[str] | None = None) -> list[str]:
+        commands = []
+        for line in self.next() if lines is None else lines:
+            found = re.search(r"run `(.*)`$", line)
+            assert found is not None, line
+            commands.append(found.group(1))
+        return commands
 
-    def merges(self):
+    def merges(self) -> list[str]:
         return [command for command in self.commands() if command.startswith("epc worktree")]
 
-    def epic(self, *subs, repo="repo") -> None:
+    def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
         self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
         self.epc("epic", "refresh", f"owner/{repo}#33")
 
-    def merged_origin(self, branch="feat/x") -> None:
+    def merged_origin(self, branch: str = "feat/x") -> None:
         """Merges branch into origin's main without the primary fetching it."""
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
@@ -587,7 +612,7 @@ class StartStepTest(StepsCase):
 
 
 class UnderWayTest(StepsCase):
-    def under_way(self):
+    def under_way(self) -> str:
         checkout, sha = self.make("feat/x", 12, pull=13)
         self.advance(name="feat-x.txt")
         self.epc("worktree", "merge", "feat/x", ok=False)
@@ -608,7 +633,7 @@ class UnderWayTest(StepsCase):
 
 
 class OwnerTest(StepsCase):
-    def ready_with_task(self, owner):
+    def ready_with_task(self, owner: str) -> list[str]:
         self.host.app(installed=True)
         self.make("feat/x", 12, pull=13, draft=False, owner=owner)
         self.epc("task", "start", "repo#12.1", "feat/x")
@@ -658,7 +683,7 @@ class PlanTest(StepsCase):
     def test_epc_next_leaves_every_ref_index_worktree_and_host_item_as_it_was(self) -> None:
         self.scene()
 
-        def state():
+        def state() -> list[str]:
             return [
                 git("for-each-ref", cwd=self.primary),
                 git("worktree", "list", cwd=self.primary),

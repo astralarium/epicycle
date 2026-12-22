@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """The kit's git hooks in consumer checkouts."""
 
 from __future__ import annotations
@@ -14,6 +12,8 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Mapping
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -60,7 +60,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 """
 
 
-def config(**changes):
+def config(**changes: object) -> dict[str, object]:
     """A change to None leaves its field out."""
     data = {"version": "", "commit": "", "check": CHECK}
     for key, value in changes.items():
@@ -68,9 +68,15 @@ def config(**changes):
     return {k: v for k, v in data.items() if v is not None}
 
 
-def run(*args, cwd, env, check=True, **kwargs):
+def run(
+    *args: object,
+    cwd: str | Path,
+    env: Mapping[str, str],
+    check: bool = True,
+    input: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        [str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True, **kwargs
+        [str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True, input=input
     )
     if check and result.returncode != 0:
         raise AssertionError(
@@ -80,11 +86,13 @@ def run(*args, cwd, env, check=True, **kwargs):
     return result
 
 
-def git(*args, cwd, env=None, check=True):
+def git(
+    *args: object, cwd: str | Path, env: Mapping[str, str] | None = None, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     return run("git", *args, cwd=cwd, env=env or ENV, check=check)
 
 
-def take_kit(checkout, data) -> None:
+def take_kit(checkout: Path, data: Mapping[str, object]) -> None:
     for path in KIT_PATHS:
         shutil.copytree(
             ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__")
@@ -93,12 +101,19 @@ def take_kit(checkout, data) -> None:
     git("config", "core.hooksPath", ".epicycle/hooks", cwd=checkout)
 
 
-def consumer(checkout, data, env, branch="main") -> None:
+def consumer(
+    checkout: Path, data: Mapping[str, object], env: Mapping[str, str], branch: str = "main"
+) -> None:
     """The commit skips the hooks."""
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
     git("add", "-A", cwd=checkout)
     git("commit", "-q", "--no-verify", "-m", "chore: take epicycle", cwd=checkout, env=env)
+
+
+# setUpModule's folder and stubs.
+TMP: Path
+STUBS: Path
 
 
 def setUpModule() -> None:
@@ -117,12 +132,12 @@ def tearDownModule() -> None:
 INSTALLED_LFS = shutil.which("git-lfs", path=ENV.get("PATH")) is not None
 
 
-def case_env(base, stub_lfs=True, **extra):
+def case_env(base: Path, stub_lfs: bool = True, **extra: str) -> dict[str, str]:
     path = f"{STUBS}{os.pathsep}{ENV.get('PATH', '')}" if stub_lfs else ENV.get("PATH", "")
     return dict(ENV, PATH=path, KIT_TEST_LFS_LOG=str(base / "lfs.log"), **extra)
 
 
-def lfs_log(base):
+def lfs_log(base: Path) -> str:
     path = base / "lfs.log"
     return path.read_text() if path.exists() else ""
 
@@ -137,8 +152,8 @@ class HookCase(NamedTuple):
 
     sentence: str
     # Steps from a checkout on main holding the kit commit: git arguments or a Write.
-    state: list
-    args: list
+    state: Sequence[list[str] | Write]
+    args: list[str]
     # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
     # The bare remote's default branch.
@@ -146,7 +161,7 @@ class HookCase(NamedTuple):
     # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
     stub_lfs: bool = True
     # Variables for the command.
-    env: tuple = ()
+    env: tuple[tuple[str, str], ...] = ()
     # Whether the case directory (lfs.log, remote.git/, work/) shows the command's effect.
     verify: Optional[Callable[[Path], bool]] = None
 
@@ -211,18 +226,18 @@ COMMENTED_LFS = [
 ]
 
 
-def lfs_got_the_pushed_branch(base):
+def lfs_got_the_pushed_branch(base: Path) -> bool:
     log = lfs_log(base)
     return f"git-lfs pre-push origin {base / 'remote.git'}" in log and any(
         line.startswith("refs/heads/epic/01-data ") for line in log.splitlines()
     )
 
 
-def has_lfs_object(base):
+def has_lfs_object(base: Path) -> bool:
     return any(path.is_file() for path in (base / "remote.git" / "lfs" / "objects").rglob("*"))
 
 
-def lfs_untouched_by_push(base):
+def lfs_untouched_by_push(base: Path) -> bool:
     return "pre-push" not in lfs_log(base)
 
 
@@ -419,7 +434,7 @@ STUB_LFS_UPLOAD_CASES = [
 ]
 
 
-def wait_for(path, seconds=20) -> bool:
+def wait_for(path: Path, seconds: float = 20) -> bool:
     deadline = time.monotonic() + seconds
     while not path.exists():
         if time.monotonic() > deadline:
@@ -428,7 +443,7 @@ def wait_for(path, seconds=20) -> bool:
     return True
 
 
-def hook_outcome(base, case, linked):
+def hook_outcome(base: Path, case: HookCase, linked: bool) -> str | None:
     """The failure message of one hook case, or None when it holds.
 
     linked: the case runs in linked worktree work/ while linked worktree other/ of the repository
@@ -502,7 +517,7 @@ def hook_outcome(base, case, linked):
 
 
 class HookCaseTest(unittest.TestCase):
-    def outcomes(self, cases, linked) -> None:
+    def outcomes(self, cases: Sequence[HookCase], linked: bool) -> None:
         base = Path(tempfile.mkdtemp(dir=TMP))
         with ThreadPoolExecutor() as pool:
             results = list(
@@ -557,7 +572,7 @@ class PushRefusalTest(unittest.TestCase):
 
 
 class ConfigTest(unittest.TestCase):
-    def refusal(self, **changes):
+    def refusal(self, **changes: object) -> str:
         with self.assertRaises(kit_config.ConfigError) as raised:
             kit_config.Config(config(**changes))
         return str(raised.exception)
@@ -609,7 +624,7 @@ class ConfigTest(unittest.TestCase):
         kit_config.Config(config(checkout={"setup": "true"}))
 
 
-def restricted_path(directory):
+def restricted_path(directory: Path) -> str:
     directory.mkdir()
     for tool in ("git", "python3", "bash", "sh", "cat", "tr", "dirname", "sleep"):
         found = sys.executable if tool == "python3" else shutil.which(tool, path=ENV.get("PATH"))
@@ -623,12 +638,14 @@ class HookTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = case_env(self.dir)
 
-    def commit(self, work, message, ok=True, env=None):
+    def commit(
+        self, work: Path, message: str, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = git("commit", "-q", "-m", message, cwd=work, env=env or self.env, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def check_log(self, work):
+    def check_log(self, work: Path) -> list[str]:
         path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "check.log"
         return path.read_text().split() if path.exists() else []
 
@@ -694,7 +711,7 @@ class HookTest(unittest.TestCase):
         self.commit(work, "docs: add notes")
         self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
 
-    def marked_consumer(self, conventions):
+    def marked_consumer(self, conventions: str) -> Path:
         work = self.dir / "work"
         work.mkdir()
         marker = "<!-- epicycle:conventions -->\n"
@@ -712,7 +729,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())])
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def lfs_consumer(self, lfs):
+    def lfs_consumer(self, lfs: bool) -> Path:
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)

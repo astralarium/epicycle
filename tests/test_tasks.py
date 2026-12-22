@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """epc task add, edit, block, unblock, start, finish, cancel and view, and worktree remove."""
 
 from __future__ import annotations
@@ -10,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from test_review import FINDINGS
 from test_tracking import ENV
@@ -31,18 +30,18 @@ PATCH_FIX = (
 
 
 class TaskCase(HostCase):
-    def feature(self, body=BODY) -> None:
+    def feature(self, body: str = BODY) -> None:
         self.workspace("repo")
         self.feature_issue(body=body, number=12)
 
-    def refused(self, *args, said) -> None:
+    def refused(self, *args: str, said: str) -> None:
         run = self.epc("task", *args, ok=False)
         self.assertEqual(
             (run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout
         )
         self.assertNotIn("Traceback", run.stderr)
 
-    def section(self, name, text):
+    def section(self, name: str, text: str) -> str:
         path = self.ws / name
         path.write_text(text)
         return str(path)
@@ -50,7 +49,9 @@ class TaskCase(HostCase):
     def unwritten(self) -> None:
         self.assertEqual([path for path, _ in self.host.writes if path == ISSUE], [])
 
-    def finish_patch(self, branch, message, *args, ok=True):
+    def finish_patch(
+        self, branch: str, message: str, *args: str, ok: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc(
             "task",
             "finish",
@@ -434,12 +435,12 @@ DOWN = {"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"}
 
 
 class TaskStartCase(TaskCase):
-    def started(self, body=BODY):
+    def started(self, body: str = BODY) -> Path:
         self.feature(body)
         self.epc("worktree", "add", "feat/x")
         return self.ws / "feat-x" / "repo"
 
-    def checkout(self, task="repo#12.2", branch="feat/x"):
+    def checkout(self, task: str = "repo#12.2", branch: str = "feat/x") -> Path:
         return self.ws / ".tasks" / branch.replace("/", "-") / task.replace("#", "-") / "repo"
 
     def no_task(self) -> None:
@@ -715,10 +716,12 @@ class TaskTakeTest(TaskStartCase):
         super().setUp()
         self.host.app(installed=True)
 
-    def start(self, *args, ok=True, app=True):
+    def start(
+        self, *args: str, ok: bool = True, app: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc("task", "start", *args, ok=ok, env=self.host.app_env() if app else None)
 
-    def held(self, body):
+    def held(self, body: str) -> Path:
         feature = self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
         return feature
@@ -866,7 +869,7 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def taken(self, off_branch):
+    def taken(self, off_branch: bool) -> tuple[str, str]:
         """Returns (its task branch's start, its head)."""
         feature = self.held(
             BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
@@ -927,7 +930,7 @@ class TaskFinishTest(TaskStartCase):
         )
         self.assertFalse((self.ws / ".tasks").exists())
 
-    def committed_task(self):
+    def committed_task(self) -> Path:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1410,7 +1413,7 @@ class PatchFeatureTest(TaskStartCase):
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
 
-    def converted(self, branch="fix/y"):
+    def converted(self, branch: str = "fix/y") -> tuple[int, int]:
         """Returns (the PR, the issue)."""
         self.finish_patch(branch, "fix: y")
         pull = max(self.host.pulls[REPO])
@@ -1494,13 +1497,15 @@ CANCELLED = BODY.replace(
 
 
 class TaskCancelTest(TaskStartCase):
-    def cancelled(self):
+    def cancelled(self) -> Path:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         return self.checkout()
 
-    def cancel(self, *args, ok=True, env=None):
+    def cancel(
+        self, *args: str, ok: bool = True, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc("task", "cancel", *args, ok=ok, env=env)
 
     def kept(self) -> None:
@@ -1685,7 +1690,7 @@ class TaskCancelTest(TaskStartCase):
         self.kept()
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def patch(self, state) -> None:
+    def patch(self, state: str | None) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         feature = self.ws / "fix-y" / "repo"
@@ -1861,18 +1866,18 @@ EPIC = "## Decisions\n\n- **Epic rule.** The epic decides.\n"
 
 
 class TaskViewTest(TaskStartCase):
-    def view(self, *args):
+    def view(self, *args: str) -> list[str]:
         return self.epc("task", "view", *args).stdout.splitlines()
 
-    def file(self, name, text):
+    def file(self, name: str, text: str) -> str:
         path = self.ws / name
         path.write_text(text)
         return str(path)
 
-    def head(self, ref):
+    def head(self, ref: str) -> str:
         return git("rev-parse", ref, cwd=self.ws / "main" / "repo")[:12]
 
-    def epic(self, author="alice") -> None:
+    def epic(self, author: str = "alice") -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
 
@@ -1960,7 +1965,7 @@ class TaskViewTest(TaskStartCase):
             ],
         )
 
-    def recorded(self, task, claim, at, head, sheet) -> None:
+    def recorded(self, task: str, claim: str, at: str, head: str, sheet: bool) -> None:
         rounds = [
             {
                 "ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],

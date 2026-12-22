@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202
 """epc convert (bin/epc, lib/epicycle/workspace.py): a workspace built around checkouts in place."""
 
 from __future__ import annotations
@@ -14,7 +12,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from collections.abc import Mapping
 from pathlib import Path
+from types import FunctionType
+from typing import Any
+from typing import NoReturn
 from unittest import mock
 
 from test_clone import SETUP
@@ -28,13 +31,22 @@ from test_epicycle import git
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from typing import NoReturn
-
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
+
+# What snapshot returns, and the same with a mtime left out.
+Snapshot = dict[str, tuple["str | bytes | None", int, int]]
+Unstamped = dict[str, tuple["str | bytes | None", int, "int | None"]]
+
+
+# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+TMP: Path
+KIT_REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
 
 
 def setUpModule() -> None:
@@ -47,7 +59,7 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def without(tree, *prefixes):
+def without(tree: Snapshot, *prefixes: str) -> Snapshot:
     return {
         path: entry
         for path, entry in tree.items()
@@ -55,22 +67,22 @@ def without(tree, *prefixes):
     }
 
 
-def unrefreshed(tree, git_dir):
+def unrefreshed(tree: Snapshot, git_dir: str) -> Unstamped:
     tree = without(tree, f"{git_dir}/index")
     content, mode, _ = tree[git_dir]
     return dict(tree, **{git_dir: (content, mode, None)})
 
 
-def unstamped(tree, folder):
+def unstamped(tree: Snapshot, folder: str) -> Unstamped:
     content, mode, _ = tree[folder]
     return dict(tree, **{folder: (content, mode, None)})
 
 
-def unstamped_files(tree):
+def unstamped_files(tree: Snapshot) -> Unstamped:
     return {path: (content, mode, None) for path, (content, mode, _) in tree.items()}
 
 
-def unstamped_folders(tree):
+def unstamped_folders(tree: Snapshot) -> Unstamped:
     return {
         path: (content, mode, None if content is None else mtime)
         for path, (content, mode, mtime) in tree.items()
@@ -91,7 +103,12 @@ class ConvertTest(unittest.TestCase):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def remote(self, config=None, name="app", files=None):
+    def remote(
+        self,
+        config: Mapping[str, object] | None = None,
+        name: str = "app",
+        files: Mapping[str, Path] | None = None,
+    ) -> Path:
         """config is the epicycle.json; files map path -> source file copied in."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -110,7 +127,7 @@ class ConvertTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def pinned(self, name="app"):
+    def pinned(self, name: str = "app") -> Path:
         return self.remote(
             {
                 "version": "v0.9.0",
@@ -121,27 +138,31 @@ class ConvertTest(unittest.TestCase):
             name=name,
         )
 
-    def checkout(self, remote, path, env=None):
+    def checkout(self, remote: Path, path: Path, env: Mapping[str, str] | None = None) -> Path:
         run("git", "clone", "-q", remote, path, cwd=self.dir, env=env)
         return path
 
-    def run_convert(self, *args, cwd, env=None):
+    def run_convert(
+        self, *args: object, cwd: Path, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return run(
             sys.executable, "-B", EPC, "convert", *args, cwd=cwd, env=env or self.env, check=False
         )
 
-    def convert(self, *args, cwd, env=None):
+    def convert(
+        self, *args: object, cwd: Path, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         result = self.run_convert(*args, cwd=cwd, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def refused(self, *args, cwd):
+    def refused(self, *args: object, cwd: Path) -> str:
         result = self.run_convert(*args, cwd=cwd)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def unwritable(self, folder):
+    def unwritable(self, folder: Path) -> Callable[[], None]:
         """The returned call, also a cleanup, restores the mode it found."""
         mode = stat.S_IMODE(folder.stat().st_mode)
         folder.chmod(mode & ~0o222)
@@ -162,10 +183,10 @@ class ConvertTest(unittest.TestCase):
         self.unwritable(restored)()
         self.assertEqual(stat.S_IMODE(restored.stat().st_mode), 0o775)
 
-    def config(self, ws):
+    def config(self, ws: Path) -> dict[str, Any]:
         return json.loads((ws / "epicycle.json").read_text())
 
-    def hooks_dir(self, checkout):
+    def hooks_dir(self, checkout: Path) -> Path:
         return checkout / git("rev-parse", "--git-common-dir", cwd=checkout) / "hooks"
 
     def test_epc_convert_called_from_a_subfolder_converts_the_checkout_holding_it(self) -> None:
@@ -442,7 +463,9 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def bare_project(self, proj, *options, worktree_config=False, git_dir=".bare"):
+    def bare_project(
+        self, proj: Path, *options: str, worktree_config: bool = False, git_dir: str = ".bare"
+    ) -> Path:
         """options go to git clone."""
         remote = self.dir / "app.git"
         if not remote.exists():
@@ -540,7 +563,7 @@ class ConvertTest(unittest.TestCase):
         self.assertNotIn("check out main", result.stdout)
         self.assertEqual(snapshot(self.outside), before)
 
-    def assert_folds_a_bare_project(self, proj, dropped_reflog) -> None:
+    def assert_folds_a_bare_project(self, proj: Path, dropped_reflog: bool) -> None:
         (proj / "main" / "work.txt").write_text("uncommitted\n")
         dropped = f"epc: drop the HEAD reflog of {proj / 'main'}, which the reftable format keeps"
         (self.assertIn if dropped_reflog else self.assertNotIn)(
@@ -588,7 +611,7 @@ class ConvertTest(unittest.TestCase):
         )
         real = subprocess.run
 
-        def listed_without_bare(args, **kwargs):
+        def listed_without_bare(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             if args[-4:] == ["worktree", "list", "--porcelain", "-z"]:
                 return subprocess.CompletedProcess(args, 0, listing, "")
             return real(args, **kwargs)
@@ -879,8 +902,12 @@ class ConvertTest(unittest.TestCase):
         plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
         place, handler = workspace.place, signal.getsignal(signal.SIGTERM)
 
-        def signalled(*args) -> None:
-            place(*args)
+        def signalled(
+            moves: list[workspace.Move],
+            strays: list[workspace.Worktree],
+            linked: dict[str, list[workspace.Worktree]],
+        ) -> None:
+            place(moves, strays, linked)
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
@@ -912,8 +939,12 @@ class ConvertTest(unittest.TestCase):
         plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
         place = workspace.place
 
-        def signalled(*args) -> None:
-            place(*args)
+        def signalled(
+            moves: list[workspace.Move],
+            strays: list[workspace.Worktree],
+            linked: dict[str, list[workspace.Worktree]],
+        ) -> None:
+            place(moves, strays, linked)
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
@@ -1073,17 +1104,17 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def rolls_back(self, stops) -> None:
+    def rolls_back(self, stops: list[tuple[FunctionType, type[BaseException]]]) -> None:
         """stops are (stop, the exception place raises) pairs."""
 
-        def fold(proj):
+        def fold(proj: Path) -> list[Path]:
             self.bare_project(proj)
             (proj / "main" / "README.md").write_text("# staged\n")
             git("add", "README.md", cwd=proj / "main")
             (proj / "main" / "untracked.txt").write_text("untracked\n")
             return [proj / "main", proj / "feature"]
 
-        def fresh(proj):
+        def fresh(proj: Path) -> list[Path]:
             remote = self.dir / "app.git"
             run(
                 "git",
@@ -1097,7 +1128,9 @@ class ConvertTest(unittest.TestCase):
             git("worktree", "add", "-q", "-b", "feat/x", proj / "feature", cwd=proj / ".git")
             return [proj / "feature"]
 
-        def state(proj, trees):
+        def state(
+            proj: Path, trees: list[Path]
+        ) -> tuple[object, list[str], list[tuple[Path, bool]]]:
             """The indexes are left out: git status refreshes them."""
             tree = {
                 path: (content, mode)
@@ -1146,12 +1179,12 @@ class ConvertTest(unittest.TestCase):
                         self.assertEqual(state(proj, trees), before)
                 self.assertGreater(at, 5)
 
-    def stopping(self, act):
+    def stopping(self, act: FunctionType) -> FunctionType:
         rename, call_run = os.rename, subprocess.run
 
-        def stop(calls, at):
-            def wrap(real):
-                def call(*args, **kwargs):
+        def stop(calls: list[tuple[object, ...]], at: int) -> dict[str, Callable[..., object]]:
+            def wrap(real: Callable[..., object]) -> Callable[..., object]:
+                def call(*args: object, **kwargs: object) -> object:
                     calls.append(args)
                     out = real(*args, **kwargs)
                     if len(calls) == at:
@@ -1168,8 +1201,8 @@ class ConvertTest(unittest.TestCase):
     def test_a_failed_fold_leaves_the_bare_repo_and_its_worktrees_as_they_were(self) -> None:
         rename, call_git = os.rename, workspace.git
 
-        def failing(calls, at):
-            def call(*args, **kwargs):
+        def failing(calls: list[tuple[object, ...]], at: int) -> dict[str, Callable[..., object]]:
+            def call(*args: Any, **kwargs: Any) -> object:
                 calls.append(args)
                 if len(calls) == at:
                     raise OSError(28, "No space left on device")
@@ -1391,7 +1424,7 @@ class ConvertTest(unittest.TestCase):
         rename = os.rename
         calls = []
 
-        def failing(source, target) -> None:
+        def failing(source: Path, target: Path) -> None:
             calls.append(target)
             if len(calls) == 2:
                 raise OSError(28, "No space left on device")
@@ -1416,7 +1449,7 @@ class ConvertTest(unittest.TestCase):
         rename = os.rename
         calls = []
 
-        def interrupted(source, target) -> None:
+        def interrupted(source: Path, target: Path) -> None:
             calls.append(target)
             if len(calls) == 2:
                 raise KeyboardInterrupt
@@ -1442,7 +1475,7 @@ class ConvertTest(unittest.TestCase):
         rename = os.rename
         calls = []
 
-        def failing(source, target) -> None:
+        def failing(source: Path, target: Path) -> None:
             calls.append(target)
             if len(calls) >= 2:
                 raise OSError(28, "No space left on device")
@@ -1621,11 +1654,11 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def worktree(self, primary, branch, path, *options):
+    def worktree(self, primary: Path, branch: str, path: Path, *options: str) -> Path:
         git("worktree", "add", "-q", *options, "-b", branch, path, cwd=primary)
         return path
 
-    def listed(self, primary):
+    def listed(self, primary: Path) -> list[tuple[Path, bool]]:
         """(path, prunable) of each worktree git lists in the repo of primary."""
         out = []
         for block in git("worktree", "list", "--porcelain", cwd=primary).split("\n\n"):
@@ -1940,7 +1973,7 @@ class ConvertTest(unittest.TestCase):
             [f"setup {app / 'feat-beside' / 'app'}", f"setup {app / 'main' / 'app'}"],
         )
 
-    def features(self, app):
+    def features(self, app: Path) -> tuple[tuple[Path, str], tuple[Path, str]]:
         """Two stacked feature worktrees, each as (path, start)."""
         first = self.worktree(app, "feat/a", self.outside / "app-a")
         (first / "a.txt").write_text("a\n")
@@ -1955,14 +1988,14 @@ class ConvertTest(unittest.TestCase):
             git("rev-parse", "feat/a", cwd=app),
         )
 
-    def base_line(self, main, branch, base, start) -> str:
+    def base_line(self, main: Path, branch: str, base: str, start: str) -> str:
         return (
             f"epc: the feature {branch} of app: base {base}, start {start[:12]}; run "
             f"`git -C {main} config branch.{branch}.epicycleBase {base} && "
             f"git -C {main} config branch.{branch}.epicycleStart {start}`\n"
         )
 
-    def worktree_with_start(self, app, branch, path, start):
+    def worktree_with_start(self, app: Path, branch: str, path: Path, start: str) -> Path:
         git("worktree", "add", "-q", "-b", branch, path, start, cwd=app)
         return path
 
