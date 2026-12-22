@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201
 """bin/epc install, update and doctor in the checkouts of a workspace."""
 
 from __future__ import annotations
@@ -14,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from test_hooks import restricted_path
@@ -25,6 +24,14 @@ FIXTURES = ROOT / "tests" / "fixtures"
 GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
+
+# setUpModule's folder, fixture kit and release commits, and the remote and archives serving them.
+TMP: Path
+KIT: Path
+KIT_FIRST: str
+KIT_SECOND: str
+REMOTE: Path
+ARCHIVES: Path
 
 # The epc the fixture repos' hook shims reach: this checkout's.
 KIT_BIN = ROOT / "tests" / "bin"
@@ -38,7 +45,7 @@ for folder in ("config", "cache"):
     (XDG / folder).mkdir()
 
 
-def isolated_env(environ):
+def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
@@ -81,7 +88,9 @@ Fixture block text with _emphasis_, **strong** words and a
 """
 
 
-def run(*args, cwd, env=None, check=True):
+def run(
+    *args: object, cwd: str | Path, env: Mapping[str, str] | None = None, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True
     )
@@ -92,15 +101,16 @@ def run(*args, cwd, env=None, check=True):
     return result
 
 
-def git(*args, cwd):
+def git(*args: object, cwd: str | Path) -> str:
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def git_reporting(folder, env, version="2.38.1"):
+def git_reporting(folder: Path, env: Mapping[str, str], version: str = "2.38.1") -> dict[str, str]:
     """env with a git first on PATH, in folder, that reports version and hands every other
     command to the git env finds.
     """
     real = shutil.which("git", path=env["PATH"])
+    assert real is not None
     folder.mkdir(parents=True, exist_ok=True)
     fake = folder / "git"
     fake.write_text(
@@ -111,7 +121,7 @@ def git_reporting(folder, env, version="2.38.1"):
     return dict(env, PATH=f"{folder}{os.pathsep}{env['PATH']}")
 
 
-def tree(path):
+def tree(path: str | Path) -> dict[str, tuple[bool, bool, bytes]]:
     """{relative path: (is link, executable, bytes)} for every file under path, bytecode aside."""
     out = {}
     for item in sorted(Path(path).rglob("*")):
@@ -125,13 +135,13 @@ def tree(path):
     return out
 
 
-def commit(path, message) -> None:
+def commit(path: str | Path, message: str) -> None:
     """Commits everything in path, the repo's hooks aside."""
     git("add", "-A", cwd=path)
     git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message, cwd=path)
 
 
-def serve(kit, folder):
+def serve(kit: Path, folder: Path) -> tuple[Path, Path]:
     """(bare remote, archives folder) serving the release tags of the kit checkout kit,
     in folder."""
     remote = folder / f"{kit.name}.git"
@@ -152,7 +162,7 @@ def serve(kit, folder):
     return remote, archives
 
 
-def served(remote, archives, cache):
+def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[str, str]:
     return dict(
         ENV,
         EPICYCLE_CACHE=str(cache),
@@ -161,7 +171,7 @@ def served(remote, archives, cache):
     )
 
 
-def workspace(folder, name, pin=None):
+def workspace(folder: Path, name: str, pin: tuple[str | None, str | None] | None = None) -> Path:
     """The workspace's pin as (version, commit)."""
     config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
@@ -172,19 +182,19 @@ def workspace(folder, name, pin=None):
     return main
 
 
-def block(text, name):
+def block(text: str, name: str) -> str:
     marker = f"<!-- epicycle:{name} -->\n"
     start = text.index(marker) + len(marker)
     return text[start : text.index(marker, start)]
 
 
-def with_block(text, name, content):
+def with_block(text: str, name: str, content: str) -> str:
     marker = f"<!-- epicycle:{name} -->\n"
     start = text.index(marker) + len(marker)
     return text[:start] + content + text[text.index(marker, start) :]
 
 
-def without_blocks(text):
+def without_blocks(text: str) -> str:
     return re.sub(r"(<!-- epicycle:([a-z0-9-]+) -->\n).*?\1", r"\1\1", text, flags=re.S)
 
 
@@ -228,15 +238,22 @@ class KitTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = served(REMOTE, ARCHIVES, self.dir / "cache")
 
-    def epc(self, cwd, *args, ok=True):
+    def epc(
+        self, cwd: str | Path, *args: object, ok: bool | None = True
+    ) -> subprocess.CompletedProcess[str]:
         result = run(EPC, *args, cwd=cwd, env=self.env, check=False)
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
     def consumer(
-        self, name="consumer", pin=None, install=True, ws="ws", workspace_pin=("v0.9.0", None)
-    ):
+        self,
+        name: str = "consumer",
+        pin: tuple[str, str] | None = None,
+        install: bool = True,
+        ws: str = "ws",
+        workspace_pin: tuple[str, str | None] | None = ("v0.9.0", None),
+    ) -> Path:
         """A commit of None in workspace_pin takes the version's;
         install takes v0.9.0 and writes the harness of a pinned workspace.
         """
@@ -257,19 +274,19 @@ class KitTest(unittest.TestCase):
                 self.harness(path)
         return path
 
-    def harness(self, path) -> None:
+    def harness(self, path: Path) -> None:
         self.epc(path.parent.parent, "install")
 
-    def edit_config(self, path, **fields) -> None:
+    def edit_config(self, path: Path, **fields: object) -> None:
         config = json.loads((path / "epicycle.json").read_text())
         config.update(fields)
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
-    def pin(self, path):
+    def pin(self, path: Path) -> tuple[str, str]:
         config = json.loads((path / "epicycle.json").read_text())
         return config["version"], config["commit"]
 
-    def versions(self, path):
+    def versions(self, path: Path) -> list[str]:
         folder = path.parent.parent / ".epicycle"
         return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
@@ -1051,6 +1068,7 @@ class HostTest(KitTest):
             ("git", shutil.which("git", path=ENV.get("PATH"))),
             ("python3", os.path.realpath(sys.executable)),
         ):
+            assert target is not None
             os.symlink(target, self.bin / name)
         self.env["PATH"] = str(self.bin)
         self.log = self.dir / "gh.log"

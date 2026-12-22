@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN202, ANN204, ANN205
 """A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam."""
 
 from __future__ import annotations
@@ -12,23 +10,33 @@ import json
 import os
 import re
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
 import urllib.parse
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
+from typing import Any
+from typing import Literal
 
 PAGE = 30
 GIT = "/git/"
 # The tests' global git config, which git http-backend reads.
 GITCONFIG = Path(__file__).resolve().parent / "fixtures" / "gitconfig"
+# A JSON object, of a request or of an answer.
+Json = dict[str, Any]
+# A write's (status, answer).
+Reply = tuple[int, object]
 
 
-def user(login):
+def user(login: str) -> dict[str, str]:
     return {"login": login}
 
 
@@ -46,7 +54,7 @@ APPROVAL = {
 KEY = []
 
 
-def app_key():
+def app_key() -> str:
     if not KEY:
         folder = Path(tempfile.mkdtemp(prefix="epicycle-key."))
         atexit.register(shutil.rmtree, folder, True)
@@ -68,7 +76,9 @@ class Handler(BaseHTTPRequestHandler):
     server.refused[path] answers each write its status.
     server.status_refused answers each PATCH of a status 422."""
 
-    def date_time_string(self, timestamp=None):
+    server: Server  # ty: ignore[incompatible-mutable-override]
+
+    def date_time_string(self, timestamp: float | None = None) -> str:
         now = self.server.stub.now
         if now is None:
             return super().date_time_string(timestamp)
@@ -79,11 +89,11 @@ class Handler(BaseHTTPRequestHandler):
             usegmt=True,
         )
 
-    def send_header(self, keyword, value) -> None:
+    def send_header(self, keyword: str, value: str) -> None:
         if keyword != "Date" or not self.server.stub.dateless:
             super().send_header(keyword, value)
 
-    def unavailable(self):
+    def unavailable(self) -> bool:
         if self.server.down:
             self.send_response(503)
             self.end_headers()
@@ -146,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
         for action in self.server.after.pop(path, ()):
             action()
 
-    def unauthorized(self):
+    def unauthorized(self) -> bool:
         """Returns whether it answered 401 for a revoked token."""
         revoked = (self.headers.get("Authorization") or "").removeprefix(
             "Bearer "
@@ -179,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         self.write(self.handled(self.server.puts))
 
-    def patched(self, path, data):
+    def patched(self, path: str, data: Json) -> Reply | None:
         if path not in self.server.answers:
             return None
         if "status" in data and path in self.server.status_refused:
@@ -188,10 +198,12 @@ class Handler(BaseHTTPRequestHandler):
         return 200, self.server.answers[path]
 
     @staticmethod
-    def handled(handlers):
+    def handled(
+        handlers: dict[str, Callable[[Json], Reply]],
+    ) -> Callable[[str, Json], Reply | None]:
         return lambda path, data: handlers[path](data) if path in handlers else None
 
-    def write(self, handler) -> None:
+    def write(self, handler: Callable[[str, Json], Reply | None]) -> None:
         """Answers a refused path its server.refused[path] status, else handler(path, data),
         a (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
@@ -225,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer(*answered)
 
-    def answer(self, status, data, headers=None) -> None:
+    def answer(self, status: int, data: object, headers: dict[str, str] | None = None) -> None:
         """Answers status and data as JSON, with headers.
         204 has an empty body, as on GitHub."""
         body = b"" if status == 204 else json.dumps(data).encode()
@@ -237,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.send_body(body)
 
-    def send_body(self, body):
+    def send_body(self, body: bytes) -> bool:
         """Returns True where server.cut closed the connection halfway."""
         cut = self.server.cut and self.command == "GET"
         self.wfile.write(body[: len(body) // 2] if cut else body)
@@ -245,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         return cut
 
-    def log_message(self, *args) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
@@ -255,8 +267,30 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
     # Whether each request runs in a thread of its own; else they run one at a time.
     threaded = False
+    stub: HostStub
+    answers: dict[str, Any]
+    requests: list[str]
+    writes: list[tuple[str, Json]]
+    after: dict[str, list[Callable[[], object]]]
+    between: dict[str, list[Callable[[], object]]]
+    down: bool
+    cut: bool
+    posts: dict[str, Callable[[Json], Reply]]
+    patches: dict[str, Callable[[Json], Reply]]
+    puts: dict[str, Callable[[Json], Reply]]
+    deletes: dict[str, Callable[[Json], Reply]]
+    patch: Callable[[str, Json], None]
+    refused: dict[str, int]
+    status_refused: set[str]
+    # path -> [status, answer, GETs still served, headers]
+    denied: dict[str, list[Any]]
+    unserved: dict[str, int]
+    # path -> [barrier, GETs still to hold]
+    meetings: dict[str, list[Any]]
 
-    def process_request(self, request, client_address) -> None:
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
+    ) -> None:
         if self.threaded:
             super().process_request(request, client_address)
         else:
@@ -338,23 +372,23 @@ class HostStub:
         self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
-    def __enter__(self):
+    def __enter__(self) -> HostStub:
         self.thread.start()
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
         shutil.rmtree(self.xdg, ignore_errors=True)
 
-    def down(self, down=True) -> None:
+    def down(self, down: bool = True) -> None:
         self.server.down = down
 
-    def cut(self, cut=True) -> None:
+    def cut(self, cut: bool = True) -> None:
         self.server.cut = cut
 
-    def refuse(self, path, status=500) -> None:
+    def refuse(self, path: str, status: int | None = 500) -> None:
         """Answers each PATCH, POST, PUT and DELETE of path with status.
         None restores normal answers."""
         if status is None:
@@ -362,7 +396,14 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied", after=0, headers=None) -> None:
+    def deny(
+        self,
+        path: str,
+        status: int | None = 403,
+        message: str = "denied",
+        after: int = 0,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         """Answers each GET of path past the first after with status, message and headers;
         None restores normal answers."""
         if status is None:
@@ -370,7 +411,7 @@ class HostStub:
         else:
             self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
-    def patch(self, path, data) -> None:
+    def patch(self, path: str, data: Json) -> None:
         """Updates the entry at path with data and stamps it at now.
         A milestone number takes that milestone; a PR's base branch its base.
         An issues entry of a PR updates its pulls entry too.
@@ -415,7 +456,7 @@ class HostStub:
         if "state" in data and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
             self.issues[repo][int(rest)]["state"] = data["state"]
 
-    def create_pull(self, repo, data):
+    def create_pull(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items.
         422 for a draft where the repo refuses one, and for a head and base an open PR holds."""
         if data.get("draft") and repo in self.no_drafts:
@@ -448,7 +489,7 @@ class HostStub:
         )
         return 201, self.pulls[repo][number]
 
-    def create_issue(self, repo, data):
+    def create_issue(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/issues: a new issue of the token's login,
         numbered after the repo's items, of the type data names.
         422 for a type the repo's enabled issue types lack."""
@@ -478,21 +519,21 @@ class HostStub:
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
 
-    def issue_types(self, repo, *names, enabled=True) -> None:
+    def issue_types(self, repo: str, *names: str, enabled: bool = True) -> None:
         self.types[repo] = names if enabled else ()
         self.answers[f"/repos/{repo}/issue-types"] = [
             {"id": index, "name": name, "is_enabled": enabled}
             for index, name in enumerate(names, 1)
         ]
 
-    def by_id(self, path):
+    def by_id(self, path: str) -> str:
         match = re.match(r"/repos/([^/]+/[^/]+)(.*)", path)
         if match is None:
             return path
         number = self.repo_ids.setdefault(match.group(1), 500 + len(self.repo_ids))
         return f"/repositories/{number}{match.group(2)}"
 
-    def by_name(self, path):
+    def by_name(self, path: str) -> str:
         match = re.match(r"/repositories/([0-9]+)(.*)", path)
         names = {number: repo for repo, number in self.repo_ids.items()}
         return (
@@ -501,10 +542,10 @@ class HostStub:
             else path
         )
 
-    def actor(self):
+    def actor(self) -> str:
         return self.acting or self.login
 
-    def cli(self, folder) -> str:
+    def cli(self, folder: Path) -> str:
         """Returns the PATH holding folder/gh."""
         gh = folder / "gh"
         gh.write_text(f"""#!{sys.executable}
@@ -521,7 +562,7 @@ sys.exit(answer["status"])
         gh.chmod(0o755)
         return f"{folder}:{os.environ.get('PATH', '')}"
 
-    def gh(self, data):
+    def gh(self, data: Json) -> Json:
         args = data["args"]
         token = data["token"] or self.stored
         if args == ["auth", "token"] and token:
@@ -534,7 +575,7 @@ sys.exit(answer["status"])
             "stderr": f"stub gh: unknown command: {' '.join(args)}\n",
         }
 
-    def assignees(self, repo, number, data, add):
+    def assignees(self, repo: str, number: int, data: Json, add: bool) -> Reply:
         entry = self.issues[repo][number]
         held = [held["login"] for held in entry["assignees"]]
         logins = (
@@ -547,7 +588,7 @@ sys.exit(answer["status"])
             self.pulls[repo][number]["assignees"] = entry["assignees"]
         return (201 if add else 200), entry
 
-    def env(self, token="token"):
+    def env(self, token: str = "token") -> dict[str, str]:
         config, cache, gh = self.xdg / "config", self.xdg / "cache", self.xdg / "gh"
         for folder in (config, cache, gh):
             folder.mkdir(exist_ok=True)
@@ -559,11 +600,17 @@ sys.exit(answer["status"])
             "GH_CONFIG_DIR": str(gh),
         }
 
-    def app_env(self, number=1):
+    def app_env(self, number: int = 1) -> dict[str, str]:
         return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
 
     def app(
-        self, number=1, slug="agents", owner="alice", installed=(), expires=3600, bot=4100
+        self,
+        number: int = 1,
+        slug: str = "agents",
+        owner: str = "alice",
+        installed: Literal[True] | Sequence[str] = (),
+        expires: int = 3600,
+        bot: int = 4100,
     ) -> None:
         """The agents' app numbered number.
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
@@ -595,7 +642,7 @@ sys.exit(answer["status"])
         for repo in installed:
             self.install(repo)
 
-    def installation(self, account) -> None:
+    def installation(self, account: str) -> None:
         number = 100 + len(self.installations)
         self.installations[account] = {
             "id": number,
@@ -606,13 +653,15 @@ sys.exit(answer["status"])
             self.expires, account
         )
 
-    def install(self, repo) -> None:
+    def install(self, repo: str) -> None:
         account = repo.split("/")[0]
         if account not in self.installations:
             self.installation(account)
         self.answers[f"/repos/{repo}/installation"] = self.installations[account]
 
-    def conversion(self, code, number, slug, pem, owner=None) -> None:
+    def conversion(
+        self, code: str, number: int, slug: str, pem: str, owner: str | None = None
+    ) -> None:
         self.server.posts[f"/app-manifests/{code}/conversions"] = lambda data: (
             201,
             {
@@ -625,13 +674,13 @@ sys.exit(answer["status"])
             },
         )
 
-    def bot_app(self, slug, owner, number=2) -> None:
+    def bot_app(self, slug: str, owner: str, number: int = 2) -> None:
         self.answers[f"/apps/{slug}"] = {"id": number, "slug": slug, "owner": user(owner)}
 
-    def git_remote(self, repo, path) -> None:
+    def git_remote(self, repo: str, path: str | Path) -> None:
         self.remotes[repo] = Path(path)
 
-    def serve_git(self, handler) -> None:
+    def serve_git(self, handler: Handler) -> None:
         """Answers a git smart HTTP request through git http-backend.
         A push's requests take a Basic password among self.minted, else 401."""
         path, _, query = handler.path.partition("?")
@@ -640,7 +689,7 @@ sys.exit(answer["status"])
         match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT) :])
         remote = self.remotes.get(match.group(1)) if match else None
         body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
-        if remote is None:
+        if match is None or remote is None:
             handler.answer(404, {"message": "Not Found"})
             return
         password = None
@@ -681,7 +730,7 @@ sys.exit(answer["status"])
         handler.end_headers()
         handler.wfile.write(answer)
 
-    def mint(self, expires, account=None):
+    def mint(self, expires: int, account: str | None = None) -> Reply:
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
@@ -696,15 +745,15 @@ sys.exit(answer["status"])
 
     def issue(
         self,
-        repo,
-        number,
-        author,
-        title="",
-        body="",
-        assignees=(),
-        milestone=None,
-        state="open",
-        created=None,
+        repo: str,
+        number: int,
+        author: str,
+        title: str = "",
+        body: str = "",
+        assignees: Iterable[str] = (),
+        milestone: str | None = None,
+        state: str = "open",
+        created: str | None = None,
     ) -> None:
         """An issue stamped at created (default: now, else 2026-01-01), its body unedited.
         milestone names the title of one of repo's milestones, or any title."""
@@ -747,16 +796,18 @@ sys.exit(answer["status"])
         self.server.posts[assignees] = lambda data: self.assignees(repo, number, data, True)
         self.server.deletes[assignees] = lambda data: self.assignees(repo, number, data, False)
 
-    def set_status(self, repo, number, name="Backlog", refused=False) -> None:
+    def set_status(
+        self, repo: str, number: int, name: str = "Backlog", refused: bool = False
+    ) -> None:
         """refused=True answers each write of the issue's status 422."""
         self.edit(repo, number, status={"name": name})
         path = f"/repos/{repo}/issues/{number}"
         (self.server.status_refused.add if refused else self.server.status_refused.discard)(path)
 
-    def status_name(self, repo, number):
+    def status_name(self, repo: str, number: int) -> str:
         return self.answers[f"/repos/{repo}/issues/{number}"]["status"]["name"]
 
-    def listed_issues(self, repo, params):
+    def listed_issues(self, repo: str, params: dict[str, str]) -> list[Json]:
         state = params.get("state", "open")
         found = [
             entry
@@ -774,7 +825,14 @@ sys.exit(answer["status"])
             )
         return found
 
-    def edit(self, repo, number, time=None, editor=None, **fields) -> None:
+    def edit(
+        self,
+        repo: str,
+        number: int,
+        time: str | None = None,
+        editor: str | None = None,
+        **fields: Any,
+    ) -> None:
         """Sets fields of the PR or issue, and of its pulls entry.
         Stamps it at time (default: now, else 2026-01-01); merged=True merges a PR.
         editor (default: the token's login) makes a body edit."""
@@ -794,19 +852,19 @@ sys.exit(answer["status"])
                 {name: value for name, value in fields.items() if name in pull}, updated_at=time
             )
 
-    def judge(self, repo, number, mergeable) -> None:
+    def judge(self, repo: str, number: int, mergeable: bool | None) -> None:
         """Sets the PR's mergeable on its own read alone, as the host does:
         no list entry holds it and updated_at stays."""
         self.pulls[repo][number]["mergeable"] = mergeable
 
-    def record(self, repo, number, body, time, editor) -> None:
+    def record(self, repo: str, number: int, body: str, time: str, editor: str) -> None:
         """Records editor's body edit at time.
         The first also records the original body, by its author, as GitHub does.
         GraphQL names a bot editor without [bot]."""
         entry = self.issues[repo][number]
         edits = self.edits.setdefault((repo, number), [])
 
-        def actor(login):
+        def actor(login: str) -> dict[str, str]:
             bot = login.endswith("[bot]")
             return {"login": login.removesuffix("[bot]"), "__typename": "Bot" if bot else "User"}
 
@@ -820,7 +878,7 @@ sys.exit(answer["status"])
             )
         edits.insert(0, {"editedAt": time, "diff": body, "editor": actor(editor)})
 
-    def graphql(self, data):
+    def graphql(self, data: Json) -> Reply:
         """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id,
         refused where the repo refuses drafts.
         Else the body and a page of body edits of the item the variables name,
@@ -856,7 +914,7 @@ sys.exit(answer["status"])
             }
         }
 
-    def mutation(self, data):
+    def mutation(self, data: Json) -> Reply:
         draft = "convertPullRequestToDraft" in data["query"]
         found = self.nodes.get(data["variables"].get("id"))
         if found is None:
@@ -876,13 +934,21 @@ sys.exit(answer["status"])
         name = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
         return 200, {"data": {name: {"pullRequest": {"isDraft": draft}}}}
 
-    def stamp(self, repo, number, time) -> None:
+    def stamp(self, repo: str, number: int, time: str | None) -> None:
         for entry in (self.issues[repo][number], self.pulls.get(repo, {}).get(number)):
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
     def event(
-        self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields
+        self,
+        repo: str,
+        number: int,
+        kind: str,
+        time: str | None = None,
+        actor: str | None = None,
+        assigner: str | None = None,
+        assignee: str | None = None,
+        **fields: object,
     ) -> None:
         """An event of the item by actor (default: the login the current write acts as), stamped:
         closed, reopened, merged, assigned, renamed, ….
@@ -891,9 +957,9 @@ sys.exit(answer["status"])
         time = time or self.now
         doer = user(assigner or actor or self.actor())
         if kind in ("assigned", "unassigned"):
-            assignee = user(assignee) if assignee else doer
-            fields.update(assigner=doer, assignee=assignee)
-            doer = assignee
+            held = user(assignee) if assignee else doer
+            fields.update(assigner=doer, assignee=held)
+            doer = held
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
             {"event": kind, "created_at": time, "actor": doer, **fields}
         )
@@ -901,18 +967,18 @@ sys.exit(answer["status"])
 
     def pull(
         self,
-        repo,
-        number,
-        author,
-        base="main",
-        head="feature",
-        head_repo=None,
-        draft=False,
-        merged=False,
-        sha=None,
-        merge_commit=None,
-        mergeable=True,
-        **fields,
+        repo: str,
+        number: int,
+        author: str,
+        base: str = "main",
+        head: str = "feature",
+        head_repo: str | None = None,
+        draft: bool = False,
+        merged: bool = False,
+        sha: str | None = None,
+        merge_commit: str | None = None,
+        mergeable: bool | None = True,
+        **fields: Any,
     ) -> None:
         """A PR; its author as a reviewer is refused.
         head_repo names the repo of a fork's head (default: repo).
@@ -962,7 +1028,7 @@ sys.exit(answer["status"])
         self.server.deletes[requested] = lambda data: self.unrequest_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
 
-    def request_review(self, repo, number, data):
+    def request_review(self, repo: str, number: int, data: Json) -> Reply:
         """POST /repos/<repo>/pulls/<n>/requested_reviewers: adds data's logins;
         422 for the PR's author, as GitHub does."""
         pull = self.pulls[repo][number]
@@ -973,7 +1039,7 @@ sys.exit(answer["status"])
         pull["requested_reviewers"] = held
         return 201, pull
 
-    def unrequest_review(self, repo, number, data):
+    def unrequest_review(self, repo: str, number: int, data: Json) -> Reply:
         """DELETE /repos/<repo>/pulls/<n>/requested_reviewers: drops data's logins."""
         pull = self.pulls[repo][number]
         key = f"/repos/{repo}/pulls/{number}/requested_reviewers"
@@ -984,13 +1050,19 @@ sys.exit(answer["status"])
         ]
         return 200, pull
 
-    def reviewers(self, repo, number):
+    def reviewers(self, repo: str, number: int) -> list[str]:
         return [
             held["login"]
             for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]
         ]
 
-    def commit(self, repo, sha, time, workflows=None) -> None:
+    def commit(
+        self,
+        repo: str,
+        sha: str,
+        time: str | None,
+        workflows: Sequence[str] | dict[str, str] | None = None,
+    ) -> None:
         """A commit at time with no checks.
         workflows, where given, are the files of .github/workflows at every head of repo:
         names, or a dict of name -> text for each file's contents."""
@@ -1018,7 +1090,7 @@ sys.exit(answer["status"])
                     "content": base64.b64encode(text.encode()).decode(),
                 }
 
-    def push(self, repo, number, sha, pusher, time=None) -> None:
+    def push(self, repo: str, number: int, sha: str, pusher: str, time: str | None = None) -> None:
         time = time or self.now
         self.commit(repo, sha, time)
         self.answers[f"/repos/{repo}/commits/{sha}"].update(
@@ -1028,10 +1100,16 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
 
     def check_run(
-        self, repo, sha, name, status="completed", conclusion="success", time=None
+        self,
+        repo: str,
+        sha: str,
+        name: str,
+        status: str = "completed",
+        conclusion: str = "success",
+        time: str | None = None,
     ) -> None:
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
-        run = next((run for run in runs if run["name"] == name), None)
+        run: Json | None = next((run for run in runs if run["name"] == name), None)
         if run is None:
             run = {"name": name}
             runs.append(run)
@@ -1042,12 +1120,21 @@ sys.exit(answer["status"])
             completed_at=(time or self.now) if status == "completed" else None,
         )
 
-    def status(self, repo, sha, context, state, time=None) -> None:
+    def status(
+        self, repo: str, sha: str, context: str, state: str, time: str | None = None
+    ) -> None:
         statuses = self.answers[f"/repos/{repo}/commits/{sha}/status"]["statuses"]
         statuses[:] = [status for status in statuses if status["context"] != context]
         statuses.append({"context": context, "state": state, "updated_at": time or self.now})
 
-    def required(self, repo, branch, ruleset=(), protection=(), protection_checks=()) -> None:
+    def required(
+        self,
+        repo: str,
+        branch: str,
+        ruleset: Sequence[str] = (),
+        protection: Sequence[str] = (),
+        protection_checks: Sequence[str] = (),
+    ) -> None:
         """The status checks branch requires.
         ruleset's contexts come from a ruleset rule,
         protection's from the branch protection's contexts, protection_checks' from its checks.
@@ -1073,21 +1160,21 @@ sys.exit(answer["status"])
 
     def settings(
         self,
-        repo,
-        branch="main",
-        sha="f" * 40,
-        merged=True,
-        reported=(),
-        rules=(),
-        bypass=(),
-        protection=None,
-        limits=(ADMIN_ROLE,),
-        approval=APPROVAL,
-        limit_rules=(),
-        limit_enforcement="active",
-        actions_approve=False,
-        workflow_permissions="read",
-        **fields,
+        repo: str,
+        branch: str = "main",
+        sha: str = "f" * 40,
+        merged: int | None = True,
+        reported: Sequence[str] = (),
+        rules: Sequence[str] = (),
+        bypass: Sequence[str] | None = (),
+        protection: Json | Literal[False] | None = None,
+        limits: Sequence[Json] | None = (ADMIN_ROLE,),
+        approval: Json | None = APPROVAL,
+        limit_rules: Sequence[str] = (),
+        limit_enforcement: str = "active",
+        actions_approve: bool = False,
+        workflow_permissions: str = "read",
+        **fields: object,
     ) -> None:
         """repo's settings, the kit's where unnamed.
         fields override the repo answer's; None leaves one out.
@@ -1209,18 +1296,18 @@ sys.exit(answer["status"])
         for name in [name for name, value in self.answers[path].items() if value is None]:
             del self.answers[path][name]
 
-    def update_workflow(self, path, data):
+    def update_workflow(self, path: str, data: Json) -> Reply:
         self.answers[path].update(data)
         return 204, None
 
-    def rulesets(self, repo):
+    def rulesets(self, repo: str) -> list[Json]:
         prefix = f"/repos/{repo}/rulesets/"
         return sorted(
             (entry for path, entry in self.answers.items() if path.startswith(prefix)),
             key=lambda entry: entry["id"],
         )
 
-    def org_ruleset(self, repo, name) -> None:
+    def org_ruleset(self, repo: str, name: str) -> None:
         """A ruleset of repo's organization named name, with no rule.
         Its repo path refuses a PUT."""
         number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
@@ -1235,7 +1322,7 @@ sys.exit(answer["status"])
             "rules": [],
         }
 
-    def create_ruleset(self, repo, data):
+    def create_ruleset(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/rulesets: a ruleset numbered after repo's.
         Its rules apply on the default branch while it is active and includes it.
         422 for a name another of the repo's own rulesets holds, as GitHub answers."""
@@ -1251,7 +1338,7 @@ sys.exit(answer["status"])
         )
         return self.update_ruleset(repo, number, data, 201)
 
-    def update_ruleset(self, repo, number, data, status=200):
+    def update_ruleset(self, repo: str, number: int, data: Json, status: int = 200) -> Reply:
         """PUT /repos/<repo>/rulesets/<id>: replaces the ruleset.
         Its rules apply on the default branch while it is an active branch ruleset including it."""
         self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(
@@ -1274,7 +1361,7 @@ sys.exit(answer["status"])
         ]
         return status, dict(data, id=number, source_type="Repository")
 
-    def listed_pulls(self, repo, params):
+    def listed_pulls(self, repo: str, params: dict[str, str]) -> list[Json]:
         state = params.get("state", "open")
         return [
             entry
@@ -1288,13 +1375,23 @@ sys.exit(answer["status"])
             )
         ]
 
-    def milestone(self, repo, number, title, description="", state="open") -> None:
+    def milestone(
+        self, repo: str, number: int, title: str, description: str = "", state: str = "open"
+    ) -> None:
         self.milestones.setdefault(repo, []).append(
             {"number": number, "title": title, "description": description, "state": state}
         )
 
     def feature(
-        self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"
+        self,
+        repo: str,
+        number: int,
+        branch: str,
+        pull: int | None = None,
+        draft: bool = True,
+        sha: str | None = None,
+        owner: str | None = None,
+        author: str = "alice",
     ) -> None:
         """An open feature issue titled for branch with task lines,
         and its PR numbered pull when given: ready unless draft,
@@ -1318,13 +1415,13 @@ sys.exit(answer["status"])
                 body=f"- Closes #{number}\n\n## Needs attention\n\nNothing: ready to merge.",
             )
 
-    def epic(self, repo, number, *subs) -> None:
+    def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:
         """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
         self.milestone(repo, 1, "01 Kit", f"Epic: {repo}#{number}")
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
-    def review_record(self, repo, number, sha) -> None:
+    def review_record(self, repo: str, number: int, sha: str) -> None:
         """The feature review record of PR number that lets the review gates of epc pr ready
         pass on sha."""
         data = {
@@ -1339,18 +1436,18 @@ sys.exit(answer["status"])
             "2026-01-01T00:00:00Z",
         )
 
-    def sub_issues(self, repo, number, *refs) -> None:
+    def sub_issues(self, repo: str, number: int, *refs: tuple[str, int]) -> None:
         self.subs[(repo, number)] = list(refs)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]
         ]
 
-    def sub_ref(self, data):
+    def sub_ref(self, data: Json) -> tuple[str, int] | None:
         return next(
             (ref for ref, held in self.ids.items() if held == data.get("sub_issue_id")), None
         )
 
-    def add_sub(self, repo, number, data):
+    def add_sub(self, repo: str, number: int, data: Json) -> Reply:
         """POST /repos/<repo>/issues/<n>/sub_issues: adds the issue sub_issue_id names last;
         422 for an unknown id or one already listed."""
         ref = self.sub_ref(data)
@@ -1361,7 +1458,7 @@ sys.exit(answer["status"])
         self.subs[(repo, number)].append(ref)
         return 201, self.issues[repo][number]
 
-    def move_sub(self, repo, number, data):
+    def move_sub(self, repo: str, number: int, data: Json) -> Reply:
         """PATCH /repos/<repo>/issues/<n>/sub_issues/priority:
         moves the sub-issue sub_issue_id names ahead of before_id's or after after_id's;
         422 for an id the list lacks."""
@@ -1374,7 +1471,7 @@ sys.exit(answer["status"])
         subs.insert(subs.index(anchor) + ("after_id" in data), ref)
         return 200, self.issues[repo][number]
 
-    def remove_sub(self, repo, number, data):
+    def remove_sub(self, repo: str, number: int, data: Json) -> Reply:
         """DELETE /repos/<repo>/issues/<n>/sub_issue: removes the sub-issue sub_issue_id names;
         404 for one the list lacks."""
         ref = self.sub_ref(data)
@@ -1383,11 +1480,19 @@ sys.exit(answer["status"])
         self.subs[(repo, number)].remove(ref)
         return 200, self.issues[repo][number]
 
-    def post_comment(self, repo, number, data):
+    def post_comment(self, repo: str, number: int, data: Json) -> Reply:
         self.comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z")
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
-    def repo(self, repo, private=False, default="main", fork=False, push=True, parent=None) -> None:
+    def repo(
+        self,
+        repo: str,
+        private: bool = False,
+        default: str = "main",
+        fork: bool = False,
+        push: bool = True,
+        parent: str | None = None,
+    ) -> None:
         """A repo with default branch default, a fork where fork,
         a fork of the repo parent where given.
         The token's user writes to it where push.
@@ -1425,14 +1530,21 @@ sys.exit(answer["status"])
         if self.everywhere:
             self.install(repo)
 
-    def forkable(self, upstream, fork, unserved=0, held=False, parentless=False) -> None:
+    def forkable(
+        self,
+        upstream: str,
+        fork: str,
+        unserved: int = 0,
+        held: bool = False,
+        parentless: bool = False,
+    ) -> None:
         """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off,
         created now, and answers 202 with its repo answer.
         Its default branch answers the first unserved GETs 404.
         held: the POST answers fork as the stub serves it.
         parentless: the POST's answer leaves out the parent."""
 
-        def make(data):
+        def make(data: Json) -> Reply:
             if not held:
                 self.repo(
                     fork,
@@ -1450,16 +1562,16 @@ sys.exit(answer["status"])
 
         self.server.posts[f"/repos/{upstream}/forks"] = make
 
-    def served(self, repo, unserved=0) -> None:
+    def served(self, repo: str, unserved: int = 0) -> None:
         default = self.answers[f"/repos/{repo}"]["default_branch"]
         branch = f"/repos/{repo}/branches/{default}"
         self.answers[branch] = {"name": default, "commit": {"sha": "f" * 40}}
         self.server.unserved[branch] = unserved
 
-    def fork_remotes(self, repo, fork, upstream) -> None:
+    def fork_remotes(self, repo: str, fork: str | Path, upstream: str | Path) -> None:
         self.forks[repo] = Path(fork), Path(upstream)
 
-    def merge_upstream(self, repo, data):
+    def merge_upstream(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/merge-upstream:
         fast-forwards data's branch of the fork's bare repo to upstream's,
         as fork_remotes names them; 409 where that fails."""
@@ -1483,7 +1595,7 @@ sys.exit(answer["status"])
             "merge_type": "fast-forward",
         }
 
-    def secret(self, repo, name, environment=None) -> None:
+    def secret(self, repo: str, name: str, environment: str | None = None) -> None:
         place = (
             f"/environments/{urllib.parse.quote(environment, safe='')}"
             if environment
@@ -1493,7 +1605,13 @@ sys.exit(answer["status"])
         secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
         secrets["total_count"] = len(secrets["secrets"])
 
-    def environment(self, repo, name, policies=None, protected=False) -> None:
+    def environment(
+        self,
+        repo: str,
+        name: str,
+        policies: Sequence[tuple[str, str]] | None = None,
+        protected: bool = False,
+    ) -> None:
         """An environment of repo deploying from any branch,
         from protected branches where protected,
         or from the policies given, each (name, type): branch or tag.
@@ -1526,7 +1644,7 @@ sys.exit(answer["status"])
             "secrets": [],
         }
 
-    def file(self, repo, path, text="") -> None:
+    def file(self, repo: str, path: str, text: str = "") -> None:
         self.answers[f"/repos/{repo}/contents/{path}"] = {
             "name": path.rpartition("/")[2],
             "path": path,
@@ -1535,20 +1653,20 @@ sys.exit(answer["status"])
             "content": base64.b64encode(text.encode()).decode(),
         }
 
-    def between(self, path, action) -> None:
+    def between(self, path: str, action: Callable[[], object]) -> None:
         # action runs before the next PATCH of path applies.
         self.server.between.setdefault(path, []).append(action)
 
-    def meet(self, path, count=2, timeout=5) -> None:
+    def meet(self, path: str, count: int = 2, timeout: float = 5) -> None:
         """Holds each of the next count GETs of path until all have come, or for timeout seconds;
         serves each request in a thread of its own from then on."""
         self.server.threaded = True
         self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
 
-    def after_read(self, path, action) -> None:
+    def after_read(self, path: str, action: Callable[[], object]) -> None:
         self.server.after.setdefault(path, []).append(action)
 
-    def comment(self, repo, number, author, body, time) -> None:
+    def comment(self, repo: str, number: int, author: str, body: str, time: str | None) -> None:
         """A comment, stamping the item;
         a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
         self.comment_ids += 1
@@ -1563,7 +1681,15 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
 
-    def review(self, repo, number, author, body, time, state="COMMENTED") -> None:
+    def review(
+        self,
+        repo: str,
+        number: int,
+        author: str,
+        body: str,
+        time: str | None,
+        state: str = "COMMENTED",
+    ) -> None:
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
             {
                 "user": user(author),
@@ -1576,12 +1702,20 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
 
     def review_comment(
-        self, repo, number, author, body, time, path="file.py", line=1, reply_to=None
-    ):
+        self,
+        repo: str,
+        number: int,
+        author: str,
+        body: str,
+        time: str | None,
+        path: str = "file.py",
+        line: int = 1,
+        reply_to: int | None = None,
+    ) -> int:
         """A review comment, returning its id; reply_to: the id of its thread's first comment.
         POST /repos/<repo>/pulls/<n>/comments/<id>/replies adds a reply in its thread."""
         self.comment_ids += 1
-        entry = {
+        entry: Json = {
             "id": self.comment_ids,
             "user": user(author),
             "body": body,
@@ -1601,7 +1735,7 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
         return entry["id"]
 
-    def reply_review(self, repo, number, thread, data):
+    def reply_review(self, repo: str, number: int, thread: int, data: Json) -> Reply:
         found = self.review_comment(
             repo,
             number,
@@ -1612,15 +1746,15 @@ sys.exit(answer["status"])
         )
         return 201, self.answers[f"/repos/{repo}/pulls/{number}/comments"][-1] | {"id": found}
 
-    def association(self, repo, login, value) -> None:
+    def association(self, repo: str, login: str, value: str) -> None:
         """The author_association of the items, comments and reviews login adds to repo
         afterwards (default NONE)."""
         self.associations[(repo, login)] = value
 
-    def associated(self, repo, login):
+    def associated(self, repo: str, login: str) -> str:
         return self.associations.get((repo, login), "NONE")
 
-    def permission(self, repo, login, role) -> None:
+    def permission(self, repo: str, login: str, role: str) -> None:
         """role: admin, maintain, write, triage, read or none."""
         legacy = {"maintain": "write", "triage": "read"}.get(role, role)
         self.answers[f"/repos/{repo}/collaborators/{login}/permission"] = {
@@ -1628,7 +1762,7 @@ sys.exit(answer["status"])
             "role_name": role,
         }
 
-    def permission_requests(self, repo, login):
+    def permission_requests(self, repo: str, login: str) -> int:
         return sum(
             path == f"/repos/{repo}/collaborators/{login}/permission" for path in self.requests
         )
