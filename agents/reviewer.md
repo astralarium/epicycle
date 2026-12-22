@@ -41,7 +41,7 @@ and scratch files go in a `mktemp -d` folder.
 
 ## Findings
 
-**Defects**, one of:
+**Defects**:
 
 - behaviour contradicting the spec, if `AGENTS.md` names one,
   or a spec rule the task owns left unimplemented;
@@ -78,24 +78,27 @@ review them against the code at their base, the host's API and the epic's Decisi
 Read the host's API through `gh api` GET requests alone; write nothing to the host.
 These findings take the place of the Findings lists, and the review runs no check.
 
-**Defects**, one of:
+**Defects**:
 
-- a claim the code or the host's API contradicts;
-- a behaviour in the goal, negatives included, without an acceptance test;
-- an acceptance test of prose;
-- a task needing files outside its list, or a later task's work;
-- a change to the consumer interface without `!`, or `!` on a change that leaves it alone;
-- a foundational change unmarked before or after the next release in its task's Interface field;
-- a `Depends on` that leaves out an open feature bearing on the feature,
-  sets a point its entry leaves unsupported,
-  or waits for a merge where the work needs no merged commit;
-- a task building on another's work without it in its Waits for,
-  or a Waits for disagreeing with its feature's `Depends on`;
-- a Base naming a feature of another repo, or one the plan shows no dependency on;
-- issues contradicting each other or a Decision;
-- an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;
-- an open choice deciding a task;
-- a task verified by `check: <command>` whose change asks for judgement.
+- a claim that the code or the host's API contradicts;
+- a behaviour of the goal, a negative included, that no acceptance test covers;
+- an acceptance test that tests prose;
+- a task that needs files outside its list, or work a later task holds;
+- a change to the consumer interface without `!`,
+  or a `!` on a change that leaves the interface alone;
+- a foundational change whose task's Interface field doesn't say
+  whether it lands before or after the next release;
+- a `Depends on` that misses an open feature whose work the feature uses or would redo;
+- a `Depends on` entry that sets a wait without giving the reason;
+- a `Depends on` entry that waits for a merge where a ready PR would do;
+- a task that uses another task's work but doesn't list that task under Waits for;
+- a task whose Waits for contradicts its feature's `Depends on`;
+- a Base that names a feature in another repo;
+- a Base that names a feature outside the feature's `Depends on`;
+- two issues that contradict each other, or an issue that contradicts a Decision;
+- an open feature the change makes wrong or incomplete, in a Decision or a task;
+- an open choice that decides a task;
+- a task verified by `check: <command>` whose change needs judgement.
 
 **Suggestions**: wording, task split, naming.
 
