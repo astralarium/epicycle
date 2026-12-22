@@ -150,6 +150,24 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
+def compile_bytecode(prefix: str) -> None:
+    """Writes into prefix the bytecode of lib/, the tests and the modules the tests import.
+    A failing compile leaves its module without bytecode."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+    env["PYTHONPYCACHEPREFIX"] = prefix
+    for command in (
+        ["compileall", "-q", str(HERE.parent / "lib")],
+        ["unittest", "discover", "-k", "loads each test module and runs none"],
+    ):
+        subprocess.run(
+            [sys.executable, "-m", *command],
+            cwd=HERE,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+
+
 def start(job: Job, env: dict[str, str]) -> None:
     env = {k: v for k, v in env.items() if k not in ("EPICYCLE_CACHE", lock.MARKER)}
     env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
@@ -282,6 +300,8 @@ def main(args: list[str]) -> int:
         for folder in folders.values():
             os.mkdir(folder)
         env = dict(os.environ, **folders)
+        env["PYTHONPYCACHEPREFIX"] = os.path.join(root, "pycache")
+        compile_bytecode(env["PYTHONPYCACHEPREFIX"])
         for _, jobs in modules:
             for job in jobs:
                 job.profile = count is not None

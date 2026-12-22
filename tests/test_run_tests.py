@@ -75,6 +75,29 @@ class Turn(unittest.TestCase):
 """
 
 
+# Starts the epc beside the suite.
+# Logs that start's import trace and whether json, which the suite imports, has bytecode.
+EPC_SUITE = """import json
+import os
+import subprocess
+import sys
+import unittest
+
+
+class Epc(unittest.TestCase):
+    def test_starts_epc(self):
+        run = subprocess.run(
+            [sys.executable, os.path.join(os.pardir, "bin", "epc"), "-h"],
+            env=dict(os.environ, PYTHONVERBOSE="1"),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        with open(os.environ["RUN_TESTS_LOG"], "a") as out:
+            json.dump([run.stderr, os.path.exists(json.__spec__.cached)], out)
+"""
+
+
 SLOW_SUITE = """import time
 import unittest
 
@@ -376,6 +399,23 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "run-tests: no tests discovered\n")
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_an_epc_that_a_test_starts_reads_the_runs_bytecode_and_the_checkout_gets_none(
+        self,
+    ) -> None:
+        (self.dir / "lib").unlink()
+        for name in ("bin", "lib"):
+            ignore = shutil.ignore_patterns("__pycache__")
+            shutil.copytree(ROOT / name, self.dir / name, ignore=ignore)
+        # The run goes on past a module that does not compile.
+        (self.dir / "lib" / "epicycle" / "unparsable.py").write_text("def (\n")
+        (self.suite / "test_epc.py").write_text(EPC_SUITE)
+        result = self.run_tests(None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        trace, imported = json.loads(self.log.read_text())
+        self.assertRegex(trace, rf"code object from '?{re.escape(str(self.tmp))}/.*/cli\.")
+        self.assertTrue(imported)
+        self.assertEqual(list(self.dir.rglob("__pycache__")), [])
 
     def test_run_tests_leaves_its_temporary_root_empty_of_files(self) -> None:
         result = self.run_tests("passing")
