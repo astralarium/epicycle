@@ -79,9 +79,9 @@ and `tests/lint <path>...` on the files changed.
 
 ## Check per change kind
 
-| Change                                                                                                                                                   | Check            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| any change                                                                                                                                               | `./check`        |
+| Change | Check |
+| -- | -- |
+| any change | `./check` |
 | `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks
@@ -104,6 +104,7 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
   After a change in `blocks/`, update its copy in `AGENTS.md` or this skill to match.
 - `./check` prints each step; a failing step prints its full output.
   The lint prints a line per finding; where it names `tests/lint --fix`, run that.
+  Where it names a missing tool or another version, an agent asks the user.
   The script tests print a line per module;
   a failing job prints its output and the command rerunning it.
   A unittest failure names the test, whose name states the behaviour.

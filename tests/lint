@@ -2,6 +2,8 @@
 """Runs ruff, ty, mdformat and Vale on the kit's Python and Markdown, each at its pinned version.
 
 Usage: tests/lint [--fix] [<path>...]
+  Another option or a folder is refused with the usage line and exit 2.
+  A path no file holds is skipped.
   Without paths: each tracked Python, Markdown and `.md.tmpl` file outside tests/fixtures; the
   Python files include the scripts without an extension.
   Vale alone reads a `.md.tmpl` file, for a model's name.
@@ -11,7 +13,8 @@ Usage: tests/lint [--fix] [<path>...]
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
   A Vale error fails.
   A Vale suggestion prints where its line changed since the base, and never fails.
-  Vale's Python grammar comes from `vale sync`, which needs the network the first time.
+  Where a Python file is read, `vale sync` installs Vale's Python grammar,
+  which needs the network the first time.
 
 Environment: KIT_LINT=skip skips the lint and says so; the tools come from PATH, and a missing one
 or one at another version than its pin fails.
@@ -37,10 +40,12 @@ PINS = {
     "mdformat-frontmatter": "2.3.0",
     "vale": "3.32.0",
 }
-INSTALL = "pip install " + " ".join(
+USAGE = "usage: tests/lint [--fix] [<path>...]"
+INSTALL = "<lint venv>/bin/pip install " + " ".join(
     f"{name}=={version}" for name, version in PINS.items() if name != "vale"
 )
 VALE_INSTALL = f"npm install -g @vale-cli/vale@{PINS['vale']}"
+SETUP = "DEVELOPMENT.md, Setup"
 NOT_FORMATTED = re.compile(
     r'^Error: File\s+"(.*?)"\s+is\s+not\s+formatted', re.MULTILINE | re.DOTALL
 )
@@ -85,7 +90,8 @@ def tool_problem() -> str | None:
     off = [name for name, pin in PINS.items() if found[name] != pin]
     commands = [INSTALL] if any(name != "vale" for name in off) else []
     commands += [VALE_INSTALL] if "vale" in off else []
-    return f"tests/lint: {'; '.join(problems)}; run " + ", then ".join(f"`{c}`" for c in commands)
+    run = "run " + ", then ".join(f"`{c}`" for c in commands)
+    return f"tests/lint: {'; '.join(problems)}; {run} ({SETUP})"
 
 
 def is_fixture(path: str) -> bool:
@@ -155,16 +161,20 @@ def runtime_errors(stderr: str) -> list[str] | None:
     return lines
 
 
-def vale(files: list[str]) -> tuple[list[str], list[tuple[str, int, str]]]:
-    """(error lines, suggestions as (path from ROOT, line, message line)) of Vale over files."""
-    synced = run_tool(["vale", "--no-global", "sync", "--if-needed"], [])
-    if synced.returncode:
-        failed = "tests/lint: installing Vale's Python grammar failed"
-        return [f"{failed}; run `vale --no-global sync`"], []
+def vale(files: list[str], grammar: bool) -> tuple[list[str], list[tuple[str, int, str]]]:
+    """(error lines, suggestions as (path from ROOT, line, message line)) of Vale over files.
+    grammar installs the Python grammar first."""
+    # VALE_CONFIG_PATH replaces .vale.ini, even under --no-global.
+    env = {name: value for name, value in os.environ.items() if name != "VALE_CONFIG_PATH"}
+    if grammar:
+        synced = run_tool(["vale", "--no-global", "sync", "--if-needed"], [], env)
+        if synced.returncode:
+            failed = "tests/lint: installing Vale's Python grammar failed"
+            return [f"{failed}; run `vale --no-global sync`"], []
     # .vale.ini names the scripts by their paths from ROOT.
     root = os.path.realpath(ROOT)
     names = [os.path.relpath(os.path.realpath(f), root) for f in files]
-    run = run_tool(["vale", "--no-global", "--output", "JSON"], names)
+    run = run_tool(["vale", "--no-global", "--output", "JSON"], names, env)
     try:
         report = json.loads(run.stdout or "{}")
     except ValueError:
@@ -280,7 +290,7 @@ def check(
             lines += [line for line in layout.stderr.splitlines() if line]
     suggestions = []
     if python or markdown or templates:
-        errors, suggestions = vale(python + markdown + templates)
+        errors, suggestions = vale(python + markdown + templates, grammar=bool(python))
         lines += errors
     return lines, shown(suggestions)
 
@@ -288,6 +298,10 @@ def check(
 def main(argv: list[str]) -> int:
     do_fix = argv[:1] == ["--fix"]
     paths = argv[1:] if do_fix else argv
+    # A link to a folder is a file of the repo.
+    if any(p.startswith("-") or (os.path.isdir(p) and not os.path.islink(p)) for p in paths):
+        print(USAGE, file=sys.stderr)
+        return 2
     if os.environ.get("KIT_LINT") == "skip":
         print("tests/lint: skipped, KIT_LINT=skip")
         return 0

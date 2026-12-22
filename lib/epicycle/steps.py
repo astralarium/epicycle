@@ -192,10 +192,10 @@ class Reading:
                 tasks.setdefault((place.repo, place.folder), []).append(place)
         found = []
         for place in places:
-            if place.kind != "feature" or place.task is not None:
+            if place.kind != "feature" or place.task is not None or place.folder is None:
                 continue
             # A place of a kind is a checkout of a repo.
-            assert place.repo is not None and place.root is not None and place.folder is not None
+            assert place.repo is not None and place.root is not None
             host, own = tracking.served(self.ws, place.repo)
             primary = layout.path(self.ws, place.repo)
             if host is None or not (primary / ".git").is_dir():

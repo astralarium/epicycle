@@ -809,6 +809,14 @@ class TwoReposTest(StepsCase):
         self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/lib", 14))
         self.assertEqual(self.merges(), [])
 
+    def test_epc_next_prints_its_steps_beside_a_worktree_in_a_folder_named_for_another_repo(
+        self,
+    ) -> None:
+        misplaced = self.ws / "feat-z" / "repo"
+        git("worktree", "add", "-q", "-b", "feat/z", str(misplaced), cwd=self.ws / "main" / "lib")
+        self.advance(fetch=False)
+        self.assertEqual(self.commands(), ["epc sync"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,21 +9,21 @@ You orchestrate: plan, brief subagents,
 read their checks' runs, finish tasks, keep the issues current.
 A result a subagent reports counts once you, or the finishing hook, rerun it.
 
-| Role                                                           | Agent           | Size                                                                                                                  | Effort |
-| -------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- | ------ |
-| Look up, keep the books, edit mechanically                     | any, or inline  | sm                                                                                                                    | low    |
-| Plan an epic                                                   | `planner`       | xl                                                                                                                    | high   |
-| Plan a feature or a change, re-judge a `Depends on`            | `planner`       | lg                                                                                                                    | high   |
-| Review a new epic's plan                                       | two `reviewer`s | xl and lg, the lg-size one on another model family where the harness offers one                                       | high   |
-| Review a new feature's plan                                    | two `reviewer`s | lg and md, the md-size one on another model family where the harness offers one                                       | high   |
-| Review a plan's edits: its rest re-planned, a changed Decision | `reviewer`      | lg                                                                                                                    | medium |
-| Implement a task                                               | `implementer`   | md; lg after two failed attempts                                                                                      | medium |
-| Review a task, a fix task included                             | `reviewer`      | md                                                                                                                    | medium |
-| Feature review                                                 | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches the guard, the hooks, tokens or keys | high   |
-| Epic review, before a release                                  | two `reviewer`s | xl and lg                                                                                                             | high   |
-| Fix review                                                     | `reviewer`      | the review's strongest size                                                                                           | medium |
-| Resolution review                                              | `reviewer`      | lg                                                                                                                    | medium |
-| Rule a dispute                                                 | `reviewer`      | xl                                                                                                                    | high   |
+| Role | Agent | Size | Effort |
+| -- | -- | -- | -- |
+| Look up, keep the books, edit mechanically | any, or inline | sm | low |
+| Plan an epic | `planner` | xl | high |
+| Plan a feature or a change, re-judge a `Depends on` | `planner` | lg | high |
+| Review a new epic's plan | two `reviewer`s | xl and lg, the lg-size one on another model family where the harness offers one | high |
+| Review a new feature's plan | two `reviewer`s | lg and md, the md-size one on another model family where the harness offers one | high |
+| Review a plan's edits: its rest re-planned, a changed Decision | `reviewer` | lg | medium |
+| Implement a task | `implementer` | md; lg after two failed attempts | medium |
+| Review a task, a fix task included | `reviewer` | md | medium |
+| Feature review | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches the guard, the hooks, tokens or keys | high |
+| Epic review, before a release | two `reviewer`s | xl and lg | high |
+| Fix review | `reviewer` | the review's strongest size | medium |
+| Resolution review | `reviewer` | lg | medium |
+| Rule a dispute | `reviewer` | xl | high |
 
 ## Sizing
 

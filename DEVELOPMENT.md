@@ -53,14 +53,14 @@ copy the block between its markers in `AGENTS.md` or the `verify` skill.
 The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
 a missing tool, or one at another version, fails the check:
 
-| Tool                   | Pin    | Holds                                                                                                                                                            |
-| ---------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ruff`                 | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules                        |
-| `ty`                   | 1.5.0  | Python's types                                                                                                                                                   |
-| `mdformat`             | 1.0.0  | Markdown's layout                                                                                                                                                |
-| `mdformat-gfm`         | 1.0.0  | mdformat's GitHub tables                                                                                                                                         |
-| `mdformat-frontmatter` | 2.3.0  | mdformat keeping front matter as written                                                                                                                         |
-| `vale`                 | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
+| Tool | Pin | Holds |
+| -- | -- | -- |
+| `ruff` | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules |
+| `ty` | 1.5.0 | Python's types |
+| `mdformat` | 1.0.0 | Markdown's layout |
+| `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
+| `mdformat-frontmatter` | 2.3.0 | mdformat keeping front matter as written |
+| `vale` | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
 
 Install them once per machine,
 the Python tools into a venv outside the checkout and any temporary folder
@@ -80,14 +80,14 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## Layout
 
-| Path                                                                                                                | Holds                                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `skills/`, `agents/`                                                                                                | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml`                       |
-| `blocks/`                                                                                                           | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
-| `hooks/`                                                                                                            | git hooks                                                                                                                                 |
-| `bin/`                                                                                                              | `epc` and the commit checker                                                                                                              |
-| `lib/`                                                                                                              | modules behind `bin/`                                                                                                                     |
-| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command                                                                                 |
+| Path | Holds |
+| -- | -- |
+| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
+| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `hooks/` | git hooks |
+| `bin/` | `epc` and the commit checker |
+| `lib/` | modules behind `bin/` |
+| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
 
 ## The consumer interface
 
@@ -113,14 +113,14 @@ An adopted repo holds the items below.
 `epc install` writes a missing conventions block and `CLAUDE.md`,
 and, in a task worktree, a missing config:
 
-| Item                                                                                           | Where                                                                                                                                                                                                                                                                                                      |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Conventions                                                                                    | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md`                                                                                                                                                                                                                    |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions          | `AGENTS.md`, after the `conventions` block                                                                                                                                                                                                                                                                 |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections                                                                                                                                                                                      |
-| Kit config                                                                                     | `epicycle.json` (fields: `epc -h`)                                                                                                                                                                                                                                                                         |
-| The check per change kind, the base check and user checks, if any                              | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
-| UI driver, if any                                                                              | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions`                                                                               |
+| Item | Where |
+| -- | -- |
+| Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Kit config | `epicycle.json` (fields: `epc -h`) |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
 `epc update` moves the pin in one change on a branch
@@ -186,11 +186,11 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
 ## Git hooks and agent guard
 
-| Hook         | Refuses                                                                                                                                           |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hook | Refuses |
+| -- | -- |
 | `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
-| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes                                          |
-| `pre-push`   | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref                            |
+| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 
 In the kit, each commit's `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
@@ -214,16 +214,16 @@ and of every fork the one below.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
 
-| Setting                                                                                                                                                                                                     | Why                                                                                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Merge commits only: squash and rebase merging off                                                                                                                                                           | a feature's task commits and their `Task:` trailers stay in the history                                       |
-| Auto-merge off                                                                                                                                                                                              | the user merges each PR                                                                                       |
-| Automatically delete head branches on                                                                                                                                                                       | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base                   |
-| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included                                                                                             | every change reaches it through a PR the user merges                                                          |
-| Its CI checks required, by a ruleset or the branch protection                                                                                                                                               | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
-| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass                                      |
-| No Actions secret a workflow on another branch reads                                                                                                                                                        | the agents' bot pushes branches, whose workflows run                                                          |
-| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off                                                                                                             | a workflow on a branch the bot pushed approves as another account                                             |
+| Setting | Why |
+| -- | -- |
+| Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
+| Auto-merge off | the user merges each PR |
+| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
+| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
+| Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
+| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
+| No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
+| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off | a workflow on a branch the bot pushed approves as another account |
 
 Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
 `non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
@@ -253,17 +253,18 @@ It creates or updates the repo's rulesets `default branch rules`,
 the check before a merge, adds the package tests.
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` with the pinned tools,
-and `./check --full` runs with `KIT_LINT=skip` on Python 3.9, the latest 3.x
-and Debian 12 with its git 2.39.
+and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.
+Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
 The 3.9 job holds what ruff and ty pass:
 a library call newer than 3.9, and a union evaluated at run time.
 
 `tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
 ty reads every Python source either way.
 `tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
-`KIT_LINT=skip` skips the lint and the tests that run its tools, on a machine that lacks them.
+`KIT_LINT=skip` skips the lint and the tests that run its tools.
 A Vale suggestion prints on a line changed since the base and never fails.
-The first run downloads Vale's Python grammar (`vale sync`), which needs the network.
+The first run in each checkout that reads a Python file downloads Vale's Python grammar
+(`vale sync`), which needs the network.
 Fixture marker pairs stay empty;
 `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
 The check per change kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).

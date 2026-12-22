@@ -207,6 +207,35 @@ class ToolTest(ValeTest):
         path = self.project.write("tests/fixtures/f.py", "x=1\n")
         self.passes(self.project.lint(str(path)))
 
+    def test_the_lint_passes_a_compact_table_and_fails_naming_a_padded_one(self) -> None:
+        compact = self.project.write("a.md", "| a | b |\n| -- | -- |\n| value | c |\n")
+        self.passes(self.project.lint(str(compact)))
+        padded = self.project.write("b.md", "| a     | b   |\n| ----- | --- |\n| value | c   |\n")
+        self.fails_naming(self.project.lint(str(padded)), "b.md", "tests/lint --fix")
+
+    def test_the_lint_fails_naming_a_vale_error_that_the_users_vale_config_leaves_out(
+        self,
+    ) -> None:
+        md = self.project.write("a.md", "One. Two.\n")
+        py = self.project.write("a.py", '"""One. Two."""\n')
+        config = self.project.write("user/vale.ini", "[*]\n")
+        result = self.project.lint(str(md), str(py), env={"VALE_CONFIG_PATH": str(config)})
+        self.fails_naming(result, "a.md:1:", "a.py:1:")
+
+    def test_the_lint_refuses_an_option_or_a_folder_with_its_usage_and_skips_a_missing_path(
+        self,
+    ) -> None:
+        path = str(self.project.write("a.py", "x = 1\n"))
+        for args in (("--check",), (path, "--fix"), (str(self.project.root / "lib"),)):
+            with self.subTest(args=args):
+                result = self.project.lint(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""), result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.assertIn("tests/lint [--fix] [<path>...]", result.stderr)
+        link = self.project.root / "link"
+        link.symlink_to("lib")
+        self.passes(self.project.lint(path, str(link), str(self.project.root / "gone.py")))
+
 
 @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
 class TypeTest(ValeTest):
@@ -361,7 +390,7 @@ class ProseTest(ValeTest):
         long = LONG.strip()
         path = self.project.write(
             "a.md",
-            f"---\ndescription: {long}\n---\n\n| {long} |\n| {'-' * len(long)} |\n\n```\n{long}\n```\n",
+            f"---\ndescription: {long}\n---\n\n| {long} |\n| -- |\n\n```\n{long}\n```\n",
         )
         self.passes(self.project.lint(str(path)))
 
@@ -597,6 +626,8 @@ class ToolVersionTest(unittest.TestCase):
         result = self.lint()
         self.one_line(result)
         self.assertIn(f"`{install}`", result.stderr)
+        self.assertIn("<lint venv>/bin/pip install ", result.stderr)
+        self.assertIn("DEVELOPMENT.md, Setup", result.stderr)
         self.pinned()
         (self.bin / "ty").unlink()
         result = self.lint()
@@ -631,15 +662,19 @@ class ToolVersionTest(unittest.TestCase):
                 self.one_line(result)
                 self.assertIn(f"{name} is 0.0.1, not {self.pins[name]}", result.stderr)
 
-    def test_the_lint_fails_in_one_line_naming_vale_sync_where_the_grammar_install_fails(
+    def test_the_lint_installs_vales_grammar_for_python_alone_and_names_vale_sync_where_that_fails(
         self,
     ) -> None:
         self.pinned()
-        self.fake("vale", f"vale version {self.pins['vale']}")
-        with open(self.bin / "vale", "a") as f:
-            f.write('case "$*" in *sync*) echo noise >&2; echo noise; exit 2;; esac\n')
-        target = self.project.write("a.md", "Text.\n")
-        result = self.project.lint(str(target), path=str(self.bin))
+        for name, sync in (("ruff", ""), ("vale", "*sync*) echo noise; exit 2;;")):
+            path = self.bin / name
+            version = path.read_text().splitlines()[1]
+            path.write_text(f'#!/bin/sh\ncase "$*" in\n--version) {version};;\n{sync}\nesac\n')
+        md = self.project.write("a.md", "Text.\n")
+        result = self.project.lint(str(md), path=str(self.bin))
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        py = self.project.write("a.py", "x = 1\n")
+        result = self.project.lint(str(py), path=str(self.bin))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
         self.assertIn("`vale --no-global sync`", result.stdout)

@@ -1,5 +1,5 @@
 wrap = "keep"
 number = true
 
-[plugin.gfm]
+[plugin.tables]
 compact_tables = true
