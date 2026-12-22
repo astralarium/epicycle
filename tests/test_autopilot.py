@@ -630,7 +630,7 @@ class StateTest(PilotCase):
         script = self.ws / "slow-epc"
         script.write_text(
             f"#!/bin/sh\ntrap 'echo term > {stopped}; exit 0' TERM\necho up > {started}\n"
-            "while :; do sleep 0.1; done\n"
+            "n=0; while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done\n"
         )
         script.chmod(0o755)
 
@@ -652,7 +652,7 @@ class StateTest(PilotCase):
         script = self.ws / "slow-epc"
         script.write_text(
             f"#!/bin/sh\ntrap 'echo term > {stopped}; exit 0' TERM\necho up > {started}\n"
-            "while :; do sleep 0.1; done\n"
+            "n=0; while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done\n"
         )
         script.chmod(0o755)
         popen = subprocess.Popen
