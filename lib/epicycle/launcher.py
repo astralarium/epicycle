@@ -271,11 +271,22 @@ def fill(target: Path, commit: str, releases: Releases) -> None:
     releases.store(f"{commit}.tar.gz", data)
 
 
+def compile_library(tree: Path) -> None:
+    """Writes checked-hash bytecode of tree's lib/ for PATH's python3, which runs tree's scripts.
+    Silent: a missing python3 or a failing compile costs a compile at each run."""
+    python = shutil.which("python3")
+    if not python:
+        return
+    command = [python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash"]
+    with contextlib.suppress(OSError):
+        subprocess.run([*command, str(tree / "lib")], capture_output=True)
+
+
 def version_folder(
     folder: str | Path, version: str, commit: str | None = None, releases: Releases | None = None
 ) -> Path:
     """Returns folder where it exists.
-    Fetches a missing one under a temporary name and renames it into place;
+    Fetches a missing one under a temporary name, compiles its lib/ and renames it into place;
     refuses a release whose commit differs from commit."""
     folder = Path(folder)
     if folder.is_dir():
@@ -293,6 +304,7 @@ def version_folder(
         os.umask(umask)
         tmp.chmod(0o777 & ~umask)
         fill(tmp, resolved, releases)
+        compile_library(tmp)
         try:
             os.rename(tmp, folder)
         except OSError:
