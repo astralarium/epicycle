@@ -58,10 +58,13 @@ Run from the checkout root; `epicycle.json` names them.
 - `./check --changed [<base>]`: the verification,
   then `tests/lint` and the script tests of the paths the index changes from `<base>`,
   `HEAD` by default, deleted paths aside (Check per change kind).
+  The index is `EPICYCLE_CHECK_INDEX`, that of the commit in `check.commit`,
+  else the checkout's own.
   `KIT_TEST_JOBS` is 4 by default here.
   Deletions alone run `tests/lint` without a path.
-  With nothing staged and a tracked file changed, it fails: stage by path, then commit.
-  Beside staged paths, it names the tracked files whose unstaged changes the commit leaves out.
+  With the variable unset, nothing staged and a tracked file changed, it fails:
+  stage by path, then commit.
+  Beside staged paths, it names the tracked files whose changes the commit leaves out.
 - `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat and Vale alone
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
@@ -100,7 +103,7 @@ and `tests/lint <path>...` on the files changed.
 | `lib/epicycle/<m>.py` | `test_<m>` where that module exists, and the modules below for `<m>` |
 | `tests/test_<m>.py` | `test_<m>` |
 | `check`, `bin/`, a hook of `hooks/`, `tests/lint`, `tests/run-tests` | the modules below for the script |
-| `agents/`, `skills/`, `packaging/epicycle_bootstrap.py` | the modules below for the path |
+| `agents/`, `skills/`, `packaging/epicycle_bootstrap.py`, the lint's configuration | the modules below for the path |
 | any other path | no test, which the script says |
 
 | Path | Test modules beside `test_<m>` |
@@ -130,7 +133,7 @@ and `tests/lint <path>...` on the files changed.
 | `hooks/pre-commit` | `test_check_turns`, `test_hooks`, `test_shims` |
 | `hooks/pre-push`, `hooks/post-checkout` | `test_hooks`, `test_shims` |
 | `hooks/post-commit`, `hooks/post-merge` | `test_shims` |
-| `tests/lint` | `test_lint` |
+| `tests/lint`, `.vale/`, `.vale.ini`, `ruff.toml`, `ty.toml`, `.mdformat.toml` | `test_lint` |
 | `tests/run-tests` | `test_run_tests` |
 | `agents/` | `test_agents` |
 | `skills/deliver/` | `test_deliver`, `test_model_sizes` |

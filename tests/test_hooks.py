@@ -698,19 +698,40 @@ class HookTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_pre_commit_runs_check_commit_without_the_hooks_git_variables_in_a_linked_worktree(
+    def test_pre_commit_hands_check_commit_the_commits_index_in_place_of_the_hooks_git_variables(
         self,
     ) -> None:
         primary = self.dir / "primary"
         primary.mkdir()
-        check = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env'
+        check = (
+            'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env; '
+            "case $EPICYCLE_CHECK_INDEX in /*) "
+            'GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only >listed;; esac'
+        )
         consumer(primary, config(check={"commit": check}), self.env, branch="park")
         git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.env)
-        work = self.dir / "work"
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        self.commit(work, "feat: add code")
-        self.assertEqual((work / "check.env").read_text(), "unset unset\n")
+
+        for checkout in (primary, self.dir / "work"):
+
+            def committed(*args: str) -> list[str]:
+                (checkout / "listed").unlink(missing_ok=True)
+                git("commit", "-q", "-m", "feat: x", *args, cwd=checkout, env=self.env)
+                return (checkout / "listed").read_text().split()
+
+            def change(text: str, *staged: str) -> None:
+                for name in ("a.txt", "b.txt"):
+                    (checkout / name).write_text(text)
+                git("add", *staged, cwd=checkout)
+
+            with self.subTest(checkout=checkout.name):
+                change("one\n", "a.txt", "b.txt")
+                self.assertEqual(committed(), ["a.txt", "b.txt"])
+                self.assertEqual((checkout / "check.env").read_text(), "unset unset\n")
+                change("two\n", "a.txt")
+                self.assertEqual(committed(), ["a.txt"])
+                self.assertEqual(committed("-a"), ["b.txt"])
+                change("three\n", "b.txt")
+                self.assertEqual(committed("a.txt"), ["a.txt"])
 
     def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self) -> None:
         work = self.dir / "work"

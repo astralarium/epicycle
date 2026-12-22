@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -390,10 +391,16 @@ def joined_ref(checkout: str | Path) -> str | None:
 def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
     """The environment of the check of kind, "commit", "feature" or "pr", in checkout.
     Its base is the merge base of HEAD and the branch the work joins, read from local refs;
-    unset where git names none."""
+    unset where git names none.
+    A commit's check is handed the index git names to the calling hook."""
     env = config.project_env()
     env[environment.CHECK_KIND.name] = kind
     env.pop(environment.CHECK_BASE.name, None)
+    env.pop(environment.CHECK_INDEX.name, None)
+    index = environment.GIT_INDEX_FILE.read()
+    if kind == "commit" and index:
+        # git names it relative to the hook's folder or absolutely, by the form of the commit
+        env[environment.CHECK_INDEX.name] = os.path.abspath(index)
     ref = joined_ref(checkout)
     base = read_git(checkout, "merge-base", "HEAD", ref) if ref else None
     if base:

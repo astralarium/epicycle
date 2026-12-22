@@ -58,6 +58,13 @@ class CheckBaseTest(unittest.TestCase):
     def base(self, checkout: Path) -> str | None:
         return check_env("commit", checkout).get("EPICYCLE_CHECK_BASE")
 
+    def test_a_check_other_than_a_commits_is_handed_no_index(self) -> None:
+        os.environ["EPICYCLE_CHECK_INDEX"] = "inherited"
+        self.assertIsNone(check_env("commit", self.primary).get("EPICYCLE_CHECK_INDEX"))
+        os.environ["GIT_INDEX_FILE"] = ".git/index"
+        for kind in ("feature", "pr"):
+            self.assertIsNone(check_env(kind, self.primary).get("EPICYCLE_CHECK_INDEX"))
+
     def test_a_task_worktree_measures_from_its_feature_on_a_branch_or_detached(self) -> None:
         task = self.worktree(
             self.ws / ".tasks" / "feat-x" / "app-1.1" / "app", "-b", "task/feat/x/app-1.1", "feat/x"

@@ -4,16 +4,20 @@
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
 # marked blocks, lint on those paths and the test modules of tests_of.
 # Deletions alone lint the whole kit.
-# With nothing staged and a tracked file changed, it fails.
-# Beside staged paths, it names the tracked files whose unstaged changes the commit leaves out.
+# The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
+# With the checkout's own, nothing staged and a tracked file changed, it fails.
+# Beside staged paths, it names the tracked files whose changes the commit leaves out.
 #
 # Usage: ./check [--full | --changed [<base>]]
 #
 # Environment: KIT_TEST_JOBS (tests/run-tests; default 4 under --changed), DIST_*
 # (tests/test-distribution) and KIT_LINT (tests/lint) pass through.
+# EPICYCLE_CHECK_INDEX (--changed) reaches no step.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+index="${EPICYCLE_CHECK_INDEX-}"
+unset EPICYCLE_CHECK_INDEX
 
 usage() { echo "usage: ./check [--full | --changed [<base>]]" >&2; exit 2; }
 
@@ -45,6 +49,16 @@ report() {
     list=$(printf '%s, ' "${failed[@]}")
     echo "check failed: ${list%, }" >&2
     exit 1
+  fi
+}
+
+# git diff through the index of the commit. GIT_INDEX_FILE is set for this command alone:
+# a git command in another repository would write into that index.
+index_diff() {
+  if [ -n "$index" ]; then
+    GIT_INDEX_FILE="$index" git -C "$ROOT" diff "$@"
+  else
+    git -C "$ROOT" diff "$@"
   fi
 }
 
@@ -89,7 +103,7 @@ tests_of() {
     hooks/pre-push) echo "test_hooks test_shims" ;;
     hooks/post-checkout) echo "test_hooks test_shims" ;;
     hooks/post-commit | hooks/post-merge) echo "test_shims" ;;
-    tests/lint) echo "test_lint" ;;
+    tests/lint | .vale/* | .vale.ini | ruff.toml | ty.toml | .mdformat.toml) echo "test_lint" ;;
     tests/run-tests) echo "test_run_tests" ;;
     agents/*) echo "test_agents" ;;
     skills/deliver/*) echo "test_deliver test_model_sizes" ;;
@@ -105,7 +119,7 @@ if [ -n "$changed" ]; then
   export KIT_TEST_JOBS="${KIT_TEST_JOBS:-4}"
   listed=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
   trap 'rm -f "$listed"' EXIT
-  git -C "$ROOT" diff --cached --name-only -z --diff-filter=d "$base" -- >"$listed"
+  index_diff --cached --name-only -z --diff-filter=d "$base" -- >"$listed"
   paths=()
   modules=" "
   while IFS= read -r -d '' path; do
@@ -124,21 +138,21 @@ if [ -n "$changed" ]; then
   done <"$listed"
   deleted=
   if [ "${#paths[@]}" -eq 0 ]; then
-    if ! git -C "$ROOT" diff --cached --quiet "$base" --; then
+    if ! index_diff --cached --quiet "$base" --; then
       deleted=1
-    elif ! git -C "$ROOT" diff --quiet HEAD --; then
-      # `git commit -a` and `git commit <path>` stage in an index this diff never reads.
+    elif [ -z "$index" ] && ! index_diff --quiet HEAD --; then
+      # A commit's own index may stage nothing beside changes, as --allow-empty does.
       echo "check: nothing is staged; stage the files by path, then commit" >&2
       exit 1
     fi
   fi
-  git -C "$ROOT" diff --name-only -z -- >"$listed"
+  index_diff --name-only -z -- >"$listed"
   unstaged=
   while IFS= read -r -d '' path; do
     unstaged="${unstaged:+$unstaged, }$path"
   done <"$listed"
   if [ -n "$unstaged" ]; then
-    echo "check: the commit leaves out the unstaged changes of $unstaged"
+    echo "check: the commit leaves out the changes of $unstaged"
   fi
   verify_blocks
   if [ "${#paths[@]}" -gt 0 ]; then

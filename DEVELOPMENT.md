@@ -135,13 +135,19 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
-Each check reads two variables:
+A check reads these variables:
 
 - `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
 - `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the checkout's work joins,
   unset where git names none.
   A task joins its feature, a feature its base, any other checkout origin's default branch.
   `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
+- `EPICYCLE_CHECK_INDEX`: the absolute path of the index a commit is made from,
+  set for the `check.commit` that `pre-commit` runs.
+  `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
+  lists the files the index changes from `HEAD`.
+  Set `GIT_INDEX_FILE` for that git command alone:
+  a git command in another repository would write into the index.
 
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
