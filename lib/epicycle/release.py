@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201
 """Tags HEAD as the kit's next release vMAJOR.MINOR.PATCH and prints the tag's name.
 
 Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major]   (in a checkout holding the
@@ -29,14 +27,14 @@ class Refusal(Exception):
     """The release stops here; the message says why."""
 
 
-def git(*args):
+def git(*args: str) -> str:
     run = subprocess.run(["git", *args], capture_output=True, text=True)
     if run.returncode != 0:
         raise Refusal(f"git {' '.join(args)}: {run.stderr.strip()}")
     return run.stdout
 
 
-def changes(revisions):
+def changes(revisions: str) -> tuple[str, int]:
     """(tag message, bump) of the non-merge commits in revisions.
     A footer commit-msg refuses is a Refusal."""
     seen, bump = [], PATCH
@@ -56,19 +54,19 @@ def changes(revisions):
     return ("\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING), bump
 
 
-def next_version(previous, bump):
+def next_version(previous: tuple[int, ...], bump: int) -> tuple[int, ...]:
     """A major bump raises the minor while the major is 0."""
     if bump == MAJOR and previous[MAJOR] == 0:
         bump = MINOR
     return previous[:bump] + (previous[bump] + 1,) + (0,) * (PATCH - bump)
 
 
-def tag_name(version):
+def tag_name(version: tuple[int, ...]) -> str:
     return "v" + ".".join(map(str, version))
 
 
-def previous_release():
-    """(version, commit) of the highest release tag, or (None, None)."""
+def previous_release() -> tuple[tuple[int, ...], str | None]:
+    """(version, commit) of the highest release tag, or ((), None)."""
     releases = []
     refs = git(
         "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags"
@@ -78,10 +76,10 @@ def previous_release():
         match = TAG.fullmatch(name)
         if match:
             releases.append((tuple(int(part) for part in match.groups()), peeled or sha))
-    return max(releases, default=(None, None))
+    return max(releases, default=((), None))
 
 
-def release(major):
+def release(major: bool) -> str:
     """Annotates the tag with the footers since the previous tag."""
     target = git("rev-parse", "--verify", "HEAD^{commit}").strip()
     version, previous = previous_release()
@@ -108,7 +106,7 @@ def release(major):
     return tag
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m epicycle.release", description="Tags HEAD as the kit's next release."
     )

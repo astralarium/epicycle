@@ -1449,5 +1449,11 @@ class DoctorFixTest(HostCase):
         self.assertEqual(self.doctor(), [])
 
 
+class BranchRulesetsTest(unittest.TestCase):
+    def test_a_rule_lacking_its_id_beside_one_holding_it_gives_none(self) -> None:
+        rules = [{"type": "deletion", "ruleset_id": 1}, {"type": "deletion"}]
+        self.assertIsNone(provider.GitHub().branch_rulesets(rules))
+
+
 if __name__ == "__main__":
     unittest.main()

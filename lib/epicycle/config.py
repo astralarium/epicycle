@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs."""
 
 from __future__ import annotations
@@ -12,6 +10,10 @@ from pathlib import Path
 
 from . import environment
 from . import layout
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
 
 CONFIG = layout.CONFIG
 
@@ -60,7 +62,7 @@ def require_git() -> None:
         raise ConfigError(problem)
 
 
-def bare_args(cwd):
+def bare_args(cwd: str | Path) -> list[str]:
     """["--git-dir=<cwd>"] where cwd is a bare repo, which git reads
     under safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""
     folder = Path(cwd)
@@ -77,14 +79,14 @@ def project_env() -> dict[str, str]:
     return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
 
 
-def checkout_root(cwd=None):
+def checkout_root(cwd: str | Path | None = None) -> Path:
     root = layout.checkout_root(Path(cwd or os.getcwd()))
     if root is None:
         raise ConfigError("not inside a git checkout")
     return root
 
 
-def non_empty(value):
+def non_empty(value: object) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
@@ -236,13 +238,13 @@ def holding(fields: tuple[Field, ...]) -> str:
     return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
 
 
-def field_problems(label, value, required):
+def field_problems(label: str, value: object, required: bool) -> list[str]:
     if value is None:
         return [f"{label} is required"] if required else []
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
-def group_problems(data: dict, prefix: str = "") -> list[str]:
+def group_problems(data: dict[str, Any], prefix: str = "") -> list[str]:
     out = []
     for group in COMMAND_FIELDS:
         value = data.get(group.name)
@@ -269,7 +271,7 @@ def group_problems(data: dict, prefix: str = "") -> list[str]:
     return out
 
 
-def problems(data: dict) -> list[str]:
+def problems(data: dict[str, Any]) -> list[str]:
     known = field_names(CHECKOUT_FIELDS)
     out = [
         f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}"
@@ -279,7 +281,7 @@ def problems(data: dict) -> list[str]:
     return out + group_problems(data)
 
 
-def no_check(repo, root) -> str:
+def no_check(repo: str, root: str | Path) -> str:
     """The warning for repo's checkout at root holding no check; it names where the check goes:
     the checkout's epicycle.json, else the workspace's entry for repo."""
     home = (
@@ -300,7 +302,7 @@ def warn_no_check(prefix: str, repo: str, root: Path) -> None:
 class Config:
     """A checkout's commands; check_commit and check_merge are None if it holds no check."""
 
-    def __init__(self, data) -> None:
+    def __init__(self, data: dict[str, Any]) -> None:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
@@ -311,16 +313,16 @@ class Config:
         self.checkout = dict(data.get("checkout") or {})
 
 
-class Pairs(dict):
+class Pairs(dict[str, object]):
     """A parsed JSON object, keeping each key its text repeats."""
 
-    def __init__(self, pairs) -> None:
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
         super().__init__(pairs)
         keys = [key for key, _ in pairs]
         self.repeated = sorted({key for key in keys if keys.count(key) > 1})
 
 
-def read(root):
+def read(root: str | Path) -> tuple[str, Any]:
     path = Path(root) / CONFIG
     if not path.is_file():
         raise ConfigError(f"{CONFIG} is missing at {root}")
@@ -331,28 +333,28 @@ def read(root):
     return text, parse(text)
 
 
-def parse(text):
+def parse(text: str) -> object:
     try:
         return json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
 
-def as_object(data):
+def as_object(data: object) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ConfigError(f"{CONFIG} must be a JSON object")
     return data
 
 
-def read_object(root):
+def read_object(root: str | Path) -> dict[str, Any]:
     return as_object(read(root)[1])
 
 
-def load(root):
+def load(root: str | Path) -> Config:
     return Config(read_object(root))
 
 
-def loads(text):
+def loads(text: str) -> Config:
     return Config(as_object(parse(text)))
 
 
@@ -386,15 +388,15 @@ REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
 
 
-def names_repo_folder(name):
+def names_repo_folder(name: str) -> bool:
     return bool(REPO_NAME.fullmatch(name))
 
 
-def origin(entry):
+def origin(entry: dict[str, Any]) -> str:
     return entry["remotes"]["origin"]
 
 
-def upstream(entry):
+def upstream(entry: dict[str, Any]) -> str | None:
     """The URL of the repo origin forks; None for an entry that lists no upstream."""
     return entry["remotes"].get(UPSTREAM)
 
@@ -425,7 +427,7 @@ def repo_problems(name: str, entry: object) -> list[str]:
     return out + group_problems(entry, f"repos.{name}.")
 
 
-def shared_problems(repos):
+def shared_problems(repos: dict[str, Any]) -> list[str]:
     out, names, origins = [], {}, {}
     for name, entry in repos.items():
         twin = names.setdefault(name.lower(), name)
@@ -448,6 +450,7 @@ def models_problems(entry: object, prefix: str = "models") -> list[str]:
         return [f"{prefix} must be an object of harness to size to model: {MODELS_SHAPE}"]
     (harness_level,) = MODELS.fields
     (size_level,) = harness_level.fields
+    assert harness_level.names is not None and size_level.names is not None
     out = []
     for harness, sizes in entry.items():
         if harness not in harness_level.names:
@@ -470,12 +473,12 @@ def models_problems(entry: object, prefix: str = "models") -> list[str]:
     return out
 
 
-def resolved_models(harness, data):
+def resolved_models(harness: str | None, data: dict[str, Any]) -> dict[str, str]:
     found = {**BUILT_IN_MODELS.get(harness, {}), **((data.get("models") or {}).get(harness) or {})}
     return {size: found[size] for size in SIZES if size in found}
 
 
-def workspace_problems(data: dict) -> list[str]:
+def workspace_problems(data: dict[str, Any]) -> list[str]:
     known = field_names(WORKSPACE_FIELDS)
     out = [
         f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(known)}"
@@ -503,7 +506,7 @@ def workspace_problems(data: dict) -> list[str]:
     return out + shared_problems(repos)
 
 
-def load_workspace(root):
+def load_workspace(root: str | Path) -> layout.Workspace:
     data = read_object(root)
     found = workspace_problems(data)
     if found:
@@ -516,7 +519,7 @@ def load_workspace(root):
     )
 
 
-def checkout_commands(workspace, repo, root):
+def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:
     if (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
@@ -525,7 +528,7 @@ def checkout_commands(workspace, repo, root):
     return Config({group: entry[group] for group in GROUPS if group in entry})
 
 
-def nesting(text, at):
+def nesting(text: str, at: int) -> int:
     depth, quoted, escaped = 0, False, False
     for char in text[:at]:
         if quoted:
@@ -539,7 +542,7 @@ def nesting(text, at):
     return depth
 
 
-def pinned_text(text, config, version, commit):
+def pinned_text(text: str, config: dict[str, Any], version: str, commit: str) -> str:
     """The config text with the pin set, keeping the project's layout where it can."""
     want = dict(config, version=version, commit=commit)
     edited, missing = text, []

@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """The workspace root as the agent harness: the files a session opened at the workspace loads."""
 
 from __future__ import annotations
@@ -17,6 +15,16 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Container
+    from collections.abc import Iterator
+    from typing import Any
+    from typing import TypeVar
+
+    T = TypeVar("T")
 
 KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
@@ -119,7 +127,7 @@ class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
 
 
-def unmanaged(primary):
+def unmanaged(primary: Path) -> bool:
     """The repo of the primary checkout primary is unmanaged: its default branch,
     the primary's HEAD, holds no epicycle.json."""
     return (primary / ".git").exists() and hooks.git_output(
@@ -127,11 +135,11 @@ def unmanaged(primary):
     ) is None
 
 
-def conventions_note(workspace, repo):
+def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
 
-def toml_string(text, multiline=False) -> str:
+def toml_string(text: str, multiline: bool = False) -> str:
     out = []
     for c in text:
         if c in '"\\':
@@ -145,7 +153,7 @@ def toml_string(text, multiline=False) -> str:
     return f'"""\n{"".join(out)}"""' if multiline else f'"{"".join(out)}"'
 
 
-def toml_text(text):
+def toml_text(text: str) -> str:
     if "'''" not in text and not any(
         c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text
     ):
@@ -153,7 +161,7 @@ def toml_text(text):
     return toml_string(text, multiline=True)
 
 
-def codex_agent(path, text, source):
+def codex_agent(path: str, text: str | None, source: str) -> str:
     """The Codex agent TOML for the kit agent at path, from text (None for a link or binary):
     the front matter's name and description, the Markdown body as developer_instructions;
     source names the agent in the header."""
@@ -187,14 +195,14 @@ def codex_agent(path, text, source):
     )
 
 
-def is_kit_codex_agent(path):
+def is_kit_codex_agent(path: Path) -> bool:
     if path.is_symlink() or not path.is_file():
         return False
     with open(path, "rb") as f:
         return f.readline().startswith(CODEX_MARK.encode())
 
 
-def has_hook(settings, command) -> bool:
+def has_hook(settings: object, command: str) -> bool:
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     for entry in entries if isinstance(entries, list) else []:
@@ -212,7 +220,7 @@ def has_hook(settings, command) -> bool:
     return False
 
 
-def has_env_hook(settings):
+def has_env_hook(settings: object) -> bool:
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     entries = hooks.get("SessionStart") if isinstance(hooks, dict) else None
     return any(
@@ -223,7 +231,7 @@ def has_env_hook(settings):
     )
 
 
-def member(data, key, kind, rel, default):
+def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) -> T:
     """data[key], set to default where missing; a value of another kind is refused."""
     value = data.setdefault(key, default)
     if not isinstance(value, kind):
@@ -231,7 +239,7 @@ def member(data, key, kind, rel, default):
     return value
 
 
-def with_guard(data, rel, claude):
+def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
     """data, an agent settings object, with the guard hook beside its other hooks;
     Claude's settings also get the SessionStart hook and the deny and ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
@@ -250,15 +258,15 @@ def with_guard(data, rel, claude):
     return data
 
 
-def settings_gaps(data, claude):
+def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
     """Each way the agent settings data differ from with_guard's: a missing guard hook;
     for Claude's settings, a missing SessionStart hook and each missing deny and ask entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
     if claude and not has_env_hook(data):
         gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
-    allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
     for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
-        present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
+        present = allowed[kind] if isinstance(allowed.get(kind), list) else []
         gaps += [
             f"lacks the permissions.{kind} entry {entry}"
             for entry in wanted
@@ -267,21 +275,21 @@ def settings_gaps(data, claude):
     return gaps
 
 
-def lock_folder():
+def lock_folder() -> Path:
     return lock.lock_paths()[0]
 
 
-def allow_writes(data, rel):
+def allow_writes(data: dict[str, Any], rel: str) -> list[Any]:
     sandbox = member(data, "sandbox", dict, rel, {})
     filesystem = member(sandbox, "filesystem", dict, f"{rel}: sandbox", {})
     return member(filesystem, "allowWrite", list, f"{rel}: sandbox.filesystem", [])
 
 
-def codex_roots_line(folder) -> str:
+def codex_roots_line(folder: str | Path) -> str:
     return f"{CODEX_ROOTS} = [{toml_string(str(folder))}]"
 
 
-def toml_statements(text):
+def toml_statements(text: str) -> list[str]:
     """The table headers and key/value pairs of TOML text, read loosely: comments and a leading
     byte order mark dropped, strings as written, a value through its closing bracket."""
     text = text.removeprefix("\ufeff")
@@ -308,11 +316,11 @@ def toml_statements(text):
     return [statement for statement in statements if statement]
 
 
-def toml_key(text):
+def toml_key(text: str) -> list[str]:
     return [part.strip("\"'") for part in TOML_KEY_PART.findall(text)]
 
 
-def toml_array_strings(value):
+def toml_array_strings(value: str) -> list[str]:
     found, depth = [], 0
     for token in TOML_ARRAY_TOKEN.finditer(value):
         if token[0] == "[":
@@ -326,7 +334,7 @@ def toml_array_strings(value):
     return found
 
 
-def codex_roots(text):
+def codex_roots(text: str) -> list[list[str]]:
     """The writable_roots arrays of the sandbox_workspace_write table in the Codex config text,
     each a list of its strings as written: under the [sandbox_workspace_write] header,
     or as a dotted key or an inline table at the top level."""
@@ -348,7 +356,7 @@ def codex_roots(text):
     return arrays
 
 
-def inline_roots(value):
+def inline_roots(value: str) -> str | None:
     """The value of the writable_roots key of the inline table value opens,
     through the table's end; None if the table has no such key of its own."""
     depth = 0
@@ -360,17 +368,17 @@ def inline_roots(value):
     return None
 
 
-def codex_holds(text, folder):
+def codex_holds(text: str, folder: str | Path) -> bool:
     spellings = (toml_string(str(folder)), f"'{folder}'")
     return any(s in array for array in codex_roots(text) for s in spellings)
 
 
-def json_text(data, before):
+def json_text(data: object, before: str | None) -> str:
     indent = re.search(r"\n([ \t]+)\S", before or "")
     return json.dumps(data, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
 
 
-def read_json(path, rel):
+def read_json(path: Path, rel: str) -> tuple[str, dict[str, Any]]:
     """(text, JSON object) of the file at path; ("", {}) if it is missing."""
     if not path.exists():
         return "", {}
@@ -393,12 +401,12 @@ class Harness:
     notes    each entry left out, with why
     """
 
-    def __init__(self, workspace, tree, dry=False) -> None:
+    def __init__(self, workspace: layout.Workspace, tree: str | Path, dry: bool = False) -> None:
         self.workspace, self.tree, self.dry = workspace, Path(tree), dry
         self.root = Path(workspace.root)
         self.changed, self.stale, self.notes = [], [], []
 
-    def remove(self, path) -> None:
+    def remove(self, path: Path) -> None:
         rel = self.rel(path)
         if self.dry:
             self.stale.append(f"{rel} is stale")
@@ -406,7 +414,7 @@ class Harness:
             path.unlink()
         self.changed.append(rel)
 
-    def link(self, path, value) -> None:
+    def link(self, path: Path, value: str | Path) -> None:
         rel = self.rel(path)
         if self.dry:
             if path.is_symlink():
@@ -424,20 +432,20 @@ class Harness:
             os.symlink(value, path)
         self.changed.append(rel)
 
-    def primaries(self):
+    def primaries(self) -> Iterator[tuple[str, Path]]:
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             if (primary / ".git").exists():
                 yield repo, primary
 
-    def rel(self, path):
+    def rel(self, path: str | Path) -> str:
         return Path(os.path.relpath(path, self.root)).as_posix()
 
-    def note(self, text) -> None:
+    def note(self, text: str) -> None:
         if text not in self.notes:
             self.notes.append(text)
 
-    def writable(self, path) -> bool:
+    def writable(self, path: Path) -> bool:
         """Whether neither path nor a folder above it up to the root is a link;
         notes the first link found."""
         for at in [path, *path.parents]:
@@ -448,7 +456,7 @@ class Harness:
                 return False
         return True
 
-    def write_file(self, path, text, executable=False) -> None:
+    def write_file(self, path: Path, text: str, executable: bool = False) -> None:
         if not self.writable(path):
             return
         same = path.is_file() and path.read_bytes() == text.encode()
@@ -472,13 +480,13 @@ class Harness:
                 path.chmod(0o755)
         self.changed.append(self.rel(path))
 
-    def target(self, link):
+    def target(self, link: Path) -> tuple[str, ...] | None:
         """The parts of link's target relative to the root, read lexically; None outside it."""
         target = os.path.normpath(link.parent / os.readlink(link))
         rel = os.path.relpath(target, self.root)
         return None if rel == ".." or rel.startswith(f"..{os.sep}") else tuple(Path(rel).parts)
 
-    def owned(self, link, rel, key) -> bool:
+    def owned(self, link: Path, rel: str, key: str | None) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to the kit's entry key/<name> in a version folder or a primary checkout,
         or to a primary's own rel/<name>."""
@@ -497,7 +505,7 @@ class Harness:
                 return True
         return False
 
-    def folder(self, rel):
+    def folder(self, rel: str) -> Path | None:
         """The harness folder rel; None, with a note, where a link or file holds its place."""
         folder = self.root / rel
         for at in (folder.parent, folder):
@@ -511,7 +519,7 @@ class Harness:
                 return None
         return folder
 
-    def kit_names(self, key, suffix):
+    def kit_names(self, key: str, suffix: str) -> list[str]:
         folder = self.tree / key
         if not folder.is_dir():
             return []
@@ -519,7 +527,13 @@ class Harness:
             return sorted(f.name for f in folder.iterdir() if (f / "SKILL.md").is_file())
         return sorted(f.name for f in folder.iterdir() if f.suffix == suffix and f.is_file())
 
-    def repo_entries(self, rel, wanted, kit, keep=lambda entry: True) -> None:
+    def repo_entries(
+        self,
+        rel: str,
+        wanted: dict[str, tuple[str, str]],
+        kit: Container[str],
+        keep: Callable[[Path], bool] = lambda entry: True,
+    ) -> None:
         """Adds to wanted a link to each repo's own entry in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
@@ -543,7 +557,7 @@ class Harness:
             else:
                 wanted[name] = ("link", self.rel(holders[0][1]))
 
-    def place(self, rel, key, wanted) -> None:
+    def place(self, rel: str, key: str | None, wanted: dict[str, tuple[str, str]]) -> None:
         """Makes the folder rel hold wanted,
         name -> ("link", target relative to the root) or ("file", text).
         Removes the harness's other entries and keeps the user's.
@@ -629,7 +643,7 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held, current):
+    def block_text(self, held: set[str], current: set[str]) -> str:
         """The workspace block: the kit's text,
         then an import of the kit tree's conventions block
         where no repo's primary AGENTS.md holds it, then an import of each repo's primary AGENTS.md,
@@ -679,7 +693,7 @@ class Harness:
                 lines = lines[: block.start + 1] + content + lines[block.end :]
         self.write_file(path, "".join(lines))
 
-    def claude_md(self):
+    def claude_md(self) -> None:
         path = self.root / CLAUDE_MD
         if not path.exists() and not path.is_symlink():
             return self.write_file(path, f"@{AGENTS_MD}\n")
@@ -811,7 +825,7 @@ class Harness:
         if not text or json.loads(text) != data:
             self.write_file(path, json_text(data, text))
 
-    def write(self):
+    def write(self) -> Harness:
         self.links()
         self.codex_agents()
         self.agents_md()
@@ -824,14 +838,14 @@ class Harness:
         return self
 
 
-def kit_tree(workspace):
+def kit_tree(workspace: layout.Workspace) -> Path:
     try:
         return launcher.pinned_tree(workspace)
     except launcher.Failure as error:
         raise Failure(str(error)) from None
 
 
-def write(workspace):
+def write(workspace: layout.Workspace) -> Harness:
     """Writes the harness at the workspace root.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported.

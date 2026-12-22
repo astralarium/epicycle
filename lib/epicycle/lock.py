@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """The machine's check turn: one command at a time per user and machine."""
 
 from __future__ import annotations
@@ -18,6 +16,14 @@ from pathlib import Path
 
 from . import environment
 from . import layout
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import FrameType
+    from typing import Union
+
+    Handler = Union[Callable[[int, FrameType | None], object], int, None]
 
 MARKER = environment.TURN.name
 FOLDER = "lock"
@@ -50,13 +56,13 @@ class Refusal(Exception):
     """A take that cannot lock; the message is the one line printed on stderr."""
 
 
-def lock_paths():
+def lock_paths() -> tuple[Path, Path, Path]:
     """(lock folder, lock/check, lock/holder) under the cache folder."""
     folder = layout.cache_folder() / FOLDER
     return folder, folder / CHECK, folder / HOLDER
 
 
-def open_files(folder, paths, fds) -> None:
+def open_files(folder: Path, paths: tuple[Path, ...], fds: list[int]) -> None:
     """Appends each path's descriptor to fds, so the caller closes them."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -70,7 +76,7 @@ def open_files(folder, paths, fds) -> None:
         )
 
 
-def try_lock(fd, check) -> bool | None:
+def try_lock(fd: int, check: str | Path) -> bool | None:
     """Whether the flock is taken without waiting; raises Refusal where the file system refuses."""
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -81,7 +87,7 @@ def try_lock(fd, check) -> bool | None:
         raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
 
 
-def read_holder(fd):
+def read_holder(fd: int) -> list[str]:
     try:
         data = os.pread(fd, 1 << 16, 0)
     except OSError:
@@ -89,11 +95,11 @@ def read_holder(fd):
     return [line.strip() for line in data.decode("utf-8", "replace").splitlines() if line.strip()]
 
 
-def holder_pids(lines):
+def holder_pids(lines: list[str]) -> set[int]:
     return {int(match[1]) for match in map(HOLDER_PID.search, lines) if match}
 
 
-def alive(pid) -> bool:
+def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -103,7 +109,7 @@ def alive(pid) -> bool:
     return True
 
 
-def same_file_fds(fd):
+def same_file_fds(fd: int) -> list[int]:
     target = os.fstat(fd)
     for folder in FD_FOLDERS:
         try:
@@ -122,7 +128,7 @@ def same_file_fds(fd):
     return []
 
 
-def turn_fds():
+def turn_fds() -> tuple[int, ...]:
     try:
         fd = os.open(lock_paths()[1], os.O_RDONLY)
     except OSError:
@@ -133,7 +139,7 @@ def turn_fds():
         os.close(fd)
 
 
-def holds_turn(fd, holder_fd) -> bool:
+def holds_turn(fd: int, holder_fd: int) -> bool:
     """Whether another descriptor of this process holds the flock.
     A probe that takes the lock finds it free where holder has no line, and is released."""
     for other in same_file_fds(fd):
@@ -156,7 +162,7 @@ def read_marker(check: str | Path) -> int | None:
     return int(pid) if colon and pid.isdigit() and path == str(check) else None
 
 
-def proc_parent(pid):
+def proc_parent(pid: int) -> int:
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("utf-8", "replace")
@@ -165,7 +171,7 @@ def proc_parent(pid):
         return 0
 
 
-def ps_parents():
+def ps_parents() -> dict[int, int]:
     try:
         run = subprocess.run(
             ["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True
@@ -180,7 +186,7 @@ def ps_parents():
     }
 
 
-def ancestors():
+def ancestors() -> list[int]:
     if os.path.isdir("/proc/self"):
         parent_of = proc_parent
     else:
@@ -208,7 +214,7 @@ def checked_out_branch(checkout: str | Path) -> str | None:
     return (run.stdout.strip() or None) if run.returncode == 0 else None
 
 
-def place_of(directory) -> str:
+def place_of(directory: str | Path) -> str:
     """`<branch> in <workspace>` for directory; a detached HEAD gives its checkout's path."""
     directory = Path(directory).resolve()
     try:
@@ -224,7 +230,7 @@ def place_of(directory) -> str:
     return f"{branch} in {workspace or checkout}"
 
 
-def current_place():
+def current_place() -> str:
     try:
         directory = os.getcwd()
     except OSError:
@@ -232,18 +238,22 @@ def current_place():
     return place_of(directory)
 
 
-def dispositions():
+def dispositions() -> dict[signal.Signals, Handler]:
     return {signum: signal.getsignal(signum) for signum in ENDING}
 
 
-def set_handlers(saved, handler, signums=ENDING) -> None:
+def set_handlers(
+    saved: dict[signal.Signals, Handler],
+    handler: Handler,
+    signums: tuple[signal.Signals, ...] = ENDING,
+) -> None:
     """Skips a signal that was ignored at the start."""
     for signum in signums:
         if saved[signum] is not signal.SIG_IGN:
             signal.signal(signum, handler)
 
 
-def restore(saved) -> None:
+def restore(saved: dict[signal.Signals, Handler]) -> None:
     for signum, previous in saved.items():
         signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
 
@@ -251,7 +261,7 @@ def restore(saved) -> None:
 class Watch:
     """Ends the process with REFUSED once its parent is gone, until stopped."""
 
-    def __init__(self, parent) -> None:
+    def __init__(self, parent: int) -> None:
         self.parent = parent
         self.held = threading.Event()
         self.mutex = threading.Lock()
@@ -275,18 +285,18 @@ class Turn:
     """Passes a termination and a hangup on to the command, holding them until it starts;
     ignores an interrupt."""
 
-    def __init__(self, saved) -> None:
+    def __init__(self, saved: dict[signal.Signals, Handler]) -> None:
         self.child, self.pending = None, []
         set_handlers(saved, self.pass_on, PASSED)
         set_handlers(saved, lambda signum, frame: None, (signal.SIGINT,))
 
-    def pass_on(self, signum, frame) -> None:
+    def pass_on(self, signum: int, frame: FrameType | None) -> None:
         if self.child is None:
             self.pending.append(signum)
         else:
             self.child.send_signal(signum)
 
-    def run(self, command, env):
+    def run(self, command: list[str], env: dict[str, str]) -> int:
         """The exit status: 128 + n for a command ended by signal n, 127 where missing, else 126."""
         try:
             child = subprocess.Popen(command, env=env, close_fds=False)
@@ -307,7 +317,9 @@ class Turn:
         return 128 - status if status < 0 else status
 
 
-def wait(fd, check, watch, saved) -> None:
+def wait(
+    fd: int, check: str | Path, watch: Watch | None, saved: dict[signal.Signals, Handler]
+) -> None:
     """Waits with each ending signal at its default,
     since a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)

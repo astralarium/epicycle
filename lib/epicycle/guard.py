@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201, ANN204, ANN205
 """The agent guard: blocks the git and gh mistakes the git hooks cannot see."""
 
 from __future__ import annotations
@@ -9,7 +7,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import BinaryIO
 from typing import Callable
+from typing import Container
+from typing import Iterator
 from typing import NamedTuple
 from typing import Optional
 from typing import Union
@@ -46,25 +47,29 @@ class Rule(NamedTuple):
     or every form of it where `words` is empty; with `match`, only where it names the form."""
 
     command: str
-    words: tuple
+    words: tuple[str, ...]
     where: str
     reason: str
     # The fix: a string, or one per checkout kind with OTHERWISE for the rest.
-    fix: Union[str, dict]
+    fix: Union[str, dict[str, str]]
     # Options that make the command harmless.
-    unless: tuple = ()
+    unless: tuple[str, ...] = ()
     # Words right after the subcommand that make it harmless.
-    allow: tuple = ()
+    allow: tuple[str, ...] = ()
     # The form to block, as the words naming it after the command ("" for none), or None to pass:
     # a function of the options as (name, value), the arguments, the target and the Checkouts.
-    match: Optional[Callable[[list, list, Optional[str], "Checkouts"], Optional[str]]] = None
+    match: Optional[
+        Callable[[list[tuple[str, str]], list[str], Optional[str], "Checkouts"], Optional[str]]
+    ] = None
 
 
-def options_named(found, names):
+def options_named(found: list[tuple[str, str]], names: Container[str]) -> str | None:
     return next((option for option, _ in found if option in names), None)
 
 
-def path_folder(found, arguments, target, checkouts) -> str | None:
+def path_folder(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     """`git worktree add <path>` alone, which names its new branch after the path's last folder."""
     return (
         ""
@@ -73,7 +78,9 @@ def path_folder(found, arguments, target, checkouts) -> str | None:
     )
 
 
-def changes_branch(found, arguments, target, checkouts):
+def changes_branch(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     """A `git checkout` carrying -b, -B, --orphan or --detach,
     or one argument, no `--`, naming no existing path from the target;
     `-p` and `--patch` leave the branch."""
@@ -93,7 +100,9 @@ def changes_branch(found, arguments, target, checkouts):
 COMMENT_FIELDS = {"comments", "reviews", "latestReviews"}
 
 
-def reads_comments(found, arguments, target, checkouts):
+def reads_comments(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     fields = [
         field.strip() for option, value in found if option == "--json" for field in value.split(",")
     ]
@@ -102,7 +111,9 @@ def reads_comments(found, arguments, target, checkouts):
     return options_named(found, ("--comments", "-c"))
 
 
-def removes_checkout(found, arguments, target, checkouts) -> str | None:
+def removes_checkout(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     flag = options_named(found, ("-f", "--force"))
     path = resolve(arguments[0], target) if flag and arguments else None
     if (
@@ -115,14 +126,18 @@ def removes_checkout(found, arguments, target, checkouts) -> str | None:
     return f"{flag} of {KIND_NAMES[kind]}" if kind in LAYOUT_KINDS else None
 
 
-def rebasing(found, arguments, target, checkouts):
+def rebasing(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     return next(
         (option for option, value in found if option in ("-r", "--rebase") and value != "false"),
         None,
     )
 
 
-def api_approval(found, arguments, target, checkouts):
+def api_approval(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     """A `gh api` approval of a pull request, as the words naming it after `gh api`:
     a write to its reviews or a review's events, without --input,
     whose fields hold event=APPROVE, any case;
@@ -155,7 +170,9 @@ def api_approval(found, arguments, target, checkouts):
     return arguments[0] if approves else None
 
 
-def api_merge(found, arguments, target, checkouts):
+def api_merge(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
     """A `gh api` merge of a pull request, as the words naming it after `gh api`:
     a write to its merge; a GraphQL mutation merging it or enabling its auto-merge."""
     if arguments[:1] == ["graphql"]:
@@ -182,7 +199,7 @@ MESSAGE_FROM_GIT = (
 )
 
 
-def message_errors(found: list, target: Optional[str]) -> list:
+def message_errors(found: list[tuple[str, str]], target: Optional[str]) -> list[str]:
     """The commit-format errors of the literal `-m` message of a `git commit` run in target,
     where the checkout holds epicycle.json; [] for a message not read literally:
     a substitution or variable, `-F` (the commit-msg hook judges it), git's own text."""
@@ -384,7 +401,7 @@ class Options(NamedTuple):
     # Short flags whose optional value is the rest of the cluster.
     attached: str = ""
     # Long options whose value is the next word unless attached with `=`.
-    long: frozenset = frozenset()
+    long: frozenset[str] = frozenset()
 
 
 GIT_OPTIONS = Options(
@@ -582,7 +599,9 @@ class Unparseable(Exception):
     """Text the shell refuses to run: an unclosed quote or substitution."""
 
 
-def scan(text, i=0, nested=False, commands=None):
+def scan(
+    text: str, i: int = 0, nested: bool = False, commands: list[tuple[int, str]] | None = None
+) -> tuple[list[tuple[str, bool]], int]:
     """Splits shell text from `i` into (text, is_operator) tokens; heredoc bodies drop out.
 
     Quoted text and substitutions stay inside their word.
@@ -596,7 +615,7 @@ def scan(text, i=0, nested=False, commands=None):
     word, shape = [], []
     state = {"in_word": False, "quoted": False, "delimiter": False}
 
-    def add(value, quoted=False, shaped=None) -> None:
+    def add(value: str, quoted: bool = False, shaped: str | None = None) -> None:
         word.append(value)
         shape.append(value if shaped is None else shaped)
         state["in_word"] = True
@@ -711,7 +730,7 @@ ANSI_C = {
 }
 
 
-def quoted(text, i, closer):
+def quoted(text: str, i: int, closer: str) -> tuple[int, str, str]:
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
     Returns the index after the closer, the text with substitutions as written,
@@ -747,7 +766,7 @@ def quoted(text, i, closer):
     return i + 1, "".join(value), "".join(shape)
 
 
-def substitution(text, i):
+def substitution(text: str, i: int) -> int | None:
     """The index after the `$((`, `$(` or backtick substitution at `i`, or None."""
     if text.startswith("$((", i):
         end = arithmetic(text, i + 3)
@@ -765,7 +784,7 @@ def substitution(text, i):
     return None
 
 
-def substitution_body(word):
+def substitution_body(word: str) -> str | None:
     """The commands of the `$(…)` or backtick substitution `word`; None for arithmetic `$((…))`."""
     if word.startswith("$((") and arithmetic(word, 3) == len(word):
         return None
@@ -774,7 +793,7 @@ def substitution_body(word):
     return word[1:-1]
 
 
-def arithmetic(text, i):
+def arithmetic(text: str, i: int) -> int | None:
     """The index after the `((…))` whose body starts at `i`; None unless it closes with `))`."""
     depth = 2
     while i < len(text):
@@ -788,7 +807,7 @@ def arithmetic(text, i):
     return None
 
 
-def heredoc_end(text, i, delimiters):
+def heredoc_end(text: str, i: int, delimiters: list[str]) -> int:
     for delimiter in delimiters:
         while i < len(text):
             end = text.find("\n", i)
@@ -799,7 +818,9 @@ def heredoc_end(text, i, delimiters):
     return min(i, len(text))
 
 
-def simple_commands(tokens, commands):
+def simple_commands(
+    tokens: list[tuple[str, bool]], commands: list[tuple[int, str]]
+) -> Iterator[tuple[list[str], list[str], str]]:
     """Yields (words, substitution bodies, operator after) per simple command;
     redirection targets drop out of the words, and the operator after the last command is ""."""
     bodies = {}
@@ -820,7 +841,7 @@ def simple_commands(tokens, commands):
     yield words, inner, ""
 
 
-def command_words(words):
+def command_words(words: list[str]) -> tuple[list[str], bool]:
     """(the words of the command a simple command runs,
     whether a GIT_DIR or GIT_WORK_TREE assignment ahead of it moves git off its directory)."""
     placed = False
@@ -871,7 +892,9 @@ def command_words(words):
     return words, placed
 
 
-def read_options(args, options, first=False):
+def read_options(
+    args: list[str], options: Options, first: bool = False
+) -> tuple[list[tuple[str, str]], list[str]]:
     """(options, arguments) of `args`: each option as (name, value),
     a short cluster one pair per flag, `--` as ("--", "").
     With `first`, the arguments start at the first one, the words after it unread."""
@@ -904,7 +927,7 @@ def read_options(args, options, first=False):
     return found, arguments
 
 
-def resolve(directory, base):
+def resolve(directory: str, base: str | None) -> str | None:
     """`directory` taken from `base`; None for a variable, a substitution or an unknown base."""
     if "$" in directory or "`" in directory:
         return None
@@ -914,14 +937,14 @@ def resolve(directory, base):
     return os.path.normpath(os.path.join(base or "", directory))
 
 
-def cd_target(args, here):
+def cd_target(args: list[str], here: str | None) -> str | None:
     args = [word for word in args if word not in ("-L", "-P", "-e", "-@", "--")]
     if not args:
         return os.path.expanduser("~")
     return None if args[0] == "-" else resolve(args[0], here)
 
 
-def shell_script(args):
+def shell_script(args: list[str]) -> str | None:
     words = iter(args)
     for word in words:
         if word in SHELL_VALUE_OPTIONS:
@@ -936,7 +959,9 @@ def shell_script(args):
     return None
 
 
-def invocation(name, args, here):
+def invocation(
+    name: str, args: list[str], here: str | None
+) -> tuple[str, list[tuple[str, str]], list[str], str | None, str | None] | None:
     """(command, options, arguments, next word, target) of a git or gh command run in `here`,
     or None.
 
@@ -968,7 +993,7 @@ def invocation(name, args, here):
     return command, found, arguments, rest[0] if rest else None, target
 
 
-def epc_command(args):
+def epc_command(args: list[str]) -> list[str]:
     words = iter(args)
     for word in words:
         if word == "--kit":
@@ -978,11 +1003,11 @@ def epc_command(args):
     return []
 
 
-def agent_setup(args):
+def agent_setup(args: list[str]) -> bool:
     return epc_command(args)[:2] == ["agent", "setup"]
 
 
-def user_fork(args):
+def user_fork(args: list[str]) -> str | None:
     """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
     words = epc_command(args)
     options = words[: words.index("--")] if "--" in words else words
@@ -992,12 +1017,12 @@ def user_fork(args):
     return None
 
 
-def doctor_fix(args):
+def doctor_fix(args: list[str]) -> bool:
     words = epc_command(args)
     return words[:1] == ["doctor"] and "--fix" in words[1:]
 
 
-def gh_help(args):
+def gh_help(args: list[str]) -> set[str]:
     """The options asking `gh <args>` for help: HELP,
     but --help alone for gh repo edit and gh repo create (or new), whose -h is --homepage."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
@@ -1007,7 +1032,7 @@ def gh_help(args):
     )
 
 
-def api_fields(found):
+def api_fields(found: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [
         (value.partition("=")[0], value.partition("=")[2])
         for option, value in found
@@ -1015,7 +1040,7 @@ def api_fields(found):
     ]
 
 
-def api_mutations(found):
+def api_mutations(found: list[tuple[str, str]]) -> list[str]:
     """The queries of a `gh api graphql` request holding a mutation,
     their strings emptied and their comments removed."""
     queries = (
@@ -1026,7 +1051,7 @@ def api_mutations(found):
     return [query for query in queries if MUTATION.search(query)]
 
 
-def api_method(found):
+def api_method(found: list[tuple[str, str]]) -> str:
     method = next(
         (value for option, value in reversed(found) if option in ("-X", "--method")), None
     )
@@ -1035,7 +1060,7 @@ def api_method(found):
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 
-def gh_write(args) -> str | None:
+def gh_write(args: list[str]) -> str | None:
     """The form of `gh <args>` writing to the host, as the words naming it after gh;
     None for a read.
     A write: a GraphQL mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES.
@@ -1079,7 +1104,7 @@ class Checkouts:
         # Directory -> whether its workspace's agents have an app.
         self.apps = {}
 
-    def __call__(self, directory):
+    def __call__(self, directory: str | None) -> str | None:
         if directory is None:
             return UNRESOLVED
         directory = os.path.abspath(directory)
@@ -1105,7 +1130,7 @@ class Checkouts:
                 self.cache[str(found)] = None
         return self.cache[str(found)]
 
-    def app(self, directory):
+    def app(self, directory: str) -> bool:
         if directory not in self.apps:
             from . import agent
 
@@ -1113,7 +1138,7 @@ class Checkouts:
         return self.apps[directory]
 
     @staticmethod
-    def read(directory):
+    def read(directory: str | Path) -> str | None:
         place = layout.locate(directory)
         if place is None:
             checkout = layout.checkout_root(directory)
@@ -1121,7 +1146,9 @@ class Checkouts:
         return place.kind or OTHER
 
 
-def judge(words, here, stack, checkouts):
+def judge(
+    words: list[str], here: str | None, stack: tuple[str | None, ...], checkouts: Checkouts
+) -> tuple[str | None, str | None, tuple[str | None, ...]]:
     """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
     or None; the directory the commands after it run in; the stack after it)."""
     words, placed = command_words(words)
@@ -1210,18 +1237,18 @@ def judge(words, here, stack, checkouts):
             )
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
     form = gh_write(words[1:]) if name == "gh" and target is not None else None
-    if form and checkouts(target) and not checkouts.app(target):
+    if target is not None and form and (kind := checkouts(target)) and not checkouts.app(target):
         from . import agent
 
         return (
-            f"gh {form} {NO_APP_REASON} in {KIND_NAMES[checkouts(target)]}; {agent.SETUP}",
+            f"gh {form} {NO_APP_REASON} in {KIND_NAMES[kind]}; {agent.SETUP}",
             here,
             stack,
         )
     return None, here, stack
 
 
-def check(command, cwd, checkouts=None):
+def check(command: str, cwd: str | None, checkouts: Checkouts | None = None) -> str | None:
     """The reason to block `command` run in `cwd` (None when unknown), or None.
     Text the shell refuses to run passes.
     Commands written to evade the guard are out of scope;
@@ -1261,7 +1288,7 @@ class Refusal(Exception):
     """The guard cannot read its input; it blocks."""
 
 
-def read_payload(args, stdin):
+def read_payload(args: list[str], stdin: BinaryIO) -> tuple[str, str]:
     """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
     if args:
         if len(args) != 4 or args[0] != "--cwd" or args[2] != "--":
@@ -1285,7 +1312,7 @@ def read_payload(args, stdin):
     return cwd, command
 
 
-def main(args, stdin) -> int:
+def main(args: list[str], stdin: BinaryIO) -> int:
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
     checkouts = Checkouts()
     try:

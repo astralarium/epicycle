@@ -1,11 +1,14 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN202
 """A PR's or issue's Markdown body: sections, marked parts, Needs attention boxes, Decisions."""
 
 from __future__ import annotations
 
 import re
 import textwrap
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from typing import Any
 
 HEADING = re.compile(r"#{1,2}\s")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
@@ -36,7 +39,7 @@ EMPTY = re.compile(
 )
 
 
-def ready_line(after=None, approve=False):
+def ready_line(after: int | None = None, approve: bool = False) -> str:
     """after: the number of the open PR whose branch the PR merges into.
     approve: the user approves the PR before the merge."""
     if after is None:
@@ -44,13 +47,13 @@ def ready_line(after=None, approve=False):
     return (APPROVE_AFTER if approve else AFTER).format(after)
 
 
-def lines_of(body):
+def lines_of(body: str) -> tuple[list[str], str]:
     """(lines, newline) of body; newline is \\r\\n where body holds one."""
     newline = "\r\n" if "\r\n" in body else "\n"
     return body.replace("\r\n", "\n").split("\n"), newline
 
 
-def normalised(body):
+def normalised(body: str) -> str:
     """body with \\n line endings and no trailing whitespace,
     so bodies compare equal after the host's round trip."""
     return "\n".join(
@@ -58,7 +61,7 @@ def normalised(body):
     ).rstrip()
 
 
-def unfenced(lines):
+def unfenced(lines: list[str]) -> list[int]:
     out, fence = [], None
     for index, line in enumerate(lines):
         opened = FENCE.match(line)
@@ -77,7 +80,7 @@ def unfenced(lines):
     return out
 
 
-def sections(lines):
+def sections(lines: list[str]) -> list[int]:
     """The index each section opens at: the text before the first heading, if any,
     then each # or ## heading outside a fence."""
     starts = [index for index in unfenced(lines) if HEADING.match(lines[index])]
@@ -86,7 +89,7 @@ def sections(lines):
     return starts
 
 
-def section(lines, name):
+def section(lines: list[str], name: str) -> tuple[int, int] | None:
     """(heading index of the section titled name, index where the next section opens);
     None for no such section."""
     starts = [index for index in unfenced(lines) if HEADING.match(lines[index])]
@@ -96,7 +99,7 @@ def section(lines, name):
     return None
 
 
-def marker_lines(lines, marker):
+def marker_lines(lines: list[str], marker: str) -> list[int]:
     """The marker line indexes; refuses a count other than 0 or 2."""
     found = [index for index in unfenced(lines) if lines[index].strip() == marker]
     if len(found) not in (0, 2):
@@ -106,13 +109,13 @@ def marker_lines(lines, marker):
     return found
 
 
-def marked(body, marker):
+def marked(body: str, marker: str) -> str | None:
     lines, _ = lines_of(body)
     found = marker_lines(lines, marker)
     return "\n".join(lines[found[0] + 1 : found[1]]) if found else None
 
 
-def put_marked(body, marker, text):
+def put_marked(body: str, marker: str, text: str) -> str:
     """The body with text between its marker lines.
     A body without them gains the marked text after its first section."""
     lines, newline = lines_of(body)
@@ -128,7 +131,7 @@ def put_marked(body, marker, text):
     return newline.join(out)
 
 
-def with_section(text, name, held):
+def with_section(text: str, name: str, held: Sequence[str]) -> str:
     """text with the ## section name of PR_SECTIONS holding the lines held.
     The section replaces its text, else goes before the first section PR_SECTIONS orders after it,
     else at the end.
@@ -158,13 +161,13 @@ def with_section(text, name, held):
     return newline.join(out) + ending
 
 
-def trimmed(lines):
+def trimmed(lines: list[str]) -> list[str]:
     start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
     end = next((i for i in range(len(lines), start, -1) if lines[i - 1].strip()), start)
     return lines[start:end]
 
 
-def needs(lines):
+def needs(lines: list[str]) -> list[tuple[int, bool, str]] | None:
     """(index, checked, text) of each item of the Needs attention section of lines;
     None for no section."""
     span = section(lines, NEEDS_ATTENTION)
@@ -178,7 +181,7 @@ def needs(lines):
     return [(index, match.group(2) != " ", match.group(4)) for index, match in found if match]
 
 
-def boxes(text):
+def boxes(text: str) -> tuple[set[str], set[str]]:
     """(unchecked texts, checked texts) of Needs attention."""
     out = (set(), set())
     for _, checked, held in needs(lines_of(text)[0]) or ():
@@ -186,7 +189,7 @@ def boxes(text):
     return out
 
 
-def pending(text):
+def pending(text: str) -> bool | None:
     """Whether an item is unchecked; None for no list."""
     found = needs(lines_of(text)[0])
     return any(not checked for _, checked, _ in found) if found else None
@@ -196,7 +199,7 @@ MARKER = re.compile(r"[-*+]\s+")
 BOLD = re.compile(r"\*\*(.+?)\*\*\s*")
 
 
-def name_of(text):
+def name_of(text: str) -> str | None:
     """The name text opens with: the leading bold span without a trailing . or :;
     None for none."""
     match = BOLD.match(text)
@@ -206,12 +209,12 @@ def name_of(text):
     return held[:-1].rstrip() if held.endswith((".", ":")) else held
 
 
-def unmarked(line):
+def unmarked(line: str) -> str:
     line = line.strip()
     return MARKER.sub("", line, count=1) if MARKER.match(line) else line
 
 
-def put_need(text, name, item):
+def put_need(text: str, name: str, item: str) -> str:
     """text with item unchecked under Needs attention:
     the first line after `**<name>.** `, each further line an indented sub-bullet.
     Unchanged where an unchecked item of name holds item.
@@ -227,7 +230,7 @@ def put_need(text, name, item):
         return put_first(text, block)
     starts = {index for index, _, _ in found}
 
-    def below(index):
+    def below(index: int) -> int:
         after = index + 1
         while (
             after < len(lines)
@@ -256,6 +259,7 @@ def put_need(text, name, item):
     lines[after:after] = block
     free = set(unfenced(lines))
     span = section(lines, NEEDS_ATTENTION)
+    assert span is not None
     held = any(
         index in free and EMPTY.fullmatch(lines[index].strip())
         for index in range(span[0] + 1, span[1])
@@ -263,7 +267,7 @@ def put_need(text, name, item):
     return put_first(newline.join(lines), []) if held else newline.join(lines)
 
 
-def put_first(text, first, last=()):
+def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
     """text with the lines first opening Needs attention and the lines last closing it;
     drops its empty-section lines."""
     lines, newline = lines_of(text)
@@ -295,7 +299,7 @@ def put_first(text, first, last=()):
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 
-def blocks(*held):
+def blocks(*held: Sequence[str]) -> list[str]:
     out = []
     for block in held:
         if block:
@@ -303,18 +307,18 @@ def blocks(*held):
     return out
 
 
-def put_ready(text, line):
+def put_ready(text: str, line: str) -> str:
     return put_first(text, [], [line]) if needs(lines_of(text)[0]) else put_first(text, [line])
 
 
-def check_need(text, name):
+def check_need(text: str, name: str) -> tuple[str, bool, int]:
     """(text with the item of name checked, whether it was checked before,
     the count left unchecked).
     Raises ValueError, naming the unchecked names, where no item holds name."""
     lines, newline = lines_of(text)
     found = needs(lines) or []
     unchecked = [held.rstrip() for _, checked, held in found if not checked]
-    named = [name_of(held) for held in unchecked if name_of(held)]
+    named = [name for name in map(name_of, unchecked) if name]
     unnamed = [held for held in unchecked if not name_of(held)]
     matches = [(index, checked) for index, checked, held in found if name_of(held) == name]
     if not matches:
@@ -333,6 +337,7 @@ def check_need(text, name):
     if checked:
         return text, True, left
     match = NEED.fullmatch(lines[index].rstrip())
+    assert match is not None
     lines[index] = f"{match.group(1)}x{match.group(3)}{match.group(4)}"
     return newline.join(lines), False, left - 1
 
@@ -347,7 +352,7 @@ ORDERED = re.compile(r"\d+[.)]\s+.*")
 AFTER_DECISIONS = re.compile(r"##\s+(\S+#\d+\.\d+\s.*|Review)\s*")
 
 
-def decision_lines(name, text):
+def decision_lines(name: str, text: str) -> list[str]:
     """The lines of the Decision name holding text:
     the first line after `- **<name>.** `, later lines indented two spaces,
     a table after a blank line."""
@@ -370,7 +375,9 @@ def decision_lines(name, text):
     return out
 
 
-def decisions(lines, span):
+def decisions(
+    lines: list[str], span: tuple[int, int]
+) -> tuple[list[list[Any]], list[tuple[str | None, int, int]]]:
     """(groups, Decisions) of the Decisions section at span.
     A group is [topic, index of its opening line, index of its </details> line].
     A Decision is (name or None, index of its bullet, index past its last nonblank line).
@@ -378,7 +385,7 @@ def decisions(lines, span):
     and for unindented text right after a Decision."""
     free = set(unfenced(lines))
 
-    def bound(index):
+    def bound(index: int) -> bool | str:
         line = lines[index]
         return (
             index in free and line.strip() and not line[:1].isspace() and not line.startswith("|")
@@ -425,7 +432,7 @@ def decisions(lines, span):
     return groups, found
 
 
-def put_decision(text, name, held, topic=None):
+def put_decision(text: str, name: str, held: str, topic: str | None = None) -> str:
     """text with the Decision name holding held, as decision_lines gives.
     It replaces the Decision of name, else goes last, or last in the topic group topic names
     where the Decisions hold groups.
@@ -460,6 +467,7 @@ def put_decision(text, name, held, topic=None):
         if topic is not None and not groups:
             raise ValueError("the Decisions hold no topic group; drop --topic")
         if groups:
+            assert topic is not None
             group = next((group for group in groups if group[0] == topic.strip()), None)
             if group is None:
                 raise ValueError(f"no topic group is named {topic}; the groups: {topics}")
@@ -501,7 +509,7 @@ def put_decision(text, name, held, topic=None):
     return newline.join(lines) + ending
 
 
-def parted(line):
+def parted(line: str) -> bool:
     """Whether a Decision next to line takes a blank line between:
     line is a table row, or text that opens no bullet and is not indented."""
     return (
@@ -512,7 +520,7 @@ def parted(line):
     )
 
 
-def held_decisions(text):
+def held_decisions(text: str) -> tuple[dict[str, str], list[str]]:
     """(named, unnamed) of text's Decisions.
     named: name -> text of each named Decision, as put_decision takes it:
     its bullet past the bold name, then its later lines.
@@ -529,10 +537,12 @@ def held_decisions(text):
         if name is None:
             unnamed.append("\n".join(line.strip() for line in lines[start:stop]))
         elif name not in named_text:
-            first = DECISION.fullmatch(lines[start].rstrip()).group(1)
-            named_text[name] = "\n".join(
-                [first[BOLD.match(first).end() :], *lines[start + 1 : stop]]
-            )
+            bullet = DECISION.fullmatch(lines[start].rstrip())
+            assert bullet is not None
+            first = bullet.group(1)
+            bold = BOLD.match(first)
+            assert bold is not None
+            named_text[name] = "\n".join([first[bold.end() :], *lines[start + 1 : stop]])
     unnamed += [
         lines[index].strip()
         for index in range(span[0] + 1, span[1])

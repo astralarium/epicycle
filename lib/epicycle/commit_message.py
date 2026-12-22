@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """Conventional-commit rules: `type(scope): summary`, any well-formed scope."""
 
 from __future__ import annotations
@@ -49,7 +47,7 @@ PREFIX = "commit message"
 USAGE = "usage: check-commit-message <message file>   (the commit-msg hook)"
 
 
-def breaking_change(lines):
+def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:
     """(texts, problems) of a message's `BREAKING CHANGE:` footers.
     A footer runs to the next blank line or footer."""
     footers, trailers, current = [], [], None
@@ -76,12 +74,12 @@ def breaking_change(lines):
     return texts, problems
 
 
-def marks_breaking(header):
+def marks_breaking(header: str) -> bool:
     match = HEADER.fullmatch(header)
     return bool(match and match["breaking"])
 
 
-def message_lines(message, committed=False):
+def message_lines(message: str, committed: bool = False) -> list[str]:
     """A message not yet committed loses its scissors part and comment lines,
     as git's editor cleanup does."""
     if not committed:
@@ -92,7 +90,7 @@ def message_lines(message, committed=False):
     return lines
 
 
-def check(message):
+def check(message: str) -> list[str]:
     lines = message_lines(message)
     if not lines or not lines[0].strip():
         return ["empty message"]
@@ -123,7 +121,7 @@ def check(message):
     return errors
 
 
-def task_trailers(lines):
+def task_trailers(lines: list[str]) -> list[str]:
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
     values = [
         match[1].strip()
@@ -137,7 +135,7 @@ def task_trailers(lines):
     ]
 
 
-def main(argv) -> int:
+def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0].startswith("-"):
         print(USAGE, file=sys.stderr)
         return 2

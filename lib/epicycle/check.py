@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """The pre-commit check and the verification of a checkout's marked blocks.
 
 Usage: python3 -m epicycle.check [<checkout>]   the verification of <checkout>
@@ -20,6 +18,10 @@ from . import launcher
 from . import layout
 from . import lock
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 KIT = Path(__file__).resolve().parent.parent.parent
 CONVENTIONS = "conventions"
 AGENTS_MD = "AGENTS.md"
@@ -39,7 +41,7 @@ CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 EMPHASIS = re.compile(r"^[*_]+|[*_]+(?=[^\w*_]*$)")
 
 
-def words(text):
+def words(text: str) -> list[str]:
     """The words of Markdown text with whitespace, markup and escapes aside; code spans literal."""
     out, paragraph = [], []
     for line in text.splitlines() + [""]:
@@ -48,11 +50,13 @@ def words(text):
             out += paragraph_words(" ".join(paragraph))
             paragraph = []
         elif not (RULE.fullmatch(line) or ("-" in line and SEPARATOR_ROW.fullmatch(line))):
-            paragraph.append(line[LINE_MARKUP.match(line).end() :])
+            markup = LINE_MARKUP.match(line)
+            assert markup is not None
+            paragraph.append(line[markup.end() :])
     return out
 
 
-def paragraph_words(text):
+def paragraph_words(text: str) -> list[str]:
     """The words of one paragraph, its lines joined, so a code span may wrap."""
     out, at = [], 0
     for span in [*CODE_SPAN.finditer(text), None]:
@@ -65,7 +69,7 @@ def paragraph_words(text):
     return out
 
 
-def first_difference(kit, here) -> str:
+def first_difference(kit: list[str], here: list[str]) -> str:
     for i, (a, b) in enumerate(zip(kit, here)):
         if a != b:
             return f'at word {i + 1}: "{a}" in the kit, "{b}" here'
@@ -75,11 +79,11 @@ def first_difference(kit, here) -> str:
 
 
 class Block:
-    def __init__(self, name, start, end) -> None:
+    def __init__(self, name: str, start: int, end: int) -> None:
         self.name, self.start, self.end = name, start, end
 
 
-def split_code(lines):
+def split_code(lines: list[str]) -> tuple[list[tuple[int, str]], int | None]:
     """([(index, line without its newline)]
     of the lines outside fenced code blocks and their fences,
     the index of the opening line of a fence the file leaves open, else None)."""
@@ -105,11 +109,11 @@ def split_code(lines):
     return outside, opened if fence else None
 
 
-def outside_code(lines):
+def outside_code(lines: list[str]) -> list[tuple[int, str]]:
     return split_code(lines)[0]
 
 
-def find_blocks(rel, lines):
+def find_blocks(rel: str, lines: list[str]) -> list[Block]:
     """Raises on an unpaired or crossed marker."""
     found, open_at = [], None
     for i, line in outside_code(lines):
@@ -136,12 +140,12 @@ def find_blocks(rel, lines):
 SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
 
 
-def block_body(text, newline):
+def block_body(text: str, newline: str) -> list[str]:
     """The lines between a block's markers: text set off from each marker by a blank line."""
     return [newline, *(line + newline for line in text.rstrip("\n").split("\n")), newline]
 
 
-def with_block(lines, name, text):
+def with_block(lines: list[str], name: str, text: str) -> list[str]:
     """The lines with the block name holding text added before the first section,
     else before a fence left open to the end, else at the end, set off by blank lines."""
     outside, opened = split_code(lines)
@@ -159,7 +163,7 @@ def with_block(lines, name, text):
     return before + gap_before + block + gap_after + after
 
 
-def read_lines(root, rel, why=""):
+def read_lines(root: str | Path, rel: str, why: str = "") -> list[str]:
     """[] for a missing file;
     why prefixes the reason of the failure for a file that is not UTF-8."""
     try:
@@ -173,7 +177,9 @@ def read_lines(root, rel, why=""):
         )
 
 
-def block_problems(rel, lines, found, texts, at):
+def block_problems(
+    rel: str, lines: list[str], found: list[Block], texts: dict[str, str], at: str
+) -> list[str]:
     problems = []
     for block in found:
         where = f"{rel}:{block.start + 1}"
@@ -188,14 +194,14 @@ def block_problems(rel, lines, found, texts, at):
     return problems
 
 
-def kit_blocks(kit):
+def kit_blocks(kit: str | Path) -> dict[str, str]:
     folder = Path(kit) / "blocks"
     if not folder.is_dir():
         raise config.ConfigError(f"the kit at {kit} has no blocks/")
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.md"))}
 
 
-def pinned_blocks(workspace, version):
+def pinned_blocks(workspace: layout.Workspace, version: str | None) -> tuple[dict[str, str], str]:
     """(the block texts, the kit's name); for no version, of the kit tree the workspace pins.
     Raises ConfigError naming the fix."""
     if version:
@@ -213,7 +219,7 @@ def pinned_blocks(workspace, version):
     return kit_blocks(tree), f"the kit's blocks/ at {tree}"
 
 
-def decoded(rel, data):
+def decoded(rel: str, data: bytes) -> str:
     """Raises ConfigError for bytes that are not UTF-8."""
     try:
         return data.decode("utf-8")
@@ -223,11 +229,11 @@ def decoded(rel, data):
         )
 
 
-def lines_of(rel, data):
+def lines_of(rel: str, data: bytes) -> list[str]:
     return io.StringIO(decoded(rel, data), newline="").readlines()
 
 
-def commit_files(repository, commit, rels):
+def commit_files(repository: str | Path, commit: str, rels: list[str]) -> dict[str, bytes]:
     """{rel: its bytes} of each file of rels that commit holds; links within its tree followed."""
     asked = "".join(f"{commit}:{rel}\n" for rel in rels).encode()
     run = subprocess.run(
@@ -253,7 +259,7 @@ def commit_files(repository, commit, rels):
     return found
 
 
-def commit_blocks(repository, commit):
+def commit_blocks(repository: str | Path, commit: str) -> tuple[dict[str, str], str]:
     """(the block texts, the kit's name)"""
     listed = subprocess.run(
         ["git", "ls-tree", "-z", commit, "--", "blocks/"],
@@ -277,7 +283,7 @@ def commit_blocks(repository, commit):
     )
 
 
-def commit_pin(repository, commit):
+def commit_pin(repository: str | Path, commit: str) -> tuple[str | None, bool]:
     """(the version commit's epicycle.json pins or None,
     whether commit holds the kit itself: bin/epc and an epicycle.json pinning nothing)."""
     kit = launcher.COMMAND.as_posix()
@@ -291,7 +297,9 @@ def commit_pin(repository, commit):
     return version, version is None and layout.CONFIG in files and kit in files
 
 
-def held_files(root, commit=None):
+def held_files(
+    root: str | Path, commit: str | None = None
+) -> list[tuple[str, list[str] | config.ConfigError]]:
     """[(rel, its lines or the ConfigError reading them)];
     of commit when given, else of the working tree at root."""
     if commit:
@@ -316,7 +324,11 @@ def held_files(root, commit=None):
     return out
 
 
-def verification(root, kit=KIT, commit=None):
+def verification(
+    root: str | Path,
+    kit: str | Path | Callable[[], tuple[dict[str, str], str]] = KIT,
+    commit: str | None = None,
+) -> list[str]:
     """kit: a kit tree; or a function returning (the block texts, the kit's name),
     called once a file holds a marked block."""
     problems, marked = [], []
@@ -327,7 +339,7 @@ def verification(root, kit=KIT, commit=None):
             marked.append((rel, lines, find_blocks(rel, lines)))
         except config.ConfigError as error:
             problems.append(str(error))
-    if callable(kit):
+    if not isinstance(kit, (str, Path)):
         if not any(found for _, _, found in marked):
             return problems
         texts, at = kit()
@@ -343,7 +355,7 @@ def verification(root, kit=KIT, commit=None):
     return problems
 
 
-def run(hook="pre-commit") -> int:
+def run(hook: str = "pre-commit") -> int:
     try:
         root = config.checkout_root()
         cfg = config.load(root)
@@ -362,7 +374,7 @@ def run(hook="pre-commit") -> int:
     return 0
 
 
-def main(args) -> int:
+def main(args: list[str]) -> int:
     try:
         root = config.checkout_root(args[0] if args else None)
         problems = verification(root)

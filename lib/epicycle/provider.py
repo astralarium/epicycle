@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201, ANN202, ANN205
 """The code host, reached through its REST API and its CLI."""
 
 from __future__ import annotations
@@ -17,6 +15,18 @@ from dataclasses import replace
 
 from epicycle import environment
 from epicycle.body import normalised
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Iterable
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+    from email.message import Message
+    from pathlib import Path
+    from typing import Any
+
+    from epicycle import agent
 
 WRITES = 3
 TIMEOUT = 30
@@ -43,7 +53,7 @@ class Details:
     author: str
     title: str
     body: str
-    assignees: tuple
+    assignees: tuple[str, ...]
     milestone: str  # empty without one
     base: str  # a PR's base branch; empty for an issue
     head: str  # a PR's head branch; empty for an issue
@@ -59,14 +69,14 @@ class Details:
     )
     # Whether a PR conflicts with its base, from its own read:
     # None where the host has yet to judge it and in a list's entry.
-    conflicts: object = field(default=None, compare=False)
+    conflicts: bool | None = field(default=None, compare=False)
 
     @property
     def reference(self) -> str:
         return f"{self.repo}#{self.number}"
 
     @property
-    def key(self):
+    def key(self) -> tuple[str, int]:
         return self.repo.lower(), self.number
 
 
@@ -93,7 +103,7 @@ class Part:
 class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
-    rename: tuple = ()  # a renamed event's (old title, new title)
+    rename: tuple[str, ...] = ()  # a renamed event's (old title, new title)
     # The actor's login: an assignment's assigner; [bot] ends a bot's; ghost for a deleted account.
     actor: str = ""
 
@@ -115,13 +125,13 @@ class Check:
 @dataclass(frozen=True)
 class Checks:
     head: str
-    runs: tuple  # Check
+    runs: tuple[Check, ...]
     verdict: str  # pending, failed, passed or conflicting
-    workflows: tuple  # the workflow files of a head with no checks
+    workflows: tuple[str, ...]  # the workflow files of a head with no checks
     # When the last check finished, a head with none passed, or its conflict began; else empty.
     finished: str
 
-    def described(self, shown=True):
+    def described(self, shown: bool = True) -> str:
         if self.runs:
             return listed(self.runs)
         if not self.workflows:
@@ -134,18 +144,22 @@ class Checks:
 
 @dataclass(frozen=True)
 class Settings:
-    differs: tuple  # each setting that differs, as its line with its fix
-    unread: tuple  # (name, why) of each setting the token cannot read
-    changes: tuple = ()  # each Change bringing a differing setting to the kit's
+    differs: tuple[str, ...]  # each setting that differs, as its line with its fix
+    unread: tuple[tuple[str, str], ...]  # (name, why) of each setting the token cannot read
+    changes: tuple[Change, ...] = ()  # each Change bringing a differing setting to the kit's
 
 
 @dataclass(frozen=True)
 class Change:
     line: str  # the change as epc doctor --fix prints it
-    fields: dict  # the repo fields it sets by a PATCH of the repo; empty for the others
-    ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for the others
-    existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
-    workflow: dict = None  # the Actions workflow permissions it PUTs; None for the others
+    fields: dict[str, bool]  # the repo fields it sets by a PATCH of the repo; empty for the others
+    ruleset: dict[
+        str, Any
+    ]  # the ruleset it creates, or merges into the existing one; empty for the others
+    existing: int | None = None  # the id of the repo's ruleset of the kit's name, which it updates
+    workflow: dict[str, str | bool] | None = (
+        None  # the Actions workflow permissions it PUTs; None for the others
+    )
 
 
 @dataclass(frozen=True)
@@ -153,7 +167,7 @@ class Unread:
     reason: str
 
 
-def listed(runs):
+def listed(runs: Iterable[Check]) -> str:
     return ", ".join(f"{run.name} {run.result}" for run in runs)
 
 
@@ -162,7 +176,13 @@ class HostError(Exception):
     detail: the answer's body.
     headers: the answer's headers."""
 
-    def __init__(self, message, status=None, detail="", headers=None) -> None:
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        detail: str = "",
+        headers: Mapping[str, str] | Message[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status, self.detail, self.headers = status, detail, headers or {}
 
@@ -188,15 +208,15 @@ class GitHub:
         "DISMISSED": "dismissed",
     }
 
-    def repo(self, url):
+    def repo(self, url: str) -> str | None:
         match = self.URL.match(url)
         return match.group(1) if match else None
 
-    def item_page(self, url):
+    def item_page(self, url: str) -> tuple[str, int] | None:
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
-    def ready_mutation(self, node, ready):
+    def ready_mutation(self, node: str, ready: bool) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the mutation marking the PR of node ready where ready, else draft)."""
         name = "markPullRequestReadyForReview" if ready else "convertPullRequestToDraft"
         return f"{self.base()}/graphql", {
@@ -206,34 +226,36 @@ class GitHub:
 
     HOST_APPS = "github"
 
-    def app_url(self, slug) -> str:
+    def app_url(self, slug: str) -> str:
         return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
 
-    def request_repo(self, url):
+    def request_repo(self, url: str) -> str | None:
         match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
         return match.group(1) if match else None
 
-    def request_writes(self, url, method, data):
+    def request_writes(self, url: str, method: str, data: dict[str, Any] | None) -> bool:
         if url.partition("?")[0] == f"{self.base()}/graphql":
             return str((data or {}).get("query", "")).lstrip().startswith("mutation")
         return method != "GET"
 
-    def issues_url(self, repo, since) -> str:
+    def issues_url(self, repo: str, since: str) -> str:
         return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
 
-    def item_url(self, repo, number) -> str:
+    def item_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}"
 
-    def assignees_url(self, repo, number) -> str:
+    def assignees_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/assignees"
 
-    def new_issue_url(self, repo) -> str:
+    def new_issue_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues"
 
-    def issue_types_url(self, repo) -> str:
+    def issue_types_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issue-types"
 
-    def issue_data(self, title, body, kind, milestone=None):
+    def issue_data(
+        self, title: str, body: str, kind: str | None, milestone: int | None = None
+    ) -> dict[str, Any]:
         return {
             "title": title,
             "body": body,
@@ -241,7 +263,7 @@ class GitHub:
             **({"milestone": milestone} if milestone is not None else {}),
         }
 
-    def type_names(self, data):
+    def type_names(self, data: list[Any]) -> list[str]:
         return [
             entry.get("name")
             for entry in data
@@ -251,44 +273,44 @@ class GitHub:
     def user_url(self) -> str:
         return environment.GITHUB_API.read().rstrip("/") + "/user"
 
-    def pull_url(self, repo, number) -> str:
+    def pull_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}"
 
-    def pulls_url(self, repo) -> str:
+    def pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls"
 
-    def reviewers_url(self, repo, number) -> str:
+    def reviewers_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
 
-    def reviewer_logins(self, data):
+    def reviewer_logins(self, data: object) -> list[str]:
         return (
             [login(entry) for entry in (data.get("users") or []) if isinstance(entry, dict)]
             if isinstance(data, dict)
             else []
         )
 
-    def events_url(self, repo, number) -> str:
+    def events_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
 
-    def check_runs_url(self, repo, sha) -> str:
+    def check_runs_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
 
-    def statuses_url(self, repo, sha) -> str:
+    def statuses_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/status?per_page=100"
 
-    def commit_url(self, repo, sha) -> str:
+    def commit_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}"
 
-    def workflows_url(self, repo, sha) -> str:
+    def workflows_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
 
-    def rules_url(self, repo, branch) -> str:
+    def rules_url(self, repo: str, branch: str) -> str:
         return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
 
-    def branch_url(self, repo, branch) -> str:
+    def branch_url(self, repo: str, branch: str) -> str:
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
-    def protection_url(self, repo, branch) -> str:
+    def protection_url(self, repo: str, branch: str) -> str:
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}/protection"
 
     PULL_REQUESTS = "Settings > General > Pull Requests"
@@ -378,7 +400,7 @@ class GitHub:
     )
 
     @staticmethod
-    def plan_lacks(error):
+    def plan_lacks(error: HostError) -> bool:
         return error.status == 403 and "upgrade to" in error.detail.lower()
 
     PULL_REQUEST = {
@@ -398,7 +420,7 @@ class GitHub:
         "require_extra_approval_for_unattributed_changes": False,
     }
 
-    def rulesets_url(self, repo) -> str:
+    def rulesets_url(self, repo: str) -> str:
         return f"{self.api(repo)}/rulesets"
 
     BRANCH_RULESET = "default branch rules"
@@ -416,7 +438,9 @@ class GitHub:
     )
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 
-    def ruleset(self, name, rules, bypass=()):
+    def ruleset(
+        self, name: str, rules: list[dict[str, Any]], bypass: Iterable[dict[str, Any]] = ()
+    ) -> dict[str, Any]:
         return {
             "name": name,
             "target": "branch",
@@ -426,21 +450,21 @@ class GitHub:
             "rules": rules,
         }
 
-    def rulesets_list_url(self, repo) -> str:
+    def rulesets_list_url(self, repo: str) -> str:
         return f"{self.rulesets_url(repo)}?includes_parents=false&per_page=100"
 
-    def own_ruleset(self, entry):
+    def own_ruleset(self, entry: object) -> bool:
         return (
             isinstance(entry, dict)
             and isinstance(entry.get("id"), int)
             and entry.get("source_type", "Repository") == "Repository"
         )
 
-    def includes_default(self, ruleset):
+    def includes_default(self, ruleset: dict[str, Any]) -> bool:
         include = ((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
         return "~DEFAULT_BRANCH" in include or "~ALL" in include
 
-    def ruleset_fixes(self, ruleset):
+    def ruleset_fixes(self, ruleset: dict[str, Any]) -> list[str]:
         fixes = [] if ruleset.get("enforcement") == "active" else ["enable the ruleset"]
         if (
             ruleset.get("target", "branch") != "branch"
@@ -450,7 +474,14 @@ class GitHub:
             fixes.append("add the default branch to the ruleset's targets")
         return fixes
 
-    def ruleset_change(self, repo, branch, wanted, named, gives):
+    def ruleset_change(
+        self,
+        repo: str,
+        branch: str,
+        wanted: dict[str, Any],
+        named: dict[str, dict[str, Any]],
+        gives: str,
+    ) -> Change:
         existing = named.get(wanted["name"])
         if existing is None:
             return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
@@ -463,17 +494,17 @@ class GitHub:
             existing["id"],
         )
 
-    def approvals(self, parameters):
+    def approvals(self, parameters: dict[str, Any]) -> int:
         count = parameters.get("required_approving_review_count")
         return max(count, 1) if isinstance(count, int) and not isinstance(count, bool) else 1
 
-    def approved(self, parameters):
+    def approved(self, parameters: dict[str, Any]) -> dict[str, Any]:
         return dict(
             parameters,
             **dict(self.APPROVAL, required_approving_review_count=self.approvals(parameters)),
         )
 
-    def approves(self, rule):
+    def approves(self, rule: dict[str, Any]) -> bool:
         parameters = rule.get("parameters") if rule.get("type") == "pull_request" else None
         if not isinstance(parameters, dict):
             return False
@@ -487,7 +518,7 @@ class GitHub:
             and parameters.get("require_extra_approval_for_unattributed_changes") is not True
         )
 
-    def merged_ruleset(self, existing, wanted):
+    def merged_ruleset(self, existing: dict[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
         """The branch rules' ruleset gets an empty bypass list;
         the agent limits' keeps an empty one or the repository admin role alone,
         else takes wanted's."""
@@ -526,7 +557,9 @@ class GitHub:
             merged["bypass_actors"] = list(wanted["bypass_actors"])
         return merged
 
-    def repo_fields(self, repo, data, expected):
+    def repo_fields(
+        self, repo: str, data: dict[str, Any], expected: tuple[tuple[str, bool, str, str], ...]
+    ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
@@ -540,16 +573,16 @@ class GitHub:
                 )
         return differs, unread, changes
 
-    def merged_pulls_url(self, repo, branch) -> str:
+    def merged_pulls_url(self, repo: str, branch: str) -> str:
         return (
             f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
             "&sort=updated&direction=desc&per_page=100"
         )
 
-    def ruleset_url(self, repo, number) -> str:
+    def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
 
-    def rule_types(self, rules):
+    def rule_types(self, rules: object) -> set[str] | None:
         """None for a malformed list."""
         if not isinstance(rules, list) or not all(
             isinstance(rule, dict) and isinstance(rule.get("type"), str) for rule in rules
@@ -557,20 +590,20 @@ class GitHub:
             return None
         return {rule["type"] for rule in rules}
 
-    def branch_rulesets(self, rules):
+    def branch_rulesets(self, rules: list[dict[str, Any]]) -> dict[str, list[int]] | None:
         """BRANCH_RULES type -> the ids of the rulesets giving it;
         None where a rule lacks its id."""
-        found = {
-            kind: sorted({rule.get("ruleset_id") for rule in rules if rule["type"] == kind})
-            for kind, *_ in self.BRANCH_RULES
+        kinds = [kind for kind, *_ in self.BRANCH_RULES]
+        if not all(
+            isinstance(rule.get("ruleset_id"), int) for rule in rules if rule["type"] in kinds
+        ):
+            return None
+        return {
+            kind: sorted({rule["ruleset_id"] for rule in rules if rule["type"] == kind})
+            for kind in kinds
         }
-        return (
-            None
-            if not all(isinstance(number, int) for ids in found.values() for number in ids)
-            else found
-        )
 
-    def admins_alone(self, data):
+    def admins_alone(self, data: object) -> bool | None:
         """None where the answer leaves the list out."""
         actors = data.get("bypass_actors") if isinstance(data, dict) else None
         if not isinstance(actors, list):
@@ -582,28 +615,36 @@ class GitHub:
             and actors[0].get("actor_id") == self.ADMIN_ROLE["actor_id"]
         )
 
-    def unbypassed(self, data):
+    def unbypassed(self, data: object) -> bool:
         """False where the answer leaves the list out."""
         return self.bypassed(data) is False
 
-    def bypassed(self, data):
+    def bypassed(self, data: object) -> bool | None:
         """None where the answer leaves the list out."""
         actors = data.get("bypass_actors") if isinstance(data, dict) else None
         return None if not isinstance(actors, list) else bool(actors)
 
-    def last_merged(self, pulls):
+    def last_merged(self, pulls: list[Any]) -> str | None:
         merged = [pull for pull in pulls if isinstance(pull, dict) and pull.get("merged_at")]
         return max(merged, key=lambda pull: pull["merged_at"])["head"]["sha"] if merged else None
 
-    def protects(self, protection, field, value):
+    def protects(self, protection: dict[str, Any], field: str, value: bool | None) -> bool:
         found = protection.get(field)
         if value is None:
             return isinstance(found, dict)
         return isinstance(found, dict) and found.get("enabled") is value
 
     def settings(
-        self, repo, data, rulesets, protection, reported, required, named=None, limited=True
-    ):
+        self,
+        repo: str,
+        data: dict[str, Any],
+        rulesets: dict[str, tuple[bool | Unread, ...]] | Unread,
+        protection: dict[str, Any] | Unread,
+        reported: set[str] | Unread,
+        required: frozenset[str] | Unread,
+        named: dict[str, dict[str, Any]] | None = None,
+        limited: bool | Unread = True,
+    ) -> Settings:
         """The Settings of a repo answer data; a fork's Settings are FORK_SETTINGS alone.
         rulesets: BRANCH_RULES type -> True, False or an Unread,
         whether each ruleset giving it holds a bypass list.
@@ -615,7 +656,8 @@ class GitHub:
         whether a ruleset with an empty or admin-alone bypass list gives an approval rule."""
         named = named or {}
         if data.get("fork") is True:
-            return Settings(*map(tuple, self.repo_fields(repo, data, self.FORK_SETTINGS)))
+            differs, unread, changes = self.repo_fields(repo, data, self.FORK_SETTINGS)
+            return Settings(tuple(differs), tuple(unread), tuple(changes))
         differs, unread, changes = self.repo_fields(repo, data, self.REPO_SETTINGS)
         branch = data.get("default_branch")
         if not isinstance(branch, str) or not branch:
@@ -629,7 +671,7 @@ class GitHub:
 
         bypassed, admins_unread = [], []
 
-        def unmet(name, line) -> None:
+        def unmet(name: str, line: str) -> None:
             held = next((read for read in (rulesets, protection) if isinstance(read, Unread)), None)
             if held is not None:
                 unread.append((name, held.reason))
@@ -679,9 +721,10 @@ class GitHub:
             )
         if admins_unread and not bypassed:
             unread.append((self.ADMINS, admins_unread[0]))
-        held = next((read for read in (reported, required) if isinstance(read, Unread)), None)
-        if held is not None:
-            unread.append(("required checks", held.reason))
+        if isinstance(reported, Unread):
+            unread.append(("required checks", reported.reason))
+        elif isinstance(required, Unread):
+            unread.append(("required checks", required.reason))
         elif reported - required:
             differs.append(
                 f"{repo}'s {branch} requires no check {', '.join(sorted(reported - required))} of those "
@@ -741,7 +784,7 @@ class GitHub:
             )
         return Settings(tuple(differs), tuple(unread), tuple(changes))
 
-    def approval_words(self, existing) -> str:
+    def approval_words(self, existing: dict[str, Any] | None) -> str:
         rules = (existing or {}).get("rules")
         held = (
             next(
@@ -773,10 +816,12 @@ class GitHub:
         "requests in Settings > Actions > General"
     )
 
-    def workflow_url(self, repo) -> str:
+    def workflow_url(self, repo: str) -> str:
         return f"{self.api(repo)}/actions/permissions/workflow"
 
-    def actions_approvals(self, repo, data):
+    def actions_approvals(
+        self, repo: str, data: object
+    ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo's Actions workflow permissions answer data."""
         if isinstance(data, Unread):
             return [], [(self.ACTIONS_APPROVALS, data.reason)], []
@@ -806,7 +851,7 @@ class GitHub:
             ],
         )
 
-    def secrets_url(self, repo, environment=None) -> str:
+    def secrets_url(self, repo: str, environment: str | None = None) -> str:
         place = (
             f"/environments/{urllib.parse.quote(environment, safe='')}"
             if environment
@@ -814,16 +859,16 @@ class GitHub:
         )
         return f"{self.api(repo)}{place}/secrets?per_page=100"
 
-    def environments_url(self, repo) -> str:
+    def environments_url(self, repo: str) -> str:
         return f"{self.api(repo)}/environments?per_page=100"
 
-    def branch_policies_url(self, repo, environment) -> str:
+    def branch_policies_url(self, repo: str, environment: str) -> str:
         return (
             f"{self.api(repo)}/environments/{urllib.parse.quote(environment, safe='')}"
             "/deployment-branch-policies?per_page=100"
         )
 
-    def custom_policies(self, environment):
+    def custom_policies(self, environment: dict[str, Any]) -> bool:
         policy = environment.get("deployment_branch_policy")
         return (
             isinstance(policy, dict)
@@ -831,13 +876,13 @@ class GitHub:
             and policy.get("protected_branches") is not True
         )
 
-    def past(self, policies, branch):
+    def past(self, policies: list[dict[str, Any]], branch: str) -> bool:
         return any(
             entry.get("type", "branch") != "branch" or entry.get("name") != branch
             for entry in policies
         )
 
-    def secret_line(self, repo, branch, name, environment=None) -> str:
+    def secret_line(self, repo: str, branch: str, name: str, environment: str | None = None) -> str:
         where = f" of the environment {environment}" if environment else ""
         reach = "a branch or tag besides " + branch if environment else "any branch"
         return (
@@ -845,7 +890,7 @@ class GitHub:
             f"environment deploying from {branch} alone"
         )
 
-    def secret_names(self, secrets):
+    def secret_names(self, secrets: list[Any]) -> list[str] | None:
         """None for a malformed list."""
         if not all(
             isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in secrets
@@ -853,7 +898,7 @@ class GitHub:
             return None
         return [entry["name"] for entry in secrets]
 
-    def ruled_checks(self, rules):
+    def ruled_checks(self, rules: list[Any]) -> set[str] | None:
         """None for a malformed list."""
         if not all(isinstance(rule, dict) for rule in rules):
             return None
@@ -870,7 +915,7 @@ class GitHub:
             for check in parameters.get("required_status_checks") or ()
         )
 
-    def protected_checks(self, data):
+    def protected_checks(self, data: object) -> set[str] | None:
         """None for a malformed answer."""
         protection = data.get("protection") or {} if isinstance(data, dict) else None
         required = (
@@ -884,11 +929,13 @@ class GitHub:
             return None
         return checks | set(names)
 
-    def refuses_drafts(self, detail):
+    def refuses_drafts(self, detail: str) -> bool:
         detail = detail.lower()
         return "draft" in detail and "not supported" in detail
 
-    def parts_urls(self, repo, number, pr, since=None):
+    def parts_urls(
+        self, repo: str, number: int, pr: bool, since: str | None = None
+    ) -> dict[str, str]:
         after = f"&since={since}" if since else ""
         urls = {"comment": f"{self.api(repo)}/issues/{number}/comments?per_page=100{after}"}
         if pr:
@@ -896,101 +943,102 @@ class GitHub:
             urls["review comment"] = f"{self.api(repo)}/pulls/{number}/comments?per_page=100{after}"
         return urls
 
-    def review_comments_url(self, repo, number) -> str:
+    def review_comments_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments?per_page=100"
 
-    def review_reply_url(self, repo, number, comment) -> str:
+    def review_reply_url(self, repo: str, number: int, comment: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
 
-    def thread_root(self, data, comment):
+    def thread_root(self, data: list[dict[str, Any]], comment: int) -> int | None:
         """The id of the thread's first comment where data, a PR's review comments,
         holds comment; else None."""
         found = next((entry for entry in data if entry.get("id") == comment), None)
         return None if found is None else found.get("in_reply_to_id") or comment
 
-    def html_url(self, data):
+    def html_url(self, data: dict[str, Any]) -> str:
         return data.get("html_url") or ""
 
-    def permission_url(self, repo, login) -> str:
+    def permission_url(self, repo: str, login: str) -> str:
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
-    def contents_url(self, repo, path, ref) -> str:
+    def contents_url(self, repo: str, path: str, ref: str) -> str:
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
-    def fork(self, data):
+    def fork(self, data: dict[str, Any]) -> bool:
         return data.get("fork") is True
 
-    def parent(self, data):
+    def parent(self, data: dict[str, Any]) -> str | None:
         parent = data.get("parent")
         name = parent.get("full_name") if isinstance(parent, dict) else None
         return name if isinstance(name, str) and name else None
 
-    def merge_upstream_url(self, repo) -> str:
+    def merge_upstream_url(self, repo: str) -> str:
         return f"{self.api(repo)}/merge-upstream"
 
-    def forks_url(self, repo) -> str:
+    def forks_url(self, repo: str) -> str:
         return f"{self.api(repo)}/forks"
 
-    def fork_url(self, url, repo):
+    def fork_url(self, url: str, repo: str) -> str:
         match = self.URL.match(url)
+        assert match is not None
         return url[: match.start(1)] + repo + url[match.end(1) :]
 
-    def actions_page(self, repo) -> str:
+    def actions_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/actions"
 
-    def push_refusal(self, detail):
+    def push_refusal(self, detail: str) -> bool:
         return "must have push access" in detail.lower()
 
-    def rate_limit(self, detail):
+    def rate_limit(self, detail: str) -> bool:
         return "rate limit" in detail.lower()
 
-    def unpushable(self, data):
+    def unpushable(self, data: dict[str, Any]) -> bool:
         return isinstance(data.get("permissions"), dict) and not self.pushes(data)
 
-    def pushes(self, data):
+    def pushes(self, data: dict[str, Any]) -> bool:
         permissions = data.get("permissions") or {}
         return isinstance(permissions, dict) and any(
             permissions.get(role) is True for role in ("admin", "maintain", "push")
         )
 
-    def sub_issues_base(self, repo, number) -> str:
+    def sub_issues_base(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
 
-    def sub_issues_url(self, repo, number) -> str:
+    def sub_issues_url(self, repo: str, number: int) -> str:
         return f"{self.sub_issues_base(repo, number)}?per_page=100"
 
-    def sub_issue_priority_url(self, repo, number) -> str:
+    def sub_issue_priority_url(self, repo: str, number: int) -> str:
         return f"{self.sub_issues_base(repo, number)}/priority"
 
-    def remove_sub_issue_url(self, repo, number) -> str:
+    def remove_sub_issue_url(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issue"
 
-    def comments_url(self, repo, number) -> str:
+    def comments_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/comments"
 
-    def comment_url(self, repo, comment) -> str:
+    def comment_url(self, repo: str, comment: int) -> str:
         return f"{self.api(repo)}/issues/comments/{comment}"
 
-    def milestones_url(self, repo, state) -> str:
+    def milestones_url(self, repo: str, state: str) -> str:
         return f"{self.api(repo)}/milestones?state={state}&per_page=100"
 
-    def open_issues_url(self, repo) -> str:
+    def open_issues_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues?state=open&per_page=100"
 
-    def milestone_issues_url(self, repo, number) -> str:
+    def milestone_issues_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
-    def head_pulls_url(self, repo, branch, state="all") -> str:
+    def head_pulls_url(self, repo: str, branch: str, state: str = "all") -> str:
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
-    def open_pulls_url(self, repo) -> str:
+    def open_pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls?state=open&per_page=100"
 
-    def repo_url(self, repo):
+    def repo_url(self, repo: str) -> str:
         return self.api(repo)
 
-    def api(self, repo) -> str:
+    def api(self, repo: str) -> str:
         return f"{self.base()}/repos/{repo}"
 
     def base(self) -> str:
@@ -1000,7 +1048,9 @@ class GitHub:
         base = environment.GITHUB_GIT.read().rstrip("/")
         return f"{base}/{repo}.git"
 
-    def body_history(self, repo, number, after=None):
+    def body_history(
+        self, repo: str, number: int, after: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the query of the item's body and a page of its body edits,
         newest first)."""
         owner, name = repo.split("/", 1)
@@ -1019,7 +1069,7 @@ class GitHub:
             "variables": {"owner": owner, "name": name, "number": number, "after": after},
         }
 
-    def history_page(self, data):
+    def history_page(self, data: dict[str, Any]) -> tuple[str, list[Edit], str | None]:
         """(the body, the edits as Edit, newest first, the next page's cursor or None)."""
         item = ((data.get("data") or {}).get("repository") or {}).get("issueOrPullRequest") or {}
         edits = item.get("userContentEdits") or {}
@@ -1038,7 +1088,7 @@ class GitHub:
             info.get("endCursor") if info.get("hasNextPage") else None,
         )
 
-    def editor(self, actor):
+    def editor(self, actor: object) -> str:
         found = login(actor)
         return (
             f"{found}[bot]"
@@ -1046,7 +1096,7 @@ class GitHub:
             else found
         )
 
-    def graphql_error(self, url, errors):
+    def graphql_error(self, url: str, errors: list[dict[str, Any]]) -> HostError:
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(f"{url}: rate limited", 429)
         message = errors[0].get("message", "GraphQL error")
@@ -1084,20 +1134,20 @@ class GitHub:
         token = run.stdout.strip() if run.returncode == 0 else ""
         return token or None
 
-    def headers(self, token):
+    def headers(self, token: str | None) -> dict[str, str]:
         return {
             **({"Authorization": f"Bearer {token}"} if token else {}),
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
 
-    def refused(self, status, headers):
+    def refused(self, status: int, headers: Mapping[str, str] | Message[str, str]) -> bool:
         """Whether an API error answer is final: a wrong token or repo.
         A rate limit and a server error pass in time."""
         limited = headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
         return status in self.FATAL and not (status == 403 and limited)
 
-    def state(self, data):
+    def state(self, data: dict[str, Any]) -> str:
         pull = data.get("pull_request")
         if pull is None:
             return data["state"]
@@ -1107,7 +1157,7 @@ class GitHub:
             return "draft"
         return data["state"]
 
-    def details(self, repo, issue, pull):
+    def details(self, repo: str, issue: dict[str, Any], pull: dict[str, Any] | None) -> Details:
         """A PR without its pulls entry holds no base, head or fork."""
         head = (pull or {}).get("head") or {}
         fork = (
@@ -1138,11 +1188,11 @@ class GitHub:
             conflicts=conflict_of(pull),
         )
 
-    def status_name(self, issue):
+    def status_name(self, issue: dict[str, Any]) -> str:
         status = issue.get("status")
         return (status.get("name") or "") if isinstance(status, dict) else ""
 
-    def pull_details(self, repo, pull):
+    def pull_details(self, repo: str, pull: dict[str, Any]) -> Details:
         state = "merged" if pull.get("merged_at") else pull.get("state", "open")
         if state == "open" and (pull.get("draft") or drafted(pull)):
             state = "draft"
@@ -1168,21 +1218,21 @@ class GitHub:
             conflicts=conflict_of(pull),
         )
 
-    def entry_repo(self, data):
+    def entry_repo(self, data: dict[str, Any]) -> str:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
-    def milestone(self, data):
+    def milestone(self, data: dict[str, Any]) -> Milestone:
         return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
 
-    def public(self, data):
+    def public(self, data: dict[str, Any]) -> bool:
         return (
             data.get("visibility") or ("private" if data.get("private") else "public")
         ) == "public"
 
-    def default_branch(self, data):
+    def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
 
-    def part(self, kind, data):
+    def part(self, kind: str, data: dict[str, Any]) -> Part | None:
         """None for a review not yet submitted."""
         if kind == "review":
             if not data.get("submitted_at"):
@@ -1210,12 +1260,12 @@ class GitHub:
             data.get("in_reply_to_id") or 0,
         )
 
-    def writes(self, data):
+    def writes(self, data: dict[str, Any]) -> bool:
         return (
             data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
         )
 
-    def event(self, data):
+    def event(self, data: dict[str, Any]) -> Event:
         """For an assignment the actor is the assignee, the author the assigner."""
         rename = data.get("rename") or {}
         kind = data.get("event", "")
@@ -1229,7 +1279,7 @@ class GitHub:
             login(author),
         )
 
-    def check_run(self, data):
+    def check_run(self, data: dict[str, Any]) -> Check:
         if data.get("status") != "completed":
             return Check(data.get("name", ""), data.get("status") or "queued", "")
         return Check(
@@ -1238,16 +1288,16 @@ class GitHub:
             data.get("completed_at") or "",
         )
 
-    def status(self, data):
+    def status(self, data: dict[str, Any]) -> Check:
         state = data.get("state", "pending")
         return Check(
             data.get("context", ""), state, "" if state == "pending" else data.get("updated_at", "")
         )
 
-    def commit_time(self, data):
+    def commit_time(self, data: dict[str, Any]) -> str:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
 
-    def workflow_files(self, data):
+    def workflow_files(self, data: list[Any]) -> tuple[str, ...]:
         return tuple(
             sorted(
                 entry["path"]
@@ -1258,7 +1308,7 @@ class GitHub:
             )
         )
 
-    def person(self, data):
+    def person(self, data: dict[str, Any]) -> str | None:
         """None for a bot."""
         found = data.get("login") or ""
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
@@ -1277,36 +1327,36 @@ def cli_env() -> dict[str, str]:
     return env
 
 
-def contexts(checks):
+def contexts(checks: Iterable[Any]) -> set[str] | None:
     """None where a check is malformed."""
-    checks = list(checks) if not isinstance(checks, (str, dict)) else None
-    if checks is None or not all(
-        isinstance(check, dict) and isinstance(check.get("context", ""), str) for check in checks
+    found = list(checks) if not isinstance(checks, (str, dict)) else None
+    if found is None or not all(
+        isinstance(check, dict) and isinstance(check.get("context", ""), str) for check in found
     ):
         return None
-    return {check.get("context", "") for check in checks}
+    return {check.get("context", "") for check in found}
 
 
-def drafted(data):
+def drafted(data: dict[str, Any]) -> bool:
     return (data.get("title") or "").startswith(DRAFT_PREFIX)
 
 
-def merge_commit(pull):
+def merge_commit(pull: dict[str, Any] | None) -> str:
     found = (pull or {}).get("merge_commit_sha") if (pull or {}).get("merged_at") else None
     return found if isinstance(found, str) else ""
 
 
-def login(user):
+def login(user: object) -> str:
     found = user.get("login") if isinstance(user, dict) else None
     return found if isinstance(found, str) and found else "ghost"
 
 
-def association(data):
+def association(data: dict[str, Any]) -> str:
     found = data.get("author_association")
     return found if isinstance(found, str) else ""
 
 
-def conflict_of(pull) -> bool | None:
+def conflict_of(pull: dict[str, Any] | None) -> bool | None:
     mergeable = (pull or {}).get("mergeable")
     return None if not isinstance(mergeable, bool) else not mergeable
 
@@ -1314,7 +1364,7 @@ def conflict_of(pull) -> bool | None:
 NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
 
 
-def parse_name(text):
+def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
     """(host, owner/repo, number) of an item's name; host and repo are None for a bare number,
     host None for <owner>/<repo>#<n>.
     Raises ValueError for any other text."""
@@ -1333,7 +1383,9 @@ class Session:
     now: the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
-    def __init__(self, host, token=None, tokens=None) -> None:
+    def __init__(
+        self, host: GitHub, token: str | None = None, tokens: agent.Tokens | None = None
+    ) -> None:
         self.host, self.token, self.tokens, self.permissions, self.repos = (
             host,
             token,
@@ -1343,7 +1395,14 @@ class Session:
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
-    def get(self, url, method="GET", data=None, repo=None, token=None):
+    def get(
+        self,
+        url: str,
+        method: str = "GET",
+        data: dict[str, Any] | None = None,
+        repo: str | None = None,
+        token: str | None = None,
+    ) -> tuple[Any, str | None]:  # ty: ignore[invalid-implicit-return]
         """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
         A 401 of the app's token renews it, and the request runs once more."""
@@ -1395,7 +1454,7 @@ class Session:
             except (OSError, ValueError, http.client.HTTPException) as error:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
-    def graphql(self, repo, request):
+    def graphql(self, repo: str, request: tuple[str, dict[str, Any]]) -> dict[str, Any]:
         """Raises graphql_error's HostError for an answer holding errors."""
         url, query = request
         data = self.get(url, "POST", query, repo=repo)[0]
@@ -1403,7 +1462,7 @@ class Session:
             raise self.host.graphql_error(url, data["errors"])
         return data
 
-    def clock(self, headers) -> None:
+    def clock(self, headers: Mapping[str, str] | Message[str, str]) -> None:
         """Sets now, and started at the first answer, from an answer's Date header."""
         import email.utils
 
@@ -1417,26 +1476,27 @@ class Session:
         if self.started is None:
             self.started = self.now
 
-    def pages(self, url, key=None, repo=None):
+    def pages(self, url: str, key: str | None = None, repo: str | None = None) -> list[Any]:
         """Every entry of a paged list; key names the list inside each page's object.
         Each page takes the token of repo, by default the first URL's:
         the host's next pages name the repo by its id."""
         repo = repo or self.host.request_repo(url)
         out = []
-        while url:
-            data, url = self.get(url, repo=repo)
+        next_url: str | None = url
+        while next_url:
+            data, next_url = self.get(next_url, repo=repo)
             out += data if key is None else data.get(key) or []
         return out
 
-    def details(self, repo, number):
+    def details(self, repo: str, number: int) -> Details:
         issue = self.get(self.host.item_url(repo, number))[0]
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
 
-    def pull(self, repo, number):
+    def pull(self, repo: str, number: int) -> Details:
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
 
-    def stamped(self, repo, since):
+    def stamped(self, repo: str, since: str) -> tuple[list[tuple[Details, str]], str | None]:
         """([(Details, its stamp)] of the stamped items from the issues list;
         the host's time at its first page)."""
         data, url = self.get(self.host.issues_url(repo, since))
@@ -1446,7 +1506,7 @@ class Session:
             for entry in data + (self.pages(url, repo=repo) if url else [])
         ], at
 
-    def open_items(self, repo):
+    def open_items(self, repo: str) -> list[Details]:
         pulls = {pull.number: pull for pull in self.open_pulls(repo)}
         issues = [
             self.host.details(repo, data, None)
@@ -1458,10 +1518,12 @@ class Session:
             if item.kind == "issue" or item.number in pulls
         ]
 
-    def events(self, repo, number):
+    def events(self, repo: str, number: int) -> list[Event]:
         return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
 
-    def body_edits(self, repo, number, until=None):
+    def body_edits(
+        self, repo: str, number: int, until: str | None = None
+    ) -> tuple[str, list[Edit]]:
         """(the item's body, its edits as Edit, oldest first,
         the earliest the original body where it was edited).
         Pages the edits, newest first, until one precedes until where given, else to the first."""
@@ -1475,7 +1537,7 @@ class Session:
                 break
         return body, sorted(edits, key=lambda edit: edit.time)
 
-    def checks(self, repo, pull):
+    def checks(self, repo: str, pull: Details) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
         with none, passed where the head holds no workflow file;
         else conflicting where the PR conflicts with its base, read anew,
@@ -1503,7 +1565,7 @@ class Session:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
 
-    def required_reads(self, repo, branch):
+    def required_reads(self, repo: str, branch: str) -> tuple[frozenset[str], str | None]:
         """(required_checks of branch, the error of a read of them that failed, or None)."""
         required, failed = set(), None
         for url, read, parse in (
@@ -1525,7 +1587,7 @@ class Session:
                 )
         return frozenset(required - {""}), failed
 
-    def settings(self, repo, unmanaged=False):
+    def settings(self, repo: str, unmanaged: bool = False) -> Settings:
         """Reads only.
         A fork and an unmanaged repo take FORK_SETTINGS alone.
         Raises HostError where the repo itself fails to read."""
@@ -1557,10 +1619,10 @@ class Session:
             return replace(found, unread=found.unread + ((self.host.SECRETS, secrets.reason),))
         return replace(found, differs=found.differs + tuple(secrets))
 
-    def branch_settings(self, repo, data):
+    def branch_settings(self, repo: str, data: dict[str, Any]) -> Settings:
         branch = data.get("default_branch")
         if data.get("fork") is True or not isinstance(branch, str) or not branch:
-            return self.host.settings(repo, data, *[None] * 4)
+            return self.host.settings(repo, data, {}, {}, set(), frozenset())
         rules_url = self.host.rules_url(repo, branch)
         rules, _ = self.read(lambda: self.pages(rules_url), rules_url)
         rulesets, limited = (
@@ -1592,7 +1654,7 @@ class Session:
             limited,
         )
 
-    def secrets(self, repo, branch):
+    def secrets(self, repo: str, branch: str) -> list[str] | Unread:
         url = self.host.secrets_url(repo)
         listed, failed = self.read(lambda: self.pages(url, "secrets"), url, admin=True)
         if failed:
@@ -1630,7 +1692,7 @@ class Session:
             out += [self.host.secret_line(repo, branch, secret, name) for secret in names]
         return out
 
-    def named_rulesets(self, repo):
+    def named_rulesets(self, repo: str) -> dict[str, dict[str, Any]]:
         url = self.host.rulesets_list_url(repo)
         listed, _ = self.read(lambda: self.pages(url), url)
         names = (self.host.BRANCH_RULESET, self.host.CHECKS_RULESET, self.host.AGENT_RULESET)
@@ -1643,7 +1705,7 @@ class Session:
                 named[entry["name"]] = dict(entry, **found) if isinstance(found, dict) else entry
         return named
 
-    def apply(self, repo, changes):
+    def apply(self, repo: str, changes: Sequence[Change]) -> tuple[list[str], list[str]]:
         """Applies changes: the repo fields in one PATCH, each new ruleset by a POST,
         each existing one by a PUT of it merged, the Actions workflow permissions by a PUT.
         A failed change leaves the rest to run.
@@ -1689,7 +1751,9 @@ class Session:
             done.append(f"{change.line}: ruleset {number}")
         return done, failed
 
-    def read(self, call, url, admin=False, unprotected=False):
+    def read(
+        self, call: Callable[[], object], url: str, admin: bool = False, unprotected: bool = False
+    ) -> tuple[Any, Unread | None]:
         """(call's answer, None), or (an Unread, the Unread) where it fails:
         a 403 or 404 asks for admin access where admin;
         a 404 Branch not protected answers {} where unprotected."""
@@ -1709,7 +1773,9 @@ class Session:
             unread = Unread(f"{url}: malformed answer")
             return unread, unread
 
-    def branch_rules(self, repo, rules_url, rules):
+    def branch_rules(
+        self, repo: str, rules_url: str, rules: list[dict[str, Any]]
+    ) -> tuple[dict[str, tuple[bool | Unread, ...]] | Unread, bool | Unread]:
         """(rulesets, limited) of a branch's rules answer: BRANCH_RULES type -> whether each ruleset
         giving it holds a bypass list, True, False or an Unread;
         both an Unread for malformed rules."""
@@ -1731,10 +1797,10 @@ class Session:
             for number in answers
             if self.host.admins_alone(answers[number])
             and self.host.own_ruleset(answers[number])
-            and answers[number].get("name") == self.host.AGENT_RULESET
+            and (answers[number] or {}).get("name") == self.host.AGENT_RULESET
         }
 
-        def bypassed(number):
+        def bypassed(number: int) -> bool | Unread:
             held = self.host.bypassed(answers[number])
             return Unread(self.host.ADMIN_READ) if held is None else held
 
@@ -1748,14 +1814,14 @@ class Session:
             (held for held in map(bypassed, sorted(approving)) if isinstance(held, Unread)), False
         )
 
-    def merged_checks(self, repo, branch):
+    def merged_checks(self, repo: str, branch: str) -> set[str] | Unread:
         """Reads one page: the 100 closed PRs into branch most recently updated."""
         sha = self.host.last_merged(self.get(self.host.merged_pulls_url(repo, branch))[0])
         if sha is None:
             return Unread(f"no PR merged into {branch}")
         return {run.name for run in self.commit_checks(repo, sha)}
 
-    def commit_checks(self, repo, sha):
+    def commit_checks(self, repo: str, sha: str) -> tuple[Check, ...]:
         runs = tuple(
             self.host.check_run(data)
             for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
@@ -1765,7 +1831,7 @@ class Session:
             for data in self.get(self.host.statuses_url(repo, sha))[0].get("statuses") or ()
         )
 
-    def head(self, repo, sha):
+    def head(self, repo: str, sha: str) -> tuple[str, tuple[str, ...]]:
         """(the commit's time, its workflow files), each read once."""
         key = (repo.lower(), sha)
         if key not in self.heads:
@@ -1785,7 +1851,9 @@ class Session:
             self.heads[key] = committed, workflows
         return self.heads[key]
 
-    def edit_body(self, repo, number, edit, claim=False) -> bool:
+    def edit_body(
+        self, repo: str, number: int, edit: Callable[[str], str], claim: bool = False
+    ) -> bool:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
         a peer's body written in between takes edit and is written again,
@@ -1830,7 +1898,7 @@ class Session:
             before, written = written, repaired
         return True
 
-    def write_back(self, url, reference, peer) -> None:
+    def write_back(self, url: str, reference: str, peer: str) -> None:
         try:
             self.get(url, "PATCH", {"body": peer})
         except HostError as error:
@@ -1840,7 +1908,7 @@ class Session:
                 flush=True,
             )
 
-    def peer_body(self, repo, number, before, written):
+    def peer_body(self, repo: str, number: int, before: str, written: str) -> str | None:
         """The body a peer wrote ahead of the write of written over before;
         None where the edit history holds none, or goes unread."""
         reference = f"{repo}#{number}"
@@ -1871,7 +1939,7 @@ class Session:
             return None
         return edits[below].body
 
-    def create_pull(self, repo, head, base, title, body):
+    def create_pull(self, repo: str, head: str, base: str, title: str, body: str) -> Details:
         """A host refusing drafts gets a ready PR, its title opening with DRAFT_PREFIX."""
         data = {"head": head, "base": base, "title": title, "body": body, "draft": True}
         try:
@@ -1886,7 +1954,7 @@ class Session:
             )[0]
         return self.host.pull_details(repo, answer)
 
-    def to_draft(self, details) -> bool:
+    def to_draft(self, details: Details) -> bool:
         """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
         Whether the title took the prefix."""
         try:
@@ -1898,7 +1966,7 @@ class Session:
             return True
         return False
 
-    def ready(self, repo, number) -> bool:
+    def ready(self, repo: str, number: int) -> bool:
         """Whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
         if data.get("draft"):
@@ -1908,34 +1976,34 @@ class Session:
             return True
         return False
 
-    def set_milestone(self, repo, number, milestone) -> None:
+    def set_milestone(self, repo: str, number: int, milestone: int) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
 
-    def clear_milestone(self, repo, number) -> None:
+    def clear_milestone(self, repo: str, number: int) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
 
-    def set_title(self, repo, number, title) -> None:
+    def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
-    def assign(self, repo, number, login) -> None:
+    def assign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
 
-    def unassign(self, repo, number, login) -> None:
+    def unassign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
-    def requested_reviewers(self, repo, number):
+    def requested_reviewers(self, repo: str, number: int) -> list[str]:
         return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
 
-    def request_review(self, repo, number, login) -> None:
+    def request_review(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
-    def unrequest_review(self, repo, number, login) -> None:
+    def unrequest_review(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
 
-    def set_base(self, repo, number, base) -> None:
+    def set_base(self, repo: str, number: int, base: str) -> None:
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 
-    def issue_types(self, repo):
+    def issue_types(self, repo: str) -> list[str]:
         try:
             data = self.get(self.host.issue_types_url(repo))[0]
         except HostError as error:
@@ -1944,7 +2012,14 @@ class Session:
             return []
         return self.host.type_names(data) if isinstance(data, list) else []
 
-    def create_issue(self, repo, title, body, kind=None, milestone=None):
+    def create_issue(
+        self,
+        repo: str,
+        title: str,
+        body: str,
+        kind: str | None = None,
+        milestone: int | None = None,
+    ) -> Details:
         """A type the host refuses gives way to none."""
         offered = kind is not None and kind in self.issue_types(repo)
         url = self.host.new_issue_url(repo)
@@ -1958,26 +2033,28 @@ class Session:
             data = self.get(url, "POST", self.host.issue_data(title, body, None, milestone))[0]
         return self.host.details(repo, data, None)
 
-    def comment(self, repo, number, text) -> None:
+    def comment(self, repo: str, number: int, text: str) -> None:
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
 
-    def review_thread(self, repo, number, comment):
+    def review_thread(self, repo: str, number: int, comment: int) -> int | None:
         """The id of the first comment of the thread of review comment `comment` of the PR;
         None where it holds none."""
         return self.host.thread_root(
             self.pages(self.host.review_comments_url(repo, number)), comment
         )
 
-    def reply_review(self, repo, number, thread, text):
+    def reply_review(self, repo: str, number: int, thread: int, text: str) -> str:
         """Posts text in the thread of review comment `thread`; returns the reply's URL."""
         return self.host.html_url(
             self.get(self.host.review_reply_url(repo, number, thread), "POST", {"body": text})[0]
         )
 
-    def edit_comment(self, repo, comment, text) -> None:
+    def edit_comment(self, repo: str, comment: int, text: str) -> None:
         self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})
 
-    def add_sub_issue(self, repo, number, sub, before=None) -> None:
+    def add_sub_issue(
+        self, repo: str, number: int, sub: Details, before: Details | None = None
+    ) -> None:
         self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
         if before is not None:
             self.get(
@@ -1986,10 +2063,10 @@ class Session:
                 {"sub_issue_id": sub.id, "before_id": before.id},
             )
 
-    def remove_sub_issue(self, repo, number, sub) -> None:
+    def remove_sub_issue(self, repo: str, number: int, sub: Details) -> None:
         self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})
 
-    def advance(self, issue, status) -> bool:
+    def advance(self, issue: Details, status: str) -> bool:
         """Best effort: a refused write passes.
         Whether it wrote."""
         if issue.status not in STATUSES or STATUSES.index(issue.status) >= STATUSES.index(status):
@@ -2000,14 +2077,14 @@ class Session:
             return False
         return True
 
-    def set_status(self, issue, status) -> bool:
+    def set_status(self, issue: Details, status: str) -> bool:
         """Whether it wrote."""
         if issue.status == status:
             return False
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
-    def reopen(self, issue, status) -> bool:
+    def reopen(self, issue: Details, status: str) -> bool:
         """Best effort for the status: a refused write passes.
         Whether the status wrote."""
         self.get(
@@ -2021,40 +2098,40 @@ class Session:
             return False
         return True
 
-    def close_pull(self, repo, number) -> None:
+    def close_pull(self, repo: str, number: int) -> None:
         self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
 
-    def close_issue(self, repo, number, reason="completed") -> None:
+    def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
         )
 
-    def sub_issues(self, repo, number):
+    def sub_issues(self, repo: str, number: int) -> list[Details]:
         return [
             self.host.details(self.host.entry_repo(data), data, None)
             for data in self.pages(self.host.sub_issues_url(repo, number))
         ]
 
-    def milestones(self, repo, state="all"):
+    def milestones(self, repo: str, state: str = "all") -> list[Milestone]:
         return [
             self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))
         ]
 
-    def milestone_issues(self, repo, number):
+    def milestone_issues(self, repo: str, number: int) -> list[Details]:
         return [
             self.host.details(repo, data, None)
             for data in self.pages(self.host.milestone_issues_url(repo, number))
             if "pull_request" not in data
         ]
 
-    def open_issues(self, repo):
+    def open_issues(self, repo: str) -> list[Details]:
         return [
             self.host.details(repo, data, None)
             for data in self.pages(self.host.open_issues_url(repo))
             if "pull_request" not in data
         ]
 
-    def head_pulls(self, repo, branch, state="all"):
+    def head_pulls(self, repo: str, branch: str, state: str = "all") -> list[Details]:
         found = (
             self.host.pull_details(repo, data)
             for data in self.pages(self.host.head_pulls_url(repo, branch, state))
@@ -2064,28 +2141,28 @@ class Session:
             key=lambda pull: pull.number,
         )
 
-    def open_pulls(self, repo):
+    def open_pulls(self, repo: str) -> list[Details]:
         return [
             self.host.pull_details(repo, data)
             for data in self.pages(self.host.open_pulls_url(repo))
         ]
 
-    def trusted_open(self, pull):
+    def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
 
-    def public(self, repo):
+    def public(self, repo: str) -> bool:
         return self.host.public(self.repo(repo))
 
-    def default_branch(self, repo):
+    def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))
 
-    def parent(self, repo):
+    def parent(self, repo: str) -> str | None:
         return self.host.parent(self.repo(repo))
 
-    def sync_fork(self, repo, branch) -> None:
+    def sync_fork(self, repo: str, branch: str) -> None:
         self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
 
-    def user_fork(self, upstream):
+    def user_fork(self, upstream: str) -> str | None:
         login = self.token_user.get("login")
         if not login:
             raise HostError(f"{self.host.user_url()}: the token names no user", 200)
@@ -2102,7 +2179,7 @@ class Session:
         self.repos[data["full_name"].lower()] = data
         return data["full_name"]
 
-    def make_fork(self, upstream):
+    def make_fork(self, upstream: str) -> tuple[str, bool]:
         """(owner/repo, whether the host made it now) of the token user's fork of upstream.
         An answer naming the fork's parent is kept as the fork's answer."""
         url = self.host.forks_url(upstream)
@@ -2116,7 +2193,7 @@ class Session:
             self.repos[data["full_name"].lower()] = data
         return data["full_name"], made
 
-    def serves(self, repo, branch) -> bool:
+    def serves(self, repo: str, branch: str) -> bool:
         try:
             self.get(self.host.branch_url(repo, branch))
         except HostError as error:
@@ -2125,7 +2202,7 @@ class Session:
             raise
         return True
 
-    def turn_on_issues(self, repo) -> bool:
+    def turn_on_issues(self, repo: str) -> bool:
         field, value = next(
             (field, value) for field, value, name, _ in self.host.FORK_SETTINGS if name == "issues"
         )
@@ -2136,12 +2213,12 @@ class Session:
         self.get(url, "PATCH", {field: value})
         return True
 
-    def repo(self, repo):
+    def repo(self, repo: str) -> dict[str, Any]:
         if repo.lower() not in self.repos:
             self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
         return self.repos[repo.lower()]
 
-    def holds(self, repo, path, ref) -> bool:
+    def holds(self, repo: str, path: str, ref: str) -> bool:
         try:
             self.get(self.host.contents_url(repo, path, ref))
         except HostError as error:
@@ -2150,7 +2227,7 @@ class Session:
             raise
         return True
 
-    def parts(self, details, since=None):
+    def parts(self, details: Details, since: str | None = None) -> list[Part]:
         found = [
             self.host.part(kind, data)
             for kind, url in self.host.parts_urls(
@@ -2162,7 +2239,7 @@ class Session:
             found = [part for part in found if part is not None and part.time >= since]
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
-    def trusted(self, repo, author):
+    def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
         only the user and the token's login are core."""
@@ -2171,7 +2248,7 @@ class Session:
             self.permissions[key] = self.judged(repo, author)
         return self.permissions[key]
 
-    def trust_level(self, repo, author, association=""):
+    def trust_level(self, repo: str, author: str, association: str = "") -> str:
         if self.trusted(repo, author):
             return CORE
         return (
@@ -2180,10 +2257,12 @@ class Session:
             else COMMUNITY
         )
 
-    def judged(self, repo, author):
+    def judged(self, repo: str, author: str) -> bool:
         name = author.lower()
         if name.endswith("[bot]"):
-            if name == self.own_login() or self.app() and name == self.tokens.bot().lower():
+            if name == self.own_login() or (
+                self.app() and self.tokens is not None and name == self.tokens.bot().lower()
+            ):
                 return True
             owner = self.app_owner(author[: -len("[bot]")], repo)
             return (
@@ -2204,7 +2283,7 @@ class Session:
             self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
         )
 
-    def unpushed(self, repo, error):
+    def unpushed(self, repo: str, error: HostError) -> bool:
         """False for a 403 naming a rate limit, with or without rate-limit headers."""
         if (
             error.status != 403
@@ -2214,15 +2293,15 @@ class Session:
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
-    def app(self):
+    def app(self) -> bool:
         return self.tokens is not None and self.tokens.app is not None
 
-    def own_login(self):
+    def own_login(self) -> str | None:
         if self.app():
             return None
         return (self.token_user.get("login") or "").lower()
 
-    def app_owner(self, slug, repo):
+    def app_owner(self, slug: str, repo: str) -> str | None:
         if slug.lower() not in self.apps:
             url = self.host.app_url(slug)
             try:
@@ -2238,7 +2317,7 @@ class Session:
         return self.apps[slug.lower()]
 
     @functools.cached_property
-    def token_user(self):
+    def token_user(self) -> dict[str, Any]:
         url = self.host.user_url()
         try:
             data = self.get(url)[0]
@@ -2251,7 +2330,7 @@ class Session:
         return data
 
     @functools.cached_property
-    def user(self) -> str:
+    def user(self) -> str | None:
         held = environment.USER.read().strip()
         owner = None if held or self.tokens is None else self.tokens.owner()
         return held or owner or self.host.person(self.token_user)
@@ -2260,14 +2339,14 @@ class Session:
 PROVIDERS = (GitHub(),)
 
 
-def session_of(host, cwd=None):
+def session_of(host: GitHub, cwd: str | Path | None = None) -> Session:
     """Raises HostError without a token or for a broken app."""
     from epicycle import agent
 
     return Session(host, tokens=agent.Tokens(host, cwd))
 
 
-def user_session(host):
+def user_session(host: GitHub) -> Session:
     """Raises HostError without a token."""
     token = host.token()
     if token is None:
@@ -2275,14 +2354,14 @@ def user_session(host):
     return Session(host, token)
 
 
-def origin_url(root):
+def origin_url(root: str | Path) -> str:
     run = subprocess.run(
         ["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True
     )
     return run.stdout.strip() if run.returncode == 0 else ""
 
 
-def provider(url):
+def provider(url: str) -> tuple[GitHub, str] | tuple[None, None]:
     """(provider, repo), or (None, None)."""
     for host in PROVIDERS:
         repo = host.repo(url)
@@ -2291,7 +2370,7 @@ def provider(url):
     return None, None
 
 
-def open_pulls(heads):
+def open_pulls(heads: Sequence[tuple[str | Path, str, str | None]]) -> list[Details | None]:
     """The Details of the open PR of each (checkout, branch, base) of heads, by a core author:
     the one into base, else the newest.
     None without one, a provider for its host, a token or an answer."""
@@ -2306,16 +2385,19 @@ def open_pulls(heads):
             except HostError:
                 sessions[host.name] = None
 
-    def session(origin):
+    def session(origin: tuple[GitHub, str] | tuple[None, None]) -> Session | None:
         host, _ = origin
         return sessions.get(host.name) if host is not None else None
 
-    def lookup(head, origin):
+    def lookup(
+        head: tuple[str | Path, str, str | None], origin: tuple[GitHub, str] | tuple[None, None]
+    ) -> list[Details] | None:
         _, branch, _ = head
         _, repo = origin
         held = session(origin)
         if held is None:
             return None
+        assert repo is not None
         try:
             return held.head_pulls(repo, branch, "open")
         except (HostError, KeyError, TypeError, AttributeError):
@@ -2324,12 +2406,17 @@ def open_pulls(heads):
     # (host, repo, author) of each trust level read that failed.
     failed = set()
 
-    def pick(head, origin, pulls):
+    def pick(
+        head: tuple[str | Path, str, str | None],
+        origin: tuple[GitHub, str] | tuple[None, None],
+        pulls: list[Details] | None,
+    ) -> Details | None:
         if pulls is None:
             return None
         _, _, base = head
         host, _ = origin
         held = session(origin)
+        assert host is not None and held is not None
         kept = []
         for pull in pulls:
             key = (host.name, pull.repo.lower(), pull.author.lower())
