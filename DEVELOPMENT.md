@@ -61,14 +61,16 @@ a missing tool, or one at another version, fails the check:
 | `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
 | `mdformat-frontmatter` | 2.3.0 | mdformat keeping front matter as written |
 | `vale` | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
+| `shellcheck-py` | 0.12.0.1 | ShellCheck 0.12.0: the shell scripts, and the workflows' `run:` scripts |
+| `actionlint-py` | 1.7.12.25 | actionlint 1.7.12: the workflows |
 
 Install them once per machine,
 the Python tools into a venv outside the checkout and any temporary folder
-(mdformat needs Python 3.10 or later), and put that venv's `bin` on `PATH`:
+(`shellcheck-py` needs Python 3.11 or later), and put that venv's `bin` on `PATH`:
 
 ```sh
 python3 -m venv <lint venv>
-<lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0
+<lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0 shellcheck-py==0.12.0.1 actionlint-py==1.7.12.25
 npm install -g @vale-cli/vale@3.32.0
 ```
 
@@ -215,7 +217,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 
-In the kit, each commit's `./check` verifies the marked blocks against `blocks/`.
+In the kit, each of the three checks verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
 and `epc pr ready` a PR head's.
 
@@ -272,8 +274,16 @@ It creates or updates the repo's rulesets `default branch rules`,
 
 ## Tests
 
-`./check` is the check every commit runs; `./check --full`,
-the check before a merge, adds the package tests.
+`epicycle.json` names three checks:
+
+- `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
+  pre-commit runs it at every commit, outside the check turn.
+- `./check`, `check.feature`: `epc task finish` and a base merge run it in the check turn;
+  `epc check` runs it alone.
+- `./check --full`, `check.pr`, which adds the package tests:
+  `epc worktree check` runs it in the check turn before a PR is marked ready;
+  `epc check --pr` runs it alone.
+
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` with the pinned tools,
 and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.

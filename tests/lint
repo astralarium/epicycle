@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Runs ruff, ty, mdformat and Vale on the kit's Python and Markdown, each at its pinned version.
+"""Runs the pinned linters on the kit's Python, Markdown, shell scripts and workflows.
 
 Usage: tests/lint [--fix] [<path>...]
   Another option or a folder is refused with the usage line and exit 2.
   A path no file holds is skipped.
-  Without paths: each tracked Python, Markdown and `.md.tmpl` file outside tests/fixtures; the
-  Python files include the scripts without an extension.
+  Without paths: each tracked Python, Markdown, `.md.tmpl`, shell and workflow file outside
+  tests/fixtures; the Python and shell files include the scripts without an extension.
+  ruff and ty read Python, mdformat Markdown, Vale both, ShellCheck shell scripts and actionlint
+  the workflows of `.github/workflows`.
   Vale alone reads a `.md.tmpl` file, for a model's name.
   A given path under tests/fixtures is skipped.
-  Given paths, ruff, mdformat and Vale read those alone.
+  Given paths, each tool but ty reads those of its kind alone.
   ty reads every tracked Python source and each given Python path.
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
   A Vale error fails.
@@ -39,6 +41,8 @@ PINS = {
     "mdformat-gfm": "1.0.0",
     "mdformat-frontmatter": "2.3.0",
     "vale": "3.32.0",
+    "shellcheck-py": "0.12.0.1",
+    "actionlint-py": "1.7.12.25",
 }
 USAGE = "usage: tests/lint [--fix] [<path>...]"
 INSTALL = "<lint venv>/bin/pip install " + " ".join(
@@ -52,9 +56,18 @@ NOT_FORMATTED = re.compile(
 UNFORMATTED = re.compile(r"^(.+?):\d+:\d+: unformatted:", re.MULTILINE)
 
 
+def tool_versions() -> dict[str, str]:
+    """{tool: the version it prints at its pin}.
+    A `-py` package is named for its tool, and its pin adds a number to the tool's version."""
+    return {
+        name.removesuffix("-py"): pin.rsplit(".", 1)[0] if name.endswith("-py") else pin
+        for name, pin in PINS.items()
+    }
+
+
 def read_versions() -> dict[str, str | None]:
-    """{pin name: installed version, or None}."""
-    found: dict[str, str | None] = {name: None for name in PINS}
+    """{tool: installed version, or None}."""
+    found: dict[str, str | None] = {name: None for name in tool_versions()}
     for name in ("ruff", "ty"):
         tool = shutil.which(name)
         if tool:
@@ -74,20 +87,32 @@ def read_versions() -> dict[str, str | None]:
         run = subprocess.run([vale, "--version"], capture_output=True, text=True)
         match = re.match(r"vale version (\S+)", run.stdout)
         found["vale"] = match.group(1) if match else None
+    shellcheck = shutil.which("shellcheck")
+    if shellcheck:
+        run = subprocess.run([shellcheck, "--version"], capture_output=True, text=True)
+        match = re.search(r"^version: (\S+)", run.stdout, re.MULTILINE)
+        found["shellcheck"] = match.group(1) if match else None
+    actionlint = shutil.which("actionlint")
+    if actionlint:
+        run = subprocess.run([actionlint, "-version"], capture_output=True, text=True)
+        match = re.match(r"v?(\d\S*)", run.stdout)
+        found["actionlint"] = match.group(1) if match else None
     return found
 
 
 def tool_problem() -> str | None:
     """One line naming each missing tool and each version off its pin, and the install commands."""
     found = read_versions()
-    problems = [
-        f"{name} is missing" if found[name] is None else f"{name} is {found[name]}, not {pin}"
-        for name, pin in PINS.items()
-        if found[name] != pin
-    ]
-    if not problems:
+    wanted = tool_versions()
+    off = [name for name, version in wanted.items() if found[name] != version]
+    if not off:
         return None
-    off = [name for name, pin in PINS.items() if found[name] != pin]
+    problems = [
+        f"{name} is missing"
+        if found[name] is None
+        else f"{name} is {found[name]}, not {wanted[name]}"
+        for name in off
+    ]
     commands = [INSTALL] if any(name != "vale" for name in off) else []
     commands += [VALE_INSTALL] if "vale" in off else []
     run = "run " + ", then ".join(f"`{c}`" for c in commands)
@@ -99,18 +124,30 @@ def is_fixture(path: str) -> bool:
     return any(a == "tests" and b == "fixtures" for a, b in zip(parts, parts[1:]))
 
 
-def is_python(name: str) -> bool:
+def first_line(name: str) -> bytes:
+    """The first line of a file without an extension, else nothing."""
     path = Path(name)
-    if path.suffix == ".py":
-        return True
     if path.suffix or not path.is_file():
-        return False
+        return b""
     try:
         with open(path, "rb") as f:
-            first = f.readline(200)
+            return f.readline(200)
     except OSError:
-        return False
-    return first.startswith(b"#!") and b"python" in first
+        return b""
+
+
+def is_python(name: str) -> bool:
+    first = first_line(name)
+    return name.endswith(".py") or (first.startswith(b"#!") and b"python" in first)
+
+
+def is_shell(name: str) -> bool:
+    return name.endswith(".sh") or bool(re.match(rb"#!\S*[/ ](ba)?sh\b", first_line(name)))
+
+
+def is_workflow(name: str) -> bool:
+    path = Path(name)
+    return path.parts[-3:-1] == (".github", "workflows") and path.suffix in (".yml", ".yaml")
 
 
 def tracked() -> list[str]:
@@ -120,8 +157,11 @@ def tracked() -> list[str]:
     return [str(ROOT / name) for name in run.stdout.split("\0") if name]
 
 
-def sources(paths: list[str]) -> tuple[list[str], list[str], list[str]]:
-    """(Python files, Markdown files, templates) among paths, else among the tracked files."""
+def sources(
+    paths: list[str],
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """(Python files, Markdown files, templates, shell scripts, workflows) among paths,
+    else among the tracked files."""
     chosen = [
         p
         for p in map(os.path.abspath, paths or tracked())
@@ -131,6 +171,8 @@ def sources(paths: list[str]) -> tuple[list[str], list[str], list[str]]:
         [p for p in chosen if is_python(p)],
         [p for p in chosen if p.endswith(".md")],
         [p for p in chosen if p.endswith(".md.tmpl")],
+        [p for p in chosen if is_shell(p)],
+        [p for p in chosen if is_workflow(p)],
     )
 
 
@@ -264,6 +306,25 @@ def types(files: list[str]) -> list[str]:
     ]
 
 
+def shells(scripts: list[str], workflows: list[str]) -> list[str]:
+    """The finding lines of ShellCheck over scripts and of actionlint over workflows.
+    actionlint runs ShellCheck on each `run:` script; pyflakes, which has no pin, stays off."""
+    # A user's ShellCheck options can turn findings off.
+    env = {name: value for name, value in os.environ.items() if name != "SHELLCHECK_OPTS"}
+    lines = []
+    for command, files in (
+        (["shellcheck", "--norc", "--format", "gcc"], scripts),
+        (["actionlint", "-pyflakes=", "-oneline", "-no-color"], workflows),
+    ):
+        # actionlint without a file reads every workflow.
+        if not files:
+            continue
+        found = run_tool(command, files, env)
+        if found.returncode:
+            lines += [line for line in (found.stdout + found.stderr).splitlines() if line]
+    return lines
+
+
 def check(
     python: list[str], markdown: list[str], templates: list[str], typed: list[str]
 ) -> tuple[list[str], list[str]]:
@@ -309,12 +370,13 @@ def main(argv: list[str]) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return 1
-    python, markdown, templates = sources(paths)
+    python, markdown, templates, scripts, workflows = sources(paths)
     if do_fix:
         fix(python, markdown)
     # ty reads every source: a changed signature breaks its callers in other files.
     typed = list(dict.fromkeys(sources([])[0] + python))
     lines, suggestions = check(python, markdown, templates, typed)
+    lines += shells(scripts, workflows)
     for line in lines:
         print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
     for line in suggestions:
