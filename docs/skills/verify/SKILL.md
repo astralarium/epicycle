@@ -10,9 +10,9 @@ description: The kit's two checks and the check per change kind. Use to verify a
 ## Contract
 
 - A change is verified when the check its kind runs passes on this machine.
-  Where that check is `check.commit` and the pre-commit hook runs it, a commit runs it.
+  A commit runs `check.commit` where the repo names that check.
 - Checks come from this skill, `epicycle.json` and the workspace's entry for the repo.
-  `check.merge` runs at each feature's end, before its PR is marked ready.
+  `check.pr` runs at each feature's end, before its PR is marked ready.
 - Never re-record a golden file (snapshot reference, fixture output)
   to silence an unexplained failure.
 - List user checks for the user; never claim them.
@@ -29,13 +29,14 @@ The project part below provides, under these names:
 A part left out falls back:
 
 - quick runs: the tests a change touches
-- the check: `check.commit` of the repo's `epicycle.json`,
+- the check: `check.feature` of the repo's `epicycle.json`,
   or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo
 - a golden file: `git show <revision>:<path>`
 - scratch files: a `mktemp -d` folder
 
-Where neither this skill's Check per change kind nor that `check.commit` gives a check,
-the repo has none; the user gets an item proposing one.
+Where neither this skill's Check per change kind nor that `check.feature` gives a check,
+the check is the tests a change touches.
+Where the repo names no check, the user gets an item proposing a `check.feature`.
 
 <!-- epicycle:verify -->
 

@@ -11,10 +11,10 @@ never the implementer's summary.
 Add the spec sections if `AGENTS.md` names a spec,
 and the acceptance entries if it names accepted designs.
 Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
-Without one, the check is `check.commit` of the repo's `epicycle.json`,
+Without one, the check is `check.feature` of the repo's `epicycle.json`,
 or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
-Where neither the verify skill nor `check.commit` gives a check, the repo has none:
-run the tests the range adds; the orchestrator raises the missing check as the user's item.
+Where neither the verify skill nor `check.feature` gives a check, run the tests the range adds.
+Where the repo names no check, the orchestrator raises that as the user's item.
 Without a verify skill, golden files come from `git show <revision>:<path>`
 and scratch files go in a `mktemp -d` folder.
 
@@ -26,7 +26,7 @@ and scratch files go in a `mktemp -d` folder.
 - Explore the code alone; trust only what you verify.
   Run the verify skill's Quick runs direct, falling back to the tests the range touches,
   to substantiate a finding; run each suite-wide run under `epc check` or `epc lock`,
-  and where the pre-commit hook runs the check, leave the whole check to the commit.
+  and leave the whole check to the finish.
   For a fork PR, read only and run nothing: a fork PR's code runs only in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,

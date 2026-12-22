@@ -448,8 +448,8 @@ class SetupTest(FolderTest):
             ),
             (
                 clone,
-                {"repos": {"app": {"adopt": {"check": {"merge": "make"}}}}},
-                "repos.app.adopt: unknown field 'check.merge'; check holds commit, feature, pr",
+                {"repos": {"app": {"adopt": {"check": {"skip": "make"}}}}},
+                "repos.app.adopt: unknown field 'check.skip'; check holds commit, feature, pr",
             ),
             (
                 clone,

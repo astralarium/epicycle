@@ -7,7 +7,7 @@ description: Deliver code as features planned in issues, each task implemented, 
 
 You orchestrate: plan, brief subagents,
 read their checks' runs, finish tasks, keep the issues current.
-A result a subagent reports counts once you, or the finishing hook, rerun it.
+A result a subagent reports counts once you, or `epc task finish`, rerun its check.
 
 | Role | Agent | Size | Effort |
 | -- | -- | -- | -- |
@@ -139,11 +139,11 @@ Before a feature's first task,
 the base check passes in its worktree and the epic preconditions `AGENTS.md` names hold.
 Each screen the feature needs is accepted, where `AGENTS.md` names accepted designs;
 else the design skill proposes it and its acceptance goes to the user as an item.
-`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it,
+`epc` warns at each checkout it adds where a repo holds no check; on that warning,
 raise the `epc pr needs` item `check` per repo once the first task finish opens the draft PR,
-proposing a `check.commit`: the verify skill's check, where it gives one.
-Where neither gives a check, skip the base check;
-each task's check and `check.merge` are the tasks' tests.
+proposing a `check.feature`: the verify skill's check, where it gives one.
+Where the repo and its verify skill give no check, skip the base check;
+each task's check is the task's tests.
 A task starts once the tasks its Waits for names have finished, which `epc task start` holds it to;
 the planner judged what bears on what, and Starting work adds its file clearance for later merges.
 Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.
@@ -154,8 +154,8 @@ a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <
 a fix task takes its line from `epc task add` first.
 
 1. **Implement.** An md-size `implementer` at medium effort commits each step on the task branch;
-   where the pre-commit hook runs `check.commit`,
-   each commit, the task commit included, runs the check.
+   each commit runs `check.commit`, and `epc task finish` runs `check.feature`,
+   where the repo names them.
    Agents run the verify skill's Quick runs direct, else the tests their change touches.
    Prose changes are verified by review.
    Tasks verified by `check: <command>` need no review round:

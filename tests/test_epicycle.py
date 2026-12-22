@@ -666,7 +666,7 @@ class EpicycleTest(KitTest):
         git("-c", "core.hooksPath=/dev/null", "checkout", "epicycle.json", cwd=path)
         for fields, named in (
             ({"commit": "abc"}, "commit must be a full 40-character commit id"),
-            ({"check": {"merge": "true"}}, "unknown field 'check.merge'"),
+            ({"check": {"skip": "true"}}, "unknown field 'check.skip'"),
             ({"check": ""}, "check must be a command or an object"),
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
         ):

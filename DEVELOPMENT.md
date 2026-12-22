@@ -119,10 +119,29 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
+
+A repo's `check` in `epicycle.json` names up to three shell commands, run from the checkout root:
+
+- `check.commit`, a check scoped to the change:
+  the pre-commit hook runs it at each commit and takes no check turn.
+- `check.feature`, the full local check:
+  `epc task finish`, `epc worktree merge` and `epc check` run it in the check turn.
+- `check.pr`, `check.feature` by default:
+  `epc worktree check` and `epc check --pr` run it in the check turn.
+
+A plain `"check": "<command>"` names `check.feature`.
+Each check reads two variables:
+
+- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
+- `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the checkout's work joins,
+  unset where git names none.
+  A task joins its feature, a feature its base, any other checkout origin's default branch.
+  `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
+
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
 the `BREAKING CHANGE:` footers, which name the edits each consumer makes.

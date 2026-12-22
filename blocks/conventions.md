@@ -79,12 +79,12 @@ A base's new commits reach a feature as one merge commit.
 Commit in a task worktree.
 Leave uncommitted work in a feature worktree or a peer to the user.
 Commit each step whose check passes.
-Where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses it;
-run the check alone only to diagnose a failure.
-A commit, a finish and a check take the machine's check turn
-where their checkout names a check, and print a waiting line while another check holds it.
-Run one whose wait can outlast the command's timeout in the background,
-and wait for its completion notice.
+A commit runs the repo's `check.commit`; a failure refuses the commit.
+`epc task finish` and a base merge run its `check.feature`, `epc worktree check` its `check.pr`.
+Run these checks alone only to diagnose a failure.
+`check.feature` and `check.pr` take the machine's check turn, printing a line while waiting.
+Run a command whose wait can outlast its timeout in the background,
+and wait for the completion notice.
 Run a suite-wide run in the check turn, and a run scoped to the code a change touches direct.
 Stage by path, commit with a plain `git commit`,
 and run nothing in that worktree until the commit returns.
@@ -129,8 +129,8 @@ List commands with `epc`; print usage with `epc <command> -h`.
 - `epc task finish <task> -m <message>`: the task onto its feature
 - `epc worktree merge <branch>`: a base's new commits into a feature
 - `epc worktree add <branch> --take`: take a feature over
-- `epc check [--merge]`: `check.commit` or `check.merge` alone
-- `epc worktree check <branch>`: `check.merge` on a feature's head
+- `epc check [--pr]`: `check.feature` or `check.pr` alone
+- `epc worktree check <branch>`: `check.pr` on a feature's head
 - `epc lock -- <command>`: a suite-wide run, in the check turn
 - `epc pr view`, `epc issue view`: an item with its comments
 - `epc pr needs`, `epc issue needs`: items for the user
