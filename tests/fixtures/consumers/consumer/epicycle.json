@@ -1,5 +1,5 @@
 {
   "version": "",
   "commit": "",
-  "check": { "commit": "true", "merge": "true" }
+  "check": { "commit": "true", "feature": "true" }
 }

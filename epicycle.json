@@ -1,3 +1,5 @@
 {
-  "check": { "commit": "./check", "merge": "./check --full" }
+  "check": {
+    "commit": "./check"
+  }
 }

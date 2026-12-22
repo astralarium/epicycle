@@ -56,6 +56,18 @@ TURN = Variable(
     "EPICYCLE_TURN",
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
 )
+CHECK_KIND = Variable(
+    "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, feature or pr"
+)
+CHECK_BASE = Variable(
+    "EPICYCLE_CHECK_BASE",
+    "set by epc for each check it runs: the commit to measure the change from, "
+    "unset where git names none",
+)
+CHECK_INDEX = Variable(
+    "EPICYCLE_CHECK_INDEX",
+    "set by epc for a commit's check: the absolute path of the commit's index",
+)
 INSTALLER = Variable(
     "EPICYCLE_INSTALLER",
     "set by epc to 1 in the installer's children, which hand off to no other installer",
@@ -82,6 +94,7 @@ CODEX_THREAD_ID = Variable(
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
+GIT_INDEX_FILE = Variable("GIT_INDEX_FILE", "the index git names to a hook", listed=False)
 PATH = Variable("PATH", "the shell's command search path", listed=False)
 
 VARIABLES = (
@@ -98,6 +111,9 @@ VARIABLES = (
     XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
     TURN,
+    CHECK_KIND,
+    CHECK_BASE,
+    CHECK_INDEX,
     INSTALLER,
     SETUP,
     CLAUDECODE,
@@ -105,6 +121,7 @@ VARIABLES = (
     CODEX_SESSION_ID,
     CODEX_THREAD_ID,
     GIT_CEILING_DIRECTORIES,
+    GIT_INDEX_FILE,
     PATH,
 )
 

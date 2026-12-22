@@ -119,10 +119,36 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
+
+A repo's `check` in `epicycle.json` names up to three shell commands, run from the checkout root:
+
+- `check.commit`, a check scoped to the change:
+  the pre-commit hook runs it at each commit and takes no check turn.
+- `check.feature`, the full local check:
+  `epc task finish`, `epc worktree merge` and `epc check` run it in the check turn.
+- `check.pr`, `check.feature` by default:
+  `epc worktree check` and `epc check --pr` run it in the check turn.
+
+A plain `"check": "<command>"` names `check.feature`.
+A workspace entry's `check` holds no `commit`.
+A check reads these variables:
+
+- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
+- `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the checkout's work joins,
+  unset where git names none.
+  A task joins its feature, a feature its base, any other checkout origin's default branch.
+  `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
+- `EPICYCLE_CHECK_INDEX`: the absolute path of the index a commit is made from,
+  set for the `check.commit` that `pre-commit` runs.
+  `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
+  lists the files the index changes from `HEAD`.
+  Set `GIT_INDEX_FILE` for that git command alone:
+  a git command in another repository would write into the index.
+
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
 the `BREAKING CHANGE:` footers, which name the edits each consumer makes.
@@ -142,7 +168,6 @@ Its interface holds for every v0.2.x kit and every later launcher:
 - A command in a turn hands the turn to the processes it starts:
   a kit passes its environment to each check it runs and reads no launcher variable.
 - The launcher is `epc` on `PATH`, as the hook shims find it.
-- `epc hook pre-commit` holds the turn for the hook's length; a kit's hook takes no turn.
 - The lock's files live in `lock/` of the cache folder
   (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
   read as an absolute real path).
@@ -161,7 +186,7 @@ Its interface holds for every v0.2.x kit and every later launcher:
   its line stays and the turn lasts until the last process holding the descriptor exits;
   a waiting take then names `lsof`, else `fuser`, on `lock/check`.
 - On a termination or a hangup,
-  `epc` ends the whole process tree of a check or a finish's commit.
+  `epc` ends the whole process tree of a check, a finish or a base merge.
   It reads the tree from `/proc/<pid>/stat` where `/proc` exists,
   else from `ps -A -o pid=,ppid=,stat=,lstart=`,
   and kills what is left at a second signal two seconds or more after the first, or 10 s on.
@@ -177,10 +202,8 @@ Its interface holds for every v0.2.x kit and every later launcher:
 
 The launcher's own, free to change with it:
 files a later launcher adds to `lock/`, locks taken after `lock/check`, the serving order,
-the wording of its lines,
-and the checkouts the hook's turn covers
-(v0.2.0's launcher holds the turn where the checkout's `epicycle.json` holds a `check.commit`).
-v0.2.0's launcher runs one check at a time per user and machine.
+and the wording of its lines.
+v0.2.0's launcher holds one turn at a time per user and machine.
 A launcher older than the lock passes `epc lock` to the pinned kit's `bin/epc`,
 which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
@@ -188,7 +211,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
 | Hook | Refuses |
 | -- | -- |
-| `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
+| `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 

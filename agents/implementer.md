@@ -8,10 +8,10 @@ Read them with `epc task view <task>`; a patch's come from its brief.
 Read the spec sections if `AGENTS.md` names a spec,
 and the acceptance entries if it names accepted designs.
 Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
-Without one, the check is `check.commit` of the repo's `epicycle.json`,
+Without one, the check is `check.feature` of the repo's `epicycle.json`,
 or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
-Where neither gives a check, the repo has none:
-run the tests the task adds, and report the missing check under Open.
+Where neither gives a check, run the tests the task adds.
+Where the repo names no check, report that under Open.
 
 - Work in the worktree and on the branch `epc task view` prints, else the brief's.
 - Stay inside the task's files, except a test failing on a message's wording alone.
@@ -34,12 +34,13 @@ run the tests the task adds, and report the missing check under Open.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch, with the brief's trailer if it gives one.
   Stage the changed files by path.
-  Where the pre-commit hook runs the check, leave the whole check to the commit;
-  otherwise run it before the commit.
-  Before it, run the verify skill's Quick runs direct, else the tests the change touches.
+  A commit runs the scoped check, `check.commit`, where the repo names that check.
+  Leave the whole check, `check.feature`, to the finish;
+  run any other check of the task before the commit.
+  Before the commit, run the verify skill's Quick runs direct, else the tests the change touches.
   Run each suite-wide run under `epc check` or `epc lock`.
   Leave `epc task finish` to the orchestrator.
-- Return with each step committed and its check passed.
+- Return with each step committed and the runs above passed.
 - Answer each finding by its ID: `F<n>`,
   or `<item> R<n>F<n>` for a brief's findings from another review.
   Mark a defect *fixed* (what changed) or *disputed* with spec text, a test or a measurement.

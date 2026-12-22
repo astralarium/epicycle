@@ -784,7 +784,7 @@ def default_of(issues: Issues, repo: str, primary: Path | None) -> str:
 
 def held_base(primary: Path, branch: str | None) -> str | None:
     run = subprocess.run(
-        ["git", "config", "--get", f"branch.{branch}.epicycleBase"],
+        ["git", "config", "--get", f"branch.{branch}.{config.BASE_KEY}"],
         cwd=primary,
         capture_output=True,
         text=True,

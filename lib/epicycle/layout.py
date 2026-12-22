@@ -11,6 +11,7 @@ from . import environment
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Iterator
     from typing import Any
 
@@ -41,6 +42,18 @@ def branch_folder(branch: str) -> str:
     if folder in ("", ".", "..", PRIMARY):
         raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
     return folder
+
+
+def branch_of_folder(branches: Iterable[str], folder: str) -> str | None:
+    """The branch whose branch folder is folder; None for no branch or several."""
+    found = []
+    for branch in branches:
+        try:
+            if branch_folder(branch) == folder:
+                found.append(branch)
+        except LayoutError:
+            pass
+    return found[0] if len(found) == 1 else None
 
 
 def task_folder(task: str) -> str:

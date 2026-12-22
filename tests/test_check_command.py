@@ -1,4 +1,4 @@
-"""`epc check` runs the checkout's check.commit, or with --merge its check.merge."""
+"""`epc check` runs the checkout's check.feature, or with --pr its check.pr."""
 
 from __future__ import annotations
 
@@ -65,31 +65,38 @@ class CheckCommandTest(TurnCase):
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: start", cwd=path)
         return path
 
-    def test_epc_check_runs_check_commit_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
+    def every_check(self) -> dict[str, str]:
+        return {kind: self.logged(kind) for kind in ("commit", "feature", "pr")}
+
+    def test_epc_check_runs_check_feature_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
         self,
     ) -> None:
-        checkout = self.task_checkout(
-            check={"commit": self.logged("commit"), "merge": self.logged("merge")}
-        )
-        self.epc_check(cwd=checkout)
-        self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
+        path = self.standalone({"check": self.every_check()})
+        self.epc_check(cwd=path)
+        self.assertEqual(self.lines(), [f"feature {path.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_merge_runs_check_merge(self) -> None:
-        checkout = self.task_checkout(
-            check={"commit": self.logged("commit"), "merge": self.logged("merge")}
-        )
-        self.epc_check("--merge", cwd=checkout)
-        self.assertEqual(self.lines(), [f"merge {checkout.resolve()}"])
+    def test_epc_check_pr_runs_check_pr(self) -> None:
+        path = self.standalone({"check": self.every_check()})
+        self.epc_check("--pr", cwd=path)
+        self.assertEqual(self.lines(), [f"pr {path.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_merge_runs_check_commit_in_a_checkout_whose_config_holds_no_check_merge(
-        self,
-    ) -> None:
-        checkout = self.task_checkout(check={"commit": self.logged("commit")})
-        self.epc_check("--merge", cwd=checkout)
-        self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
-        self.in_turn()
+    def test_epc_check_hands_its_check_the_kits_kind_and_base_over_its_callers(self) -> None:
+        read = f'echo "$EPICYCLE_CHECK_KIND ${{EPICYCLE_CHECK_BASE-unset}}" >>{shlex.quote(str(self.log))}'
+        path = self.standalone({"check": {"feature": read, "pr": read}})
+        env = dict(self.env, EPICYCLE_CHECK_KIND="commit", EPICYCLE_CHECK_BASE="inherited")
+        self.epc_check(cwd=path, env=env)
+        self.epc_check("--pr", cwd=path, env=env)
+        self.assertEqual(self.lines(), ["feature unset", "pr unset"])
+
+    def test_epc_check_names_the_check_a_checkout_holding_check_commit_alone_lacks(self) -> None:
+        path = self.standalone({"check": {"commit": "exit 3"}})
+        for args, lacked in (((), "check.feature"), (("--pr",), "check.pr")):
+            with self.subTest(args=args):
+                result = self.epc_check(*args, cwd=path)
+                self.assertIn(lacked, result.stdout)
+                self.assertEqual(result.stderr, "")
 
     def test_epc_check_from_a_subdirectory_runs_the_check_from_the_checkout_root(self) -> None:
         checkout = self.task_checkout(check=self.logged("commit"))
@@ -192,7 +199,7 @@ class CheckCommandTest(TurnCase):
         result = self.epc_check(cwd=checkout)
         self.assertEqual(
             result.stderr,
-            "epc check: warning: plain holds no check; declare check.commit in the "
+            "epc check: warning: plain holds no check; declare check.feature in the "
             "workspace's entry for plain\n",
         )
 

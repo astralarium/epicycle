@@ -156,7 +156,7 @@ class SelfConsumptionTest(unittest.TestCase):
             block = self.kit / "blocks" / f"{name}.md"
             block.write_text(changed(block.read_text()))
         config = json.loads((self.kit / "epicycle.json").read_text())
-        config["check"] = 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'
+        config["check"] = {"commit": 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'}
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         self.stub_suites()

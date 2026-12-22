@@ -206,7 +206,7 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
         script.chmod(0o755)
         return str(script)
 
-    def checking(self, checkout: Path, check: str) -> None:
+    def checking(self, checkout: Path, check: object) -> None:
         data = json.loads((checkout / "epicycle.json").read_text())
         (checkout / "epicycle.json").write_text(json.dumps(dict(data, check=check)))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: set the check", cwd=checkout)
@@ -1418,7 +1418,7 @@ class PeerTest(WorktreeTestCase):
         result = self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
         self.assertEqual(
             result.stderr,
-            "epc: warning: plain holds no check; declare check.commit in the "
+            "epc: warning: plain holds no check; declare check.feature in the "
             "workspace's entry for plain\n",
         )
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "plain"), "feat/x")
@@ -2514,7 +2514,7 @@ class TaskLandingTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertIn(
-            "epc: warning: plain holds no check; declare check.commit in the workspace's entry for "
+            "epc: warning: plain holds no check; declare check.feature in the workspace's entry for "
             "plain\n",
             stderr,
         )
@@ -2534,9 +2534,23 @@ class TaskLandingTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertIn(
-            "epc: warning: app holds no check; declare check.commit in its epicycle.json\n", stderr
+            "epc: warning: app holds no check; declare check.feature in its epicycle.json\n", stderr
         )
         self.assertEqual(self.head("HEAD~", feature), head)
+
+    def test_a_checkout_holding_check_commit_alone_finishes_with_no_warning_and_passes_the_pr_check(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        self.checking(checkout, {"commit": "true"})
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
+        self.assertNotIn("warning", stderr)
+        out = self.epc("worktree", "check", "feat/x", cwd=ws).stdout
+        self.assertIn("check.pr", out)
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"),
+            self.head("HEAD", feature),
+        )
 
     def test_epc_task_finish_into_a_detached_feature_worktree_names_git_switch(self) -> None:
         ws, feature, checkout = self.task()
@@ -2651,7 +2665,7 @@ class TaskLandingTest(WorktreeTestCase):
         )
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn("pre-commit: the check `exit 3` failed", stderr)
+        self.assertIn("the check `exit 3` failed", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
         self.assertEqual(git("branch", "--list", cwd=self.dir / "app.git"), "* main")
 
@@ -3505,11 +3519,11 @@ class MergeTest(WorktreeTestCase):
 class WorktreeCheckTest(WorktreeTestCase):
     KEY = "branch.feat/x.epc-checked"
 
-    def checked(self, merge: str = 'echo "merge $(pwd -P)" >>"$KIT_TEST_LOG"') -> tuple[Path, Path]:
+    def checked(self, merge: str = 'echo "pr $(pwd -P)" >>"$KIT_TEST_LOG"') -> tuple[Path, Path]:
         """Returns (the feature worktree, the primary checkout)."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["check"] = {"commit": "true", "merge": merge}
+        data["repos"]["plain"]["check"] = {"feature": "true", "pr": merge}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         feature = self.ws / "feat-x" / "plain"
@@ -3517,17 +3531,17 @@ class WorktreeCheckTest(WorktreeTestCase):
         self.log.unlink(missing_ok=True)
         return feature, self.ws / "main" / "plain"
 
-    def test_epc_worktree_check_feat_x_runs_check_merge_in_its_feature_worktree_and_records_the_head_in_branch_feat_x_epc_checked(
+    def test_epc_worktree_check_feat_x_runs_check_pr_in_its_feature_worktree_and_records_the_head_in_branch_feat_x_epc_checked(
         self,
     ) -> None:
         feature, primary = self.checked()
         out = self.epc("worktree", "check", "feat/x", cwd=self.ws).stdout
         head = self.head("HEAD", feature)
-        self.assertEqual(self.log.read_text().splitlines(), [f"merge {feature}"])
+        self.assertEqual(self.log.read_text().splitlines(), [f"pr {feature}"])
         self.assertEqual(self.branch_config(self.KEY, primary), head)
         self.assertIn(f"epc: checked feat/x of plain at {head[:12]}\n", out)
 
-    def test_epc_worktree_check_records_nothing_where_check_merge_fails(self) -> None:
+    def test_epc_worktree_check_records_nothing_where_check_pr_fails(self) -> None:
         feature, primary = self.checked(merge="exit 3")
         stderr = self.refused("feat/x", cwd=self.ws, action="check")
         head = self.head("HEAD", feature)

@@ -35,8 +35,8 @@ from epicycle import launcher
 from epicycle import layout
 from epicycle import lock
 
-# `DRIVER [--watch] [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`: a take.
-# --status records its exit status, os._exit's included.
+# `DRIVER [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`: a take.
+# --status records its exit status.
 DRIVER = r"""
 import errno, fcntl, os, signal, sys
 args = sys.argv[1:]
@@ -45,22 +45,15 @@ signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_IGN if "--ignore-hup" in flags else signal.SIG_DFL)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 status_file = next((flag.split("=", 1)[1] for flag in flags if flag.startswith("--status=")), None)
-def record(status):
-    if status_file:
-        with open(status_file, "w") as f:
-            f.write(str(status))
-real_exit = os._exit
-def recorded_exit(status):
-    record(status)
-    real_exit(status)
-os._exit = recorded_exit
 if "--refuse-flock" in flags:
     def refused(fd, operation):
         raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
     fcntl.flock = refused
 from epicycle import lock
-status = lock.take(command, watch="--watch" in flags)
-record(status)
+status = lock.take(command)
+if status_file:
+    with open(status_file, "w") as f:
+        f.write(str(status))
 sys.exit(status)
 """
 
@@ -264,16 +257,15 @@ class LockTest(unittest.TestCase):
         fields = (line.split() for line in LOCKS.read_text().splitlines())
         return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
 
-    def queued(self, *pids: int, gone: Iterable[int] = ()) -> None:
-        """Waits until the waiters of pids hold their places in that order, and gone have left."""
+    def queued(self, *pids: int) -> None:
+        """Waits until the waiters of pids hold their places in that order."""
         # After a kill Linux wakes every waiter behind it, each re-queuing once it runs.
         # A lock freed or a second kill meanwhile serves them out of arrival order.
         if LOCKS.exists():
-            read = set(pids) | set(gone)
             try:
-                self.until(lambda: self.queue(read) == list(pids), f"the queue {list(pids)}")
+                self.until(lambda: self.queue(pids) == list(pids), f"the queue {list(pids)}")
             except AssertionError as error:
-                raise AssertionError(f"{error}; it holds {self.queue(read)}") from None
+                raise AssertionError(f"{error}; it holds {self.queue(pids)}") from None
         else:
             time.sleep(MARGIN)
 
@@ -766,32 +758,7 @@ class OrderTest(LockTest):
         self.until(lambda: pid_file.exists() and pid_file.read_text(), f"the pid of {name}")
         return int(pid_file.read_text())
 
-    def test_a_waiting_take_that_watches_its_parent_leaves_the_queue_with_exit_status_75_once_the_parent_is_killed_and_runs_no_command(
-        self,
-    ) -> None:
-        held = self.hold()
-        status = self.dir / "status"
-        parent = self.start(
-            self.probe("watching", release=False),
-            flags=("--watch", f"--status={status}"),
-            parent=self.dir / "parent-watching",
-        )
-        # The take under PARENT writes its waiting line to the parent's stderr.
-        self.waiting(parent)
-        watching = self.child_pid("watching")
-        self.queued(watching)
-        after = self.paced("after", ahead=(watching,))["after"]
-        parent.process.kill()
-        parent.process.wait()
-        self.until(lambda: status.exists() and status.read_text(), "the watching take's exit")
-        self.assertEqual(status.read_text(), str(lock.REFUSED))
-        self.assertIn(lock.PARENT_GONE, parent.stderr())
-        self.queued(after.pid, gone=(watching,))
-        held.close()
-        self.assertEqual(self.finish(after), 0)
-        self.assertEqual(self.starts(), ["after"])
-
-    def test_a_waiting_take_that_watches_no_parent_keeps_its_place_once_its_parent_is_gone_and_runs_its_command_in_its_turn(
+    def test_a_waiting_take_keeps_its_place_once_its_parent_is_gone_and_runs_its_command_in_its_turn(
         self,
     ) -> None:
         held = self.hold()

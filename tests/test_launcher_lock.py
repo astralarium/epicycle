@@ -1,10 +1,9 @@
-"""`epc lock` and the turn around `epc hook pre-commit`, run through an installed epc."""
+"""`epc lock` and the git hooks beside a held turn, run through an installed epc."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -92,12 +91,11 @@ class LauncherLockTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.cache = self.dir / "cache"
         self.check = self.cache / "lock" / "check"
-        self.pids = self.dir / "pids"
         installed = self.dir / "bin"
         installed.mkdir()
         self.epc = installed / "epc"
         self.epc.write_text(
-            '#!/bin/sh\n[ -z "${EPC_PIDS:-}" ] || echo "$$ $*" >>"$EPC_PIDS"\n'
+            "#!/bin/sh\n"
             f"exec {shlex.quote(sys.executable)} -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); "
             f'from epicycle.launcher import main; sys.exit(main())\' {shlex.quote(str(ROOT / "lib"))} "$@"\n'
         )
@@ -107,7 +105,6 @@ class LauncherLockTest(unittest.TestCase):
         self.env = dict(
             {k: v for k, v in ENV.items() if k != lock.MARKER},
             EPICYCLE_CACHE=str(self.cache),
-            EPC_PIDS=str(self.pids),
             PATH=os.pathsep.join((str(installed), ENV["PATH"])),
         )
         self.processes = []
@@ -171,19 +168,15 @@ class LauncherLockTest(unittest.TestCase):
         )
 
     def start(
-        self,
-        argv: Sequence[object],
-        cwd: Path | None = None,
-        env: Mapping[str, str] | None = None,
-        name: str = "start",
+        self, argv: Sequence[object], name: str = "start"
     ) -> tuple[subprocess.Popen[bytes], Path]:
         """Returns (the process, its stderr file)."""
         err = self.dir / f"{name}-{len(self.processes)}.err"
         with open(err, "w") as stderr:
             process = subprocess.Popen(
                 [str(a) for a in argv],
-                cwd=cwd or self.dir,
-                env=env or self.env,
+                cwd=self.dir,
+                env=self.env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=stderr,
@@ -225,30 +218,24 @@ class LauncherLockTest(unittest.TestCase):
             shim.chmod(0o755)
         return path
 
-    def checked(self, record: Path, status: int = 0) -> dict[str, dict[str, str]]:
-        return {"check": {"commit": shlex.join(self.probe(record, status))}}
+    def checked(self, record: Path) -> dict[str, dict[str, str]]:
+        return {"check": {"commit": shlex.join(self.probe(record))}}
 
     def stage(self, path: Path, text: str = "change") -> None:
         with open(path / "changes.txt", "a") as f:
             f.write(f"{text}\n")
         git("add", "changes.txt", cwd=path)
 
-    def commit(
-        self, path: Path, env: Mapping[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
+    def commit(self, path: Path) -> subprocess.CompletedProcess[str]:
         self.stage(path)
         return subprocess.run(
             ["git", "commit", "-q", "-m", "test: change"],
             cwd=path,
-            env=env or self.env,
+            env=self.env,
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
         )
-
-    def launcher_pid(self, hook: str = "pre-commit") -> list[int]:
-        lines = self.pids.read_text().splitlines() if self.pids.exists() else []
-        return [int(line.split()[0]) for line in lines if line.split()[1:] == ["hook", hook]]
 
     def assertFreeTurn(self) -> None:
         result = self.run_epc("lock", "--", "true")
@@ -418,169 +405,38 @@ class LauncherLockTest(unittest.TestCase):
         )
         self.assertEqual([found["held"] for found in self.records(record)], [True])
 
-    def test_epc_hook_pre_commit_in_a_checkout_holding_a_check_commit_runs_the_kits_hook_inside_a_turn(
-        self,
-    ) -> None:
-        forms = {
-            "check as a command": lambda command: {"check": command},
-            "check.commit": lambda command: {"check": {"commit": command}},
-        }
-        for n, (form, config) in enumerate(forms.items()):
-            with self.subTest(form=form):
-                record = self.dir / f"record-{n}"
-                app = self.repo(f"app{n}", config(shlex.join(self.probe(record))))
-                self.pids.unlink(missing_ok=True)
-                result = self.commit(app)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                (found,) = self.records(record)
-                (launcher,) = self.launcher_pid()
-                self.assertTrue(found["held"])
-                self.assertEqual(found["marker"], f"{launcher}:{os.path.realpath(self.check)}")
-                self.assertRegex(
-                    found["holder"],
-                    r"^main in %s, since .+, pid %d\n$" % (re.escape(str(self.ws)), launcher),
-                )
-                self.assertFreeTurn()
-
-    def test_a_commit_in_a_checkout_holding_a_check_commit_waits_while_another_turn_is_held_printing_the_waiting_line(
+    def test_a_commit_runs_its_check_commit_and_each_other_hook_runs_while_another_turn_is_held(
         self,
     ) -> None:
         record = self.dir / "record"
         app = self.repo("app", self.checked(record))
         head = git("rev-parse", "HEAD", cwd=app)
-        holder, release = self.hold()
-        self.stage(app)
-        commit, err = self.start(
-            ["git", "commit", "-q", "-m", "test: change"], cwd=app, name="commit"
-        )
-        self.waiting(err)
-        time.sleep(0.5)
-        self.assertFalse(record.exists())
-        (line,) = [line for line in err.read_text().splitlines() if line.startswith("epc: ")]
-        self.assertRegex(
-            line,
-            r"^%sno checkout in %s, since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d, pid %d$"
-            % (re.escape(WAITING), re.escape(str(self.dir)), holder.pid),
-        )
-        release.touch()
-        self.assertEqual(commit.wait(timeout=TIMEOUT), 0, err.read_text())
-        self.assertEqual([found["held"] for found in self.records(record)], [True])
-        self.assertNotEqual(git("rev-parse", "HEAD", cwd=app), head)
-
-    def test_a_commit_killed_while_its_hook_waits_leaves_the_queue_and_its_hook_stays_unrun(
-        self,
-    ) -> None:
-        record = self.dir / "record"
-        app = self.repo("app", self.checked(record))
-        head = git("rev-parse", "HEAD", cwd=app)
-        holder, release = self.hold()
-        self.stage(app)
-        commit, err = self.start(
-            ["git", "commit", "-q", "-m", "test: change"], cwd=app, name="commit"
-        )
-        self.waiting(err)
-        (launcher,) = self.launcher_pid()
-        commit.kill()
-        commit.wait(timeout=TIMEOUT)
-        self.until(lambda: ended(launcher), "the waiting launcher to end")
-        release.touch()
-        holder.wait(timeout=TIMEOUT)
-        time.sleep(0.3)
-        self.assertFalse(record.exists())
-        self.assertEqual(git("rev-parse", "HEAD", cwd=app), head)
-        self.assertFreeTurn()
-
-    def test_a_commit_in_a_checkout_whose_epicycle_json_holds_no_check_commit_passes_while_another_turn_is_held(
-        self,
-    ) -> None:
-        plain = self.repo("plain", {"checkout": {"setup": "true"}})
         self.hold()
-        result = self.commit(plain)
+        result = self.commit(app)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(WAITING, result.stderr)
-        self.assertIn("holds no check", result.stderr)
-
-    def test_epc_hook_pre_commit_in_a_checkout_whose_epicycle_json_fails_to_read_takes_no_lock_and_the_kits_hook_reports_the_config(
-        self,
-    ) -> None:
-        broken = self.repo("broken", '{"check": {"commit": "true"}')
-        self.hold()
-        result = self.run_epc("hook", "pre-commit", cwd=broken)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertNotIn(WAITING, result.stderr)
-        (line,) = result.stderr.splitlines()
-        self.assertRegex(line, r"^pre-commit: .*epicycle\.json")
-
-    def test_every_hook_but_pre_commit_runs_while_another_turn_is_held(self) -> None:
-        app = self.repo("app", {"check": "true"})
-        message = self.dir / "message"
-        message.write_text("test: change\n")
+        self.assertEqual([found["held"] for found in self.records(record)], [True])
+        self.assertNotEqual(git("rev-parse", "HEAD", cwd=app), head)
         zero = "0" * 40
         arguments = {
-            "commit-msg": [message],
             "pre-push": ["origin", "https://example.invalid/app.git"],
             "post-checkout": [zero, zero, "1"],
             "post-commit": [],
             "post-merge": ["0"],
         }
-        self.assertEqual(sorted(arguments), sorted(set(hooks.NAMES) - {"pre-commit"}))
-        self.hold()
+        self.assertEqual(sorted(arguments), sorted(set(hooks.NAMES) - {"pre-commit", "commit-msg"}))
         for name, args in arguments.items():
             with self.subTest(hook=name):
                 result = self.run_epc("hook", name, *args, cwd=app)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(WAITING, result.stderr)
 
-    def test_the_hooks_exit_status_is_the_commits_a_failing_check_refuses_the_commit_and_frees_the_lock(
-        self,
-    ) -> None:
-        record = self.dir / "record"
-        app = self.repo("app", self.checked(record, 1))
-        head = git("rev-parse", "HEAD", cwd=app)
-        result = self.commit(app)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual([found["held"] for found in self.records(record)], [True])
-        self.assertEqual(git("rev-parse", "HEAD", cwd=app), head)
-        self.assertFreeTurn()
-
-    def test_a_commit_refused_by_the_lock_prints_the_refusals_one_line_and_makes_no_commit(
-        self,
-    ) -> None:
-        record = self.dir / "record"
-        app = self.repo("app", self.checked(record))
-        head = git("rev-parse", "HEAD", cwd=app)
-        blocked = self.dir / "a-file"
-        blocked.write_text("")
-        result = self.commit(app, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache")))
-        self.assertNotEqual(result.returncode, 0)
+    def test_epc_hook_pre_commit_reports_an_epicycle_json_that_fails_to_read(self) -> None:
+        broken = self.repo("broken", '{"check": {"commit": "true"}')
+        result = self.run_epc("hook", "pre-commit", cwd=broken)
+        self.assertEqual(result.returncode, 1, result.stderr)
         (line,) = result.stderr.splitlines()
-        self.assertRegex(
-            line,
-            r"^epc: cannot write .*; allow writes to %s$"
-            % re.escape(str(blocked / "cache" / "lock")),
-        )
-        self.assertFalse(record.exists())
-        self.assertEqual(git("rev-parse", "HEAD", cwd=app), head)
-
-    def test_a_check_that_commits_through_the_hooks_runs_the_inner_hook_inside_its_turn(
-        self,
-    ) -> None:
-        record = self.dir / "record"
-        inner = self.repo("inner", self.checked(record))
-        inner_head = git("rev-parse", "HEAD", cwd=inner)
-        commit_inner = (
-            f"cd {shlex.quote(str(inner))} && echo inner >>changes.txt && git add changes.txt && "
-            "git commit -q -m 'test: inner change'"
-        )
-        outer = self.repo("outer", {"check": {"commit": commit_inner}})
-        result = self.commit(outer)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(WAITING, result.stderr)
-        self.assertNotEqual(git("rev-parse", "HEAD", cwd=inner), inner_head)
-        outer_launcher, _ = self.launcher_pid()
-        (found,) = self.records(record)
-        self.assertTrue(found["held"])
-        self.assertEqual(found["marker"], f"{outer_launcher}:{os.path.realpath(self.check)}")
+        self.assertRegex(line, r"^pre-commit: .*epicycle\.json")
 
     def test_the_kits_bin_epc_lock_refuses_in_one_line_naming_pipx_upgrade_epicycle_with_exit_status_75(
         self,
@@ -612,22 +468,6 @@ class LauncherLockTest(unittest.TestCase):
         self.assertTrue(found["marker"].endswith(f":{os.path.realpath(self.check)}"))
         usage = self.run_epc("lock", "-h", epc=KIT_BIN / "epc")
         self.assertTrue(usage.stdout.startswith("usage: epc lock "), usage.stdout)
-
-
-def ended(pid: int) -> bool:
-    """A zombie awaiting its reaper counts as gone."""
-    if os.path.isdir("/proc/self"):
-        try:
-            with open(f"/proc/{pid}/stat", "rb") as f:
-                stat = f.read().decode("utf-8", "replace")
-        except OSError:
-            return True
-        state = stat[stat.rindex(")") + 2 :]
-    else:
-        state = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
-        ).stdout.strip()
-    return not state or state.startswith("Z")
 
 
 if __name__ == "__main__":

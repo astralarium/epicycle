@@ -62,7 +62,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 def config(**changes: object) -> dict[str, object]:
     """A change to None leaves its field out."""
-    data = {"version": "", "commit": "", "check": CHECK}
+    data = {"version": "", "commit": "", "check": {"commit": CHECK}}
     for key, value in changes.items():
         data[key] = value
     return {k: v for k, v in data.items() if v is not None}
@@ -577,30 +577,38 @@ class ConfigTest(unittest.TestCase):
             kit_config.Config(config(**changes))
         return str(raised.exception)
 
-    def test_a_check_object_without_commit_is_refused_naming_the_field(self) -> None:
-        self.assertIn("check.commit is required", self.refusal(check={"merge": "true"}))
+    def test_each_form_of_a_config_names_its_checks(self) -> None:
+        forms: tuple[tuple[str, object, tuple[str | None, str | None, str | None]], ...] = (
+            ("a command", "make test", (None, "make test", "make test")),
+            ("feature alone", {"feature": "make test"}, (None, "make test", "make test")),
+            ("commit alone", {"commit": "make lint"}, ("make lint", None, None)),
+            ("pr alone", {"pr": "make all"}, (None, None, "make all")),
+            (
+                "all three",
+                {"commit": "make lint", "feature": "make test", "pr": "make all"},
+                ("make lint", "make test", "make all"),
+            ),
+            ("no check", None, (None, None, None)),
+        )
+        for form, check, held in forms:
+            with self.subTest(form):
+                loaded = kit_config.Config(config(check=check))
+                self.assertEqual((loaded.check_commit, loaded.check_feature, loaded.check_pr), held)
+                self.assertEqual(loaded.holds_check, check is not None)
 
-    def test_a_config_without_check_holds_no_check_commit_or_check_merge(self) -> None:
-        loaded = kit_config.Config(config(check=None))
-        self.assertEqual((loaded.check_commit, loaded.check_merge), (None, None))
-
-    def test_a_config_whose_check_is_a_string_takes_it_as_check_commit_and_check_merge(
-        self,
-    ) -> None:
-        loaded = kit_config.Config(config(check="make test"))
-        self.assertEqual((loaded.check_commit, loaded.check_merge), ("make test", "make test"))
-
-    def test_a_config_without_check_merge_takes_check_commit_as_its_merge_check(self) -> None:
-        loaded = kit_config.Config(config(check={"commit": "make test"}))
-        self.assertEqual(loaded.check_merge, "make test")
-        loaded = kit_config.Config(config(check={"commit": "make test", "merge": "make all"}))
-        self.assertEqual((loaded.check_commit, loaded.check_merge), ("make test", "make all"))
+    def test_a_check_object_holding_no_command_is_refused(self) -> None:
+        for check in ({}, {"feature": None}):
+            with self.subTest(check=check):
+                self.assertIn(
+                    "check holds no command; name commit or feature or pr",
+                    self.refusal(check=check),
+                )
 
     def test_a_config_with_an_unknown_check_or_checkout_key_is_refused_naming_the_key_and_its_groups_known_ones(
         self,
     ) -> None:
         self.assertIn(
-            "unknown field 'check.skip'; check holds commit, merge",
+            "unknown field 'check.skip'; check holds commit, feature, pr",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
         )
         self.assertIn(
@@ -671,32 +679,59 @@ class HookTest(unittest.TestCase):
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_a_commit_in_a_repo_without_check_commit_passes_with_its_warning(self) -> None:
+    def test_a_commits_check_reads_the_kits_kind_and_base_over_its_callers(self) -> None:
+        read = 'echo "$EPICYCLE_CHECK_KIND ${EPICYCLE_CHECK_BASE-unset}" >"$(git rev-parse --git-dir)/read"'
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp) / "work"
+            env = case_env(Path(tmp), EPICYCLE_CHECK_KIND="pr", EPICYCLE_CHECK_BASE="inherited")
+            consumer(checkout, config(check={"commit": read}), env)
+            git(*COMMIT, cwd=checkout, env=env)
+            self.assertEqual((checkout / ".git" / "read").read_text(), "commit unset\n")
+
+    def test_a_commit_in_a_checkout_holding_check_feature_alone_runs_no_check(self) -> None:
         work = self.dir / "work"
         work.mkdir()
-        consumer(work, config(check=None), self.env)
+        consumer(work, config(check={"feature": "false"}), self.env)
         (work / "code.txt").write_text("code\n")
         git("add", "code.txt", cwd=work)
         result = self.commit(work, "feat: add code")
-        self.assertEqual(
-            result.stderr,
-            "pre-commit: warning: work holds no check; declare check.commit in its epicycle.json\n",
-        )
+        self.assertEqual(result.stderr, "")
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_pre_commit_runs_check_commit_without_the_hooks_git_variables_in_a_linked_worktree(
+    def test_pre_commit_hands_check_commit_the_commits_index_in_place_of_the_hooks_git_variables(
         self,
     ) -> None:
         primary = self.dir / "primary"
         primary.mkdir()
-        check = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env'
-        consumer(primary, config(check=check), self.env, branch="park")
+        check = (
+            'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env; '
+            "case $EPICYCLE_CHECK_INDEX in /*) "
+            'GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only >listed;; esac'
+        )
+        consumer(primary, config(check={"commit": check}), self.env, branch="park")
         git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.env)
-        work = self.dir / "work"
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        self.commit(work, "feat: add code")
-        self.assertEqual((work / "check.env").read_text(), "unset unset\n")
+
+        for checkout in (primary, self.dir / "work"):
+
+            def committed(*args: str) -> list[str]:
+                (checkout / "listed").unlink(missing_ok=True)
+                git("commit", "-q", "-m", "feat: x", *args, cwd=checkout, env=self.env)
+                return (checkout / "listed").read_text().split()
+
+            def change(text: str, *staged: str) -> None:
+                for name in ("a.txt", "b.txt"):
+                    (checkout / name).write_text(text)
+                git("add", *staged, cwd=checkout)
+
+            with self.subTest(checkout=checkout.name):
+                change("one\n", "a.txt", "b.txt")
+                self.assertEqual(committed(), ["a.txt", "b.txt"])
+                self.assertEqual((checkout / "check.env").read_text(), "unset unset\n")
+                change("two\n", "a.txt")
+                self.assertEqual(committed(), ["a.txt"])
+                self.assertEqual(committed("-a"), ["b.txt"])
+                change("three\n", "b.txt")
+                self.assertEqual(committed("a.txt"), ["a.txt"])
 
     def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self) -> None:
         work = self.dir / "work"

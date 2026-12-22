@@ -3060,7 +3060,7 @@ class ReadyRecordsTest(ReviewCase):
         git("config", "branch.feat/x.epc-checked", self.start, cwd=self.primary)
         self.assertEqual(
             self.ready_refused(),
-            f"epc pr ready: owner/repo#13 stays as it is: check.merge passed on "
+            f"epc pr ready: owner/repo#13 stays as it is: check.pr passed on "
             f"{self.start[:12]}, not the head {head[:12]}: run `epc worktree check feat/x`; "
             "run `epc pr ready 13` again once these clear\n",
         )
@@ -3074,7 +3074,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(
-            f"stays as it is: check.merge passed on {head[:12]}, the head of feat/x here, not the PR's "
+            f"stays as it is: check.pr passed on {head[:12]}, the head of feat/x here, not the PR's "
             f"{self.start[:12]}: run `git -C {self.feature} push origin feat/x`;",
             self.ready_refused(),
         )
@@ -3087,7 +3087,7 @@ class ReadyRecordsTest(ReviewCase):
         head = self.head("feat/x")
         stderr = self.ready_refused()
         self.assertIn(
-            f"stays as it is: check.merge passed on {head[:12]}, not the head {'0' * 12}: run `epc worktree "
+            f"stays as it is: check.pr passed on {head[:12]}, not the head {'0' * 12}: run `epc worktree "
             "check feat/x`;",
             stderr,
         )
@@ -3123,11 +3123,11 @@ class ReadyRecordsTest(ReviewCase):
             "`epc worktree check feat/x`;",
             stderr,
         )
-        self.assertNotIn("check.merge passed", stderr)
+        self.assertNotIn("check.pr passed", stderr)
         git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
         self.epc("worktree", "check", "feat/x")
         stderr = self.ready_refused()
-        self.assertNotIn("check.merge passed", stderr)
+        self.assertNotIn("check.pr passed", stderr)
         self.assertNotIn("is ahead of", stderr)
 
     def test_epc_pr_ready_names_the_fetch_and_epc_worktree_add_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(

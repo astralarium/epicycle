@@ -386,10 +386,13 @@ class DoctorTest(KitTest):
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         result = self.epc(path.parent.parent, "doctor")
         self.assertIn(
-            "epc doctor: main/consumer: consumer holds no check; declare check.commit in its "
+            "epc doctor: main/consumer: consumer holds no check; declare check.feature in its "
             "epicycle.json\n",
             result.stdout,
         )
+        config["check"] = {"commit": "true"}
+        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        self.assertNotIn("holds no check", self.epc(path.parent.parent, "doctor").stdout)
 
     def test_epc_doctor_names_a_repo_without_claude_md(self) -> None:
         path = self.consumer()

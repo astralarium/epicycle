@@ -352,7 +352,7 @@ class SetupTest(FolderTest):
                 "repos.<name>.url",
                 "repos.<name>.adopt",
                 "repos.app.adopt",
-                "repos.app.adopt.check.commit",
+                "repos.app.adopt.check.feature",
                 "repos.app.adopt.checkout.setup",
                 "move.notes.txt",
                 "dir",
@@ -448,8 +448,8 @@ class SetupTest(FolderTest):
             ),
             (
                 clone,
-                {"repos": {"app": {"adopt": {"check": {"merge": "make"}}}}},
-                "repos.app.adopt: check.commit is required",
+                {"repos": {"app": {"adopt": {"check": {"skip": "make"}}}}},
+                "repos.app.adopt: unknown field 'check.skip'; check holds commit, feature, pr",
             ),
             (
                 clone,
@@ -1305,7 +1305,7 @@ class ApplyTest(FolderTest):
             5,
             "alice",
             title=setup.ISSUE_TITLE,
-            body=f"## Needs attention\n\n- [ ] Propose lib's check.commit\n\n## Tasks\n\n"
+            body=f"## Needs attention\n\n- [ ] Propose lib's check.feature\n\n## Tasks\n\n"
             f"- [x] lib#5.1 {setup.TASK_TITLE}: 0123456789ab\n",
         )
         lib = self.checkout(self.outside / "lib", "lib", origin="https://github.com/alice/lib.git")
@@ -1727,7 +1727,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             3,
             "alice",
             title=setup.ISSUE_TITLE,
-            body="## Needs attention\n\n- [ ] Propose consumer's check.commit\n\n## Tasks\n\n"
+            body="## Needs attention\n\n- [ ] Propose consumer's check.feature\n\n## Tasks\n\n"
             f"- [x] consumer#3.1 {setup.TASK_TITLE}: 0123456789ab\n",
         )
         out = self.setup()
@@ -2026,10 +2026,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             keys,
             [
                 "adopt ({}) repos.lib.adopt",
-                "none repos.lib.adopt.check.commit",
+                "none repos.lib.adopt.check.feature",
                 "none repos.lib.adopt.checkout.setup",
                 "adopt ({}) repos.web.adopt",
-                "none repos.web.adopt.check.commit",
+                "none repos.web.adopt.check.feature",
                 "none repos.web.adopt.checkout.setup",
             ],
         )
@@ -2223,7 +2223,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         data = json.loads((self.primary / "epicycle.json").read_text())
         del data["check"]
         (self.primary / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-        line = "main/consumer: consumer holds no check; declare check.commit in its epicycle.json"
+        line = "main/consumer: consumer holds no check; declare check.feature in its epicycle.json"
         plan = self.plan()
         self.assertIn("  epc sync (doctor's fix)\n", plan)
         self.assertIn("  epc install (doctor's fix)\n", plan)
@@ -2378,8 +2378,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             self.questions(out),
             [
                 "1. Adopt the epicycle workflow in web, or leave it unmanaged. Default: adopt ({}). Key: repos.web.adopt",
-                "2. web's check: a command run from its root on every commit; propose one from its CI, scripts and docs. "
-                "Default: none. Key: repos.web.adopt.check.commit",
+                "2. web's check: a command run from its root at each task's finish; propose one from its CI, scripts and docs. "
+                "Default: none. Key: repos.web.adopt.check.feature",
                 "3. web's checkout setup: a command run in each new checkout; propose one from its docs. Default: none. "
                 "Key: repos.web.adopt.checkout.setup",
             ],
@@ -2427,7 +2427,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         (self.primary / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
         out = self.setup("--apply", answers=answers)
         self.assertIn(
-            "  the agent: from epc doctor: main/consumer: consumer holds no check; declare check.commit in "
+            "  the agent: from epc doctor: main/consumer: consumer holds no check; declare check.feature in "
             "its epicycle.json\n",
             out,
         )
@@ -2467,7 +2467,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         committed = {"check": "make test", "checkout": {"setup": "make deps"}}
         (path / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", **committed}) + "\n")
         commit(path, "chore: set the repo's check")
-        same = {"check": {"commit": "make test"}, "checkout": {"setup": "make deps"}}
+        same = {"check": {"feature": "make test"}, "checkout": {"setup": "make deps"}}
         for answers in (
             {},
             {"repos": {"lib": {"adopt": committed}}},
@@ -2479,6 +2479,26 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                     "  lib: checkout setup `make deps`, check `make test`; committed\n", out
                 )
                 self.assertEqual(out.splitlines()[-1], f"Next, {setup.REVIEW_DELIVER}")
+
+    def test_epc_setup_plan_names_a_check_commit_held_alone(self) -> None:
+        self.unmanaged("lib")
+        self.unmanaged("web")
+        self.adoption("lib")
+        self.adoption("web")
+        path = self.task_branch("lib", "5.1")
+        (path / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "check": {"commit": "make lint"}}) + "\n"
+        )
+        commit(path, "chore: set the repo's check")
+        answered = {"repos": {"web": {"adopt": {"check": {"commit": "make fmt"}}}}}
+        out = self.plan(answered)
+        self.assertIn("  lib: check `make lint`; committed\n", out)
+        self.assertRegex(out, r"(?m)^  web: .*check `make fmt`; committed$")
+        answers = {"repos": {"lib": {"adopt": {"check": "other"}}}}
+        self.assertIn(
+            "committed check make lint in epicycle.json",
+            self.run_setup("--plan", answers=answers).stderr,
+        )
 
     def test_epc_setup_plan_refuses_in_one_line_naming_the_committed_check_adopt_keys_the_task_branchs_commit_overrides(
         self,
@@ -2501,7 +2521,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         cases = (
             ("lib", {"checkout": {"setup": "other"}}, "check make test"),
             ("lib", {"check": "other"}, "check make test"),
-            ("lib", {"check": {"commit": "make test", "merge": "make all"}}, "check make test"),
+            ("lib", {"check": {"feature": "make test", "pr": "make all"}}, "check make test"),
             ("lib", {"checkout": {"teardown": "make clean"}}, "check make test"),
             ("web", {"check": "make test"}, "checkout setup make deps; no check"),
         )
@@ -2527,8 +2547,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(
             self.questions(out),
             [
-                "1. lib's check: a command run from its root on every commit; propose one from its CI, scripts and docs. "
-                "Default: none. Key: repos.lib.adopt.check.commit",
+                "1. lib's check: a command run from its root at each task's finish; propose one from its CI, scripts and docs. "
+                "Default: none. Key: repos.lib.adopt.check.feature",
                 "2. lib's checkout setup: a command run in each new checkout; propose one from its docs. Default: none. "
                 "Key: repos.lib.adopt.checkout.setup",
             ],
@@ -3177,19 +3197,19 @@ class AdoptTest(AdoptTestCase):
         )
         self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
 
-    def test_epc_setup_apply_runs_each_adopted_repos_check_once_in_the_check_commits_hook(
+    def test_epc_setup_apply_runs_each_adopted_repos_check_once_in_its_task_worktree_before_the_commit(
         self,
     ) -> None:
         self.adoptable("lib")
         self.adoptable("web")
         log = self.dir / "check.log"
-        check = f'echo "$(pwd -P) $(git diff --cached --name-only)" >>{log}'
+        check = f'echo "$(pwd -P) $(git status --porcelain)" >>{log}'
         self.apply(adopting("lib,web", lib=check, web=check))
         self.assertEqual(
             log.read_text().splitlines(),
             [
-                f"{self.task('lib', '1.1')} epicycle.json",
-                f"{self.task('web', '1.1')} epicycle.json",
+                f"{self.task('lib', '1.1')}  M epicycle.json",
+                f"{self.task('web', '1.1')}  M epicycle.json",
             ],
         )
         for name, task in (("lib", "1.1"), ("web", "1.1")):
@@ -3199,19 +3219,19 @@ class AdoptTest(AdoptTestCase):
                     setup.CHECKED,
                 )
 
-    def test_epc_setup_apply_runs_the_checkout_setup_in_the_task_worktree_then_commits_epicycle_json_its_hook_running_the_check(
+    def test_epc_setup_apply_runs_the_checkout_setup_in_the_task_worktree_then_the_check_then_commits_epicycle_json(
         self,
     ) -> None:
         self.adoptable("lib")
         log = self.dir / "steps.log"
         setup_command = f"echo setup $(pwd -P) >>{log}"
-        check = f'echo "check $(pwd -P) $(git diff --cached --name-only)" >>{log}'
+        check = f'echo "check $(pwd -P) $(git status --porcelain)" >>{log}'
         self.apply(
             {"repos": {"lib": {"adopt": {"check": check, "checkout": {"setup": setup_command}}}}}
         )
         task = self.task("lib", "1.1")
         self.assertEqual(
-            log.read_text().splitlines(), [f"setup {task}", f"check {task} epicycle.json"]
+            log.read_text().splitlines(), [f"setup {task}", f"check {task}  M epicycle.json"]
         )
         primary = self.ws / "main" / "lib"
         self.assertEqual(self.subject("task/chore/epicycle/lib-1.1", primary), setup.CHECKED)
@@ -3276,7 +3296,7 @@ class AdoptTest(AdoptTestCase):
         data = json.loads(git("show", "task/chore/epicycle/lib-1.1:epicycle.json", cwd=primary))
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, "exit 3"))
 
-    def test_a_projects_check_run_by_the_check_commits_hook_under_epc_setup_apply_sees_no_epicycle_setup(
+    def test_a_projects_check_run_under_epc_setup_apply_sees_no_epicycle_setup(
         self,
     ) -> None:
         self.adoptable("lib")
@@ -3302,7 +3322,7 @@ class AdoptTest(AdoptTestCase):
             plan,
         )
 
-    def test_epc_setup_apply_stops_at_a_failing_check_commit_with_one_line_naming_the_commits_hook_the_task_worktree_and_dropping_check_from_the_repos_adopt(
+    def test_epc_setup_apply_stops_at_a_failing_check_with_one_line_naming_the_task_worktree_and_dropping_check_from_the_repos_adopt(
         self,
     ) -> None:
         result = self.failed_check()
@@ -3320,7 +3340,7 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
         self.assertNotIn("check", json.loads((task / "epicycle.json").read_text()))
 
-    def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check_commit(
+    def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check(
         self,
     ) -> None:
         self.failed_check()
@@ -3342,13 +3362,13 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((task / "epicycle.json").read_text(), kept)
         self.assertNotIn("check", json.loads(kept))
 
-    def test_epc_setups_no_check_item_is_named_check_and_proposes_the_repos_check_commit_to_raise_once_its_draft_pr_opens(
+    def test_epc_setups_no_check_item_is_named_check_and_proposes_the_repos_check_feature_to_raise_once_its_draft_pr_opens(
         self,
     ) -> None:
         self.adoptable("lib")
         self.adoptable("web")
         result = self.apply(adopting("lib,web", lib="true"))
-        item = "Propose web's check.commit, used to verify each commit"
+        item = "Propose web's check.feature, run at each task's finish"
         self.assertEqual((setup.NO_CHECK_NAME, setup.no_check_item("web")), ("check", item))
         self.assertIn(
             f"web: no check; on its draft PR, raise the item check: {item}",
@@ -3434,7 +3454,7 @@ class AdoptTest(AdoptTestCase):
     ) -> None:
         self.adoptable("lib")
         adopt = {
-            "check": {"commit": "true", "merge": "true && true"},
+            "check": {"feature": "true", "pr": "true && true"},
             "checkout": {"setup": "true", "teardown": "true"},
         }
         self.apply({"repos": {"lib": {"adopt": adopt}}})
@@ -3456,7 +3476,7 @@ class AdoptTest(AdoptTestCase):
             "check", json.loads(git("show", "task/chore/epicycle/lib-1.1:epicycle.json", cwd=lib))
         )
         self.assertIn(
-            "lib: no check; on its draft PR, raise the item check: Propose lib's check.commit, used to verify each commit",
+            "lib: no check; on its draft PR, raise the item check: Propose lib's check.feature, run at each task's finish",
             result.stdout.splitlines(),
         )
 
@@ -3481,7 +3501,7 @@ class AdoptTest(AdoptTestCase):
         self.apply(adopting("lib,web", lib="true"))
         out = self.setup().splitlines()
         self.assertIn(
-            "web: no check; on its draft PR, raise the item check: Propose web's check.commit, used to verify each commit",
+            "web: no check; on its draft PR, raise the item check: Propose web's check.feature, run at each task's finish",
             out,
         )
         self.assertFalse(any(line.startswith("lib: no check") for line in out), out)

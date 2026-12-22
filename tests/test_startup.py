@@ -151,7 +151,7 @@ class StartupTest(unittest.TestCase):
             self.assertIn("tarfile", modules)
             self.assertNoneImported(modules, NETWORK)
 
-    def test_the_launcher_loads_the_lock_module_for_epc_lock_and_epc_hook_pre_commit_alone(
+    def test_the_launcher_loads_the_lock_module_for_epc_lock_alone(
         self,
     ) -> None:
         folder = self.ws / ".epicycle" / "v0.9.0"
@@ -160,7 +160,6 @@ class StartupTest(unittest.TestCase):
         shutil.copy2(STUB, folder / "bin" / "epc")
         (folder / "lib" / "release").write_text("v0.9.0\n")
         (self.primary / "epicycle.json").write_text(json.dumps({"check": {"commit": "true"}}))
-        unchecked = self.ws / "feat-data" / "app"
         env = dict(ENV, PYTHONPATH=str(ROOT / "lib"), EPICYCLE_CACHE=str(self.dir / "cache"))
         payload = json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.primary)}
@@ -171,13 +170,6 @@ class StartupTest(unittest.TestCase):
             (
                 "pre-commit in a checkout holding check.commit",
                 self.primary,
-                ("hook", "pre-commit"),
-                None,
-                True,
-            ),
-            (
-                "pre-commit in a checkout holding no check",
-                unchecked,
                 ("hook", "pre-commit"),
                 None,
                 False,
