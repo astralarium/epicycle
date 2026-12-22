@@ -44,6 +44,10 @@ A plan holds, in order:
      `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
      Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
      A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
+     A wait for a whole feature is its PR ready: a ready PR counts as merged for the work after it.
+     Its merge is the point only where the work needs the merged commit itself,
+     as a release cut from the default branch or work that reads the feature from another repo does,
+     and the entry says why.
      An entry gives some tasks a point of their own where they differ: `<task> waits for <point>`.
      `<k>` numbers the named feature's tasks; `Judged through` holds its last task.
      A feature nothing bears on holds `No open feature.`

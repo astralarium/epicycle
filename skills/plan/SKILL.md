@@ -76,6 +76,10 @@ each title's form and a feature's fields.
   `<branch> (#<n>): <what this one builds on or would redo>.
   Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
   A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
+  A wait for a whole feature is its PR ready: a ready PR counts as merged for the work after it.
+  Its merge is the point only where the work needs the merged commit itself,
+  as a release cut from the default branch or work that reads the feature from another repo does,
+  and the entry says why.
   A feature nothing bears on holds `No open feature.`
 - A feature is one repo: one branch, one issue, one PR.
   Work across repos is an epic of single-repo features;
