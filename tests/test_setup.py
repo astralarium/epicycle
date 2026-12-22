@@ -2891,6 +2891,29 @@ class AdoptTest(AdoptTestCase):
             self.subject("task/chore/epicycle/lib-5.1", self.ws / "main" / "lib"), setup.INSTALLED
         )
 
+    def test_epc_setup_apply_refuses_a_retitled_adoption_task_line_and_goes_on_once_restored(
+        self,
+    ) -> None:
+        self.adoptable("lib")
+        held = f"## Needs attention\n\n## Tasks\n\n- [ ] lib#5.1 {setup.TASK_TITLE}: In progress\n"
+        self.host.issue(
+            "alice/lib",
+            5,
+            "alice",
+            title=setup.ISSUE_TITLE,
+            body=held.replace(setup.TASK_TITLE, "Set up the workflow"),
+        )
+        result = self.apply(adopting("lib"), ok=False)
+        self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+        for value in ("alice/lib/issues/5", "lib#5.1", setup.TASK_TITLE, setup.AGAIN):
+            self.assertIn(value, result.stderr)
+        self.assertNotIn("epc install", self.ran(result))
+        self.host.edit("alice/lib", 5, body=held)
+        self.apply(adopting("lib"))
+        self.assertEqual(
+            self.subject("task/chore/epicycle/lib-5.1", self.ws / "main" / "lib"), setup.INSTALLED
+        )
+
     def test_epc_setup_apply_rerun_reuses_each_repos_open_adoption_issue(self) -> None:
         self.adoptable("lib")
         self.adoptable("web")

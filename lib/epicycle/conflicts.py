@@ -1,11 +1,10 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """Judges merges by git merge-tree, with no branch, index or worktree changed."""
 
 from __future__ import annotations
 
 import re
 import subprocess
+from pathlib import Path
 
 from . import config
 from .workspace import Failure
@@ -15,7 +14,7 @@ OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 OURS = "ours"
 
 
-def merge_tree(primary, ours, theirs):
+def merge_tree(primary: str | Path, ours: str, theirs: str) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs]
@@ -29,7 +28,7 @@ def merge_tree(primary, ours, theirs):
     return tree, list(dict.fromkeys(name for name in names if name)) if run.returncode else []
 
 
-def steps_clean(primary, head, steps):
+def steps_clean(primary: str | Path, head: str, steps: list[tuple[str, str | None]]) -> list[str]:
     """The paths the first conflicting step conflicts in, none for a clean list.
     steps: (commit, strategy) pairs, strategy OURS or None, merged in order.
     Each step merges into a commit object of the steps before it;

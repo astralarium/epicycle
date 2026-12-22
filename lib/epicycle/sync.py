@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """`epc sync`: updates a workspace's checkouts and reports what differs on the host."""
 
 from __future__ import annotations
@@ -8,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import agent
@@ -28,14 +27,17 @@ from .workspace import git
 ORIGIN_TIMEOUT = 60
 
 
-def unused_versions(ws):
+def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
     Pins come from ws, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
         return [], []
-    roots = {found.root for found in layout.checkouts(ws)}
+    roots = set()
+    for found in layout.checkouts(ws):
+        assert found.root is not None
+        roots.add(found.root)
     roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
     pins, unread = {ws.version}, []
     for root in sorted(roots):
@@ -51,7 +53,7 @@ def unused_versions(ws):
     ], unread
 
 
-def repair(primary, places):
+def repair(primary: Path, places: list[Path]) -> list[str]:
     run = subprocess.run(
         ["git", "worktree", "repair", *map(str, places)],
         cwd=primary,
@@ -66,7 +68,7 @@ def repair(primary, places):
     )
 
 
-def fetch_primary(primary):
+def fetch_primary(primary: Path) -> list[str]:
     """The failures of fetching origin into primary; empty where it fetched."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -75,7 +77,7 @@ def fetch_primary(primary):
     return []
 
 
-def forward_primary(primary, repo, todo):
+def forward_primary(primary: Path, repo: str, todo: Work) -> list[str]:
     """Fast-forwards primary where todo names its repo; the failures,
     todo's stuck one or git's refusal."""
     if repo in todo.stuck:
@@ -91,7 +93,9 @@ def forward_primary(primary, repo, todo):
     return []
 
 
-def sync_fork(ws, repo, primary, sessions):
+def sync_fork(
+    ws: layout.Workspace, repo: str, primary: Path, sessions: dict[str, provider.Session]
+) -> list[str]:
     """Fetches upstream, then asks the host serving origin to sync the fork's default branch.
     A refused or failed sync prints one note.
     sessions: host name -> Session, filled as hosts are asked."""
@@ -107,6 +111,7 @@ def sync_fork(ws, repo, primary, sessions):
     host, fork = provider.provider(config.origin(entry))
     if host is None:
         return failed
+    assert fork is not None
     branch, fix = None, f"sync the fork on its page on {host.name}"
     try:
         if host.name not in sessions:
@@ -129,7 +134,7 @@ def sync_fork(ws, repo, primary, sessions):
     return failed
 
 
-def unstarted(primary, repo, branch) -> str | None:
+def unstarted(primary: Path, repo: str, branch: str) -> str | None:
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
@@ -146,11 +151,13 @@ def unstarted(primary, repo, branch) -> str | None:
     return None
 
 
-def no_one_branch(folder) -> str:
+def no_one_branch(folder: str) -> str:
     return f"no one branch of its worktrees takes the folder {folder}"
 
 
-def feature_folders(ws, listed):
+def feature_folders(
+    ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]
+) -> dict[str, tuple[str | None, str | None]]:
     """Returns {branch folder: (feature branch, None) or (None, why it stays)}.
     listed: repo -> the Listed of its worktrees."""
     branches, others = {}, {}
@@ -162,8 +169,10 @@ def feature_folders(ws, listed):
             or place.repo not in listed
         ):
             continue
+        root = place.root
+        assert root is not None
         entry = next(
-            (item for item in listed[place.repo] if item.path == str(place.root.resolve())), None
+            (item for item in listed[place.repo] if item.path == str(root.resolve())), None
         )
         if entry and entry.branch:
             branch = entry.branch
@@ -191,13 +200,17 @@ def feature_folders(ws, listed):
     return out
 
 
-def task_names(ws, folder, branch, listed):
+def task_names(
+    ws: layout.Workspace, folder: str, branch: str, listed: dict[str, list[worktree.Listed]]
+) -> list[str]:
     names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
     return sorted(worktree.folder_task(name) or name for name in names)
 
 
-def folder_removals(ws, branch, listed):
+def folder_removals(
+    ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
+) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
     """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
     Raises Failure with every reason a worktree stays."""
     refusals, tasks, features = [], [], []
@@ -230,7 +243,7 @@ def folder_removals(ws, branch, listed):
     return tasks, features
 
 
-def remove_folder(ws, branch, todo):
+def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
     A folder todo keeps stays, reported."""
     folder = ws.root / layout.branch_folder(branch)
@@ -266,12 +279,12 @@ class Work:
         self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
         self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
 
-    def remove(self):
+    def remove(self) -> list[str]:
         """The branches of the folders that stand to be removed."""
         return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
 
 
-def ls_remote(primary, refs):
+def ls_remote(primary: Path, refs: list[str]) -> str:
     """git ls-remote's stdout: no prompt, and a Failure past ORIGIN_TIMEOUT seconds."""
     args = ["ls-remote", "origin", *refs]
     try:
@@ -290,7 +303,7 @@ def ls_remote(primary, refs):
     return run.stdout.strip()
 
 
-def origin_tips(primary, branches):
+def origin_tips(primary: Path, branches: list[str]) -> dict[str, str]:
     """branch -> origin's tip of each branch it holds, by git ls-remote."""
     refs = [f"refs/heads/{branch}" for branch in branches]
     out = {}
@@ -300,7 +313,13 @@ def origin_tips(primary, branches):
     return out
 
 
-def fetch_reasons(ws, repo, primary, branches, heads):
+def fetch_reasons(
+    ws: layout.Workspace,
+    repo: str,
+    primary: Path,
+    branches: list[str],
+    heads: Iterable[tuple[str, str]],
+) -> list[str]:
     """Why a fetch into primary is due: each origin's branch among origin's default branch,
     the bases of the repo's local features and heads that holds a commit the primary lacks."""
     wanted = {hooks.default_branch("origin", cwd=primary)}
@@ -315,7 +334,7 @@ def fetch_reasons(ws, repo, primary, branches, heads):
     ]
 
 
-def forwarding(primary):
+def forwarding(primary: Path) -> tuple[str | None, str | None]:
     """(the upstream and what keeps primary from it), one of them None:
     the upstream's name where primary can fast-forward to a commit beyond its HEAD, else why not.
     (None, None) where primary holds its upstream's tip already or is ahead of it."""
@@ -345,7 +364,9 @@ def forwarding(primary):
     )
 
 
-def work(ws, heads=(), fetching=True):
+def work(
+    ws: layout.Workspace, heads: Iterable[tuple[str, str]] = (), fetching: bool = True
+) -> Work:
     """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
     heads: (repo, branch) pairs whose origin tips count beside the default branch
     and the features' bases.
@@ -386,11 +407,12 @@ def work(ws, heads=(), fetching=True):
     return found
 
 
-def move_peers(ws, folder):
+def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
     failed = []
     for place in layout.checkouts(ws):
         if place.kind != "peer" or place.task is not None or place.folder != folder:
             continue
+        assert place.root is not None and place.repo is not None
         primary = layout.path(ws, place.repo)
         if not worktree.has_origin(primary):
             continue
@@ -409,7 +431,7 @@ def move_peers(ws, folder):
     return failed
 
 
-def clone_missing(ws):
+def clone_missing(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
@@ -436,7 +458,7 @@ def clone_missing(ws):
     return failed
 
 
-def write_harness(ws):
+def write_harness(ws: layout.Workspace) -> list[str]:
     try:
         harness.kit_tree(ws)
     except harness.Failure as error:
@@ -449,7 +471,7 @@ def write_harness(ws):
     return []
 
 
-def block_failures(ws, primaries):
+def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
     from . import check
 
     failed = []
@@ -470,7 +492,7 @@ def block_failures(ws, primaries):
     return failed
 
 
-def match_remotes(ws, repo, primary):
+def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     listed, failed = ws.repos[repo]["remotes"], []
     held = {
         name: git("remote", "get-url", name, cwd=primary)
@@ -497,7 +519,7 @@ def match_remotes(ws, repo, primary):
     return failed
 
 
-def unlisted_checkouts(ws) -> None:
+def unlisted_checkouts(ws: layout.Workspace) -> None:
     for folder in layout.subfolders(ws.root / layout.PRIMARY):
         if folder.name not in ws.repos and (folder / ".git").exists():
             print(
@@ -506,7 +528,7 @@ def unlisted_checkouts(ws) -> None:
             )
 
 
-def host_steps(ws, features):
+def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch.
     `epc:` lines report local work."""
     failed = []
@@ -526,7 +548,7 @@ def host_steps(ws, features):
     return failed
 
 
-def sync(cwd=None) -> int:
+def sync(cwd: str | Path | None = None) -> int:
     """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:

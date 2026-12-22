@@ -84,6 +84,13 @@ def release_key(version: object) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
+def release_order(version: object) -> tuple[int, ...]:
+    """The release_key of a version already known to be a release."""
+    key = release_key(version)
+    assert key is not None
+    return key
+
+
 class Releases:
     """Release tags and commit archives of the kit remote.
     remote, archive and cache default to their environment variables."""

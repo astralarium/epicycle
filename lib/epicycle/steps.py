@@ -195,7 +195,7 @@ class Reading:
             if place.kind != "feature" or place.task is not None:
                 continue
             # A place of a kind is a checkout of a repo.
-            assert place.repo is not None and place.root is not None
+            assert place.repo is not None and place.root is not None and place.folder is not None
             host, own = tracking.served(self.ws, place.repo)
             primary = layout.path(self.ws, place.repo)
             if host is None or not (primary / ".git").is_dir():
@@ -423,7 +423,7 @@ def takes_clean(feature: Feature, epics: list[Epic]) -> bool:
         "status", "--porcelain", cwd=root
     ):
         return False
-    if any(worktree.is_detached(place.root) for place in feature.tasks):
+    if any(place.root and worktree.is_detached(place.root) for place in feature.tasks):
         return False
     if feature.pull is not None:
         return next_to_merge(feature, epics)

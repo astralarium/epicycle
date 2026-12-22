@@ -285,8 +285,8 @@ class SelfConsumptionTest(unittest.TestCase):
         consumer = self.consumer()
         self.release(
             "v0.2.0",
-            'print(f"epc: updated {before}',
-            'print(f"epc: updated by the v0.2.0 installer {before}',
+            'f"epc: updated {before}',
+            'f"epc: updated by the v0.2.0 installer {before}',
         )
         result = self.installed_epc(consumer, "update", "v0.2.0")
         self.assert_ok(result)

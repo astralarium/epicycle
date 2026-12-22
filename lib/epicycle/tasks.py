@@ -917,6 +917,7 @@ def finish(
     )
     if commit is not None:
         return worktree.finish_landed(ws, repo, task, branch, commit, found)
+    assert message is not None  # refused above where the task has yet to land
     return worktree.land_task(ws, task, message, branch, found)
 
 

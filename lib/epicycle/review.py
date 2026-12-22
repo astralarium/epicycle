@@ -651,6 +651,7 @@ def locked(review: Review) -> Generator[None]:
     if not review.task:
         yield
         return
+    assert review.primary is not None
     folder = review.primary / git("rev-parse", "--git-common-dir", cwd=review.primary)
     with open(folder / LOCK, "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
@@ -1181,6 +1182,7 @@ def recorded(
         [*(path for _, path in outputs), *([check_file] if check_file is not None else [])],
     )
     if review.task:
+        assert review.branch is not None
         status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
         tasks.write(
             review.session,

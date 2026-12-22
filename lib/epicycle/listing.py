@@ -1,11 +1,11 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """`epc worktree list`: a workspace's checkouts at a glance."""
 
 from __future__ import annotations
 
 import contextlib
 import os
+from collections.abc import Iterable
+from pathlib import Path
 
 from . import layout
 from . import sync
@@ -20,7 +20,7 @@ FIELD, ENTRY = "\x00", "\x02"
 TROUBLE = "checkouts in trouble"
 
 
-def base_ref(primary, repo, branch):
+def base_ref(primary: Path, repo: str, branch: str) -> tuple[str, str]:
     """Returns (name, ref) of the feature's base: its epicycleBase,
     else, where that is unset or names no branch, the branch the feature merges into."""
     base = worktree.branch_config(primary, branch, worktree.BASE_KEY)
@@ -31,7 +31,7 @@ def base_ref(primary, repo, branch):
     return name, ref
 
 
-def last_task(primary, base, branch):
+def last_task(primary: Path, base: str, branch: str) -> tuple[str, str] | None:
     """Returns (task, summary) of the newest task commit, or None.
     Skips the commits of a merged branch."""
     log = git(
@@ -52,11 +52,11 @@ def last_task(primary, base, branch):
     return None
 
 
-def ahead(primary, base, rev):
+def ahead(primary: Path, base: str, rev: str | None) -> int:
     return int(git("rev-list", "--count", f"{base}..{rev}", cwd=primary))
 
 
-def feature_fields(primary, repo, branch):
+def feature_fields(primary: Path, repo: str, branch: str) -> list[str]:
     try:
         name, ref = base_ref(primary, repo, branch)
         found = last_task(primary, ref, branch)
@@ -66,7 +66,7 @@ def feature_fields(primary, repo, branch):
         return [str(error)]
 
 
-def task_fields(primary, entry, feature):
+def task_fields(primary: Path, entry: worktree.Listed, feature: str | None) -> list[str]:
     held = entry.branch or "detached"
     if feature is None:
         return [held]
@@ -77,7 +77,7 @@ def task_fields(primary, entry, feature):
     return [held, f"{count} ahead of {feature}"]
 
 
-def task_order(folder):
+def task_order(folder: str) -> tuple[bool, str, tuple[tuple[int, int, str], ...]]:
     """Sorts decimal parts by value, other parts as text.
     A folder outside the task form sorts last."""
     task = folder_task(folder)
@@ -92,11 +92,13 @@ class Row:
     """One checkout: path relative to the workspace root; fields print comma-separated;
     lookup, (primary, repo, branch) for a feature worktree, adds its PR to the fields."""
 
-    def __init__(self, path, fields, lookup=None) -> None:
+    def __init__(
+        self, path: str, fields: list[str], lookup: tuple[Path, str, str] | None = None
+    ) -> None:
         self.path, self.fields, self.lookup = path, fields, lookup
 
 
-def branch_folders(ws, primaries):
+def branch_folders(ws: layout.Workspace, primaries: list[str]) -> set[str]:
     out = set()
     for repo in primaries:
         for branch in git(
@@ -109,11 +111,11 @@ def branch_folders(ws, primaries):
     return out
 
 
-def entry_of(listed, root):
+def entry_of(listed: Iterable[worktree.Listed], root: Path) -> worktree.Listed | None:
     return next((item for item in listed if item.path == os.path.realpath(root)), None)
 
 
-def of_task(branch, place):
+def of_task(branch: str, place: layout.Place) -> bool:
     kind, _, rest = branch.partition("/")
     feature, _, task = rest.rpartition("/")
     if kind != "task" or task != place.task:
@@ -124,16 +126,29 @@ def of_task(branch, place):
         return False
 
 
-def folder_rows(ws, branch, places, listed):
+def repo_of(place: layout.Place) -> str:
+    """The repo of a place of a checkout."""
+    assert place.repo is not None
+    return place.repo
+
+
+def folder_rows(
+    ws: layout.Workspace,
+    branch: str | None,
+    places: list[layout.Place],
+    listed: dict[str, list[worktree.Listed]],
+) -> tuple[list[Row], list[Row]]:
     """Returns (rows, task rows holding another branch than the task branch).
     branch None: task folders only, no single branch takes the folder."""
     rel = ws.root.resolve()
     order = list(ws.repos)
     rows, apart = [], []
     own = sorted(
-        (p for p in places if p.task is None), key=lambda p: (p.kind == "peer", order.index(p.repo))
+        (p for p in places if p.task is None),
+        key=lambda p: (p.kind == "peer", order.index(repo_of(p))),
     )
     for place in own:
+        assert place.root is not None and place.repo is not None
         path = os.path.relpath(place.root, rel)
         if place.kind == "peer":
             rows.append(Row(path, ["peer"]))
@@ -141,6 +156,7 @@ def folder_rows(ws, branch, places, listed):
         primary = layout.path(ws, place.repo)
         entry = entry_of(listed.get(place.repo, ()), place.root)
         detached = ["detached"] if entry is not None and entry.branch is None else []
+        assert branch
         rows.append(
             Row(
                 path,
@@ -150,9 +166,10 @@ def folder_rows(ws, branch, places, listed):
         )
     tasks = sorted(
         (p for p in places if p.task is not None),
-        key=lambda p: (task_order(p.task), order.index(p.repo)),
+        key=lambda p: (task_order(p.task or ""), order.index(repo_of(p))),
     )
     for place in tasks:
+        assert place.root is not None and place.repo is not None and place.task is not None
         path = os.path.relpath(place.root, rel)
         entry = entry_of(listed.get(place.repo, ()), place.root)
         named = worktree.task_branch(branch, place.task) if branch is not None else None
@@ -169,28 +186,29 @@ def folder_rows(ws, branch, places, listed):
     return rows, apart
 
 
-def pull_requests(rows) -> None:
+def pull_requests(rows: list[Row]) -> None:
     """Appends each feature row's open PR to its fields."""
     from . import provider
 
-    asked = [row for row in rows if row.lookup]
+    asked = [(row, row.lookup) for row in rows if row.lookup]
     heads = []
-    for row in asked:
-        primary, repo, branch = row.lookup
+    for _, (primary, repo, branch) in asked:
         base = None
         with contextlib.suppress(Failure):
             base = base_ref(primary, repo, branch)[0]
         heads.append((primary, branch, base))
-    for row, pull in zip(asked, provider.open_pulls(heads)):
+    for (row, _), pull in zip(asked, provider.open_pulls(heads)):
         if pull is not None:
             ready = "draft" if pull.state == "draft" else "ready"
             row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
 
 
-def folder_feature(ws, folder, places):
+def folder_feature(
+    ws: layout.Workspace, folder: str, places: list[layout.Place]
+) -> tuple[str | None, str | None]:
     """Returns (branch, None) or (None, why)."""
     found = {
-        worktree.folder_branch(layout.path(ws, place.repo), folder)
+        worktree.folder_branch(layout.path(ws, repo_of(place)), folder)
         for place in places
         if place.task is not None and place.kind == "task"
     }
@@ -199,7 +217,7 @@ def folder_feature(ws, folder, places):
     return None, sync.no_one_branch(folder)
 
 
-def list_worktrees(cwd=None) -> int:
+def list_worktrees(cwd: str | Path | None = None) -> int:
     """Prints primary checkouts, feature folders, then "checkouts in trouble".
     Paths are relative to the workspace root; worktrees outside the layout stay out."""
     ws = worktree.load(cwd)
@@ -225,6 +243,7 @@ def list_worktrees(cwd=None) -> int:
             rows, _ = folder_rows(
                 ws, None, [place for place in held[folder] if place.task is not None], listed
             )
+            assert reason
             unresolved.append(("  ", Row(folder, [reason.replace(str(rel) + os.sep, "")])))
             unresolved += [("    ", row) for row in rows]
             continue
@@ -259,6 +278,6 @@ def list_worktrees(cwd=None) -> int:
     return 0
 
 
-def primary_branch(listed, ws, repo):
+def primary_branch(listed: list[worktree.Listed], ws: layout.Workspace, repo: str) -> str:
     entry = entry_of(listed, layout.path(ws, repo))
     return entry.branch if entry and entry.branch else "detached"

@@ -1191,6 +1191,7 @@ def check_local(ws: layout.Workspace, name: str, branch: str) -> None:
     fixes = []
     for entry in found:
         if entry.branch != branch:
+            assert entry.branch is not None  # it opens with prefix
             folder = entry.branch[len(prefix) :]
             task = layout.folder_task(folder)
             if folder == worktree.MERGE_TASK:
@@ -1309,18 +1310,18 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
                 f"{merged.reference}, the PR of {branch}, merged; its feature landed: run {fix}"
             )
         name = held_repo(names, issue.repo)
-        local = False
+        dropping = None
         if name:
             assert root is not None  # names come from the workspace at root
             ws = config.load_workspace(root)
-            local = (layout.path(ws, name) / ".git").exists()
-        dropping = worktree.discarding(ws, name, branch, shlex.join(rerun)) if local else None
+            if (layout.path(ws, name) / ".git").exists():
+                dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
         found = moving(session, issue, None, None)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     write_move(session, issue, None, found, names, rerun, out)
     items.comment_reason(session, issue, held, shlex.join(rerun), out)
-    if local:
+    if name and dropping is not None:
         failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
         if failed:
             raise items.Failure("; ".join(failed))
