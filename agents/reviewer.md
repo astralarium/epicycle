@@ -51,6 +51,10 @@ and scratch files go in a `mktemp -d` folder.
   or an acceptance test that passes without exercising its rule;
 - a test that fails where no behaviour broke:
   one pinning the wording of prose, or one pinning internals behind the public seam;
+- a test the range adds that checks what another test checks,
+  or the absence of a removed flag, command, output line or write,
+  except for user data a command now keeps;
+- a test the range leaves of something it removes;
 - prose that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - a commit message
@@ -81,8 +85,11 @@ These findings take the place of the Findings lists, and the review runs no chec
 **Defects**:
 
 - a claim that the code or the host's API contradicts;
-- a behaviour of the goal, a negative included, that no acceptance test covers;
-- an acceptance test that tests prose;
+- a behaviour of the goal that no acceptance test covers,
+  a refusal and the data a refused or failed run leaves untouched included;
+- an acceptance test that tests prose,
+  or the absence of a removed flag, command, output line or write,
+  except for user data a command now keeps;
 - a task that needs files outside its list, or work a later task holds;
 - a change to the consumer interface without `!`,
   or a `!` on a change that leaves the interface alone;

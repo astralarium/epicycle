@@ -20,7 +20,12 @@ Where the repo names no check, report that under Open.
   if `AGENTS.md` names one, and the accepted designs, if it names them.
   UI work uses the project's UI workflow skill (the skill holding the `ui-workflow` block),
   if it holds one.
-- Write the acceptance tests with the code, each named by its sentence.
+- Write the acceptance tests with the code, each named by the behaviour it shows.
+  Acceptance lines that share a setup and a run share a test,
+  and a line an existing test shows takes no new test.
+  A change that removes a flag, command, output line or write
+  removes its tests and assertions and adds none for its absence,
+  except for user data a command now keeps.
   Test each behaviour at the cheapest level:
   unit tests for functions, end-to-end tests for what only a run of the program shows.
   Each test goes through the public seam; none pins the wording of prose.
