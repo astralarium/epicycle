@@ -54,7 +54,7 @@ a moved `main` reaches it through its parent: `epc worktree merge <parent>` firs
 A feature issue's Decision `Depends on` holds the planner's judgement:
 each open feature that bears on it, what in that feature,
 and the point its tasks and its feature review wait for there:
-nothing, named tasks finished, the PR ready or the merge.
+nothing, named tasks finished, the PR ready, or the merge where the work needs the merged commit.
 Start a feature review once its points are met, read from the host: a task line checked,
 a PR ready, a PR merged.
 `epc task start` holds each task to its Waits for and `Blocked by`;
