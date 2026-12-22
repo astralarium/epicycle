@@ -134,6 +134,7 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   `epc worktree check` and `epc check --pr` run it in the check turn.
 
 A plain `"check": "<command>"` names `check.feature`.
+A workspace entry's `check` holds no `commit`.
 Each check reads two variables:
 
 - `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.

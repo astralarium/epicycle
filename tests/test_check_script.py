@@ -125,6 +125,17 @@ class CheckScriptTest(unittest.TestCase):
         self.run_check("--changed")
         self.assertEqual(self.passed("lint"), ["new.md"])
 
+    def test_changed_beside_unstaged_changes_names_those_files_and_passes(self) -> None:
+        self.repo("edited later.md", "kept.md")
+        self.write("edited later.md", "changed\n")
+        self.stage("new.md")
+        self.write("new.md", "changed again\n")
+        result, _ = self.run_check("--changed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [line] = [line for line in result.stdout.splitlines() if "edited later.md" in line]
+        self.assertIn("new.md", line)
+        self.assertNotIn("kept.md", line)
+
     def test_changed_with_nothing_staged_passes_only_on_a_clean_worktree(self) -> None:
         self.repo("edited.md")
         result, ran = self.run_check("--changed")

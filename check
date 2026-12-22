@@ -5,6 +5,7 @@
 # marked blocks, lint on those paths and the test modules of tests_of.
 # Deletions alone lint the whole kit.
 # With nothing staged and a tracked file changed, it fails.
+# Beside staged paths, it names the tracked files whose unstaged changes the commit leaves out.
 #
 # Usage: ./check [--full | --changed [<base>]]
 #
@@ -65,21 +66,23 @@ tests_of() {
     lib/epicycle/branches.py) echo "$own test_plan_add test_tasks test_worktree" ;;
     lib/epicycle/check.py) echo "$own test_block_gates test_check_turns test_hooks test_lean_hook" ;;
     lib/epicycle/cli.py) echo "$own test_essentials" ;;
-    lib/epicycle/config.py) echo "$own test_hooks test_layout test_model_sizes" ;;
+    lib/epicycle/config.py) echo "$own test_agent test_check_command test_epicycle test_hooks test_layout test_model_sizes" ;;
     lib/epicycle/harness.py) echo "$own test_agents test_sandbox_settings" ;;
     lib/epicycle/hooks.py) echo "$own test_shims" ;;
-    lib/epicycle/launcher.py) echo "$own test_bootstrap test_launcher_lock test_lock" ;;
+    lib/epicycle/launcher.py) echo "$own test_bootstrap test_harness test_launcher_lock test_lock" ;;
+    lib/epicycle/layout.py) echo "$own test_check test_plan_add" ;;
     lib/epicycle/listing.py) echo "$own test_worktree" ;;
-    lib/epicycle/lock.py) echo "$own test_launcher_lock" ;;
+    lib/epicycle/lock.py) echo "$own test_check_turns test_launcher_lock" ;;
     lib/epicycle/membership.py) echo "$own test_epic test_items test_review test_tracking" ;;
     lib/epicycle/plan.py) echo "$own test_plan_add test_plan_move" ;;
-    lib/epicycle/provider.py) echo "$own test_items test_settings test_status_board test_watch" ;;
+    lib/epicycle/provider.py) echo "$own test_items test_plan_add test_settings test_status_board test_watch" ;;
+    lib/epicycle/review.py) echo "$own test_items" ;;
     lib/epicycle/sync.py) echo "$own test_block_gates test_epic test_steps test_worktree" ;;
     lib/epicycle/tasks.py) echo "$own test_task_waits" ;;
     lib/epicycle/workspace.py) echo "$own test_clone test_convert test_epicycle test_repo_add" ;;
     lib/epicycle/worktree.py) echo "$own test_check_command test_check_turns test_tasks" ;;
     check) echo "test_check_script" ;;
-    bin/epc) echo "test_cli test_doctor test_epicycle test_essentials test_settings test_shims test_startup" ;;
+    bin/epc) echo "test_check_command test_cli test_doctor test_epicycle test_essentials test_settings test_shims test_startup" ;;
     bin/check-commit-message) echo "test_commit_message" ;;
     hooks/commit-msg) echo "test_commit_message test_shims" ;;
     hooks/pre-commit) echo "test_check_turns test_hooks test_shims" ;;
@@ -88,6 +91,12 @@ tests_of() {
     hooks/post-commit | hooks/post-merge) echo "test_shims" ;;
     tests/lint) echo "test_lint" ;;
     tests/run-tests) echo "test_run_tests" ;;
+    agents/*) echo "test_agents" ;;
+    skills/deliver/*) echo "test_deliver test_model_sizes" ;;
+    skills/plan/templates/epic.md.tmpl) echo "test_epic test_plan" ;;
+    skills/plan/templates/feature.md.tmpl) echo "test_plan test_plan_add" ;;
+    skills/plan/*) echo "test_plan" ;;
+    packaging/epicycle_bootstrap.py) echo "test_bootstrap" ;;
     *) echo "$own" ;;
   esac
 }
@@ -122,6 +131,14 @@ if [ -n "$changed" ]; then
       echo "check: nothing is staged; stage the files by path, then commit" >&2
       exit 1
     fi
+  fi
+  git -C "$ROOT" diff --name-only -z -- >"$listed"
+  unstaged=
+  while IFS= read -r -d '' path; do
+    unstaged="${unstaged:+$unstaged, }$path"
+  done <"$listed"
+  if [ -n "$unstaged" ]; then
+    echo "check: the commit leaves out the unstaged changes of $unstaged"
   fi
   verify_blocks
   if [ "${#paths[@]}" -gt 0 ]; then
