@@ -172,14 +172,22 @@ time.sleep(60)
 # `KILL_STEPS <holder>`: kills with SIGKILL the process of a merge's steps.
 # That is the grandchild, on the way to this process, of the launcher holder names,
 # which starts the process that ends the steps' tree.
+# Reads /proc where it exists, else ps.
 KILL_STEPS = r"""
 import os, signal, subprocess, sys
+
+def parent(pid):
+    if os.path.isdir("/proc/self"):
+        with open(f"/proc/{pid}/stat") as stat:
+            data = stat.read()
+        return int(data[data.rindex(")") + 2:].split()[1])
+    return int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout)
+
 with open(sys.argv[1]) as holder:
     launcher = int(holder.read().split()[-1])
 chain = [os.getpid()]
 while chain[-1] != launcher:
-    listed = subprocess.run(["ps", "-o", "ppid=", "-p", str(chain[-1])], capture_output=True, text=True)
-    chain.append(int(listed.stdout))
+    chain.append(parent(chain[-1]))
 os.kill(chain[-3], signal.SIGKILL)
 """
 
