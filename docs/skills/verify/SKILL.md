@@ -54,6 +54,12 @@ Run from the checkout root; `epicycle.json` names them.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --merge`
   (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
+- `./check --changed [<base>]`: the verification,
+  then `tests/lint` and the script tests of the paths the index changes from `<base>`,
+  `HEAD` by default, deleted paths aside (Check per change kind).
+  `KIT_TEST_JOBS` is 4 by default here.
+  Deletions alone run `tests/lint` without a path.
+  With nothing staged and a tracked file changed, it fails: stage by path, then commit.
 - `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat and Vale alone
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
@@ -83,6 +89,44 @@ and `tests/lint <path>...` on the files changed.
 | -- | -- |
 | any change | `./check` |
 | `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
+
+`./check --changed` runs these for each changed path:
+
+| Changed path | Runs |
+| -- | -- |
+| any | the verification of the marked blocks, and `tests/lint` on the path |
+| `lib/epicycle/<m>.py` | `test_<m>` where that module exists, and the modules below for `<m>` |
+| `tests/test_<m>.py` | `test_<m>` |
+| `check`, `bin/`, a hook of `hooks/`, `tests/lint`, `tests/run-tests` | the modules below for the script |
+| any other path | no test, which the script says |
+
+| Path | Test modules beside `test_<m>` |
+| -- | -- |
+| `lib/epicycle/branches.py` | `test_plan_add`, `test_tasks`, `test_worktree` |
+| `lib/epicycle/check.py` | `test_block_gates`, `test_check_turns`, `test_hooks`, `test_lean_hook` |
+| `lib/epicycle/cli.py` | `test_essentials` |
+| `lib/epicycle/config.py` | `test_hooks`, `test_layout`, `test_model_sizes` |
+| `lib/epicycle/harness.py` | `test_agents`, `test_sandbox_settings` |
+| `lib/epicycle/hooks.py` | `test_shims` |
+| `lib/epicycle/launcher.py` | `test_bootstrap`, `test_launcher_lock`, `test_lock` |
+| `lib/epicycle/listing.py` | `test_worktree` |
+| `lib/epicycle/lock.py` | `test_launcher_lock` |
+| `lib/epicycle/membership.py` | `test_epic`, `test_items`, `test_review`, `test_tracking` |
+| `lib/epicycle/plan.py` | `test_plan_add`, `test_plan_move` |
+| `lib/epicycle/provider.py` | `test_items`, `test_settings`, `test_status_board`, `test_watch` |
+| `lib/epicycle/sync.py` | `test_block_gates`, `test_epic`, `test_steps`, `test_worktree` |
+| `lib/epicycle/tasks.py` | `test_task_waits` |
+| `lib/epicycle/workspace.py` | `test_clone`, `test_convert`, `test_epicycle`, `test_repo_add` |
+| `lib/epicycle/worktree.py` | `test_check_command`, `test_check_turns`, `test_tasks` |
+| `check` | `test_check_script` |
+| `bin/epc` | `test_cli`, `test_doctor`, `test_epicycle`, `test_essentials`, `test_settings`, `test_shims`, `test_startup` |
+| `bin/check-commit-message` | `test_commit_message` |
+| `hooks/commit-msg` | `test_commit_message`, `test_shims` |
+| `hooks/pre-commit` | `test_check_turns`, `test_hooks`, `test_shims` |
+| `hooks/pre-push`, `hooks/post-checkout` | `test_hooks`, `test_shims` |
+| `hooks/post-commit`, `hooks/post-merge` | `test_shims` |
+| `tests/lint` | `test_lint` |
+| `tests/run-tests` | `test_run_tests` |
 
 ## User checks
 
