@@ -123,30 +123,35 @@ For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
-WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
+WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
+or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
+and the checks that finish on a ready PR, a draft PR's checks left out;
+name a PR conflicting with its base, where its head holds no check,
+with the epc worktree merge to run;
 run epc sync after a merge, then print `since <time>` for the next watch's --since."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else).
-Team and community text is fenced."""
+Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text> and a --topic.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; a ready PR returns to draft, assigned to the user.
+and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --ask and --assign end with the item's epc watch.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
-READY = """Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
+READY = """Mark the PR ready to merge while its checks run,
+its issue In review, after #<base PR> where its base has an open PR,
 and request the user's review where another opened it; end with its epc watch.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
-a pending check outside the base's required checks,
+a conflict with its base, as the host reports it,
 an unchecked item,
 a head that epc worktree check passed on none,
 a head commit with a marked block that differs from the pinned kit's,
@@ -156,6 +161,18 @@ refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.
 {review}
 The user's approval before the merge is the host's review request."""
+DRAFT = """Return the open PR to draft for agents to work on:
+Needs attention ends with `Nothing: agents are working.` and keeps its items,
+the user is unassigned, the user's review request is removed
+and the feature issue's status turns In progress.
+A host refusing drafts gets the draft prefix on the title.
+A draft PR passes unchanged;
+a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
+and print the reply's URL.
+Takes the reply's <text> or --file <file>.
+The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
+A reply to a reply goes to the thread's first comment."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
@@ -516,7 +533,9 @@ def parser() -> Root:
     issue = add_group(top, "issue", "Issues on the git host")
     for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
         command = add_command(actions, "view", f"View {noun}",
-                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
+                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else "",
+                                          ids="\nA review comment's heading holds its id, for `epc pr reply`;"
+                                              " a reply follows its thread's first comment." if kind == "PR" else ""))
         command.argument("item", metavar="<item>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
         command = add_command(actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun))
@@ -539,6 +558,15 @@ def parser() -> Root:
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
+    command.argument("item", metavar="<item>", help="the PR")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "reply", "Reply to a review comment", REPLY)
+    command.argument("item", metavar="<item>", help="the PR")
+    command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
+    command.argument("text", nargs="?", metavar="<text>", help="the reply's text")
+    command.argument("--file", metavar="<file>", help="a file with the reply's text")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "draft", "Return a PR to draft", DRAFT)
     command.argument("item", metavar="<item>", help="the PR")
     repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")

@@ -10,6 +10,7 @@ import re
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 
 from epicycle import environment
@@ -52,6 +53,9 @@ class Details:
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
     association: str = ""  # the author's relation to the repo, the host's author_association: OWNER, NONE, …
+    # Whether a PR conflicts with its base, from its own read:
+    # None where the host has yet to judge it and in a list's entry.
+    conflicts: object = field(default=None, compare=False)
 
     @property
     def reference(self):
@@ -77,6 +81,8 @@ class Part:
     body: str
     note: str  # a review's verdict, a review comment's file and line; else empty
     association: str = ""  # the author's relation to the repo, as Details.association
+    id: int = 0  # a review comment's id; else 0
+    reply_to: int = 0  # the id of the thread's first comment, for a review comment replying in it
 
 
 @dataclass(frozen=True)
@@ -106,9 +112,10 @@ class Check:
 class Checks:
     head: str
     runs: tuple  # Check
-    verdict: str  # pending, failed or passed
+    verdict: str  # pending, failed, passed or conflicting
     workflows: tuple  # the workflow files of a head with no checks
-    finished: str  # when the last check finished, or a head with none passed; else empty
+    # When the last check finished, a head with none passed, or its conflict began; else empty.
+    finished: str
 
     def described(self, shown=True):
         if self.runs:
@@ -635,6 +642,21 @@ class GitHub:
             urls["review comment"] = f"{self.api(repo)}/pulls/{number}/comments?per_page=100{after}"
         return urls
 
+    def review_comments_url(self, repo, number):
+        return f"{self.api(repo)}/pulls/{number}/comments?per_page=100"
+
+    def review_reply_url(self, repo, number, comment):
+        return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
+
+    def thread_root(self, data, comment):
+        """The id of the thread's first comment where data, a PR's review comments,
+        holds comment; else None."""
+        found = next((entry for entry in data if entry.get("id") == comment), None)
+        return None if found is None else found.get("in_reply_to_id") or comment
+
+    def html_url(self, data):
+        return data.get("html_url") or ""
+
     def permission_url(self, repo, login):
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
@@ -813,7 +835,8 @@ class GitHub:
                        merge_commit_sha=merge_commit(pull),
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
                        status=self.status_name(issue) if "pull_request" not in issue else "",
-                       node=(pull or {}).get("node_id") or "", association=association(issue))
+                       node=(pull or {}).get("node_id") or "", association=association(issue),
+                       conflicts=conflict_of(pull))
 
     def status_name(self, issue):
         status = issue.get("status")
@@ -832,7 +855,7 @@ class GitHub:
                        merge_commit_sha=merge_commit(pull),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
                        sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "",
-                       association=association(pull))
+                       association=association(pull), conflicts=conflict_of(pull))
 
     def entry_repo(self, data):
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
@@ -858,7 +881,8 @@ class GitHub:
             line = data.get("line") or data.get("original_line")
             note = f"{data.get('path', '')}:{line}" if line else data.get("path", "")
         return Part(kind, login(data.get("user")), data.get("created_at", ""), data.get("body") or "", note,
-                    association(data))
+                    association(data), data.get("id") or 0 if kind == "review comment" else 0,
+                    data.get("in_reply_to_id") or 0)
 
     def writes(self, data):
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
@@ -929,6 +953,11 @@ def login(user):
 def association(data):
     found = data.get("author_association")
     return found if isinstance(found, str) else ""
+
+
+def conflict_of(pull):
+    mergeable = (pull or {}).get("mergeable")
+    return None if not isinstance(mergeable, bool) else not mergeable
 
 
 NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
@@ -1061,7 +1090,9 @@ class Session:
 
     def checks(self, repo, pull):
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
-        with none, passed where the head holds no workflow file, else pending for QUIET seconds."""
+        with none, passed where the head holds no workflow file;
+        else conflicting where the PR conflicts with its base, read anew,
+        pending while the host has yet to judge it and for QUIET seconds, then passed."""
         runs = self.commit_checks(repo, pull.sha)
         if runs:
             if any(run.result in PENDING for run in runs):
@@ -1072,15 +1103,14 @@ class Session:
         if not workflows:
             return Checks(pull.sha, (), "passed", (), "")
         reopened = [event.time for event in self.events(repo, pull.number) if event.kind == "reopened"]
-        opened = datetime.datetime.strptime(max([committed, pull.created, *reopened]), STAMP)
-        until = (opened + datetime.timedelta(seconds=QUIET)).strftime(STAMP)
-        if self.now is not None and self.now < until:
+        began = max([committed, pull.created, *reopened])
+        conflicts = self.pull(repo, pull.number).conflicts
+        if conflicts:
+            return Checks(pull.sha, (), "conflicting", workflows, began)
+        until = (datetime.datetime.strptime(began, STAMP) + datetime.timedelta(seconds=QUIET)).strftime(STAMP)
+        if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
-
-    def required_checks(self, repo, branch):
-        """The frozenset of checks required_reads found; a failed read adds none."""
-        return self.required_reads(repo, branch)[0]
 
     def required_reads(self, repo, branch):
         """(required_checks of branch, the error of a read of them that failed, or None)."""
@@ -1426,6 +1456,9 @@ class Session:
     def request_review(self, repo, number, login):
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
+    def unrequest_review(self, repo, number, login):
+        self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
+
     def set_base(self, repo, number, base):
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 
@@ -1452,6 +1485,15 @@ class Session:
 
     def comment(self, repo, number, text):
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+
+    def review_thread(self, repo, number, comment):
+        """The id of the first comment of the thread of review comment `comment` of the PR;
+        None where it holds none."""
+        return self.host.thread_root(self.pages(self.host.review_comments_url(repo, number)), comment)
+
+    def reply_review(self, repo, number, thread, text):
+        """Posts text in the thread of review comment `thread`; returns the reply's URL."""
+        return self.host.html_url(self.get(self.host.review_reply_url(repo, number, thread), "POST", {"body": text})[0])
 
     def edit_comment(self, repo, comment, text):
         self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})

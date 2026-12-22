@@ -136,7 +136,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
 - `epc issue decide`: record a Decision
 - `epc plan add`: post feature issues
 - `epc pr ready`: mark a PR ready to merge
-- `epc watch`: wait for the user or CI
+- `epc watch`: wait for the user
 - `epc agent env`: the model each size launches on
 
 ## Delegation

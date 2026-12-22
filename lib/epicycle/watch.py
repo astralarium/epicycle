@@ -128,6 +128,7 @@ class Target:
     advanced: dict = field(default_factory=dict)  # number -> time of the lists its start state came from
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR, as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR, as last read
+    awaiting: set = field(default_factory=set)  # numbers of PRs whose kept verdict the host judges anew
     # The second after began, where the start read answered later:
     # the first poll reads the start items' events from then on, besides comparing them with their start state.
     late: str = None
@@ -143,13 +144,14 @@ class Watch:
     """The watch of targets through one Session.
 
     given   --since, or None
+    cwd     where commands named in lines run
     began   the host's time at its first answer
     since   given, else began: changes are dated from then on
     window  the host's time the next lists start from: each change dated before it is examined
     """
 
-    def __init__(self, session, given):
-        self.session, self.given, self.targets = session, given, []
+    def __init__(self, session, given, cwd="."):
+        self.session, self.given, self.cwd, self.targets = session, given, cwd, []
         self.began = self.since = self.window = None
         self.merged = False  # whether a printed line names a merge
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
@@ -229,8 +231,10 @@ class Watch:
             for details in target.start.values():
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     target.latest[details.number] = details
+                    found = session.checks(target.repo, details)
                     target.checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), None, upper, lines, self.given)
+                        details, found, None, upper, lines, self.given,
+                        readied=self.readied(details, found))
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
@@ -240,11 +244,18 @@ class Watch:
         self.window = upper
         return lines
 
+    def readied(self, details, checks):
+        """Whether a ready PR holding failed checks turned ready from --since on."""
+        if not self.given or details.state != "open" or checks.verdict != "failed":
+            return False
+        return any(event.kind == "ready_for_review" and self.given <= event.time
+                   for event in self.session.events(details.repo, details.number))
+
     def completed(self, details):
         if details.kind != "pr":
             return details
         pull = self.session.pull(details.repo, details.number)
-        return replace(details, fork=pull.fork, sha=pull.sha)
+        return replace(details, fork=pull.fork, sha=pull.sha, base=pull.base, head=pull.head)
 
     def examine(self, target, details, upper, events=False, lower=None):
         """The lines of a stamped item's changes dated before upper.
@@ -393,13 +404,29 @@ class Watch:
     def own(self, writer):
         return writer is not None and self.bot is not None and writer.lower() == self.bot
 
-    def settle(self, details, checks, before, upper, lines, lower=None):
+    def settle(self, details, checks, before, upper, lines, lower=None, was=None, readied=False):
         """checks as kept: a finish dated at or after upper stays pending, for the next lists.
-        Appends the line of checks that finished since before, or at or after lower."""
+        Appends the line of a ready PR's checks that finished since before, or at or after lower,
+        or that failed before a draft PR (was) turned ready, or whose PR turned ready since lower
+        (readied).
+        A head without runs that the host judged keeps its verdict while the host judges it anew,
+        and prints a line where a later judgement differs from it,
+        none where its date precedes the --since given."""
+        judged = before is not None and not before.runs and not checks.runs and before.head == checks.head
+        if checks.verdict == "pending" and judged and before.verdict in ("conflicting", "passed"):
+            return before
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
-        if ((before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
-                lower is not None and checks.finished >= lower)) and self.counted(details, checks):
+        finished = before is not None and (before.verdict == "pending" or before.head != checks.head)
+        if judged and before.verdict in ("conflicting", "passed"):
+            finished = checks.verdict != before.verdict
+        if judged and self.given and checks.finished < self.given:
+            finished = False
+        turned = readied or (before is not None and was is not None and was.state == "draft"
+                             and checks.verdict == "failed")
+        since = lower is not None and checks.finished >= lower
+        shown = details.state == "open" or checks.verdict == "conflicting"
+        if shown and (finished or turned or since) and self.counted(details, checks):
             lines.append(self.checks_line(details, checks))
         return checks
 
@@ -415,12 +442,27 @@ class Watch:
 
     def checks_line(self, details, checks):
         trusted = self.trusted(details, details.author) and not details.fork
+        if checks.verdict == "conflicting":
+            return self.line(details, self.conflict(details, trusted))
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)
         else:
             counts = collections.Counter(run.result for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
-        return self.line(details, f"checks {checks.verdict} ({jobs})")
+        fix = ""
+        if checks.verdict == "failed" and self.trusted(details, details.author):
+            fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
+        return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
+
+    def conflict(self, details, named):
+        """named: the line gives the commands; a ready PR returns to draft first."""
+        text = f"conflicts with {details.base}"
+        if not named:
+            return text
+        merge = items.merge_command(details, self.cwd)
+        if details.state == "open":
+            return f"{text}; run `epc pr draft {items.fix_item(details, self.cwd)}`, then {merge}"
+        return f"{text}; run {merge}"
 
     def poll(self):
         """The lines of the changes; updates the targets once every read succeeds."""
@@ -431,6 +473,7 @@ class Watch:
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
+            awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
@@ -448,25 +491,30 @@ class Watch:
                     start[details.number] = replace(start[details.number], state=details.state,
                                                     assignees=details.assignees)
                     advanced[details.number] = upper
-                latest.pop(details.number, None)
+                was = latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
+                awaiting.discard(details.number)
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     latest[details.number] = details
-                    checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), before, upper, lines)
+                    found = session.checks(target.repo, details)
+                    checks[details.number] = self.settle(details, found, before, upper, lines, was=was)
+                    if found.verdict == "pending" and checks[details.number].verdict != "pending":
+                        awaiting.add(details.number)
             for number, details in latest.items():
-                if checks[number].verdict == "pending" and number not in numbers:
+                if number not in numbers and (checks[number].verdict == "pending" or number in awaiting):
                     found = session.checks(target.repo, details)
                     if found.verdict != "pending":
+                        awaiting.discard(number)
                         # A push the lists lag behind leaves the stored head superseded; judge the current one.
                         details = self.completed(details)
                         latest[number] = details
                         if details.sha != found.head:
                             found = session.checks(target.repo, details)
                     checks[number] = self.settle(details, found, checks[number], upper, lines)
-            kept.append((target, start, advanced, latest, checks))
-        for target, start, advanced, latest, checks in kept:
+            kept.append((target, start, advanced, latest, checks, awaiting & latest.keys()))
+        for target, start, advanced, latest, checks, awaiting in kept:
             target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
+            target.awaiting = awaiting
             target.late = None
         self.window = upper
         return lines
@@ -538,7 +586,7 @@ def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.
         if not found:
             raise Failure("no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>")
         session = provider.session_of(found[0][0], cwd)
-        watch = Watch(session, since)
+        watch = Watch(session, since, cwd)
         for _, target in found:
             try:
                 attempt(watch.snapshot, target)
