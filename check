@@ -2,7 +2,7 @@
 # The kit's check: marked blocks, lint, script tests and distribution test;
 # --full adds package tests.
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
-# marked blocks, lint on those paths and the test modules of tests_of.
+# marked blocks and lint on those paths, and no test.
 # Deletions alone lint the whole kit.
 # The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
@@ -10,8 +10,8 @@
 #
 # Usage: ./check [--full | --changed [<base>]]
 #
-# Environment: KIT_TEST_JOBS (tests/run-tests; default 4 under --changed), DIST_*
-# (tests/test-distribution) and KIT_LINT (tests/lint) pass through.
+# Environment: KIT_TEST_JOBS (tests/run-tests), DIST_* (tests/test-distribution)
+# and KIT_LINT (tests/lint) pass through.
 # EPICYCLE_CHECK_INDEX (--changed) reaches no step.
 set -euo pipefail
 
@@ -62,79 +62,13 @@ index_diff() {
   fi
 }
 
-# The test modules of a changed path, the verify skill's Check per change kind.
-tests_of() {
-  local own=
-  case "$1" in
-    lib/epicycle/*.py)
-      own=${1##*/}
-      own=test_${own%.py}
-      [ -f "$ROOT/tests/$own.py" ] || own=
-      ;;
-    tests/test_*.py)
-      own=${1##*/}
-      own=${own%.py}
-      ;;
-  esac
-  case "$1" in
-    lib/epicycle/branches.py) echo "$own test_plan_add test_tasks test_worktree" ;;
-    lib/epicycle/check.py) echo "$own test_block_gates test_check_turns test_hooks test_lean_hook" ;;
-    lib/epicycle/cli.py) echo "$own test_essentials" ;;
-    lib/epicycle/config.py) echo "$own test_agent test_check_command test_epicycle test_hooks test_layout test_model_sizes" ;;
-    lib/epicycle/harness.py) echo "$own test_agents test_sandbox_settings" ;;
-    lib/epicycle/hooks.py) echo "$own test_shims" ;;
-    lib/epicycle/launcher.py) echo "$own test_bootstrap test_harness test_launcher_lock test_lock" ;;
-    lib/epicycle/layout.py) echo "$own test_check test_plan_add" ;;
-    lib/epicycle/listing.py) echo "$own test_worktree" ;;
-    lib/epicycle/lock.py) echo "$own test_check_turns test_launcher_lock" ;;
-    lib/epicycle/membership.py) echo "$own test_epic test_items test_review test_tracking" ;;
-    lib/epicycle/plan.py) echo "$own test_plan_add test_plan_move" ;;
-    lib/epicycle/provider.py) echo "$own test_items test_plan_add test_settings test_status_board test_watch" ;;
-    lib/epicycle/review.py) echo "$own test_items" ;;
-    lib/epicycle/sync.py) echo "$own test_block_gates test_epic test_steps test_worktree" ;;
-    lib/epicycle/tasks.py) echo "$own test_task_waits" ;;
-    lib/epicycle/workspace.py) echo "$own test_clone test_convert test_epicycle test_repo_add" ;;
-    lib/epicycle/worktree.py) echo "$own test_check_command test_check_turns test_tasks" ;;
-    check) echo "test_check_script" ;;
-    bin/epc) echo "test_check_command test_cli test_doctor test_epicycle test_essentials test_settings test_shims test_startup" ;;
-    bin/check-commit-message) echo "test_commit_message" ;;
-    hooks/commit-msg) echo "test_commit_message test_shims" ;;
-    hooks/pre-commit) echo "test_check_turns test_hooks test_shims" ;;
-    hooks/pre-push) echo "test_hooks test_shims" ;;
-    hooks/post-checkout) echo "test_hooks test_shims" ;;
-    hooks/post-commit | hooks/post-merge) echo "test_shims" ;;
-    tests/lint | .vale/* | .vale.ini | ruff.toml | ty.toml | .mdformat.toml) echo "test_lint" ;;
-    tests/run-tests) echo "test_run_tests" ;;
-    agents/*) echo "test_agents" ;;
-    skills/deliver/*) echo "test_deliver test_model_sizes" ;;
-    skills/plan/templates/epic.md.tmpl) echo "test_epic test_plan" ;;
-    skills/plan/templates/feature.md.tmpl) echo "test_plan test_plan_add" ;;
-    skills/plan/*) echo "test_plan" ;;
-    packaging/epicycle_bootstrap.py) echo "test_bootstrap" ;;
-    *) echo "$own" ;;
-  esac
-}
-
 if [ -n "$changed" ]; then
-  export KIT_TEST_JOBS="${KIT_TEST_JOBS:-4}"
   listed=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
   trap 'rm -f "$listed"' EXIT
   index_diff --cached --name-only -z --diff-filter=d "$base" -- >"$listed"
   paths=()
-  modules=" "
   while IFS= read -r -d '' path; do
     paths+=("$path")
-    found=$(tests_of "$path")
-    case "$found" in
-      *test_*) ;;
-      *) echo "no test for $path" ;;
-    esac
-    for module in $found; do
-      case "$modules" in
-        *" $module "*) ;;
-        *) modules="$modules$module " ;;
-      esac
-    done
   done <"$listed"
   deleted=
   if [ "${#paths[@]}" -eq 0 ]; then
@@ -162,11 +96,6 @@ if [ -n "$changed" ]; then
     # ty reads the kit: an import of a deleted module fails.
     step "ruff, ty, mdformat and Vale (tests/lint)"
     "$ROOT/tests/lint" || failed+=("lint")
-  fi
-  if [ "$modules" != " " ]; then
-    step "the changed paths' script tests (tests/run-tests)"
-    # shellcheck disable=SC2086
-    "$ROOT/tests/run-tests" $modules || failed+=("script tests")
   fi
   report
   exit 0

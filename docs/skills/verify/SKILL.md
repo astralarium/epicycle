@@ -47,11 +47,11 @@ Run from the checkout root; `epicycle.json` names them.
 - `./check --changed [<base>]`, `check.commit`,
   which pre-commit runs at every commit, outside the check turn: the verification
   of the marked blocks in `AGENTS.md` and this skill against `blocks/`,
-  then `tests/lint` and the script tests of the paths the index changes from `<base>`,
-  `HEAD` by default, deleted paths aside (Check per change kind).
+  then `tests/lint` on the paths the index changes from `<base>`,
+  `HEAD` by default, deleted paths aside.
+  It runs no test.
   The index is `EPICYCLE_CHECK_INDEX`, that of the commit in `check.commit`,
   else the checkout's own.
-  `KIT_TEST_JOBS` is 4 by default here.
   Deletions alone run `tests/lint` without a path.
   With the variable unset, nothing staged and a tracked file changed, it fails:
   stage by path, then commit.
@@ -89,7 +89,7 @@ and `epc pr ready` a PR head's.
 
 ## Quick runs
 
-One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`,
+The test modules the change touches, through `tests/run-tests <module>...` at `KIT_TEST_JOBS=4`,
 and `tests/lint <path>...` on the files changed.
 
 ## Check per change kind
@@ -99,52 +99,9 @@ and `tests/lint <path>...` on the files changed.
 | any change | `./check` |
 | `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
-`./check --changed` runs these for each changed path:
-
-| Changed path | Runs |
-| -- | -- |
-| any | the verification of the marked blocks, and `tests/lint` on the path |
-| `lib/epicycle/<m>.py` | `test_<m>` where that module exists, and the modules below for `<m>` |
-| `tests/test_<m>.py` | `test_<m>` |
-| `check`, `bin/`, a hook of `hooks/`, `tests/lint`, `tests/run-tests` | the modules below for the script |
-| `agents/`, `skills/`, `packaging/epicycle_bootstrap.py`, the lint's configuration | the modules below for the path |
-| any other path | no test, which the script says |
-
-| Path | Test modules beside `test_<m>` |
-| -- | -- |
-| `lib/epicycle/branches.py` | `test_plan_add`, `test_tasks`, `test_worktree` |
-| `lib/epicycle/check.py` | `test_block_gates`, `test_check_turns`, `test_hooks`, `test_lean_hook` |
-| `lib/epicycle/cli.py` | `test_essentials` |
-| `lib/epicycle/config.py` | `test_agent`, `test_check_command`, `test_epicycle`, `test_hooks`, `test_layout`, `test_model_sizes` |
-| `lib/epicycle/harness.py` | `test_agents`, `test_sandbox_settings` |
-| `lib/epicycle/hooks.py` | `test_shims` |
-| `lib/epicycle/launcher.py` | `test_bootstrap`, `test_harness`, `test_launcher_lock`, `test_lock` |
-| `lib/epicycle/layout.py` | `test_check`, `test_plan_add` |
-| `lib/epicycle/listing.py` | `test_worktree` |
-| `lib/epicycle/lock.py` | `test_check_turns`, `test_launcher_lock` |
-| `lib/epicycle/membership.py` | `test_epic`, `test_items`, `test_review`, `test_tracking` |
-| `lib/epicycle/plan.py` | `test_plan_add`, `test_plan_move` |
-| `lib/epicycle/provider.py` | `test_items`, `test_plan_add`, `test_settings`, `test_status_board`, `test_watch` |
-| `lib/epicycle/review.py` | `test_items` |
-| `lib/epicycle/sync.py` | `test_block_gates`, `test_epic`, `test_steps`, `test_worktree` |
-| `lib/epicycle/tasks.py` | `test_task_waits` |
-| `lib/epicycle/workspace.py` | `test_clone`, `test_convert`, `test_epicycle`, `test_repo_add` |
-| `lib/epicycle/worktree.py` | `test_check_command`, `test_check_turns`, `test_tasks` |
-| `check` | `test_check_script` |
-| `bin/epc` | `test_check_command`, `test_cli`, `test_doctor`, `test_epicycle`, `test_essentials`, `test_settings`, `test_shims`, `test_startup` |
-| `bin/check-commit-message` | `test_commit_message` |
-| `hooks/commit-msg` | `test_commit_message`, `test_shims` |
-| `hooks/pre-commit` | `test_check_turns`, `test_hooks`, `test_shims` |
-| `hooks/pre-push`, `hooks/post-checkout` | `test_hooks`, `test_shims` |
-| `hooks/post-commit`, `hooks/post-merge` | `test_shims` |
-| `tests/lint`, `.vale/`, `.vale.ini`, `ruff.toml`, `ty.toml`, `.mdformat.toml` | `test_lint` |
-| `tests/run-tests` | `test_run_tests` |
-| `agents/` | `test_agents` |
-| `skills/deliver/` | `test_deliver`, `test_model_sizes` |
-| `skills/plan/` | `test_plan` |
-| `skills/plan/templates/epic.md.tmpl` | `test_epic`, `test_plan` |
-| `skills/plan/templates/feature.md.tmpl` | `test_plan`, `test_plan_add` |
-| `packaging/epicycle_bootstrap.py` | `test_bootstrap` |
+A commit runs `./check --changed`, which runs no test:
+run the tests the change touches before it (Quick runs).
+`./check` at the finish runs the script tests.
 
 ## User checks
 

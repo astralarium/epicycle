@@ -39,14 +39,13 @@ class CheckScriptTest(unittest.TestCase):
         path.write_text(
             f"#!/bin/sh\nsleep {delay}\necho {name} ran | tee -a '{self.root}/ran'\n"
             f"printf '%s\\n' \"$@\" > '{self.root}/{name}.args'\n"
-            f"echo \"$KIT_TEST_JOBS\" > '{self.root}/{name}.jobs'\n"
             f'echo "${{EPICYCLE_CHECK_INDEX-unset}} ${{GIT_INDEX_FILE-unset}}" '
             f"> '{self.root}/{name}.index'\nexit {code}\n"
         )
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def env(self) -> dict[str, str]:
-        unset = ("TMPDIR", "KIT_TEST_JOBS", "EPICYCLE_CHECK_INDEX")
+        unset = ("TMPDIR", "EPICYCLE_CHECK_INDEX")
         env = {k: v for k, v in os.environ.items() if k not in unset and not k.startswith("GIT_")}
         return dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
@@ -54,8 +53,7 @@ class CheckScriptTest(unittest.TestCase):
         self, *args: str, **env: str
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         (self.root / "ran").unlink(missing_ok=True)
-        for name in ("lint", "run-tests"):
-            (self.root / f"{name}.args").unlink(missing_ok=True)
+        (self.root / "lint.args").unlink(missing_ok=True)
         result = subprocess.run(
             [str(self.root / "check"), *args],
             capture_output=True,
@@ -93,41 +91,18 @@ class CheckScriptTest(unittest.TestCase):
             self.write(path, "changed\n")
             self.git("add", path)
 
-    def passed(self, name: str) -> list[str]:
-        """The arguments the stub step ran with; none where it did not run."""
-        file = self.root / f"{name}.args"
+    def linted(self) -> list[str]:
+        """The arguments the stub lint ran with; none where it did not run."""
+        file = self.root / "lint.args"
         return sorted(file.read_text().split("\n")[:-1]) if file.exists() else []
 
-    def test_changed_lints_each_staged_path_and_runs_the_tables_test_modules(self) -> None:
-        self.repo()
-        self.write("tests/test_body.py")
-        cases = (
-            ("lib/epicycle/body.py", ["test_body"]),
-            ("lib/epicycle/listing.py", ["test_worktree"]),
-            ("tests/test_guard.py", ["test_guard"]),
-            ("bin/check-commit-message", ["test_commit_message"]),
-            ("docs/a guide.md", []),
-        )
-        for path, modules in cases:
-            with self.subTest(path=path):
-                self.stage(path)
-                result, _ = self.run_check("--changed")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.passed("lint"), [path])
-                self.assertEqual(self.passed("run-tests"), modules)
-                if modules:
-                    self.assertEqual((self.root / "run-tests.jobs").read_text(), "4\n")
-                else:
-                    self.assertIn(f"no test for {path}", result.stdout)
-                self.git("rm", "-q", "-f", "--cached", path)
-
-    def test_changed_leaves_out_a_staged_deletion_and_an_unstaged_change(self) -> None:
+    def test_changed_lints_the_staged_paths_without_a_deletion_and_an_unstaged_change(self) -> None:
         self.repo("gone.md", "edited.md")
         self.git("rm", "-q", "gone.md")
         self.write("edited.md", "changed\n")
-        self.stage("new.md")
+        self.stage("a new.md")
         self.run_check("--changed")
-        self.assertEqual(self.passed("lint"), ["new.md"])
+        self.assertEqual(self.linted(), ["a new.md"])
 
     def test_changed_beside_unstaged_changes_names_those_files_and_passes(self) -> None:
         self.repo("edited later.md", "kept.md")
@@ -150,7 +125,7 @@ class CheckScriptTest(unittest.TestCase):
         self.git("add", "new.md", GIT_INDEX_FILE=index)
         result, _ = self.run_check("--changed", EPICYCLE_CHECK_INDEX=index)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.passed("lint"), ["new.md"])
+        self.assertEqual(self.linted(), ["new.md"])
         self.assertIn("edited.md", result.stdout)
         self.assertEqual((self.root / "lint.index").read_text(), "unset unset\n")
         self.git("read-tree", "HEAD", GIT_INDEX_FILE=index)
@@ -176,16 +151,14 @@ class CheckScriptTest(unittest.TestCase):
         result, ran = self.run_check("--changed")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("lint", ran)
-        self.assertEqual(self.passed("lint"), [""])
-        self.assertEqual(self.passed("run-tests"), [])
+        self.assertEqual(self.linted(), [""])
 
-    def test_changed_whose_lint_fails_still_runs_the_tests_and_names_the_lint(self) -> None:
+    def test_changed_whose_lint_fails_exits_1_naming_the_lint(self) -> None:
         self.repo()
-        self.stage("tests/test_guard.py")
+        self.stage("new.md")
         self.stub("lint", 1)
         result, _ = self.run_check("--changed")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.passed("run-tests"), ["test_guard"])
         self.assertIn("lint", result.stderr.splitlines()[-1])
 
     def test_changed_given_a_base_reads_the_paths_changed_from_that_commit(self) -> None:
@@ -194,7 +167,7 @@ class CheckScriptTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "second")
         self.stage("staged.md")
         self.run_check("--changed", "HEAD~1")
-        self.assertEqual(self.passed("lint"), ["committed.md", "staged.md"])
+        self.assertEqual(self.linted(), ["committed.md", "staged.md"])
 
     def test_a_failing_first_step_still_runs_the_later_steps_and_exits_1(self) -> None:
         self.stub_blocks(1)

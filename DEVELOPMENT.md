@@ -274,8 +274,8 @@ It creates or updates the repo's rulesets `default branch rules`,
 
 `epicycle.json` names three checks:
 
-- `./check --changed`, `check.commit`: pre-commit runs it at every commit,
-  outside the check turn.
+- `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
+  pre-commit runs it at every commit, outside the check turn.
 - `./check`, `check.feature`: `epc task finish` and a base merge run it in the check turn;
   `epc check` runs it alone.
 - `./check --full`, `check.pr`, which adds the package tests:
