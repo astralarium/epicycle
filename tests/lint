@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Runs ruff and mdformat over the kit's Python and Markdown, at the versions the kit pins.
+"""Runs ruff, mdformat and Vale on the kit's Python and Markdown, each at its pinned version.
 
 Usage: tests/lint [--fix] [<path>...]
   Without paths: each tracked Python and Markdown file outside tests/fixtures; the Python files
   include the scripts without an extension, and a `.md.tmpl` file is no Markdown.
   A given path under tests/fixtures is skipped.
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
+  A Vale error fails.
+  A Vale suggestion prints where its line changed since the base, and never fails.
+  Vale's Python grammar comes from `vale sync`, which needs the network the first time.
 
 Environment: KIT_LINT=skip skips the lint and says so; the tools come from PATH, and a missing one
 or one at another version than its pin fails.
+EPICYCLE_CHECK_BASE is the base of the suggestions; unset, the merge base of HEAD and origin/main.
 """
 
+import json
 import os
 import re
 import shutil
@@ -24,8 +29,12 @@ PINS = {
     "mdformat": "1.0.0",
     "mdformat-gfm": "1.0.0",
     "mdformat-frontmatter": "2.3.0",
+    "vale": "3.32.0",
 }
-INSTALL = "pip install " + " ".join(f"{name}=={version}" for name, version in PINS.items())
+INSTALL = "pip install " + " ".join(
+    f"{name}=={version}" for name, version in PINS.items() if name != "vale"
+)
+VALE_INSTALL = f"npm install -g @vale-cli/vale@{PINS['vale']}"
 NOT_FORMATTED = re.compile(
     r'^Error: File\s+"(.*?)"\s+is\s+not\s+formatted', re.MULTILINE | re.DOTALL
 )
@@ -48,11 +57,16 @@ def read_versions():
         for name in ("mdformat-gfm", "mdformat-frontmatter"):
             match = re.search(rf"{name.replace('-', '[-_]')} (\S+?)[,)]", run.stdout)
             found[name] = match.group(1) if match else None
+    vale = shutil.which("vale")
+    if vale:
+        run = subprocess.run([vale, "--version"], capture_output=True, text=True)
+        match = re.match(r"vale version (\S+)", run.stdout)
+        found["vale"] = match.group(1) if match else None
     return found
 
 
 def tool_problem():
-    """One line naming each missing tool and each version off its pin, and the install command."""
+    """One line naming each missing tool and each version off its pin, and the install commands."""
     found = read_versions()
     problems = [
         f"{name} is missing" if found[name] is None else f"{name} is {found[name]}, not {pin}"
@@ -61,7 +75,10 @@ def tool_problem():
     ]
     if not problems:
         return None
-    return f"tests/lint: {'; '.join(problems)}; run `{INSTALL}`"
+    off = [name for name, pin in PINS.items() if found[name] != pin]
+    commands = [INSTALL] if any(name != "vale" for name in off) else []
+    commands += [VALE_INSTALL] if "vale" in off else []
+    return f"tests/lint: {'; '.join(problems)}; run " + ", then ".join(f"`{c}`" for c in commands)
 
 
 def is_fixture(path):
@@ -107,6 +124,98 @@ def run_tool(command, files):
     return subprocess.run(command + files, cwd=ROOT, capture_output=True, text=True)
 
 
+def runtime_errors(stderr):
+    """A `path:line: text` line per error object in stderr; None where it holds anything else."""
+    decoder = json.JSONDecoder()
+    lines = []
+    rest = stderr.strip()
+    while rest:
+        try:
+            error, end = decoder.raw_decode(rest)
+            text = " ".join(error["Text"].split())
+            lines.append(f"{error['Path']}:{error['Line']}: {text}")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+        rest = rest[end:].lstrip()
+    return lines
+
+
+def vale(files):
+    """(error lines, suggestions as (path from ROOT, line, message line)) of Vale over files."""
+    synced = run_tool(["vale", "--no-global", "sync", "--if-needed"], [])
+    if synced.returncode:
+        failed = "tests/lint: installing Vale's Python grammar failed"
+        return [f"{failed}; run `vale --no-global sync`"], []
+    # .vale.ini names the scripts by their paths from ROOT.
+    root = os.path.realpath(ROOT)
+    names = [os.path.relpath(os.path.realpath(f), root) for f in files]
+    run = run_tool(["vale", "--no-global", "--output", "JSON"], names)
+    try:
+        report = json.loads(run.stdout or "{}")
+    except ValueError:
+        report = None
+    failed = run.returncode not in (0, 1)
+    # A file Vale cannot read leaves the report of the others on stdout.
+    errors = runtime_errors(run.stderr) if failed else []
+    if report is None or errors is None or (failed and not errors):
+        return (run.stderr + run.stdout).splitlines() or ["tests/lint: Vale failed"], []
+    suggestions = []
+    for path, alerts in sorted(report.items()):
+        for alert in sorted(alerts, key=lambda a: (a["Line"], a["Span"])):
+            line = f"{path}:{alert['Line']}: {alert['Message']} [{alert['Check']}]"
+            if alert["Severity"] == "error":
+                errors.append(line)
+            else:
+                suggestions.append((path, alert["Line"], f"suggestion: {line}"))
+    return errors, suggestions
+
+
+def git_output(*args):
+    run = subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args], cwd=ROOT, capture_output=True, text=True
+    )
+    return run.stdout if run.returncode == 0 else None
+
+
+def changed_lines():
+    """{path from ROOT: the lines changed since the base, or None for each line of a new file}."""
+    base = os.environ.get("EPICYCLE_CHECK_BASE")
+    if not base:
+        base = (git_output("merge-base", "HEAD", "origin/main") or "").strip()
+    if not base:
+        return {}
+    diff = git_output(
+        "diff", "--unified=0", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base, "--"
+    )
+    if diff is None:
+        return {}
+    changed = {}
+    path = None
+    for line in diff.split("\n"):
+        if line.startswith("+++ "):
+            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
+        hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+        if hunk and path:
+            first, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            changed.setdefault(path, set()).update(range(first, first + count))
+    for name in (git_output("ls-files", "-z", "--others", "--exclude-standard") or "").split("\0"):
+        if name:
+            changed[name] = None
+    return changed
+
+
+def shown(suggestions):
+    """The lines of the suggestions on a line changed since the base."""
+    if not suggestions:
+        return []
+    changed = changed_lines()
+    return [
+        text
+        for path, line, text in suggestions
+        if path in changed and (changed[path] is None or line in changed[path])
+    ]
+
+
 def fix(python, markdown):
     if python:
         run_tool(["ruff", "check", "--fix", "--no-cache", "--quiet"], python)
@@ -116,7 +225,7 @@ def fix(python, markdown):
 
 
 def check(python, markdown):
-    """The failure lines of ruff check, ruff format --check and mdformat --check."""
+    """(failure lines of ruff, ruff format, mdformat and Vale, the suggestion lines to show)."""
     lines = []
     if python:
         found = run_tool(
@@ -135,7 +244,11 @@ def check(python, markdown):
         lines += [f"{p}: mdformat would rewrite it" for p in NOT_FORMATTED.findall(layout.stderr)]
         if layout.returncode and not NOT_FORMATTED.search(layout.stderr):
             lines += [line for line in layout.stderr.splitlines() if line]
-    return lines
+    suggestions = []
+    if python or markdown:
+        errors, suggestions = vale(python + markdown)
+        lines += errors
+    return lines, shown(suggestions)
 
 
 def main(argv):
@@ -151,9 +264,11 @@ def main(argv):
     python, markdown = sources(paths)
     if do_fix:
         fix(python, markdown)
-    lines = check(python, markdown)
+    lines, suggestions = check(python, markdown)
     for line in lines:
         print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
+    for line in suggestions:
+        print(line)
     return 1 if lines else 0
 
 

@@ -889,7 +889,8 @@ def in_review(session, pull):
 
 def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sys.stdout):
     """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
-    prints the reply's URL. Refuses an id naming no review comment of that PR."""
+    prints the reply's URL.
+    Refuses an id naming no review comment of that PR."""
     if (text is None) == (file is None):
         raise Failure("pass the reply's <text> or --file <file>, not both or neither")
     text = file_text(file, "the reply") if file is not None else text

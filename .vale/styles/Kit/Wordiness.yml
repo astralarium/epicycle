@@ -1,0 +1,18 @@
+extends: substitution
+message: "Write '%s' for '%s'."
+level: suggestion
+ignorecase: true
+action:
+  name: replace
+swap:
+  a number of: some
+  at this point in time: now
+  due to the fact that: because
+  in order to: to
+  in the event that: if
+  is able to: can
+  prior to: before
+  utilise: use
+  utilize: use
+  utilized: used
+  utilizes: uses

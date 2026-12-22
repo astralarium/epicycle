@@ -244,11 +244,6 @@ its `epc` runs the working tree's `bin/epc`.
 `tests/test-distribution` builds a fixture consumer workspace
 and asserts that each checkout runs the hooks of the kit version it pins.
 
-`tests/source_form.py <path>...` checks Markdown and Python files:
-Markdown lines within 100 columns, one import per name, one-line module docstrings under `lib/`.
-`tests/source_form.py --same-code <rev> <path>...` checks that a file's code,
-docstrings aside, matches its code at `<rev>`.
-
 The package tests in `tests/test_bootstrap.py` need `build`,
 `setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;
 the run fails without them.
