@@ -4,6 +4,7 @@ extend-exclude = ["tests/fixtures"]
 extend-include = [
     "bin/check-commit-message",
     "bin/epc",
+    "hooks/commit-msg",
     "hooks/post-checkout",
     "hooks/post-commit",
     "hooks/post-merge",

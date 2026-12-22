@@ -76,9 +76,17 @@ def hook(arguments: list[str]) -> int:
         return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
     script = KIT / "hooks" / name
     try:
-        os.execv(str(script), [str(script), *args])
+        with open(script, "rb") as file:
+            first = file.readline()
+        if not (first.startswith(b"#!") and b"python" in first):
+            os.execv(str(script), [str(script), *args])
     except OSError as error:
         raise Failure(f"cannot run {script}: {error.strerror}")
+    import runpy
+
+    sys.argv = [str(script), *args]
+    runpy.run_path(str(script), run_name="__main__")  # the hook exits with its status
+    return 0
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
