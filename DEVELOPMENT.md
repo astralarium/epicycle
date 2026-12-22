@@ -215,7 +215,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 
-In the kit, each commit's `./check` verifies the marked blocks against `blocks/`.
+In the kit, each of the three checks verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
 and `epc pr ready` a PR head's.
 
@@ -272,8 +272,16 @@ It creates or updates the repo's rulesets `default branch rules`,
 
 ## Tests
 
-`./check` is the check every commit runs; `./check --full`,
-the check before a merge, adds the package tests.
+`epicycle.json` names three checks:
+
+- `./check --changed`, `check.commit`: pre-commit runs it at every commit,
+  outside the check turn.
+- `./check`, `check.feature`: `epc task finish` and a base merge run it in the check turn;
+  `epc check` runs it alone.
+- `./check --full`, `check.pr`, which adds the package tests:
+  `epc worktree check` runs it in the check turn before a PR is marked ready;
+  `epc check --pr` runs it alone.
+
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` with the pinned tools,
 and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.

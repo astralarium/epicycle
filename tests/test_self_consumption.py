@@ -178,6 +178,26 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertNotIn("pre-commit:", commit.stderr)
         self.assertEqual((self.kit / ".git" / "check.log").read_text(), f"{self.kit.resolve()}\n")
 
+    def test_a_commit_of_one_markdown_file_under_the_kits_own_check_runs_the_verification_and_the_lint_and_no_test_module(
+        self,
+    ) -> None:
+        config = json.loads((self.kit / "epicycle.json").read_text())
+        config["check"] = json.loads((ROOT / "epicycle.json").read_text())["check"]
+        (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
+        self.stub_suites()
+        lint = self.kit / "tests" / "lint"
+        lint.write_text(f"#!/bin/sh\necho lint \"$@\" >> '{self.dir}/steps'\n")
+        # A changed block: the verification has a problem to report.
+        agents = self.kit / "AGENTS.md"
+        agents.write_text(changed(agents.read_text()))
+        git("add", "AGENTS.md", cwd=self.kit)
+        result = self.commit("docs: change a heading")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verification: AGENTS.md:", result.stderr)
+        self.assertIn("check failed: marked blocks", result.stderr)
+        self.assertEqual(self.steps_run(), ["AGENTS.md", "lint"])
+
     def test_the_kits_check_with_full_runs_the_package_tests_and_fails_naming_the_build_tools_in_a_python_without_them(
         self,
     ) -> None:

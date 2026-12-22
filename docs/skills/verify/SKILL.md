@@ -1,6 +1,6 @@
 ---
 name: verify
-description: The kit's two checks and the check per change kind. Use to verify a change to the kit, pick a task's check, or read a failing check.
+description: The kit's three checks and the check per change kind. Use to verify a change to the kit, pick a task's check, or read a failing check.
 ---
 
 # Verify
@@ -44,18 +44,9 @@ Where the repo names no check, the user gets an item proposing a `check.feature`
 
 Run from the checkout root; `epicycle.json` names them.
 
-- `./check`, check.commit, which pre-commit runs on every commit in the machine's check turn:
-  the verification of the marked blocks in `AGENTS.md` and this skill against `blocks/`,
-  the lint (`tests/lint`),
-  the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
-  and the distribution into fixture consumers (`tests/test-distribution`).
-  Run it alone through `epc check`; 295 s on a 12-core Mac.
-- `./check --full`, check.merge: `./check` with the package tests in `tests/test_bootstrap.py`,
-  which build the PyPI package offline and install it into fresh virtual environments.
-  They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
-  Run it alone through `PATH="<build venv>/bin:$PATH" epc check --merge`
-  (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
-- `./check --changed [<base>]`: the verification,
+- `./check --changed [<base>]`, `check.commit`,
+  which pre-commit runs at every commit, outside the check turn: the verification
+  of the marked blocks in `AGENTS.md` and this skill against `blocks/`,
   then `tests/lint` and the script tests of the paths the index changes from `<base>`,
   `HEAD` by default, deleted paths aside (Check per change kind).
   The index is `EPICYCLE_CHECK_INDEX`, that of the commit in `check.commit`,
@@ -65,6 +56,19 @@ Run from the checkout root; `epicycle.json` names them.
   With the variable unset, nothing staged and a tracked file changed, it fails:
   stage by path, then commit.
   Beside staged paths, it names the tracked files whose changes the commit leaves out.
+- `./check`, `check.feature`,
+  which `epc task finish` and a base merge run in the check turn: the verification,
+  the lint (`tests/lint`),
+  the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
+  and the distribution into fixture consumers (`tests/test-distribution`).
+  Run it alone through `epc check`; 295 s on a 12-core Mac.
+- `./check --full`, `check.pr`,
+  which `epc worktree check` runs in the check turn before a PR is marked ready:
+  `./check` with the package tests in `tests/test_bootstrap.py`,
+  which build the PyPI package offline and install it into fresh virtual environments.
+  They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
+  Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
+  (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
 - `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat and Vale alone
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
@@ -75,7 +79,7 @@ Run from the checkout root; `epicycle.json` names them.
 `epc doctor` checks the workspace and each repo's primary checkout:
 `epicycle.json`, the blocks, the verify skill, the `CLAUDE.md` import,
 the hook shims, the harness and the repo's settings on the code host.
-In the kit, each commit's `./check` verifies the marked blocks.
+In the kit, each of the three checks verifies the marked blocks.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks,
 and `epc pr ready` a PR head's.
 
