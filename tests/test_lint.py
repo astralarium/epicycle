@@ -9,6 +9,7 @@ import configparser
 import importlib.machinery
 import importlib.util
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -414,6 +415,45 @@ class ProseTest(ValeTest):
         self.fails_naming(result, "bad.md:1:", "tab.md:1:", "b.md:1:")
         # One line each, and no suggestion on a line unchanged since the base.
         self.assertEqual(len(result.stdout.splitlines()), 3, result.stdout)
+
+
+def workflow_jobs() -> dict[str, str]:
+    """{"<file>:<job>": the job's lines, comment lines aside} over the workflows."""
+    jobs = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        body = path.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        body = re.sub(r"(?m)^ *#.*\n", "", body)
+        parts = re.split(r"(?m)^  ([\w-]+):\n", body)
+        for name, text in zip(parts[1::2], parts[2::2]):
+            jobs[f"{path.name}:{name}"] = text
+    return jobs
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_the_workflows_lint_job_installs_the_tool_versions_tests_lint_pins(self) -> None:
+        job = workflow_jobs()["check.yml:lint"]
+        pins = dict(load_lint().PINS)
+        vale = pins.pop("vale")
+        installed = set(re.findall(r"([\w-]+)==([\d.]+)", job))
+        self.assertEqual(installed, set(pins.items()))
+        archives = re.findall(r"releases/download/v([\d.]+)/vale_([\d.]+)_", job)
+        self.assertEqual(archives, [(vale, vale)])
+
+    def test_the_workflows_lint_job_runs_tests_lint_and_sets_no_kit_lint(self) -> None:
+        job = workflow_jobs()["check.yml:lint"]
+        self.assertRegex(job, r"(?m)(run:|^) *tests/lint$")
+        self.assertNotIn("KIT_LINT", job)
+
+    def test_each_workflow_job_that_runs_check_the_lint_job_aside_sets_kit_lint_skip(self) -> None:
+        running = {
+            name: job
+            for name, job in workflow_jobs().items()
+            if re.search(r"\./check(?![\w.])", job) and name != "check.yml:lint"
+        }
+        self.assertTrue(running)
+        for name, job in running.items():
+            with self.subTest(job=name):
+                self.assertRegex(job, r"KIT_LINT(: |=)skip\b")
 
 
 class ScriptListTest(unittest.TestCase):

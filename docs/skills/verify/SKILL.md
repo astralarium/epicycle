@@ -45,6 +45,7 @@ Run from the checkout root; `epicycle.json` names them.
 
 - `./check`, check.commit, which pre-commit runs on every commit in the machine's check turn:
   the verification of the marked blocks in `AGENTS.md` and this skill against `blocks/`,
+  the lint (`tests/lint`),
   the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
   and the distribution into fixture consumers (`tests/test-distribution`).
   Run it alone through `epc check`; 295 s on a 12-core Mac.
@@ -53,6 +54,8 @@ Run from the checkout root; `epicycle.json` names them.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --merge`
   (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
+- `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat and Vale alone
+  (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.
   The usable cores are the CPU affinity, which ignores a cgroup CPU quota:
@@ -71,7 +74,8 @@ and `epc pr ready` a PR head's.
 
 ## Quick runs
 
-One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`.
+One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`,
+and `tests/lint <path>...` on the files changed.
 
 ## Check per change kind
 
@@ -99,6 +103,7 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
   naming the file and, for a block, the first differing word.
   After a change in `blocks/`, update its copy in `AGENTS.md` or this skill to match.
 - `./check` prints each step; a failing step prints its full output.
+  The lint prints a line per finding; where it names `tests/lint --fix`, run that.
   The script tests print a line per module;
   a failing job prints its output and the command rerunning it.
   A unittest failure names the test, whose name states the behaviour.

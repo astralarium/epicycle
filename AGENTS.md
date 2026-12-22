@@ -10,6 +10,7 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check` on every commit; `./check --full` before a merge.
+  `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 <!-- epicycle:conventions -->
 
