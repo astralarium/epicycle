@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,8 @@ from test_layout import off_layout_worktrees
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
+# The Python fixture kit, tagged v1.0.0 alone: its bin/epc imports each module of its lib/.
+BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # Kit modules the package ships under lib/: the launcher's, which read the config leniently.
@@ -89,10 +92,15 @@ TMP: Path
 REMOTE: Path
 ARCHIVES: Path
 COMMITS: dict[str, str]
+PYKIT: Path
+PYKIT_REMOTE: Path
+PYKIT_ARCHIVES: Path
+PYKIT_COMMIT: str
+TAG: str
 
 
 def setUpModule() -> None:
-    global TMP, REMOTE, ARCHIVES, COMMITS
+    global TMP, REMOTE, ARCHIVES, COMMITS, PYKIT, PYKIT_REMOTE, PYKIT_ARCHIVES, PYKIT_COMMIT, TAG
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-bootstrap-test."))
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
@@ -119,6 +127,30 @@ def setUpModule() -> None:
         )
     REMOTE = TMP / "remote.git"
     run("git", "clone", "-q", "--bare", kit, REMOTE, cwd=TMP)
+    PYKIT = TMP / "pykit"
+    shutil.copytree(BYTECODE_KIT, PYKIT, ignore=shutil.ignore_patterns("__pycache__"))
+    run("git", "init", "-q", "-b", "main", PYKIT, cwd=TMP)
+    git("add", "-A", cwd=PYKIT)
+    git("commit", "-qm", "feat: kit v1.0.0", cwd=PYKIT)
+    git("tag", "-a", "v1.0.0", "-m", "Release v1.0.0", cwd=PYKIT)
+    PYKIT_COMMIT = git("rev-parse", "HEAD", cwd=PYKIT)
+    PYKIT_ARCHIVES = TMP / "pykit-archives"
+    PYKIT_ARCHIVES.mkdir()
+    git(
+        "archive",
+        "--format=tar.gz",
+        f"--prefix=epicycle-{PYKIT_COMMIT}/",
+        "-o",
+        PYKIT_ARCHIVES / f"{PYKIT_COMMIT}.tar.gz",
+        PYKIT_COMMIT,
+        cwd=PYKIT,
+    )
+    PYKIT_REMOTE = TMP / "pykit.git"
+    run("git", "clone", "-q", "--bare", PYKIT, PYKIT_REMOTE, cwd=TMP)
+    # The bytecode tag of PATH's python3, which runs a fetched release's bin/epc.
+    TAG = run(
+        "python3", "-c", "import sys; print(sys.implementation.cache_tag)", cwd=TMP
+    ).stdout.strip()
 
 
 def tearDownModule() -> None:
@@ -530,6 +562,140 @@ class BootstrapTest(unittest.TestCase):
             self.refused("doctor", cwd=ws),
             f"epc: cannot run {ws / 'main' / 'app' / 'bin' / 'epc'}: Permission denied\n",
         )
+
+
+class ReleaseBytecodeTest(unittest.TestCase):
+    """A temporary directory per test, served the Python fixture kit's release v1.0.0,
+    with PYTHONPYCACHEPREFIX unset."""
+
+    OUTPUT = "v1.0.0 doctor\n"
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
+        self.env = dict(
+            ENV,
+            EPICYCLE_CACHE=str(self.dir / "cache"),
+            EPICYCLE_REMOTE=str(PYKIT_REMOTE),
+            EPICYCLE_ARCHIVE=f"file://{PYKIT_ARCHIVES}/{{commit}}.tar.gz",
+            PYTHONPATH=str(ROOT / "lib"),
+        )
+        self.env.pop("PYTHONPYCACHEPREFIX", None)
+        self.ws = workspace(self.dir / "ws", "v1.0.0")
+        self.folder = self.ws / ".epicycle" / "v1.0.0"
+
+    def run_epc(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+        command = (sys.executable, "-B", BOOTSTRAP, "doctor")
+        return run(*command, cwd=cwd, env=dict(self.env, **env), check=False)
+
+    def epc(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+        """A run that succeeds and prints the release's output."""
+        result = self.run_epc(cwd, **env)
+        self.assertEqual((result.returncode, result.stdout), (0, self.OUTPUT), result.stderr)
+        return result
+
+    def modules(self, folder: Path) -> list[Path]:
+        found = sorted((folder / "lib").rglob("*.py"))
+        self.assertEqual(len(found), 2)
+        return found
+
+    def bytecode(self, module: Path) -> Path:
+        """The bytecode file of module for PATH's python3."""
+        return module.parent / "__pycache__" / f"{module.stem}.{TAG}.pyc"
+
+    def assert_holds_bytecode(self, folder: Path) -> None:
+        for module in self.modules(folder):
+            with self.subTest(module=str(module.relative_to(folder))):
+                self.assertTrue(self.bytecode(module).is_file())
+
+    def assert_imports_from_bytecode(self, stderr: str) -> None:
+        """stderr is that of a run under PYTHONVERBOSE."""
+        for module in self.modules(self.folder):
+            with self.subTest(module=str(module.relative_to(self.folder))):
+                self.assertIn(f"code object from {str(self.bytecode(module))!r}", stderr)
+
+    def files(self, folder: Path) -> dict[Path, tuple[int, bytes]]:
+        return {
+            path: (path.stat().st_mtime_ns, path.read_bytes())
+            for path in folder.rglob("*")
+            if path.is_file()
+        }
+
+    def test_a_release_fetched_into_a_version_folder_holds_bytecode_which_its_command_imports(
+        self,
+    ) -> None:
+        stderr = self.epc(self.ws, PYTHONVERBOSE="1").stderr
+        self.assert_holds_bytecode(self.folder)
+        self.assert_imports_from_bytecode(stderr)
+
+    def test_a_release_fetched_into_the_cache_holds_bytecode_of_each_module_of_its_library(
+        self,
+    ) -> None:
+        outside = self.dir / "outside"
+        outside.mkdir()
+        self.epc(outside)
+        self.assert_holds_bytecode(self.dir / "cache" / PYKIT_COMMIT)
+
+    def test_a_run_of_a_fetched_release_reads_an_edited_module_over_its_bytecode(self) -> None:
+        self.epc(self.ws)
+        (self.folder / "lib" / "kit" / "release.py").write_text('VERSION = "v2.0.0"\n')
+        result = self.run_epc(self.ws)
+        self.assertEqual(result.stdout, "v2.0.0 doctor\n", result.stderr)
+
+    def test_the_kits_epc_writes_no_file_into_its_folder(self) -> None:
+        kit = self.dir / "kit"
+        for name in ("bin", "lib"):
+            shutil.copytree(ROOT / name, kit / name, ignore=shutil.ignore_patterns("__pycache__"))
+        before = self.files(kit)
+        run(kit / "bin" / "epc", "-h", cwd=self.dir, env=self.env)
+        self.assertEqual(self.files(kit), before)
+
+    def test_the_bytecode_of_a_fetched_release_stays_valid_under_new_modification_times(
+        self,
+    ) -> None:
+        self.epc(self.ws)
+        for path in self.folder.rglob("*"):
+            os.utime(path, (2_000_000_000, 2_000_000_000))
+        self.assert_imports_from_bytecode(self.epc(self.ws, PYTHONVERBOSE="1").stderr)
+
+    def test_a_fetch_under_a_pythonpycacheprefix_writes_the_bytecode_into_the_releases_folder(
+        self,
+    ) -> None:
+        self.epc(self.ws, PYTHONPYCACHEPREFIX=str(self.dir / "prefix"))
+        self.assert_holds_bytecode(self.folder)
+
+    def test_a_fetch_whose_compile_fails_places_a_release_that_runs_and_prints_none_of_its_output(
+        self,
+    ) -> None:
+        fake = self.dir / "fake"
+        fake.mkdir()
+        compiled = self.dir / "compiled"
+        python = shutil.which("python3", path=self.env["PATH"])
+        assert python is not None
+        (fake / "python3").write_text(
+            "#!/bin/sh\n"
+            f'case " $* " in *" compileall "*) touch {shlex.quote(str(compiled))}; '
+            "echo compile-out; echo compile-err >&2; exit 1;; esac\n"
+            f'exec {shlex.quote(python)} "$@"\n'
+        )
+        (fake / "python3").chmod(0o755)
+        path = os.pathsep.join((str(fake), self.env["PATH"]))
+        self.assertEqual(self.epc(self.ws, PATH=path).stderr, "")
+        self.assertTrue(compiled.exists())
+
+    def test_a_fetch_with_no_python3_on_path_places_the_release_without_bytecode(self) -> None:
+        tools = self.dir / "tools"
+        tools.mkdir()
+        git_path = shutil.which("git", path=self.env["PATH"])
+        assert git_path is not None
+        (tools / "git").symlink_to(git_path)
+        self.run_epc(self.ws, PATH=str(tools))
+        self.assertTrue((self.folder / "bin" / "epc").is_file())
+        self.assertEqual(list(self.folder.rglob("__pycache__")), [])
+
+    def test_a_version_folder_already_in_place_gains_no_bytecode(self) -> None:
+        shutil.copytree(PYKIT, self.folder, ignore=shutil.ignore_patterns(".git"))
+        self.epc(self.ws)
+        self.assertEqual(list(self.folder.rglob("__pycache__")), [])
 
 
 class PackageSourceTest(unittest.TestCase):
