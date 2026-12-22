@@ -28,7 +28,11 @@ A plan holds, in order:
 3. Features with tasks.
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
-   Acceptance tests name each behaviour the goal states, negatives included.
+   Acceptance tests name each behaviour the goal states,
+   refusals and the data a refused or failed run leaves untouched included.
+   Behaviour the goal leaves alone keeps the tests it has.
+   A removed flag, command, output line or write takes no test of its absence,
+   except for user data a command now keeps.
    Structural guarantees of behaviour are better than tests:
    plan a type or a parser's generated help before a test.
    Prose changes need no acceptance tests; a prose task's Verified by reads `agent`.
