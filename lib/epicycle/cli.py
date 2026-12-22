@@ -272,6 +272,8 @@ A models field that breaks its schema warns on stderr and leaves the built-in ta
 CHECK = """Run check.feature, or with --pr check.pr, of the checkout holding the current directory,
 from its root, in the machine's check turn: of its own epicycle.json,
 else of the workspace's entry for its repo.
+The check reads EPICYCLE_CHECK_KIND, feature or pr, and EPICYCLE_CHECK_BASE,
+the commit to measure its change from.
 A failing check or a refusal by the lock exits 1; a checkout with no check warns,
 and one lacking the check asked for names it and exits 0.
 Check refuses outside a git checkout, and in one outside a workspace with no epicycle.json."""

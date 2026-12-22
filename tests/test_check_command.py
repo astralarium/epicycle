@@ -82,6 +82,14 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(self.lines(), [f"pr {path.resolve()}"])
         self.in_turn()
 
+    def test_epc_check_hands_its_check_the_kits_kind_and_base_over_its_callers(self) -> None:
+        read = f'echo "$EPICYCLE_CHECK_KIND ${{EPICYCLE_CHECK_BASE-unset}}" >>{shlex.quote(str(self.log))}'
+        path = self.standalone({"check": {"feature": read, "pr": read}})
+        env = dict(self.env, EPICYCLE_CHECK_KIND="commit", EPICYCLE_CHECK_BASE="inherited")
+        self.epc_check(cwd=path, env=env)
+        self.epc_check("--pr", cwd=path, env=env)
+        self.assertEqual(self.lines(), ["feature unset", "pr unset"])
+
     def test_epc_check_names_the_check_a_checkout_holding_check_commit_alone_lacks(self) -> None:
         path = self.standalone({"check": {"commit": "exit 3"}})
         for args, lacked in (((), "check.feature"), (("--pr",), "check.pr")):

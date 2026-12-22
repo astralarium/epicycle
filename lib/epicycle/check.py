@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from . import config
+from . import environment
 from . import launcher
 from . import layout
 
@@ -354,6 +355,52 @@ def verification(
     return problems
 
 
+def read_git(checkout: str | Path, *args: str) -> str | None:
+    """The line or lines git prints; None where it fails."""
+    run = subprocess.run(
+        ["git", *args], cwd=checkout, capture_output=True, text=True, env=config.project_env()
+    )
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def joined_ref(checkout: str | Path) -> str | None:
+    """The ref of the branch the checkout's work joins: a task's feature, a feature's base,
+    else origin's default branch.
+    None for a task whose folder names no one branch."""
+    try:
+        place = layout.locate(checkout)
+    except layout.LayoutError:
+        return None
+    if place is not None and place.kind == "task":
+        listed = read_git(checkout, "for-each-ref", "--format=%(refname)", "refs/heads") or ""
+        names = [ref.removeprefix("refs/heads/") for ref in listed.splitlines()]
+        feature = layout.branch_of_folder(names, place.folder) if place.folder else None
+        return f"refs/heads/{feature}" if feature else None
+    if place is not None and place.kind == "feature":
+        head = read_git(checkout, "symbolic-ref", "-q", "HEAD")
+        if head:
+            branch = head.removeprefix("refs/heads/")
+            base = read_git(checkout, "config", "--get", f"branch.{branch}.{config.BASE_KEY}")
+            for ref in (f"refs/remotes/origin/{base}", f"refs/heads/{base}") if base else ():
+                if read_git(checkout, "rev-parse", "--verify", "-q", ref) is not None:
+                    return ref
+    return "refs/remotes/origin/HEAD"
+
+
+def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
+    """The environment of the check of kind, "commit", "feature" or "pr", in checkout.
+    Its base is the merge base of HEAD and the branch the work joins, read from local refs;
+    unset where git names none."""
+    env = config.project_env()
+    env[environment.CHECK_KIND.name] = kind
+    env.pop(environment.CHECK_BASE.name, None)
+    ref = joined_ref(checkout)
+    base = read_git(checkout, "merge-base", "HEAD", ref) if ref else None
+    if base:
+        env[environment.CHECK_BASE.name] = base
+    return env
+
+
 def run(hook: str = "pre-commit") -> int:
     try:
         root = config.checkout_root()
@@ -364,7 +411,7 @@ def run(hook: str = "pre-commit") -> int:
     if cfg.check_commit is None:
         return 0
     status = subprocess.run(
-        cfg.check_commit, shell=True, cwd=root, env=config.project_env()
+        cfg.check_commit, shell=True, cwd=root, env=check_env("commit", root)
     ).returncode
     if status != 0:
         print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)

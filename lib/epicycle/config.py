@@ -305,6 +305,9 @@ def lacks_check(repo: str, kind: str) -> str:
     return f"{repo} names no check.{kind}"
 
 
+# Branch config key of a feature: the branch it was cut from and merges into.
+BASE_KEY = "epicycleBase"
+
 # Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
 IN_SETUP = environment.SETUP.name
 

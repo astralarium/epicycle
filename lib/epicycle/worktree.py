@@ -44,6 +44,8 @@ from . import workspace
 from .branches import default_base
 from .branches import has_ref
 from .branches import task_branch
+from .check import check_env
+from .config import BASE_KEY
 from .layout import TASK
 from .layout import TASK_FORM
 from .layout import folder_task
@@ -51,8 +53,6 @@ from .layout import task_folder
 from .workspace import Failure
 from .workspace import git
 
-# Branch config key of a feature: the branch it was cut from and merges into.
-BASE_KEY = "epicycleBase"
 BASE_COMMIT_KEY = "epicycleBaseCommit"
 # Branch config key of a feature: the commit a new branch was created at;
 # unset for a branch taken as it is.
@@ -1073,14 +1073,8 @@ def check_feature_folder(repo: str, feature: str, at: Path, fix: str) -> None:
 
 def folder_branch(primary: str | Path, folder: str) -> str | None:
     """None for no branch or several."""
-    found = []
-    for branch in git(
-        "for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=primary
-    ).splitlines():
-        with contextlib.suppress(layout.LayoutError):
-            if layout.branch_folder(branch) == folder:
-                found.append(branch)
-    return found[0] if len(found) == 1 else None
+    listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=primary)
+    return layout.branch_of_folder(listed.splitlines(), folder)
 
 
 def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str] = ()) -> list[str]:
@@ -2135,10 +2129,11 @@ def refused(what: str, line: str, seen: bool) -> TurnRefused:
     return TurnRefused(f"epc lock refused {what}: {line or f'exit {TURN_REFUSED}'}")
 
 
-def check_in_turn(command: str, checkout: str | Path) -> None:
-    """A failing check raises CheckFailed.
+def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
+    """Runs command, the check of kind "feature" or "pr".
+    A failing check raises CheckFailed.
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
-    status, line, seen = in_turn(CHECK_SHELL, [command], checkout, config.project_env())
+    status, line, seen = in_turn(CHECK_SHELL, [command], checkout, check_env(kind, checkout))
     if status == TURN_REFUSED:
         raise refused(f"the check `{command}`", line, seen)
     if status != 0:
@@ -2165,7 +2160,7 @@ def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feat
             print(f"epc: {config.lacks_check(repo, kind)}")
         return
     print(f"epc: running the check `{command}` in {checkout}")
-    check_in_turn(command, checkout)
+    check_in_turn(command, checkout, kind)
 
 
 class StepsEnded(Failure):

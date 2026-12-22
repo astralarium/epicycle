@@ -679,6 +679,15 @@ class HookTest(unittest.TestCase):
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
+    def test_a_commits_check_reads_the_kits_kind_and_base_over_its_callers(self) -> None:
+        read = 'echo "$EPICYCLE_CHECK_KIND ${EPICYCLE_CHECK_BASE-unset}" >"$(git rev-parse --git-dir)/read"'
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp) / "work"
+            env = case_env(Path(tmp), EPICYCLE_CHECK_KIND="pr", EPICYCLE_CHECK_BASE="inherited")
+            consumer(checkout, config(check={"commit": read}), env)
+            git(*COMMIT, cwd=checkout, env=env)
+            self.assertEqual((checkout / ".git" / "read").read_text(), "commit unset\n")
+
     def test_a_commit_in_a_checkout_holding_check_feature_alone_runs_no_check(self) -> None:
         work = self.dir / "work"
         work.mkdir()

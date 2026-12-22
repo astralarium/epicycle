@@ -423,6 +423,15 @@ class TurnCase(test_worktree.WorktreeTestCase):
 
 
 class MergeAndFinishCase(TurnCase):
+    def reading(self) -> str:
+        """A command that logs the kind and base it reads; its caller's environment holds others."""
+        self.env.update(EPICYCLE_CHECK_KIND="stale", EPICYCLE_CHECK_BASE="stale")
+        log = shlex.quote(str(self.dir / "read"))
+        return f'echo "$EPICYCLE_CHECK_KIND $EPICYCLE_CHECK_BASE" >>{log}'
+
+    def read(self) -> list[str]:
+        return (self.dir / "read").read_text().splitlines()
+
     def blocking(self, record: str = "true") -> tuple[str, Path, Path]:
         """(a command whose first run writes record and waits for the release,
         the file it then makes, the release)."""
@@ -452,7 +461,7 @@ class MergeAndFinishCase(TurnCase):
         ]
 
 
-class WorktreeCheckTurnTest(TurnCase):
+class WorktreeCheckTurnTest(MergeAndFinishCase):
     def checked_merge(self) -> Path:
         """The feature worktree."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
@@ -470,6 +479,17 @@ class WorktreeCheckTurnTest(TurnCase):
         status, out, err = self.waits(self.epc_argv("worktree", "check", "feat/x"), self.ws)
         self.assertEqual(status, 0, out + err)
         self.in_turn()
+
+    def test_epc_worktree_check_hands_check_pr_its_kind_and_the_base_of_its_feature(
+        self,
+    ) -> None:
+        feature = self.checked_merge()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["check"] = {"pr": self.reading()}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        base = self.head("HEAD~", feature)
+        self.epc("worktree", "check", "feat/x", cwd=self.ws)
+        self.assertEqual(self.read(), [f"pr {base}"])
 
     def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(
         self,
@@ -524,6 +544,12 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertIn("epc: running the check ", result.stdout)
         self.assertEqual(git("rev-parse", "HEAD~", cwd=feature), head)
         self.in_turn()
+
+    def test_epc_worktree_merge_hands_its_check_the_features_head_as_its_base(self) -> None:
+        feature = self.plain(check=self.reading())[0]
+        head = self.merged(feature, "plain")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
+        self.assertEqual(self.read(), [f"feature {head}"])
 
     def test_epc_worktree_merge_shows_the_launchers_waiting_line_while_it_waits(
         self,
@@ -700,6 +726,14 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(order.read_text().splitlines(), ["feature", "commit"])
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
+
+    def test_a_finishs_two_checks_read_the_features_head_as_their_base(self) -> None:
+        read = self.reading()
+        feature = self.hooked({"commit": read, "feature": read})[0]
+        head = self.head("HEAD", feature)
+        (self.dir / "read").unlink(missing_ok=True)
+        self.finish("app#1.1")
+        self.assertEqual(self.read(), [f"feature {head}", f"commit {head}"])
 
     def test_a_finish_waiting_for_the_turn_leaves_its_task_worktree_on_the_task_branch(
         self,

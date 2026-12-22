@@ -1172,7 +1172,7 @@ def check(pr: bool) -> int:
         else:
             kit_config.warn_no_check("epc check", name, root)
         return 0
-    worktree.check_in_turn(command, root)
+    worktree.check_in_turn(command, root, "pr" if pr else "feature")
     return 0
 
 

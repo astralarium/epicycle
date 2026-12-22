@@ -56,6 +56,14 @@ TURN = Variable(
     "EPICYCLE_TURN",
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
 )
+CHECK_KIND = Variable(
+    "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, feature or pr"
+)
+CHECK_BASE = Variable(
+    "EPICYCLE_CHECK_BASE",
+    "set by epc for each check it runs: the commit to measure the change from, "
+    "unset where git names none",
+)
 INSTALLER = Variable(
     "EPICYCLE_INSTALLER",
     "set by epc to 1 in the installer's children, which hand off to no other installer",
@@ -98,6 +106,8 @@ VARIABLES = (
     XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
     TURN,
+    CHECK_KIND,
+    CHECK_BASE,
     INSTALLER,
     SETUP,
     CLAUDECODE,
