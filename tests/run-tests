@@ -54,8 +54,14 @@ class Job:
         return 1 if self.names == [self.module] else len(self.names)
 
     def command(self):
-        return [sys.executable, "-B", "-m", "unittest", *(["--durations", "0"] if self.profile else []),
-                *self.names]
+        return [
+            sys.executable,
+            "-B",
+            "-m",
+            "unittest",
+            *(["--durations", "0"] if self.profile else []),
+            *self.names,
+        ]
 
     def rerun(self):
         command = [sys.executable, "-B", "-m", "unittest", *self.names]
@@ -102,12 +108,16 @@ def tests_in(suite):
 
 
 def has_class_fixture(cls):
-    return any(getattr(cls, name).__func__ is not getattr(unittest.TestCase, name).__func__
-               for name in ("setUpClass", "tearDownClass"))
+    return any(
+        getattr(cls, name).__func__ is not getattr(unittest.TestCase, name).__func__
+        for name in ("setUpClass", "tearDownClass")
+    )
 
 
 def discover(selected):
-    suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
+    suite = unittest.defaultTestLoader.discover(
+        str(HERE), pattern="test_*.py", top_level_dir=str(HERE)
+    )
     classes = OrderedDict()
     for test in tests_in(suite):
         cls = type(test)
@@ -129,7 +139,7 @@ def discover(selected):
         elif has_class_fixture(cls):
             jobs.append(Job(module, ids))
         else:
-            jobs.extend(Job(module, ids[i:i + JOB_SIZE]) for i in range(0, len(ids), JOB_SIZE))
+            jobs.extend(Job(module, ids[i : i + JOB_SIZE]) for i in range(0, len(ids), JOB_SIZE))
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
@@ -138,10 +148,17 @@ def start(job, env):
     env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
     job.output = tempfile.TemporaryFile()
     job.started = time.monotonic()
-    job.process = subprocess.Popen(job.command(), cwd=HERE, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=job.output, stderr=subprocess.STDOUT, start_new_session=True,
-                                   pass_fds=lock.turn_fds(),
-                                   preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
+    job.process = subprocess.Popen(
+        job.command(),
+        cwd=HERE,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=job.output,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        pass_fds=lock.turn_fds(),
+        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS),
+    )
 
 
 def finish(job):
@@ -171,8 +188,11 @@ def stop(running):
 def report(module, jobs, width):
     tests = sum(len(j.names) for j in jobs)
     failed = [j for j in jobs if not j.ok]
-    print(f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
-          f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s", flush=True)
+    print(
+        f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
+        f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s",
+        flush=True,
+    )
     for job in failed:
         print(job.output.rstrip("\n"))
         if job.ran != job.expected():
@@ -228,7 +248,7 @@ def main(args):
             print(USAGE, file=sys.stderr)
             return 2
         count = int(value)
-        args = args[:at] + args[at + 2:]
+        args = args[:at] + args[at + 2 :]
         refusal = durations_refusal(sys.version_info)
         if refusal:
             print(refusal, file=sys.stderr)
@@ -244,8 +264,14 @@ def main(args):
         if not modules:
             print("run-tests: no tests discovered", file=sys.stderr)
             return 1
-        folders = {name: os.path.join(root, folder) for name, folder in
-                   (("TMPDIR", "tmp"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"))}
+        folders = {
+            name: os.path.join(root, folder)
+            for name, folder in (
+                ("TMPDIR", "tmp"),
+                ("XDG_CONFIG_HOME", "config"),
+                ("XDG_CACHE_HOME", "cache"),
+            )
+        }
         for folder in folders.values():
             os.mkdir(folder)
         env = dict(os.environ, **folders)
@@ -266,7 +292,9 @@ def main(args):
         passed = False
     if count is not None:
         print_slowest(modules, count)
-    print(f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
+    print(
+        f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}"
+    )
     return 0 if passed else 1
 
 

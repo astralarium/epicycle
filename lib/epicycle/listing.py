@@ -30,12 +30,19 @@ def base_ref(primary, repo, branch):
 def last_task(primary, base, branch):
     """Returns (task, summary) of the newest task commit, or None.
     Skips the commits of a merged branch."""
-    log = git("log", "--first-parent", "--no-show-signature",
-              "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
-              f"{base}..refs/heads/{branch}", cwd=primary)
+    log = git(
+        "log",
+        "--first-parent",
+        "--no-show-signature",
+        "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+        f"{base}..refs/heads/{branch}",
+        cwd=primary,
+    )
     for entry in log.split(ENTRY):
         tasks, _, summary = entry.strip("\n").partition(FIELD)
-        task = next((task.strip() for task in tasks.split(",") if TASK.fullmatch(task.strip())), None)
+        task = next(
+            (task.strip() for task in tasks.split(",") if TASK.fullmatch(task.strip())), None
+        )
         if task:
             return task, summary
     return None
@@ -70,8 +77,10 @@ def task_order(folder):
     """Sorts decimal parts by value, other parts as text.
     A folder outside the task form sorts last."""
     task = folder_task(folder)
-    repo, number = (task.split("#") if task else ("", folder))
-    parts = tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split("."))
+    repo, number = task.split("#") if task else ("", folder)
+    parts = tuple(
+        (0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split(".")
+    )
     return task is None, repo, parts
 
 
@@ -86,8 +95,9 @@ class Row:
 def branch_folders(ws, primaries):
     out = set()
     for repo in primaries:
-        for branch in git("for-each-ref", "--format=%(refname:short)", "refs/heads",
-                          cwd=layout.path(ws, repo)).splitlines():
+        for branch in git(
+            "for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=layout.path(ws, repo)
+        ).splitlines():
             kind, _, rest = branch.partition("/")
             for name in (branch, rest.rpartition("/")[0]) if kind == "task" else (branch,):
                 with contextlib.suppress(layout.LayoutError):
@@ -116,7 +126,9 @@ def folder_rows(ws, branch, places, listed):
     rel = ws.root.resolve()
     order = list(ws.repos)
     rows, apart = [], []
-    own = sorted((p for p in places if p.task is None), key=lambda p: (p.kind == "peer", order.index(p.repo)))
+    own = sorted(
+        (p for p in places if p.task is None), key=lambda p: (p.kind == "peer", order.index(p.repo))
+    )
     for place in own:
         path = os.path.relpath(place.root, rel)
         if place.kind == "peer":
@@ -125,8 +137,17 @@ def folder_rows(ws, branch, places, listed):
         primary = layout.path(ws, place.repo)
         entry = entry_of(listed.get(place.repo, ()), place.root)
         detached = ["detached"] if entry is not None and entry.branch is None else []
-        rows.append(Row(path, detached + feature_fields(primary, place.repo, branch), (primary, place.repo, branch)))
-    tasks = sorted((p for p in places if p.task is not None), key=lambda p: (task_order(p.task), order.index(p.repo)))
+        rows.append(
+            Row(
+                path,
+                detached + feature_fields(primary, place.repo, branch),
+                (primary, place.repo, branch),
+            )
+        )
+    tasks = sorted(
+        (p for p in places if p.task is not None),
+        key=lambda p: (task_order(p.task), order.index(p.repo)),
+    )
     for place in tasks:
         path = os.path.relpath(place.root, rel)
         entry = entry_of(listed.get(place.repo, ()), place.root)
@@ -147,6 +168,7 @@ def folder_rows(ws, branch, places, listed):
 def pull_requests(rows):
     """Appends each feature row's open PR to its fields."""
     from . import provider
+
     asked = [row for row in rows if row.lookup]
     heads = []
     for row in asked:
@@ -163,8 +185,11 @@ def pull_requests(rows):
 
 def folder_feature(ws, folder, places):
     """Returns (branch, None) or (None, why)."""
-    found = {worktree.folder_branch(layout.path(ws, place.repo), folder) for place in places
-             if place.task is not None and place.kind == "task"}
+    found = {
+        worktree.folder_branch(layout.path(ws, place.repo), folder)
+        for place in places
+        if place.task is not None and place.kind == "task"
+    }
     if len(found) == 1 and None not in found:
         return next(iter(found)), None
     return None, sync.no_one_branch(folder)
@@ -193,7 +218,9 @@ def list_worktrees(cwd=None):
         if folder not in named:
             continue
         if branch is None:
-            rows, _ = folder_rows(ws, None, [place for place in held[folder] if place.task is not None], listed)
+            rows, _ = folder_rows(
+                ws, None, [place for place in held[folder] if place.task is not None], listed
+            )
             unresolved.append(("  ", Row(folder, [reason.replace(str(rel) + os.sep, "")])))
             unresolved += [("    ", row) for row in rows]
             continue
@@ -202,8 +229,16 @@ def list_worktrees(cwd=None):
         if not rows:
             continue
         features.append((branch, rows))
-    lines = [layout.PRIMARY] + [("  ", Row(os.path.relpath(os.path.realpath(layout.path(ws, repo)), rel),
-                                          [primary_branch(listed[repo], ws, repo)])) for repo in primaries]
+    lines = [layout.PRIMARY] + [
+        (
+            "  ",
+            Row(
+                os.path.relpath(os.path.realpath(layout.path(ws, repo)), rel),
+                [primary_branch(listed[repo], ws, repo)],
+            ),
+        )
+        for repo in primaries
+    ]
     for branch, rows in sorted(features, key=lambda found: found[0]):
         lines += [branch] + [("  ", row) for row in rows]
     if unresolved or apart:

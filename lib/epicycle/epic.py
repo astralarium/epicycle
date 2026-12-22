@@ -20,8 +20,10 @@ PULL_EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:\s*(\S+).*")
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
 ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
 NESTED = re.compile(r"(\s+)-\s+(.*)")
-HEAD_ITEM = re.compile(r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
-                       r"(?![\w#/])(.*)")
+HEAD_ITEM = re.compile(
+    r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
+    r"(?![\w#/])(.*)"
+)
 STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 # Host statuses of a missing item.
 GONE = (404, 410)
@@ -44,7 +46,9 @@ def pull_lines(session, pull):
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+    return [
+        ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref
+    ]
 
 
 def milestone_epics(session, repos):
@@ -96,7 +100,12 @@ def advance(session, epic, subs, patches, out=sys.stdout):
     A refused close retries at the next refresh."""
     if not epic.status:
         return
-    if subs and not patches and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
+    if (
+        subs
+        and not patches
+        and all(sub.status in ENDED for sub in subs)
+        and any(sub.status == "Done" for sub in subs)
+    ):
         if epic.state == "open":
             try:
                 session.close_issue(epic.repo, epic.number)
@@ -118,8 +127,17 @@ def feature_head(session, issue):
 def claims(session, issue, pulls):
     """The PRs among pulls that belong to the feature issue, by number."""
     head = feature_head(session, issue)
-    return sorted((pull for pull in pulls if head is not None and pull.head == head and not pull.fork
-                   and belongs(session, pull, issue)), key=lambda pull: pull.number)
+    return sorted(
+        (
+            pull
+            for pull in pulls
+            if head is not None
+            and pull.head == head
+            and not pull.fork
+            and belongs(session, pull, issue)
+        ),
+        key=lambda pull: pull.number,
+    )
 
 
 def feature_pulls(session, issue):
@@ -129,8 +147,13 @@ def feature_pulls(session, issue):
 
 def patches_of(session, epic, pulls, claimed):
     """The PRs among pulls that no feature claimed and an Epic line names the epic for."""
-    return [pull for pull in pulls if pull.key not in claimed and feature_named(pull) is None
-            and names_epic(session, pull, epic)]
+    return [
+        pull
+        for pull in pulls
+        if pull.key not in claimed
+        and feature_named(pull) is None
+        and names_epic(session, pull, epic)
+    ]
 
 
 def listable(session, repo, other):
@@ -197,7 +220,9 @@ class Refresh:
             for milestone in session.milestones(repo):
                 if epic.key not in map(key, epics_named(milestone.description)):
                     continue
-                for issue in sorted(session.milestone_issues(repo, milestone.number), key=lambda item: item.number):
+                for issue in sorted(
+                    session.milestone_issues(repo, milestone.number), key=lambda item: item.number
+                ):
                     if issue.key not in listed:
                         listed.add(issue.key)
                         self.open_items.append(issue.key)
@@ -251,8 +276,11 @@ class Refresh:
         for line in lines:
             match = NESTED.fullmatch(line)
             named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
-            ref = named and (not named.group(2) or STATUS.fullmatch(named.group(2))) \
+            ref = (
+                named
+                and (not named.group(2) or STATUS.fullmatch(named.group(2)))
                 and reference(named.group(1), self.epic.repo)
+            )
             if not ref or self.item(ref) is None:
                 out.append(line)
             elif key(ref) not in held:
@@ -270,8 +298,11 @@ class Refresh:
         for line in lines:
             match = NESTED.fullmatch(line)
             named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
-            ref = named and (not named.group(2) or STATUS.fullmatch(named.group(2))) \
+            ref = (
+                named
+                and (not named.group(2) or STATUS.fullmatch(named.group(2)))
                 and reference(named.group(1), self.epic.repo)
+            )
             found = ref and self.item(ref)
             if found and found.kind == "pr":
                 return ref
@@ -284,7 +315,11 @@ class Refresh:
             return False
         if found is not None and found.kind == "pr" and found.fork:
             self.note(ref, "a fork's PR")
-        elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
+        elif (
+            found is not None
+            and found.kind == "pr"
+            and not self.session.trusted(found.repo, found.author)
+        ):
             self.note(ref, "a PR by an author outside the core trust level")
         elif found is not None and found.kind == "pr":
             self.note(ref, "a PR with no Epic line naming the epic")
@@ -318,11 +353,20 @@ class Refresh:
                 if not self.dropped(ref) and self.shown(ref):
                     found, rest = self.item(ref), match.group(2).rstrip()
                     if (not rest or STATUS.fullmatch(rest)) and found.head:
-                        fixed.append((ordinal, f"`{found.head}`", [f"   - {self.line(ref, self.status(ref))}", *lines]))
+                        fixed.append(
+                            (
+                                ordinal,
+                                f"`{found.head}`",
+                                [f"   - {self.line(ref, self.status(ref))}", *lines],
+                            )
+                        )
                     else:
                         fixed.append((ordinal, head, lines))
-        queue = [ref for ref in self.subs + [patch for patch in self.patches if patch not in listed]
-                 if self.shown(ref)]
+        queue = [
+            ref
+            for ref in self.subs + [patch for patch in self.patches if patch not in listed]
+            if self.shown(ref)
+        ]
         out, ordinal = [], 0
         while queue or fixed:
             ordinal += 1
@@ -336,10 +380,15 @@ class Refresh:
                 ref = queue.pop(0)
                 rest, lines = listed.get(ref, ("", []))
                 if ref in self.patches:
-                    out += [f"{ordinal}. `{self.item(ref).head}`", *self.nested(lines, width, [ref])]
+                    out += [
+                        f"{ordinal}. `{self.item(ref).head}`",
+                        *self.nested(lines, width, [ref]),
+                    ]
                 else:
-                    out += [f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
-                            *self.nested(lines, width, self.pulls.get(ref, ()))]
+                    out += [
+                        f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
+                        *self.nested(lines, width, self.pulls.get(ref, ())),
+                    ]
         return out
 
     def edit(self, text):
@@ -349,9 +398,19 @@ class Refresh:
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
             merge = ["- " + self.line(ref) for ref in self.merge_next if self.shown(ref)]
-            lists = ["## Merge next", "", *(merge or [EMPTY_MERGE]), "", "## Features", "",
-                     *(features or [body.EMPTY_LIST]), "", "## Open items", "",
-                     *(opened or [body.EMPTY_AGAIN])]
+            lists = [
+                "## Merge next",
+                "",
+                *(merge or [EMPTY_MERGE]),
+                "",
+                "## Features",
+                "",
+                *(features or [body.EMPTY_LIST]),
+                "",
+                "## Open items",
+                "",
+                *(opened or [body.EMPTY_AGAIN]),
+            ]
             return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
         except ValueError as error:
             raise items.Failure(f"{self.epic.reference}: {error}") from None
@@ -382,10 +441,14 @@ def epic_issue(session, repo, number):
     """Refuses a PR, and an issue opened by an author outside the core trust level."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
-        raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
+        raise Misdirected(
+            f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic"
+        )
     if not session.trusted(repo, epic.author):
-        raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
-                          "outside the core trust level; name an issue you or a writer opened as the epic")
+        raise Misdirected(
+            f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
+            "outside the core trust level; name an issue you or a writer opened as the epic"
+        )
     return epic
 
 
@@ -393,7 +456,9 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     """Prints whether the lists changed.
     repos: those whose PRs and milestones count."""
     epic = epic_issue(session, repo, number)
-    lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
+    lists = Refresh(
+        session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
+    )
     written = session.edit_body(repo, number, lists.edit)
     for note in lists.notes:
         print(note, file=out)
@@ -413,8 +478,10 @@ def workspace_names(root, host):
     """Returns name -> owner/repo, None for a repo on another host; None outside a workspace."""
     if root is None:
         return None
-    found = ((name, provider.provider(config.origin(entry)))
-             for name, entry in config.load_workspace(root).repos.items())
+    found = (
+        (name, provider.provider(config.origin(entry)))
+        for name, entry in config.load_workspace(root).repos.items()
+    )
     return {name: served[1] if served[0] is host else None for name, served in found}
 
 
@@ -432,7 +499,9 @@ def stale(session, repo, number, repos):
     """Returns whether the lists differ from the host; writes nothing.
     repos: as for refresh."""
     epic = epic_issue(session, repo, number)
-    lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
+    lists = Refresh(
+        session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
+    )
     return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
 
 
@@ -443,15 +512,22 @@ def sync_host(session, repos, out):
     for repo in repos:
         try:
             for milestone in session.milestones(repo, "open"):
-                epics += [ref for ref in epics_named(milestone.description) if key(ref) not in map(key, epics)]
+                epics += [
+                    ref
+                    for ref in epics_named(milestone.description)
+                    if key(ref) not in map(key, epics)
+                ]
         except provider.HostError as error:
             failed.append(f"the milestones of {repo}: {error}; run `epc sync` again")
     for epic_repo, number in epics:
         rerun = f"epc epic refresh {epic_repo}#{number}"
         try:
             if stale(session, epic_repo, number, repos):
-                print(f"{epic_repo}#{number}: its lists differ from the host's items; run `{rerun}`",
-                      file=out, flush=True)
+                print(
+                    f"{epic_repo}#{number}: its lists differ from the host's items; run `{rerun}`",
+                    file=out,
+                    flush=True,
+                )
         except provider.HostError as error:
             failed.append(f"{epic_repo}#{number}: {error}; run `{rerun}` again")
         except items.Failure as error:

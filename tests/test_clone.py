@@ -41,8 +41,15 @@ def release_kit(tmp):
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
         commit = commits[version] = git("rev-parse", "HEAD", cwd=kit)
-        git("archive", "--format=tar.gz", f"--prefix=epicycle-{commit}/", "-o",
-            archives / f"{commit}.tar.gz", commit, cwd=kit)
+        git(
+            "archive",
+            "--format=tar.gz",
+            f"--prefix=epicycle-{commit}/",
+            "-o",
+            archives / f"{commit}.tar.gz",
+            commit,
+            cwd=kit,
+        )
     remote = tmp / "kit.git"
     run("git", "clone", "-q", "--bare", kit, remote, cwd=tmp)
     return remote, archives, commits
@@ -59,12 +66,13 @@ def tearDownModule():
 
 
 def snapshot(folder):
-    """{relative path: (link target or bytes, mode, mtime)} of every file and folder under folder.
-    """
+    """{relative path: (link target or bytes, mode, mtime)} of every file and folder under folder."""
     out = {}
     for item in sorted(Path(folder).rglob("*")):
         stat = item.lstat()
-        content = os.readlink(item) if item.is_symlink() else None if item.is_dir() else item.read_bytes()
+        content = (
+            os.readlink(item) if item.is_symlink() else None if item.is_dir() else item.read_bytes()
+        )
         out[item.relative_to(folder).as_posix()] = (content, stat.st_mode, stat.st_mtime_ns)
     return out
 
@@ -73,8 +81,13 @@ class CloneTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
-        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(KIT_REMOTE),
-                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz", KIT_TEST_LOG=str(self.log))
+        self.env = dict(
+            ENV,
+            EPICYCLE_CACHE=str(self.dir / "cache"),
+            EPICYCLE_REMOTE=str(KIT_REMOTE),
+            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            KIT_TEST_LOG=str(self.log),
+        )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
@@ -95,12 +108,26 @@ class CloneTest(unittest.TestCase):
         return remote
 
     def pinned(self, version="v0.9.0"):
-        return self.remote({"version": version, "commit": COMMITS[version], "check": "true",
-                            "checkout": {"setup": SETUP}})
+        return self.remote(
+            {
+                "version": version,
+                "commit": COMMITS[version],
+                "check": "true",
+                "checkout": {"setup": SETUP},
+            }
+        )
 
     def run_clone(self, *args, cwd=None, env=None):
-        return run(sys.executable, "-B", EPC, "clone", *args, cwd=cwd or self.outside, env=env or self.env,
-                   check=False)
+        return run(
+            sys.executable,
+            "-B",
+            EPC,
+            "clone",
+            *args,
+            cwd=cwd or self.outside,
+            env=env or self.env,
+            check=False,
+        )
 
     def clone(self, *args, cwd=None, env=None):
         result = self.run_clone(*args, cwd=cwd, env=env)
@@ -132,18 +159,26 @@ class CloneTest(unittest.TestCase):
         empty.mkdir()
         result = self.run_clone(remote, env=dict(self.env, PATH=str(empty)))
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertEqual(result.stderr, "epc clone: needs git 2.39 or later; found no git on PATH\n")
+        self.assertEqual(
+            result.stderr, "epc clone: needs git 2.39 or later; found no git on PATH\n"
+        )
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_accepts_git_2_39_0(self):
-        self.clone(self.pinned(), env=git_reporting(self.dir / "git-2.39.0", self.env, version="2.39.0"))
+        self.clone(
+            self.pinned(), env=git_reporting(self.dir / "git-2.39.0", self.env, version="2.39.0")
+        )
         self.assertTrue((self.outside / "app" / "main" / "app" / ".git").is_dir())
 
     def test_epc_accepts_a_git_whose_version_it_cannot_read(self):
-        self.clone(self.pinned(), env=git_reporting(self.dir / "git-unread", self.env, version="unknown"))
+        self.clone(
+            self.pinned(), env=git_reporting(self.dir / "git-unread", self.env, version="unknown")
+        )
         self.assertTrue((self.outside / "app" / "main" / "app" / ".git").is_dir())
 
-    def test_epc_clone_puts_the_primary_checkout_at_main_under_the_repo_s_name_and_records_its_origin_under_remotes(self):
+    def test_epc_clone_puts_the_primary_checkout_at_main_under_the_repo_s_name_and_records_its_origin_under_remotes(
+        self,
+    ):
         remote = self.pinned()
         self.clone(remote)
         ws = self.outside / "app"
@@ -156,20 +191,30 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(Path(origin).resolve(), remote.resolve())
         self.assertEqual(self.config(ws)["repos"], {"app": {"remotes": {"origin": origin}}})
 
-    def test_epc_clone_pins_the_workspace_at_the_repos_version_and_leaves_that_versions_folder_in_place(self):
+    def test_epc_clone_pins_the_workspace_at_the_repos_version_and_leaves_that_versions_folder_in_place(
+        self,
+    ):
         self.clone(self.pinned("v0.9.0"), "--dir", "ws")
         ws = self.outside / "ws"
-        self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"},
-                         {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        self.assertEqual(
+            {k: v for k, v in self.config(ws).items() if k != "repos"},
+            {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]},
+        )
         self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
         self.assertEqual((ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n")
 
-    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_workspace_at_the_newest_release(self):
+    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_workspace_at_the_newest_release(
+        self,
+    ):
         self.clone(self.remote(), "--dir", "ws")
         ws = self.outside / "ws"
-        self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"},
-                         {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]})
-        self.assertEqual((ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n")
+        self.assertEqual(
+            {k: v for k, v in self.config(ws).items() if k != "repos"},
+            {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
+        )
+        self.assertEqual(
+            (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
+        )
 
     def test_epc_clone_runs_the_repos_setup_in_the_primary_checkout_and_writes_the_shims(self):
         self.clone(self.pinned(), "--dir", "ws")
@@ -181,7 +226,9 @@ class CloneTest(unittest.TestCase):
                 self.assertEqual((hooks_dir / name).read_text(), hooks.shim(name))
                 self.assertTrue(os.access(hooks_dir / name, os.X_OK))
 
-    def test_epc_clone_of_a_repo_holding_no_epicycle_json_writes_no_shim_and_leaves_its_core_hookspath_alone(self):
+    def test_epc_clone_of_a_repo_holding_no_epicycle_json_writes_no_shim_and_leaves_its_core_hookspath_alone(
+        self,
+    ):
         template = self.dir / "template"
         (template / "hooks").mkdir(parents=True)
         (template / "config").write_text("[core]\n\thooksPath = .githooks\n")
@@ -195,13 +242,32 @@ class CloneTest(unittest.TestCase):
         self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
 
     def gh_resolved(self, checkout):
-        return run("git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=checkout, env=self.env,
-                   check=False).stdout.splitlines()
+        return run(
+            "git",
+            "config",
+            "--get-regexp",
+            r"^remote\..*\.gh-resolved$",
+            cwd=checkout,
+            env=self.env,
+            check=False,
+        ).stdout.splitlines()
 
-    def test_epc_clone_sets_remote_origin_gh_resolved_to_base_in_a_checkout_with_a_second_remote(self):
+    def test_epc_clone_sets_remote_origin_gh_resolved_to_base_in_a_checkout_with_a_second_remote(
+        self,
+    ):
         setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
-        self.clone(self.remote({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true",
-                                "checkout": {"setup": setup}}), "--dir", "ws")
+        self.clone(
+            self.remote(
+                {
+                    "version": "v0.9.0",
+                    "commit": COMMITS["v0.9.0"],
+                    "check": "true",
+                    "checkout": {"setup": setup},
+                }
+            ),
+            "--dir",
+            "ws",
+        )
         main = self.outside / "ws" / "main" / "app"
         self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
 
@@ -216,19 +282,31 @@ class CloneTest(unittest.TestCase):
         self.clone(remote, "--dir", "ws")
         ws = self.outside / "ws"
         other = self.remote(name="lib")
-        for cwd, args in ((ws / "main" / "app", (other,)), (ws, (other,)), (self.outside, (other, "--dir", "ws/lib"))):
+        for cwd, args in (
+            (ws / "main" / "app", (other,)),
+            (ws, (other,)),
+            (self.outside, (other, "--dir", "ws/lib")),
+        ):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args[1:]):
                 before = snapshot(ws)
-                self.assertRegex(self.refused(*args, cwd=cwd),
-                                 rf"^epc clone: .*; run `epc repo add {re.escape(str(other))}`( there| in this workspace)?\n$")
+                self.assertRegex(
+                    self.refused(*args, cwd=cwd),
+                    rf"^epc clone: .*; run `epc repo add {re.escape(str(other))}`( there| in this workspace)?\n$",
+                )
                 self.assertEqual(snapshot(ws), before)
 
     def test_epc_init_builds_an_empty_workspace_with_its_pin_and_harness(self):
-        result = run(sys.executable, "-B", EPC, "init", "ws", cwd=self.outside, env=self.env, check=False)
+        result = run(
+            sys.executable, "-B", EPC, "init", "ws", cwd=self.outside, env=self.env, check=False
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ws = self.outside / "ws"
-        self.assertEqual(self.config(ws), {"repos": {}, "version": "v0.10.0", "commit": COMMITS["v0.10.0"]})
-        self.assertEqual((ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n")
+        self.assertEqual(
+            self.config(ws), {"repos": {}, "version": "v0.10.0", "commit": COMMITS["v0.10.0"]}
+        )
+        self.assertEqual(
+            (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
+        )
         for harness in ("AGENTS.md", "CLAUDE.md", ".claude", ".codex"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
@@ -239,7 +317,9 @@ class CloneTest(unittest.TestCase):
         before = snapshot(ws)
         for cwd, args in ((ws, ()), (ws / "main" / "app", ()), (self.outside, ("ws/inner",))):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args):
-                result = run(sys.executable, "-B", EPC, "init", *args, cwd=cwd, env=self.env, check=False)
+                result = run(
+                    sys.executable, "-B", EPC, "init", *args, cwd=cwd, env=self.env, check=False
+                )
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertRegex(result.stderr, r"^epc init: .* sits in the (workspace|checkout) ")
                 self.assertEqual(snapshot(ws), before)
@@ -250,17 +330,28 @@ class CloneTest(unittest.TestCase):
         ws = self.outside / "ws"
         self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "tools"])
         self.assertEqual((ws / "main" / "tools" / "README.md").read_text(), "# lib\n")
-        self.assertEqual(self.config(ws), {"repos": {"app": {"remotes": {"origin": str(app)}},
-                                                     "tools": {"remotes": {"origin": str(lib)}}},
-                                           "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        self.assertEqual(
+            self.config(ws),
+            {
+                "repos": {
+                    "app": {"remotes": {"origin": str(app)}},
+                    "tools": {"remotes": {"origin": str(lib)}},
+                },
+                "version": "v0.9.0",
+                "commit": COMMITS["v0.9.0"],
+            },
+        )
         before = snapshot(ws)
         self.clone(app, f"tools={lib}", "--dir", "ws")
         self.assertEqual(snapshot(ws), before)
 
     def test_epc_clone_of_several_urls_without_dir_refuses(self):
         app, lib = self.pinned(), self.remote(name="lib")
-        self.assertEqual(self.refused(app, lib), f"epc clone: takes --dir <dir> with several repos: the workspace's "
-                                                 f"folder; run `epc clone {app} {lib} --dir <dir>`\n")
+        self.assertEqual(
+            self.refused(app, lib),
+            f"epc clone: takes --dir <dir> with several repos: the workspace's "
+            f"folder; run `epc clone {app} {lib} --dir <dir>`\n",
+        )
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_whose_pin_cannot_be_resolved_leaves_nothing_behind(self):
@@ -285,36 +376,50 @@ class CloneTest(unittest.TestCase):
         other = self.dir / "elsewhere" / "app.git"
         shutil.copytree(remote, other)
         before = snapshot(ws)
-        self.assertEqual(self.refused(other), f"epc clone: {ws} holds app from {origin}, and {other} is another origin\n")
+        self.assertEqual(
+            self.refused(other),
+            f"epc clone: {ws} holds app from {origin}, and {other} is another origin\n",
+        )
         self.assertEqual(snapshot(ws), before)
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self):
         remote = self.remote(name=".dotfiles")
-        self.assertEqual(self.refused(remote), f"epc clone: {remote} takes the repo name '.dotfiles', which names no "
-                                               "repo folder: letters, digits, ., _ and -, opening with neither . "
-                                               "nor -\n")
+        self.assertEqual(
+            self.refused(remote),
+            f"epc clone: {remote} takes the repo name '.dotfiles', which names no "
+            "repo folder: letters, digits, ., _ and -, opening with neither . "
+            "nor -\n",
+        )
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_refuses_a_path_holding_a_file(self):
         (self.outside / "ws").write_text("a file\n")
-        self.assertEqual(self.refused(self.pinned(), "--dir", "ws"),
-                         f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder\n")
+        self.assertEqual(
+            self.refused(self.pinned(), "--dir", "ws"),
+            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder\n",
+        )
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
-    def test_epc_clone_of_the_kits_own_checkout_pins_the_workspace_to_main_and_fetches_nothing(self):
+    def test_epc_clone_of_the_kits_own_checkout_pins_the_workspace_to_main_and_fetches_nothing(
+        self,
+    ):
         remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
-        env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-                   EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
+        env = dict(
+            self.env,
+            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
+        )
         self.clone(remote, "--dir", "ws", env=env)
         ws = self.outside / "ws"
-        self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"})
+        self.assertEqual(
+            {k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"}
+        )
         self.assertFalse((ws / ".epicycle").exists())
         # The cache holds the harness's lock folder only: no release fetched.
         self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
 
 
 class ForkCloneTest(unittest.TestCase):
-
     setUp_plain = CloneTest.setUp
     remote = CloneTest.remote
     clone = CloneTest.clone
@@ -329,35 +434,65 @@ class ForkCloneTest(unittest.TestCase):
         self.github = self.dir / "github"
         upstream = self.github / "up" / "lib.git"
         run("git", "clone", "-q", "--bare", self.remote(name="lib"), upstream, cwd=self.dir)
-        run("git", "clone", "-q", "--bare", upstream, self.github / "alice" / "lib.git", cwd=self.dir)
-        self.env.update(self.host.env(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.github}/.insteadOf",
-                        GIT_CONFIG_VALUE_0="https://github.com/")
+        run(
+            "git",
+            "clone",
+            "-q",
+            "--bare",
+            upstream,
+            self.github / "alice" / "lib.git",
+            cwd=self.dir,
+        )
+        self.env.update(
+            self.host.env(),
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{self.github}/.insteadOf",
+            GIT_CONFIG_VALUE_0="https://github.com/",
+        )
         self.host.repo("up/lib")
         self.host.repo("alice/lib", parent="up/lib")
         self.host.answers["/repos/alice/lib"]["has_issues"] = True
         self.host.served("alice/lib")
 
-    def test_epc_clone_fork_builds_a_workspace_holding_the_users_fork_as_origin_upstream_listed(self):
+    def test_epc_clone_fork_builds_a_workspace_holding_the_users_fork_as_origin_upstream_listed(
+        self,
+    ):
         upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
         self.clone("--fork", upstream, "--dir", "ws")
         ws = self.outside / "ws"
         lib = ws / "main" / "lib"
         # The config holds each URL as git reads it, insteadOf applied.
-        self.assertEqual(self.config(ws)["repos"], {"lib": {"remotes": {
-            "origin": f"{self.github}/alice/lib.git", "upstream": f"{self.github}/up/lib.git"}}})
+        self.assertEqual(
+            self.config(ws)["repos"],
+            {
+                "lib": {
+                    "remotes": {
+                        "origin": f"{self.github}/alice/lib.git",
+                        "upstream": f"{self.github}/up/lib.git",
+                    }
+                }
+            },
+        )
         self.assertEqual(git("config", "remote.origin.url", cwd=lib), fork)
         self.assertEqual(git("config", "remote.upstream.url", cwd=lib), upstream)
-        self.assertEqual(git("rev-parse", "refs/remotes/upstream/main", cwd=lib), git("rev-parse", "HEAD", cwd=lib))
+        self.assertEqual(
+            git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
+            git("rev-parse", "HEAD", cwd=lib),
+        )
 
-    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_setting_its_remotes_upstream(self):
+    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_setting_its_remotes_upstream(
+        self,
+    ):
         upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
         self.clone(fork, "--dir", "ws")
         ws = (self.outside / "ws").resolve()
         before = (ws / "epicycle.json").read_text()
-        self.assertEqual(self.refused("--fork", upstream, "--dir", "ws"),
-                         f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
-                         f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
-                         f"{ws / 'epicycle.json'}, then run `epc sync`; else run `epc repo add --fork up-lib={upstream}`\n")
+        self.assertEqual(
+            self.refused("--fork", upstream, "--dir", "ws"),
+            f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
+            f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
+            f"{ws / 'epicycle.json'}, then run `epc sync`; else run `epc repo add --fork up-lib={upstream}`\n",
+        )
         self.assertEqual((ws / "epicycle.json").read_text(), before)
 
 

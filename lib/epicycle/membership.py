@@ -48,5 +48,12 @@ def belongs(session, pull, issue):
 def patch_pull(session, pulls, head):
     """A closed or merged PR counts only while its head is the branch's head,
     so a reused branch name gets a new PR."""
-    return next((pull for pull in pulls if session.trusted(pull.repo, pull.author)
-                 and (pull.state in ("open", "draft") or pull.sha == head)), None)
+    return next(
+        (
+            pull
+            for pull in pulls
+            if session.trusted(pull.repo, pull.author)
+            and (pull.state in ("open", "draft") or pull.sha == head)
+        ),
+        None,
+    )

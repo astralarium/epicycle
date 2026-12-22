@@ -15,14 +15,19 @@ sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
 
+
 def refuse(label, error):
     for line in filter(None, str(error).splitlines()):
         print(f"epc {label}: {line}", file=sys.stderr)
 
 
-if __name__ == "__main__" and (not sys.argv[1:] or sys.argv[1:2] in (["guard"], ["hook"], ["lock"])
-                              and sys.argv[2:] in (["-h"], ["--help"])):
+if __name__ == "__main__" and (
+    not sys.argv[1:]
+    or sys.argv[1:2] in (["guard"], ["hook"], ["lock"])
+    and sys.argv[2:] in (["-h"], ["--help"])
+):
     from epicycle import cli
+
     if sys.argv[1:]:
         cli.parser().parse_args([sys.argv[1], "-h"])  # prints the command's help, exits 0
     print(cli.rows(cli.parser()))
@@ -30,12 +35,16 @@ if __name__ == "__main__" and (not sys.argv[1:] or sys.argv[1:2] in (["guard"], 
 
 # The launcher serves epc lock; one older than the lock passes it here.
 if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
-    print("epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`", file=sys.stderr)
+    print(
+        "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`",
+        file=sys.stderr,
+    )
     sys.exit(75)
 
 # guard and hook run on every agent command and git hook: each loads its own modules alone.
 if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
     from epicycle import guard
+
     sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
 
 from epicycle import config as kit_config  # noqa: E402
@@ -60,6 +69,7 @@ def hook(arguments):
     name, args = arguments[0], arguments[1:]
     if layout.find_workspace(Path.cwd()) is None:
         from epicycle import launcher
+
         raise Failure(launcher.outside_refusal(layout.checkout_root(Path.cwd())))
     root = checkout_root()
     if not (root / CONFIG).is_file():
@@ -132,7 +142,6 @@ KIT_ENV = kit_config.project_env()
 
 
 class Releases(launcher.Releases):
-
     def __init__(self):
         super().__init__()
         self.listed = {}  # release -> commit, as listed_releases() last read them
@@ -164,13 +173,21 @@ def newest_release(releases, listed):
 
 def tag_messages(repository, versions):
     """[(version, message)] per tag; message is None for a lightweight tag."""
-    run = git("-C", str(repository), "for-each-ref",
-              "--format=%(refname:strip=2)%00%(objecttype)%00%(contents)%00%(contents:signature)%00",
-              *[f"refs/tags/{v}" for v in versions])
+    run = git(
+        "-C",
+        str(repository),
+        "for-each-ref",
+        "--format=%(refname:strip=2)%00%(objecttype)%00%(contents)%00%(contents:signature)%00",
+        *[f"refs/tags/{v}" for v in versions],
+    )
     fields = run.stdout.decode(errors="replace").split("\0")
     found = {}
-    for name, kind, contents, signature in zip(fields[0::4], fields[1::4], fields[2::4], fields[3::4]):
-        found[name.strip()] = contents[:len(contents) - len(signature)].strip() if kind == "tag" else None
+    for name, kind, contents, signature in zip(
+        fields[0::4], fields[1::4], fields[2::4], fields[3::4]
+    ):
+        found[name.strip()] = (
+            contents[: len(contents) - len(signature)].strip() if kind == "tag" else None
+        )
     return [(v, found.get(v)) for v in versions]
 
 
@@ -201,11 +218,17 @@ def pins_commit(config):
 
 def marked_files(root):
     """Nested consumers' files are excluded."""
-    run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", cwd=root, check=False)
+    run = git(
+        "grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", cwd=root, check=False
+    )
     if run.returncode not in (0, 1):
         raise Failure(f"git grep: {run.stderr.decode(errors='replace').strip()}")
     rels = sorted(p for p in run.stdout.decode().split("\0") if p)
-    return [rel for rel in rels if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])]
+    return [
+        rel
+        for rel in rels
+        if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])
+    ]
 
 
 def project_blocks(root):
@@ -223,9 +246,9 @@ def filled(lines, found, texts):
     """A block whose words already match the kit's keeps the project's formatting."""
     out, at = [], 0
     for block in found:
-        out += lines[at:block.start + 1]
+        out += lines[at : block.start + 1]
         at = block.start + 1
-        if words("".join(lines[at:block.end])) != words(texts[block.name]):
+        if words("".join(lines[at : block.end])) != words(texts[block.name]):
             newline = "\r\n" if lines[block.start].endswith("\r\n") else "\n"
             out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
             at = block.end
@@ -245,15 +268,19 @@ def checkout_place():
     place = layout.locate(Path.cwd())
     root = place.root if place else layout.checkout_root(Path.cwd())
     if root is not None and is_kit(root):
-        raise Failure("this checkout is the kit: it runs its own working tree; edit its blocks in place, "
-                      "then run `epc doctor`")
+        raise Failure(
+            "this checkout is the kit: it runs its own working tree; edit its blocks in place, "
+            "then run `epc doctor`"
+        )
     if place is None:
         raise Failure(CONVERT)
     found = layout.checkout_root(Path.cwd(), top=place.workspace.root.resolve())
     if found is not None and place.kind is None:
-        raise Failure(f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
-                      "worktree of one; run `epc` in a checkout of the workspace, or at the workspace root outside any "
-                      "checkout")
+        raise Failure(
+            f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
+            "worktree of one; run `epc` in a checkout of the workspace, or at the workspace root outside any "
+            "checkout"
+        )
     return place
 
 
@@ -285,23 +312,34 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
         raise Failure(f"{CONFIG}: must be a JSON object")
     if place.workspace.version == layout.MAIN:
         if requested:
-            raise Failure(f"{place.workspace.root / CONFIG} pins {layout.MAIN}, which runs the kit's primary "
-                          "checkout for every command; install and update take no version here")
+            raise Failure(
+                f"{place.workspace.root / CONFIG} pins {layout.MAIN}, which runs the kit's primary "
+                "checkout for every command; install and update take no version here"
+            )
         primary = launcher.kit_primary(place.workspace)
         return lay_out(root, update, text, config, None, None, kit_check.kit_blocks(primary))
     pinned = release_pin(config.get("version"), config.get("commit"))
     releases = Releases()
     from_pin = not requested and not update and bool(pinned[0])
-    newest = not requested and (update or not (pinned[0] or RELEASE.fullmatch(place.workspace.version or "")))
+    newest = not requested and (
+        update or not (pinned[0] or RELEASE.fullmatch(place.workspace.version or ""))
+    )
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
     if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0]):
-        raise Failure(f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
-                      "run `epc update <version>`")
+        raise Failure(
+            f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
+            "run `epc update <version>`"
+        )
     listed = releases.listed_releases() if newest else []
-    version = requested or (pinned[0] if from_pin else newest_release(releases, listed) if newest
-                            else place.workspace.version)
+    version = requested or (
+        pinned[0]
+        if from_pin
+        else newest_release(releases, listed)
+        if newest
+        else place.workspace.version
+    )
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
     commit = releases.listed.get(version) or releases.resolve(version)
@@ -314,7 +352,9 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
             return 0
         since, last = release_key(pinned[0]), release_key(version)
         if since > last:
-            raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}")
+            raise Failure(
+                f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}"
+            )
         after = sorted((v for v in listed if since < release_key(v) <= last), key=release_key)
         notes = releases.notes(after) if after else None
     # The notes name the edits an update needs, so a refused update prints them too.
@@ -325,7 +365,9 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
             command = folder / INSTALLER
             env = {**environment.copy(), HANDED_OFF: "1"}
             sys.stdout.flush()
-            return subprocess.run([str(command), "update" if update else "install", version], env=env).returncode
+            return subprocess.run(
+                [str(command), "update" if update else "install", version], env=env
+            ).returncode
         return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
     finally:
         if notes:
@@ -339,8 +381,10 @@ def checkout_config(place):
     if (place.root / CONFIG).is_file():
         return kit_config.read(place.root)
     if place.kind != "task":
-        raise Failure(f"{place.repo} holds no {CONFIG}; run `epc task start <task>`, then `epc install` in the task "
-                      "worktree")
+        raise Failure(
+            f"{place.repo} holds no {CONFIG}; run `epc task start <task>`, then `epc install` in the task "
+            "worktree"
+        )
     entry = place.workspace.repos.get(place.repo) or {}
     return None, {group: entry[group] for group in kit_config.GROUPS if group in entry}
 
@@ -348,8 +392,9 @@ def checkout_config(place):
 def with_claude_import(root, lines):
     """None where CLAUDE.md imports AGENTS.md, links to it or is not a file."""
     path = root / CLAUDE_MD
-    if (path.is_symlink() or path.exists()) and (not path.is_file()
-                                                 or path.resolve() == (root / AGENTS_MD).resolve()):
+    if (path.is_symlink() or path.exists()) and (
+        not path.is_file() or path.resolve() == (root / AGENTS_MD).resolve()
+    ):
         return None
     if any(AGENTS_IMPORT.search(line) for _, line in outside_code(lines)):
         return None
@@ -376,7 +421,9 @@ def lay_out(root, update, text, config, version, commit, texts):
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
-            raise Failure(f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(unknown))
+            raise Failure(
+                f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(unknown)
+            )
         new = filled(lines, found, texts)
         if new != lines:
             edits[(root / rel).resolve()] = new
@@ -385,15 +432,21 @@ def lay_out(root, update, text, config, version, commit, texts):
         agents_path = (root / AGENTS_MD).resolve()
         agents = edits.get(agents_path) or read_lines(root, AGENTS_MD)
         if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
-            done.append(f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
-                        else f"created {AGENTS_MD} holding the conventions block")
+            done.append(
+                f"added the conventions block to {AGENTS_MD}"
+                if (root / AGENTS_MD).exists()
+                else f"created {AGENTS_MD} holding the conventions block"
+            )
             edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
     claude_path = (root / CLAUDE_MD).resolve()
     claude = with_claude_import(root, edits.get(claude_path) or read_lines(root, CLAUDE_MD))
     if claude is not None:
         edits[claude_path] = claude
-        done.append(f"added @{AGENTS_MD} to {CLAUDE_MD}" if (root / CLAUDE_MD).exists()
-                    else f"created {CLAUDE_MD} importing {AGENTS_MD}")
+        done.append(
+            f"added @{AGENTS_MD} to {CLAUDE_MD}"
+            if (root / CLAUDE_MD).exists()
+            else f"created {CLAUDE_MD} importing {AGENTS_MD}"
+        )
     kit_hooks.write_shims(root)
     for path, lines in edits.items():
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -401,10 +454,14 @@ def lay_out(root, update, text, config, version, commit, texts):
     before = config.get("version")
     if text is None:
         pin = {"version": version, "commit": commit} if version else {}
-        (root / CONFIG).write_text(json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        (root / CONFIG).write_text(
+            json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         print(f"epc: created {CONFIG}")
     elif version is not None:
-        (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
+        (root / CONFIG).write_text(
+            kit_config.pinned_text(text, config, version, commit), encoding="utf-8"
+        )
     if version is None:
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
     elif update and before:
@@ -437,7 +494,9 @@ def check_verify_skill(root, texts, at):
     for i in range(1, len(parts) + 1):
         link = root.joinpath(*parts[:i])
         if link.is_symlink() and not link.exists():
-            return [f"link {Path(*parts[:i]).as_posix()} is broken; it points at {os.readlink(link)}"]
+            return [
+                f"link {Path(*parts[:i]).as_posix()} is broken; it points at {os.readlink(link)}"
+            ]
     if not path.is_file():
         return []
     try:
@@ -452,8 +511,12 @@ def check_verify_skill(root, texts, at):
     if path.resolve() in compared or "verify" not in texts:
         return []
     kit = words(texts["verify"])
-    return [f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}"
-            for b in found for here in [words("".join(lines[b.start + 1:b.end]))] if here != kit]
+    return [
+        f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}"
+        for b in found
+        for here in [words("".join(lines[b.start + 1 : b.end]))]
+        if here != kit
+    ]
 
 
 def check_blocks(root, texts, at):
@@ -462,8 +525,10 @@ def check_blocks(root, texts, at):
     for rel, lines, found in project_blocks(root):
         for block in found:
             if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
-                problems.append(f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, "
-                                "which every agent loads")
+                problems.append(
+                    f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, "
+                    "which every agent loads"
+                )
         problems += block_problems(rel, lines, found, texts, at)
     return problems
 
@@ -502,12 +567,18 @@ def pin_problems(releases, config):
     if not isinstance(version, str) or not version:
         return []
     if not RELEASE.fullmatch(version):
-        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run `epc update <version>`"]
+        return [
+            f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run `epc update <version>`"
+        ]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:
         return [f"{CONFIG}: {error}"]
-    return [] if resolved == commit else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
+    return (
+        []
+        if resolved == commit
+        else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
+    )
 
 
 def placed_folder(workspace, version, where):
@@ -515,8 +586,10 @@ def placed_folder(workspace, version, where):
     folder = launcher.version_tree(workspace.root, version)
     if folder is not None:
         return folder, []
-    return None, [f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
-                  f"run `epc install` {where}"]
+    return None, [
+        f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
+        f"run `epc install` {where}"
+    ]
 
 
 def pinned_blocks(workspace, config):
@@ -541,14 +614,19 @@ def checkout_problems(workspace, root):
     config = None
     try:
         _, config = kit_config.read(root)
-        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit and primary is None)]
+        problems += [
+            f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit and primary is None)
+        ]
         config = config if isinstance(config, dict) else None
     except Failure as error:
         problems.append(str(error))
     texts, at = None, None
     if config is not None and kit:
-        problems += [f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
-                     for key in kit_config.PIN if key in config]
+        problems += [
+            f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
+            for key in kit_config.PIN
+            if key in config
+        ]
         texts, at = kit_check.kit_blocks(root), "the kit's working tree"
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
@@ -567,8 +645,10 @@ def checkout_problems(workspace, root):
         problems += check_conventions(root, texts)
     claude = root / CLAUDE_MD
     if claude.is_symlink() and not claude.exists():
-        problems.append(f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; delete the link, then run "
-                        "`epc install`")
+        problems.append(
+            f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; delete the link, then run "
+            "`epc install`"
+        )
     elif not claude.exists():
         problems.append(f"{CLAUDE_MD} is missing; run `epc install`")
     elif not claude.is_file():
@@ -585,12 +665,17 @@ def handed_off(folder: Path, root: Path) -> list[str]:
     command = folder / INSTALLER
     env = {**environment.copy(), HANDED_OFF: "1"}
     try:
-        run = subprocess.run([str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True)
+        run = subprocess.run(
+            [str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True
+        )
     except OSError as error:
         return [f"cannot run {command}: {error.strerror}"]
     prefix = "epc doctor: "
-    found = [line[len(prefix):] for line in run.stderr.splitlines()
-             if line.startswith(prefix) and not FAILED.fullmatch(line[len(prefix):])]
+    found = [
+        line[len(prefix) :]
+        for line in run.stderr.splitlines()
+        if line.startswith(prefix) and not FAILED.fullmatch(line[len(prefix) :])
+    ]
     if run.returncode != 0 and not found:
         found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
     return found if run.returncode != 0 else []
@@ -602,8 +687,14 @@ def repo_checkout_problems(workspace, root):
         config = kit_config.read_object(root)
     except Failure:
         config = None
-    if (config is not None and workspace.version != layout.MAIN and not is_kit(root) and pins_commit(config)
-            and isinstance(config.get("version"), str) and RELEASE.fullmatch(config["version"])):
+    if (
+        config is not None
+        and workspace.version != layout.MAIN
+        and not is_kit(root)
+        and pins_commit(config)
+        and isinstance(config.get("version"), str)
+        and RELEASE.fullmatch(config["version"])
+    ):
         problems = pin_problems(Releases(), config)
         if problems:
             return problems
@@ -619,7 +710,10 @@ def workspace_pin_problems(workspace):
     """Returns (problems, the kit tree the workspace pins or None)."""
     label = f"the workspace's {CONFIG}"
     try:
-        problems = [f"{label}: {p}" for p in kit_config.workspace_problems(kit_config.read_object(workspace.root))]
+        problems = [
+            f"{label}: {p}"
+            for p in kit_config.workspace_problems(kit_config.read_object(workspace.root))
+        ]
     except Failure as error:
         return [f"{label}: {error}"], None
     version, commit = workspace.version, workspace.commit
@@ -629,9 +723,13 @@ def workspace_pin_problems(workspace):
         except launcher.Failure as error:
             return problems + [str(error)], None
     if not isinstance(version, str) or not version:
-        return problems + [f"{label} pins no version; run `epc install` at the workspace root"], None
+        return problems + [
+            f"{label} pins no version; run `epc install` at the workspace root"
+        ], None
     if not RELEASE.fullmatch(version):
-        return problems + [f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"], None
+        return problems + [
+            f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"
+        ], None
     if isinstance(commit, str) and commit:
         found = pin_problems(Releases(), {"version": version, "commit": commit})
         if found:
@@ -643,13 +741,23 @@ def workspace_pin_problems(workspace):
 def unused_versions(workspace):
     """No problem while a checkout's config fails to read."""
     unused, unread = sync.unused_versions(workspace)
-    return [] if unread else [f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
-                              "workspace pins; run `epc sync`" for folder in unused]
+    return (
+        []
+        if unread
+        else [
+            f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
+            "workspace pins; run `epc sync`"
+            for folder in unused
+        ]
+    )
 
 
 def moved_worktrees(workspace, repo, rel):
-    return [f"{rel}: git records the linked worktree {place} at {recorded}, outside the workspace, as after a "
-            "move of the workspace; run `epc sync`" for place, recorded in layout.moved_worktrees(workspace, repo)]
+    return [
+        f"{rel}: git records the linked worktree {place} at {recorded}, outside the workspace, as after a "
+        "move of the workspace; run `epc sync`"
+        for place, recorded in layout.moved_worktrees(workspace, repo)
+    ]
 
 
 def entry_doubles(workspace, repo, primary):
@@ -662,14 +770,22 @@ def entry_doubles(workspace, repo, primary):
         own = kit_config.as_object(kit_config.parse(run.stdout.decode(errors="replace")))
     except Failure:
         return []
-    return [f"the workspace's entry for {repo} holds {group}, which its {CONFIG} holds too; delete it from "
-            "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
+    return [
+        f"the workspace's entry for {repo} holds {group}, which its {CONFIG} holds too; delete it from "
+        "the entry"
+        for group in kit_config.GROUPS
+        if group in workspace.repos[repo] and group in own
+    ]
 
 
 def no_note(workspace, repo):
-    note = Path(os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)).as_posix()
-    return f"the unmanaged repo {repo} lacks its conventions note {note}; the deliver skill writes it before the " \
-           "repo's first feature"
+    note = Path(
+        os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)
+    ).as_posix()
+    return (
+        f"the unmanaged repo {repo} lacks its conventions note {note}; the deliver skill writes it before the "
+        "repo's first feature"
+    )
 
 
 def user_session(host, sessions):
@@ -677,6 +793,7 @@ def user_session(host, sessions):
     sessions holds a Session, or the error opening it, per host.
     Raises provider.HostError where it fails to open."""
     from epicycle import provider
+
     if host.name not in sessions:
         try:
             sessions[host.name] = provider.user_session(host)
@@ -692,9 +809,13 @@ def repo_settings(workspace, repo, sessions):
     An unmanaged repo, and one whose primary checkout is missing, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
+
     entry = workspace.repos[repo]
-    host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
+    host, name = (
+        provider.provider(kit_config.origin(entry))
+        if not kit_config.repo_problems(repo, entry)
         else (None, None)
+    )
     if host is None:
         return None
     try:
@@ -716,6 +837,7 @@ def unread_lines(name, found):
 
 def settings_lines(workspace, repo, rel, sessions):
     from epicycle import provider
+
     try:
         read = repo_settings(workspace, repo, sessions)
     except provider.HostError as error:
@@ -729,6 +851,7 @@ def settings_lines(workspace, repo, rel, sessions):
 def fork_lines(workspace, repo, rel, sessions):
     """Returns (problems, notices); a notice where the host's parent fails to read."""
     from epicycle import provider
+
     entry = workspace.repos[repo]
     if kit_config.repo_problems(repo, entry) or kit_config.upstream(entry) is None:
         return [], []
@@ -743,8 +866,10 @@ def fork_lines(workspace, repo, rel, sessions):
     if parent is not None and parent.lower() == upstream.lower():
         return [], []
     held = f"it forks {parent}" if parent else "it forks none"
-    return [f"{rel}: origin {name} is no fork of upstream {upstream}, {held}; list the repo origin forks as "
-            f"remotes.upstream in the workspace's {CONFIG}, or rename that remote"], []
+    return [
+        f"{rel}: origin {name} is no fork of upstream {upstream}, {held}; list the repo origin forks as "
+        f"remotes.upstream in the workspace's {CONFIG}, or rename that remote"
+    ], []
 
 
 def fix_settings(yes):
@@ -752,11 +877,16 @@ def fix_settings(yes):
     Returns 1 where a read or a change failed."""
     from epicycle import agent
     from epicycle import provider
+
     if agent.in_session():
-        raise Failure("the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
-                      "outside the agent session")
+        raise Failure(
+            "the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
+            "outside the agent session"
+        )
     if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Failure("--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked")
+        raise Failure(
+            "--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked"
+        )
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
@@ -804,16 +934,19 @@ def fix_settings(yes):
 
 def workspace_doctor(workspace):
     """Returns (problems, notices)."""
-    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
-                                 workspace.commit)
+    workspace = layout.Workspace(
+        Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
+    )
     problems, tree = workspace_pin_problems(workspace)
     problems += filter(None, [kit_config.git_problem()])
     notices = []
     if tree is not None:
         try:
             dry = harness.Harness(workspace, tree, dry=True).write()
-            problems += [f"the harness's {stale}; run `epc install` at the workspace root"
-                         for stale in dry.stale]
+            problems += [
+                f"the harness's {stale}; run `epc install` at the workspace root"
+                for stale in dry.stale
+            ]
             notices += [f"the harness: {note}" for note in dry.notes]
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
@@ -863,12 +996,21 @@ def app_lines(workspace):
     Applies to a workspace holding a repo whose origin is on GitHub."""
     from epicycle import agent
     from epicycle import provider
+
     repos = []
     for repo, entry in workspace.repos.items():
-        host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
+        host, name = (
+            provider.provider(kit_config.origin(entry))
+            if not kit_config.repo_problems(repo, entry)
             else (None, None)
+        )
         if host is provider.PROVIDERS[0]:
-            repos.append((Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix(), name))
+            repos.append(
+                (
+                    Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix(),
+                    name,
+                )
+            )
     return agent.doctor(workspace.root, repos) if repos else ([], [])
 
 
@@ -892,10 +1034,19 @@ def lock_problems():
     """No problem for a take that runs,
     or that still waits after LOCK_WAIT seconds, which doctor ends."""
     try:
-        take = subprocess.Popen(["epc", "lock", "--", "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+        take = subprocess.Popen(
+            ["epc", "lock", "--", "true"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
     except OSError as error:
-        return [f"the check lock: cannot run epc from PATH: {error.strerror or error}; run `{kit_hooks.INSTALL}`"]
+        return [
+            f"the check lock: cannot run epc from PATH: {error.strerror or error}; run `{kit_hooks.INSTALL}`"
+        ]
     try:
         err = take.communicate(timeout=LOCK_WAIT)[1]
     except subprocess.TimeoutExpired:
@@ -908,7 +1059,9 @@ def lock_problems():
     if take.returncode == 0:
         return []
     lines = [line.strip() for line in err.splitlines() if line.strip()]
-    return [f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {take.returncode}'}"]
+    return [
+        f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {take.returncode}'}"
+    ]
 
 
 def pin_label(version, commit):
@@ -925,11 +1078,15 @@ def doctor(fix: bool = False, yes: bool = False) -> int:
     if environment.INSTALLER.read() == "1":
         if place.root is None:
             raise Failure("examines a checkout; run it inside one")
-        return report(checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root)))
+        return report(
+            checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root))
+        )
     problems, notices = workspace_doctor(workspace)
     problems += lock_problems()
     pinned = pin_label(workspace.version, workspace.commit)
-    return report(problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned)
+    return report(
+        problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned
+    )
 
 
 def check(merge):
@@ -944,14 +1101,23 @@ def check(merge):
         raise Failure("runs inside a git checkout; cd into a checkout")
     if not (root / CONFIG).is_file() and repo is None:
         if found is not None:
-            raise Failure(f"{root} holds no {CONFIG}, and the workspace lists no repo of this checkout; "
-                          "run `epc repo add <url>`")
+            raise Failure(
+                f"{root} holds no {CONFIG}, and the workspace lists no repo of this checkout; "
+                "run `epc repo add <url>`"
+            )
         held = layout.stray_workspace(root)
-        raise Failure(f"{root} holds no {CONFIG}, and no workspace holds this checkout; "
-                      f"run `epc convert --worktrees {held}`" if held else
-                      f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`")
+        raise Failure(
+            f"{root} holds no {CONFIG}, and no workspace holds this checkout; "
+            f"run `epc convert --worktrees {held}`"
+            if held
+            else f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
+        )
     try:
-        commands = kit_config.load(root) if repo is None else kit_config.checkout_commands(place.workspace, repo, root)
+        commands = (
+            kit_config.load(root)
+            if repo is None
+            else kit_config.checkout_commands(place.workspace, repo, root)
+        )
     except Failure as error:
         raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
     command = commands.check_merge if merge else commands.check_commit
@@ -964,12 +1130,24 @@ def check(merge):
 
 # The commands that leave each git repository as it is; each other one refuses a git below
 # kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "next", "worktree list", "task view", "pr view", "issue view", "review view",
-             "agent token", "agent env", "check")
+READ_ONLY = (
+    "doctor",
+    "watch",
+    "next",
+    "worktree list",
+    "task view",
+    "pr view",
+    "issue view",
+    "review view",
+    "agent token",
+    "agent env",
+    "check",
+)
 
 
 def main() -> int:
     from epicycle import cli
+
     parser = cli.parser()
     args = parser.parse_args()
     if args.command == "doctor" and args.yes and not args.fix:
@@ -993,6 +1171,7 @@ def dispatch(args, label):
             kit_config.require_git()
         if args.command == "setup":
             from epicycle import setup
+
             try:
                 return setup.main(args)
             except setup.Failure as error:
@@ -1006,7 +1185,14 @@ def dispatch(args, label):
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort, clean_only=args.clean_only)
+            return worktree.merge(
+                args.branch,
+                args.base,
+                args.repos,
+                args.resume,
+                abort=args.abort,
+                clean_only=args.clean_only,
+            )
         if args.command == "worktree" and args.action == "check":
             return worktree.check(args.branch, args.repos)
         if args.command == "worktree" and args.action == "list":
@@ -1017,6 +1203,7 @@ def dispatch(args, label):
             return worktree.add(args.branch, args.repos, args.base, args.peers, take=args.take)
         if args.command == "task":
             from epicycle import tasks
+
             if args.action == "add":
                 return tasks.add(args.feature, args.title, args.file, args.after)
             if args.action == "edit":
@@ -1036,19 +1223,31 @@ def dispatch(args, label):
             return check(args.merge)
         if args.command == "next":
             from epicycle import steps
+
             return steps.main()
         if args.command == "autopilot":
             from epicycle import autopilot
+
             return autopilot.main(args.since)
         if args.command == "watch":
             from epicycle import watch
+
             return watch.main(args.prs, args.repo, args.since, Path.cwd())
         if args.command in ("pr", "issue"):
             from epicycle import items
+
             try:
                 if args.action == "needs":
-                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo,
-                                       args.assign)
+                    return items.needs(
+                        args.command,
+                        args.item,
+                        args.ask,
+                        args.done,
+                        args.text,
+                        args.topic,
+                        args.repo,
+                        args.assign,
+                    )
                 if args.action == "decide":
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
@@ -1064,12 +1263,21 @@ def dispatch(args, label):
                 raise Failure(str(error)) from None
         if args.command == "review":
             from epicycle import review
+
             if args.action == "record":
-                return review.record(args.item, args.outputs, args.files, args.branch, args.round, check_file=args.check)
+                return review.record(
+                    args.item,
+                    args.outputs,
+                    args.files,
+                    args.branch,
+                    args.round,
+                    check_file=args.check,
+                )
             return review.view(args.item)
         if args.command == "plan":
             from epicycle import items
             from epicycle import plan
+
             try:
                 if args.action == "move":
                     return plan.move(args.item, args.epic, args.before, args.backlog)
@@ -1081,12 +1289,14 @@ def dispatch(args, label):
         if args.command == "epic":
             from epicycle import epic
             from epicycle import items
+
             try:
                 return epic.main(args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "agent":
             from epicycle import agent
+
             if args.action == "env":
                 return agent.env(Path.cwd())
             if args.action == "setup":

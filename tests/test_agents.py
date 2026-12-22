@@ -27,7 +27,9 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(agents)
         for path in agents:
             with self.subTest(agent=path.name):
-                text = harness.codex_agent(f"agents/{path.name}", path.read_text(), f"agents/{path.name}")
+                text = harness.codex_agent(
+                    f"agents/{path.name}", path.read_text(), f"agents/{path.name}"
+                )
                 if tomllib is None:
                     self.assertIn("developer_instructions = ", text)
                     continue

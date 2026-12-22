@@ -29,9 +29,14 @@ def user(login):
 
 
 ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
-APPROVAL = {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
-            "require_code_owner_review": False, "require_last_push_approval": True,
-            "required_review_thread_resolution": False, "require_extra_approval_for_unattributed_changes": False}
+APPROVAL = {
+    "required_approving_review_count": 1,
+    "dismiss_stale_reviews_on_push": True,
+    "require_code_owner_review": False,
+    "require_last_push_approval": True,
+    "required_review_thread_resolution": False,
+    "require_extra_approval_for_unattributed_changes": False,
+}
 
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
@@ -41,8 +46,11 @@ def app_key():
     if not KEY:
         folder = Path(tempfile.mkdtemp(prefix="epicycle-key."))
         atexit.register(shutil.rmtree, folder, True)
-        subprocess.run(["openssl", "genrsa", "-out", str(folder / "app.pem"), "2048"], check=True,
-                       capture_output=True)
+        subprocess.run(
+            ["openssl", "genrsa", "-out", str(folder / "app.pem"), "2048"],
+            check=True,
+            capture_output=True,
+        )
         KEY.append((folder / "app.pem").read_text())
     return KEY[0]
 
@@ -61,7 +69,11 @@ class Handler(BaseHTTPRequestHandler):
         if now is None:
             return super().date_time_string(timestamp)
         return email.utils.format_datetime(
-            datetime.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc), usegmt=True)
+            datetime.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc
+            ),
+            usegmt=True,
+        )
 
     def send_header(self, keyword, value):
         if keyword != "Date" or not self.server.stub.dateless:
@@ -77,7 +89,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith(GIT):
             self.server.stub.serve_git(self)
             return
-        self.server.stub.authorizations.append(("GET", self.path.partition("?")[0], self.headers.get("Authorization")))
+        self.server.stub.authorizations.append(
+            ("GET", self.path.partition("?")[0], self.headers.get("Authorization"))
+        )
         self.path = self.server.stub.by_name(self.path)
         self.server.requests.append(self.path)
         if self.unavailable() or self.unauthorized():
@@ -115,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             if page * size < len(data):
                 following = urllib.parse.urlencode(dict(params, page=page + 1))
                 link = f'<http://127.0.0.1:{self.server.server_port}{self.server.stub.by_id(path)}?{following}>; rel="next"'
-            data = data[(page - 1) * size:page * size]
+            data = data[(page - 1) * size : page * size]
         body = json.dumps(data).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -130,7 +144,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def unauthorized(self):
         """Returns whether it answered 401 for a revoked token."""
-        revoked = (self.headers.get("Authorization") or "").removeprefix("Bearer ") in self.server.stub.revoked
+        revoked = (self.headers.get("Authorization") or "").removeprefix(
+            "Bearer "
+        ) in self.server.stub.revoked
         if revoked:
             self.answer(401, {"message": "Bad credentials"})
         return revoked
@@ -141,7 +157,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         patches = self.handled(self.server.patches)
-        self.write(lambda path, data: patches(path, data) if path in self.server.patches else self.patched(path, data))
+        self.write(
+            lambda path, data: (
+                patches(path, data) if path in self.server.patches else self.patched(path, data)
+            )
+        )
 
     def do_POST(self):
         if self.path.startswith(GIT):
@@ -171,11 +191,15 @@ class Handler(BaseHTTPRequestHandler):
         """Answers a refused path its server.refused[path] status, else handler(path, data),
         a (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
-        self.server.stub.authorizations.append((self.command, path, self.headers.get("Authorization")))
+        self.server.stub.authorizations.append(
+            (self.command, path, self.headers.get("Authorization"))
+        )
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable() or self.unauthorized():
             return
-        if not (path == "/graphql" and not str(data.get("query", "")).lstrip().startswith("mutation")):
+        if not (
+            path == "/graphql" and not str(data.get("query", "")).lstrip().startswith("mutation")
+        ):
             self.server.writes.append((path, data))
         stub = self.server.stub
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
@@ -184,8 +208,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
                     action()
-            answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
+            answered = (
+                (self.server.refused[path], {"message": "refused"})
+                if path in self.server.refused
                 else handler(path, data)
+            )
         finally:
             stub.acting = None
         if answered is None:
@@ -209,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_body(self, body):
         """Returns True where server.cut closed the connection halfway."""
         cut = self.server.cut and self.command == "GET"
-        self.wfile.write(body[:len(body) // 2] if cut else body)
+        self.wfile.write(body[: len(body) // 2] if cut else body)
         if cut:
             self.close_connection = True
         return cut
@@ -235,15 +262,29 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
 class HostStub:
     def __init__(self):
         self.server = Server(("127.0.0.1", 0), Handler)
-        self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
-        self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
+        self.server.answers, self.server.requests, self.server.writes, self.server.after = (
+            {},
+            [],
+            [],
+            {},
+        )
+        self.server.down, self.server.posts, self.server.refused, self.server.deletes = (
+            False,
+            {},
+            {},
+            {},
+        )
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
         self.server.unserved, self.server.meetings = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
-        self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
+        self.answers, self.requests, self.writes = (
+            self.server.answers,
+            self.server.requests,
+            self.server.writes,
+        )
         self.milestones, self.issues, self.pulls = {}, {}, {}
         # (repo, number) -> its id on the host; (repo, number) -> its sub-issues, each (repo, number).
         self.ids, self.subs = {}, {}
@@ -272,8 +313,10 @@ class HostStub:
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
         self.now, self.dateless = None, False
-        self.answers["/user"] = lambda params: {"login": self.login,
-                                                "type": "Bot" if self.login.endswith("[bot]") else "User"}
+        self.answers["/user"] = lambda params: {
+            "login": self.login,
+            "type": "Bot" if self.login.endswith("[bot]") else "User",
+        }
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         # authorizations: each request's (method, path as sent, Authorization header);
         # minted_for: minted token -> the owner of its installation.
@@ -329,18 +372,34 @@ class HostStub:
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
         if "milestone" in data and rest.isdigit():
-            found = next((m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None)
-            data = dict(data, milestone={"title": found["title"], "number": found["number"]} if found else None)
+            found = next(
+                (m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None
+            )
+            data = dict(
+                data,
+                milestone={"title": found["title"], "number": found["number"]} if found else None,
+            )
         if "status" in data and rest.isdigit():
             ended = {"Done": "completed", "Not planned": "not_planned"}
-            data = dict(data, status={"name": data["status"]}, state="closed" if data["status"] in ended else "open",
-                        state_reason=ended.get(data["status"]))
+            data = dict(
+                data,
+                status={"name": data["status"]},
+                state="closed" if data["status"] in ended else "open",
+                state_reason=ended.get(data["status"]),
+            )
         elif data.get("state") == "closed" and "status" in self.answers[path] and rest.isdigit():
-            data = dict(data, status={"name": "Not planned" if data.get("state_reason") == "not_planned" else "Done"})
+            data = dict(
+                data,
+                status={
+                    "name": "Not planned" if data.get("state_reason") == "not_planned" else "Done"
+                },
+            )
         if self.now is not None and rest.isdigit():
             data = dict(data, updated_at=self.now)
         if "body" in data and rest.isdigit():
-            self.record(repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z", self.actor())
+            self.record(
+                repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z", self.actor()
+            )
         self.answers[path].update(data)
         pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
         if pull is not None:
@@ -353,14 +412,33 @@ class HostStub:
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items.
         422 for a draft where the repo refuses one, and for a head and base an open PR holds."""
         if data.get("draft") and repo in self.no_drafts:
-            return 422, {"message": "Validation Failed",
-                         "errors": [{"message": "Draft pull requests are not supported in this repository."}]}
-        if any(entry["state"] == "open" and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
-               and entry["base"]["ref"] == data["base"] for entry in self.pulls.get(repo, {}).values()):
-            return 422, {"message": "Validation Failed", "errors": [{"message": "A pull request already exists"}]}
+            return 422, {
+                "message": "Validation Failed",
+                "errors": [
+                    {"message": "Draft pull requests are not supported in this repository."}
+                ],
+            }
+        if any(
+            entry["state"] == "open"
+            and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
+            and entry["base"]["ref"] == data["base"]
+            for entry in self.pulls.get(repo, {}).values()
+        ):
+            return 422, {
+                "message": "Validation Failed",
+                "errors": [{"message": "A pull request already exists"}],
+            }
         number = max(self.issues.get(repo, {0: None})) + 1
-        self.pull(repo, number, self.actor(), base=data["base"], head=data["head"], draft=bool(data.get("draft")),
-                  title=data.get("title", ""), body=data.get("body", ""))
+        self.pull(
+            repo,
+            number,
+            self.actor(),
+            base=data["base"],
+            head=data["head"],
+            draft=bool(data.get("draft")),
+            title=data.get("title", ""),
+            body=data.get("body", ""),
+        )
         return 201, self.pulls[repo][number]
 
     def create_issue(self, repo, data):
@@ -369,19 +447,36 @@ class HostStub:
         422 for a type the repo's enabled issue types lack."""
         kind = data.get("type")
         if kind is not None and kind not in self.types.get(repo, ()):
-            return 422, {"message": "Validation Failed", "errors": [{"message": f"type {kind} is not offered"}]}
+            return 422, {
+                "message": "Validation Failed",
+                "errors": [{"message": f"type {kind} is not offered"}],
+            }
         number = max(self.issues.get(repo, {0: None})) + 1
-        milestone = next((m["title"] for m in self.milestones.get(repo, ()) if m["number"] == data.get("milestone")),
-                         None)
-        self.issue(repo, number, self.actor(), title=data.get("title", ""), body=data.get("body", ""),
-                   milestone=milestone)
+        milestone = next(
+            (
+                m["title"]
+                for m in self.milestones.get(repo, ())
+                if m["number"] == data.get("milestone")
+            ),
+            None,
+        )
+        self.issue(
+            repo,
+            number,
+            self.actor(),
+            title=data.get("title", ""),
+            body=data.get("body", ""),
+            milestone=milestone,
+        )
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
 
     def issue_types(self, repo, *names, enabled=True):
         self.types[repo] = names if enabled else ()
-        self.answers[f"/repos/{repo}/issue-types"] = [{"id": index, "name": name, "is_enabled": enabled}
-                                                      for index, name in enumerate(names, 1)]
+        self.answers[f"/repos/{repo}/issue-types"] = [
+            {"id": index, "name": name, "is_enabled": enabled}
+            for index, name in enumerate(names, 1)
+        ]
 
     def by_id(self, path):
         match = re.match(r"/repos/([^/]+/[^/]+)(.*)", path)
@@ -393,8 +488,11 @@ class HostStub:
     def by_name(self, path):
         match = re.match(r"/repositories/([0-9]+)(.*)", path)
         names = {number: repo for repo, number in self.repo_ids.items()}
-        return f"/repos/{names[int(match.group(1))]}{match.group(2)}" if match and int(match.group(1)) in names \
+        return (
+            f"/repos/{names[int(match.group(1))]}{match.group(2)}"
+            if match and int(match.group(1)) in names
             else path
+        )
 
     def actor(self):
         return self.acting or self.login
@@ -423,13 +521,20 @@ sys.exit(answer["status"])
             return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
         if args == ["auth", "token"]:
             return {"status": 1, "stdout": "", "stderr": "no oauth token found for github.com\n"}
-        return {"status": 1, "stdout": "", "stderr": f"stub gh: unknown command: {' '.join(args)}\n"}
+        return {
+            "status": 1,
+            "stdout": "",
+            "stderr": f"stub gh: unknown command: {' '.join(args)}\n",
+        }
 
     def assignees(self, repo, number, data, add):
         entry = self.issues[repo][number]
         held = [held["login"] for held in entry["assignees"]]
-        logins = held + [login for login in data["assignees"] if login not in held] if add \
+        logins = (
+            held + [login for login in data["assignees"] if login not in held]
+            if add
             else [login for login in held if login not in data["assignees"]]
+        )
         entry["assignees"] = [user(login) for login in logins]
         if number in self.pulls.get(repo, {}):
             self.pulls[repo][number]["assignees"] = entry["assignees"]
@@ -439,8 +544,13 @@ sys.exit(answer["status"])
         config, cache, gh = self.xdg / "config", self.xdg / "cache", self.xdg / "gh"
         for folder in (config, cache, gh):
             folder.mkdir(exist_ok=True)
-        return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token, "XDG_CONFIG_HOME": str(config),
-                "XDG_CACHE_HOME": str(cache), "GH_CONFIG_DIR": str(gh)}
+        return {
+            "EPICYCLE_GITHUB_API": self.url,
+            "GH_TOKEN": token,
+            "XDG_CONFIG_HOME": str(config),
+            "XDG_CACHE_HOME": str(cache),
+            "GH_CONFIG_DIR": str(gh),
+        }
 
     def app_env(self, number=1):
         return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
@@ -453,13 +563,23 @@ sys.exit(answer["status"])
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
         self.bot_app(slug, owner, number)
-        self.answers[f"/users/{slug}%5Bbot%5D"] = {"login": f"{slug}[bot]", "id": bot, "type": "Bot"}
+        self.answers[f"/users/{slug}%5Bbot%5D"] = {
+            "login": f"{slug}[bot]",
+            "id": bot,
+            "type": "Bot",
+        }
         self.bot = f"{slug}[bot]"
-        for path in [path for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+/installation", path)]:
+        for path in [
+            path for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+/installation", path)
+        ]:
             del self.answers[path]
         self.everywhere = installed is True
         if installed is True:
-            installed = [path[len("/repos/"):] for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+", path)]
+            installed = [
+                path[len("/repos/") :]
+                for path in self.answers
+                if re.fullmatch(r"/repos/[^/]+/[^/]+", path)
+            ]
         self.installations, self.expires = {}, expires
         for account in sorted({repo.split("/")[0] for repo in installed}):
             self.installation(account)
@@ -468,8 +588,14 @@ sys.exit(answer["status"])
 
     def installation(self, account):
         number = 100 + len(self.installations)
-        self.installations[account] = {"id": number, "account": user(account), "app_slug": self.answers["/app"]["slug"]}
-        self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(self.expires, account)
+        self.installations[account] = {
+            "id": number,
+            "account": user(account),
+            "app_slug": self.answers["/app"]["slug"],
+        }
+        self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
+            self.expires, account
+        )
 
     def install(self, repo):
         account = repo.split("/")[0]
@@ -478,9 +604,17 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/installation"] = self.installations[account]
 
     def conversion(self, code, number, slug, pem, owner=None):
-        self.server.posts[f"/app-manifests/{code}/conversions"] = lambda data: (201, {
-            "id": number, "slug": slug, "name": slug, "pem": pem, "owner": user(owner or self.login),
-            "html_url": f"https://github.com/apps/{slug}"})
+        self.server.posts[f"/app-manifests/{code}/conversions"] = lambda data: (
+            201,
+            {
+                "id": number,
+                "slug": slug,
+                "name": slug,
+                "pem": pem,
+                "owner": user(owner or self.login),
+                "html_url": f"https://github.com/apps/{slug}",
+            },
+        )
 
     def bot_app(self, slug, owner, number=2):
         self.answers[f"/apps/{slug}"] = {"id": number, "slug": slug, "owner": user(owner)}
@@ -494,7 +628,7 @@ sys.exit(answer["status"])
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
-        match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT):])
+        match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT) :])
         remote = self.remotes.get(match.group(1)) if match else None
         body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
         if remote is None:
@@ -502,7 +636,7 @@ sys.exit(answer["status"])
             return
         password = None
         if auth and auth.startswith("Basic "):
-            password = base64.b64decode(auth[len("Basic "):]).decode().partition(":")[2]
+            password = base64.b64decode(auth[len("Basic ") :]).decode().partition(":")[2]
         if "git-receive-pack" in handler.path and password not in self.minted:
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
@@ -510,15 +644,26 @@ sys.exit(answer["status"])
             handler.end_headers()
             return
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(GIT_PROJECT_ROOT=str(remote.parent), GIT_HTTP_EXPORT_ALL="1", GIT_CONFIG_NOSYSTEM="1",
-                   GIT_CONFIG_GLOBAL=str(GITCONFIG), PATH_INFO="/" + remote.name + match.group(2),
-                   QUERY_STRING=query, REQUEST_METHOD=handler.command, REMOTE_USER="stub", REMOTE_ADDR="127.0.0.1",
-                   CONTENT_TYPE=handler.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)),
-                   HTTP_CONTENT_ENCODING=handler.headers.get("Content-Encoding", ""))
+        env.update(
+            GIT_PROJECT_ROOT=str(remote.parent),
+            GIT_HTTP_EXPORT_ALL="1",
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=str(GITCONFIG),
+            PATH_INFO="/" + remote.name + match.group(2),
+            QUERY_STRING=query,
+            REQUEST_METHOD=handler.command,
+            REMOTE_USER="stub",
+            REMOTE_ADDR="127.0.0.1",
+            CONTENT_TYPE=handler.headers.get("Content-Type", ""),
+            CONTENT_LENGTH=str(len(body)),
+            HTTP_CONTENT_ENCODING=handler.headers.get("Content-Encoding", ""),
+        )
         run = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True)
         head, _, answer = run.stdout.partition(b"\r\n\r\n")
         headers = [line.partition(":") for line in head.decode().split("\r\n") if line]
-        status = next((int(value.split()[0]) for key, _, value in headers if key.lower() == "status"), 200)
+        status = next(
+            (int(value.split()[0]) for key, _, value in headers if key.lower() == "status"), 200
+        )
         handler.send_response(status)
         for key, _, value in headers:
             if key.lower() != "status":
@@ -528,35 +673,66 @@ sys.exit(answer["status"])
         handler.wfile.write(answer)
 
     def mint(self, expires, account=None):
-        now = datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) \
-            if self.now else datetime.datetime.now(datetime.timezone.utc)
+        now = (
+            datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc
+            )
+            if self.now
+            else datetime.datetime.now(datetime.timezone.utc)
+        )
         self.minted.append(f"ghs_minted{len(self.minted) + 1}")
         self.minted_for[self.minted[-1]] = account
         stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return 201, {"token": self.minted[-1], "expires_at": stamp}
 
-    def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
-              created=None):
+    def issue(
+        self,
+        repo,
+        number,
+        author,
+        title="",
+        body="",
+        assignees=(),
+        milestone=None,
+        state="open",
+        created=None,
+    ):
         """An issue stamped at created (default: now, else 2026-01-01), its body unedited.
         milestone names the title of one of repo's milestones, or any title."""
         self.edits.pop((repo, number), None)
-        number_of = next((m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0)
+        number_of = next(
+            (m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0
+        )
         created = created or self.now or "2026-01-01T00:00:00Z"
         entry = self.answers[f"/repos/{repo}/issues/{number}"] = {
-            "number": number, "title": title, "body": body, "state": state, "user": user(author),
-            "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
+            "number": number,
+            "title": title,
+            "body": body,
+            "state": state,
+            "user": user(author),
+            "assignees": [user(login) for login in assignees],
+            "labels": [],
+            "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
-            "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}",
+            "created_at": created,
+            "updated_at": created,
+            "repository_url": f"{self.url}/repos/{repo}",
             "id": self.ids.setdefault((repo, number), 1000 + len(self.ids)),
-            "author_association": self.associated(repo, author)}
+            "author_association": self.associated(repo, author),
+        }
         self.issues.setdefault(repo, {})[number] = entry
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
         self.server.posts[comments] = lambda data: self.post_comment(repo, number, data)
-        self.server.posts[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda data: self.add_sub(repo, number, data)
-        self.server.patches[f"/repos/{repo}/issues/{number}/sub_issues/priority"] = \
-            lambda data: self.move_sub(repo, number, data)
-        self.server.deletes[f"/repos/{repo}/issues/{number}/sub_issue"] = lambda data: self.remove_sub(repo, number, data)
+        self.server.posts[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda data: self.add_sub(
+            repo, number, data
+        )
+        self.server.patches[f"/repos/{repo}/issues/{number}/sub_issues/priority"] = lambda data: (
+            self.move_sub(repo, number, data)
+        )
+        self.server.deletes[f"/repos/{repo}/issues/{number}/sub_issue"] = lambda data: (
+            self.remove_sub(repo, number, data)
+        )
         self.answers.setdefault(f"/repos/{repo}/issues/{number}/events", [])
         assignees = f"/repos/{repo}/issues/{number}/assignees"
         self.server.posts[assignees] = lambda data: self.assignees(repo, number, data, True)
@@ -573,12 +749,20 @@ sys.exit(answer["status"])
 
     def listed_issues(self, repo, params):
         state = params.get("state", "open")
-        found = [entry for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
-                 if state in ("all", entry["state"]) and entry["updated_at"] >= params.get("since", "")
-                 and ("milestone" not in params
-                      or str((entry["milestone"] or {}).get("number")) == params["milestone"])]
+        found = [
+            entry
+            for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
+            if state in ("all", entry["state"])
+            and entry["updated_at"] >= params.get("since", "")
+            and (
+                "milestone" not in params
+                or str((entry["milestone"] or {}).get("number")) == params["milestone"]
+            )
+        ]
         if params.get("sort") == "updated":
-            found.sort(key=lambda entry: entry["updated_at"], reverse=params.get("direction") != "asc")
+            found.sort(
+                key=lambda entry: entry["updated_at"], reverse=params.get("direction") != "asc"
+            )
         return found
 
     def edit(self, repo, number, time=None, editor=None, **fields):
@@ -597,7 +781,9 @@ sys.exit(answer["status"])
             self.record(repo, number, fields["body"], time, editor or self.login)
         entry.update(fields, updated_at=time)
         if pull is not None:
-            pull.update({name: value for name, value in fields.items() if name in pull}, updated_at=time)
+            pull.update(
+                {name: value for name, value in fields.items() if name in pull}, updated_at=time
+            )
 
     def judge(self, repo, number, mergeable):
         """Sets the PR's mergeable on its own read alone, as the host does:
@@ -616,7 +802,13 @@ sys.exit(answer["status"])
             return {"login": login.removesuffix("[bot]"), "__typename": "Bot" if bot else "User"}
 
         if not edits:
-            edits.append({"editedAt": entry["created_at"], "diff": entry["body"], "editor": actor(entry["user"]["login"])})
+            edits.append(
+                {
+                    "editedAt": entry["created_at"],
+                    "diff": entry["body"],
+                    "editor": actor(entry["user"]["login"]),
+                }
+            )
         edits.insert(0, {"editedAt": time, "diff": body, "editor": actor(editor)})
 
     def graphql(self, data):
@@ -626,7 +818,10 @@ sys.exit(answer["status"])
         after the cursor after."""
         if self.rate_limited:
             self.rate_limited -= 1
-            return 200, {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+            return 200, {
+                "data": None,
+                "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}],
+            }
         if data["query"].lstrip().startswith("mutation"):
             return self.mutation(data)
         self.graphql_queries += 1
@@ -638,19 +833,36 @@ sys.exit(answer["status"])
         edits = self.edits.get((repo, variables["number"]), [])
         start = int(variables.get("after") or 0)
         end = start + self.edits_page
-        return 200, {"data": {"repository": {"issueOrPullRequest": {
-            "body": entry["body"], "userContentEdits": {
-                "nodes": edits[start:end], "pageInfo": {"hasNextPage": end < len(edits), "endCursor": str(end)}}}}}}
+        return 200, {
+            "data": {
+                "repository": {
+                    "issueOrPullRequest": {
+                        "body": entry["body"],
+                        "userContentEdits": {
+                            "nodes": edits[start:end],
+                            "pageInfo": {"hasNextPage": end < len(edits), "endCursor": str(end)},
+                        },
+                    }
+                }
+            }
+        }
 
     def mutation(self, data):
         draft = "convertPullRequestToDraft" in data["query"]
         found = self.nodes.get(data["variables"].get("id"))
         if found is None:
-            return 200, {"data": None, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]}
+            return 200, {
+                "data": None,
+                "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}],
+            }
         repo, number = found
         if draft and repo in self.no_drafts:
-            return 200, {"data": None, "errors": [{"message": "Draft pull requests are not supported in this "
-                                                              "repository."}]}
+            return 200, {
+                "data": None,
+                "errors": [
+                    {"message": "Draft pull requests are not supported in this repository."}
+                ],
+            }
         self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = draft
         name = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
         return 200, {"data": {name: {"pullRequest": {"isDraft": draft}}}}
@@ -660,7 +872,9 @@ sys.exit(answer["status"])
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
+    def event(
+        self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields
+    ):
         """An event of the item by actor (default: the login the current write acts as), stamped:
         closed, reopened, merged, assigned, renamed, ….
         An assignment by assigner (default: actor) of the login assignee (default: the assigner)
@@ -672,11 +886,25 @@ sys.exit(answer["status"])
             fields.update(assigner=doer, assignee=assignee)
             doer = assignee
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
-            {"event": kind, "created_at": time, "actor": doer, **fields})
+            {"event": kind, "created_at": time, "actor": doer, **fields}
+        )
         self.stamp(repo, number, time)
 
-    def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
-             sha=None, merge_commit=None, mergeable=True, **fields):
+    def pull(
+        self,
+        repo,
+        number,
+        author,
+        base="main",
+        head="feature",
+        head_repo=None,
+        draft=False,
+        merged=False,
+        sha=None,
+        merge_commit=None,
+        mergeable=True,
+        **fields,
+    ):
         """A PR; its author as a reviewer is refused.
         head_repo names the repo of a fork's head (default: repo).
         A merged PR is closed; merge_commit is its merge_commit_sha.
@@ -693,11 +921,29 @@ sys.exit(answer["status"])
         node = f"PR_{len(self.nodes) + 1}"
         self.nodes[node] = (repo, number)
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
-            "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
-            "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
-            "merge_commit_sha": merge_commit, "mergeable": mergeable,
-            **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
-                                              "created_at", "updated_at", "author_association")}}
+            "number": number,
+            "node_id": node,
+            "draft": draft,
+            "base": {"ref": base, "repo": {"full_name": repo}},
+            "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}},
+            "merged_at": merged_at,
+            "merge_commit_sha": merge_commit,
+            "mergeable": mergeable,
+            **{
+                name: entry[name]
+                for name in (
+                    "state",
+                    "title",
+                    "body",
+                    "user",
+                    "assignees",
+                    "milestone",
+                    "created_at",
+                    "updated_at",
+                    "author_association",
+                )
+            },
+        }
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
@@ -722,31 +968,52 @@ sys.exit(answer["status"])
         pull = self.pulls[repo][number]
         key = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[key]["users"] = pull["requested_reviewers"] = [
-            held for held in self.answers[key]["users"] if held["login"] not in data.get("reviewers", ())]
+            held
+            for held in self.answers[key]["users"]
+            if held["login"] not in data.get("reviewers", ())
+        ]
         return 200, pull
 
     def reviewers(self, repo, number):
-        return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]
+        return [
+            held["login"]
+            for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]
+        ]
 
     def commit(self, repo, sha, time, workflows=None):
         """A commit at time with no checks.
         workflows, where given, are the files of .github/workflows at every head of repo:
         names, or a dict of name -> text for each file's contents."""
-        self.answers[f"/repos/{repo}/commits/{sha}"] = {"sha": sha, "commit": {"committer": {"date": time}}}
-        self.answers.setdefault(f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
-        self.answers.setdefault(f"/repos/{repo}/commits/{sha}/status", {"state": "pending", "statuses": []})
+        self.answers[f"/repos/{repo}/commits/{sha}"] = {
+            "sha": sha,
+            "commit": {"committer": {"date": time}},
+        }
+        self.answers.setdefault(
+            f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []}
+        )
+        self.answers.setdefault(
+            f"/repos/{repo}/commits/{sha}/status", {"state": "pending", "statuses": []}
+        )
         if workflows is not None:
             self.answers[f"/repos/{repo}/contents/.github/workflows"] = [
-                {"name": name, "path": f".github/workflows/{name}", "type": "file"} for name in workflows]
-            for name, text in (workflows.items() if isinstance(workflows, dict) else ()):
+                {"name": name, "path": f".github/workflows/{name}", "type": "file"}
+                for name in workflows
+            ]
+            for name, text in workflows.items() if isinstance(workflows, dict) else ():
                 self.answers[f"/repos/{repo}/contents/.github/workflows/{name}"] = {
-                    "name": name, "path": f".github/workflows/{name}", "type": "file", "encoding": "base64",
-                    "content": base64.b64encode(text.encode()).decode()}
+                    "name": name,
+                    "path": f".github/workflows/{name}",
+                    "type": "file",
+                    "encoding": "base64",
+                    "content": base64.b64encode(text.encode()).decode(),
+                }
 
     def push(self, repo, number, sha, pusher, time=None):
         time = time or self.now
         self.commit(repo, sha, time)
-        self.answers[f"/repos/{repo}/commits/{sha}"].update(author=user(pusher), committer=user(pusher))
+        self.answers[f"/repos/{repo}/commits/{sha}"].update(
+            author=user(pusher), committer=user(pusher)
+        )
         self.pulls[repo][number]["head"]["sha"] = sha
         self.stamp(repo, number, time)
 
@@ -757,8 +1024,11 @@ sys.exit(answer["status"])
             run = {"name": name}
             runs.append(run)
             self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["total_count"] = len(runs)
-        run.update(status=status, conclusion=conclusion if status == "completed" else None,
-                   completed_at=(time or self.now) if status == "completed" else None)
+        run.update(
+            status=status,
+            conclusion=conclusion if status == "completed" else None,
+            completed_at=(time or self.now) if status == "completed" else None,
+        )
 
     def status(self, repo, sha, context, state, time=None):
         statuses = self.answers[f"/repos/{repo}/commits/{sha}/status"]["statuses"]
@@ -773,17 +1043,40 @@ sys.exit(answer["status"])
         quoted = urllib.parse.quote(branch, safe="")
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
             {"type": "pull_request", "parameters": {}},
-            {"type": "required_status_checks",
-             "parameters": {"required_status_checks": [{"context": name} for name in ruleset]}}]
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": name} for name in ruleset]},
+            },
+        ]
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {
-            "name": branch, "protected": bool(protection or protection_checks),
-            "protection": {"required_status_checks": {
-                "contexts": list(protection), "checks": [{"context": name, "app_id": None}
-                                                         for name in protection_checks]}}}
+            "name": branch,
+            "protected": bool(protection or protection_checks),
+            "protection": {
+                "required_status_checks": {
+                    "contexts": list(protection),
+                    "checks": [{"context": name, "app_id": None} for name in protection_checks],
+                }
+            },
+        }
 
-    def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
-                 protection=None, limits=(ADMIN_ROLE,), approval=APPROVAL, limit_rules=(), limit_enforcement="active",
-                 actions_approve=False, workflow_permissions="read", **fields):
+    def settings(
+        self,
+        repo,
+        branch="main",
+        sha="f" * 40,
+        merged=True,
+        reported=(),
+        rules=(),
+        bypass=(),
+        protection=None,
+        limits=(ADMIN_ROLE,),
+        approval=APPROVAL,
+        limit_rules=(),
+        limit_enforcement="active",
+        actions_approve=False,
+        workflow_permissions="read",
+        **fields,
+    ):
         """repo's settings, the kit's where unnamed.
         fields override the repo answer's; None leaves one out.
         branch: the default branch.
@@ -802,40 +1095,87 @@ sys.exit(answer["status"])
         A POST of a ruleset creates it, its rules given on the default branch.
         A PUT of the Actions workflow permissions sets the fields it holds."""
         answer = self.answers[f"/repos/{repo}"]
-        answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
-                      allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
+        answer.update(
+            default_branch=branch,
+            allow_merge_commit=True,
+            allow_squash_merge=False,
+            allow_rebase_merge=False,
+            allow_auto_merge=False,
+            delete_branch_on_merge=True,
+            has_issues=True,
+        )
         self.server.posts[f"/repos/{repo}/rulesets"] = lambda data: self.create_ruleset(repo, data)
         self.answers[f"/repos/{repo}/rulesets"] = lambda params: [
-            {field: entry[field] for field in ("id", "name", "source_type", "enforcement", "target") if field in entry}
+            {
+                field: entry[field]
+                for field in ("id", "name", "source_type", "enforcement", "target")
+                if field in entry
+            }
             for entry in self.rulesets(repo)
-            if params.get("includes_parents") != "false" or entry["source_type"] == "Repository"]
+            if params.get("includes_parents") != "false" or entry["source_type"] == "Repository"
+        ]
         answer.update(fields)
         for name in [name for name, value in answer.items() if value is None]:
             del answer[name]
         workflow = f"/repos/{repo}/actions/permissions/workflow"
-        self.answers[workflow] = {"default_workflow_permissions": workflow_permissions,
-                                  "can_approve_pull_request_reviews": actions_approve}
+        self.answers[workflow] = {
+            "default_workflow_permissions": workflow_permissions,
+            "can_approve_pull_request_reviews": actions_approve,
+        }
         self.server.puts[workflow] = lambda data: self.update_workflow(workflow, data)
         quoted = urllib.parse.quote(branch, safe="")
         limit = [] if approval is None else [{"type": "pull_request", "parameters": dict(approval)}]
         limit += [{"type": kind} for kind in limit_rules]
-        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
-            {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
-            {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0} for rule in limit
-            if limits is not None and limit_enforcement == "active"] + [
-            {"type": "required_status_checks", "ruleset_id": 1,
-             "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
-        self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, "source_type": "Repository", **({} if bypass is None else {
-            "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = (
+            [{"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules]
+            + [
+                {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0}
+                for rule in limit
+                if limits is not None and limit_enforcement == "active"
+            ]
+            + [
+                {
+                    "type": "required_status_checks",
+                    "ruleset_id": 1,
+                    "parameters": {
+                        "required_status_checks": [{"context": name} for name in reported]
+                    },
+                }
+            ]
+        )
+        self.answers[f"/repos/{repo}/rulesets/1"] = {
+            "id": 1,
+            "source_type": "Repository",
+            **(
+                {}
+                if bypass is None
+                else {
+                    "bypass_actors": [
+                        {"actor_type": actor, "bypass_mode": "always"} for actor in bypass
+                    ]
+                }
+            ),
+        }
         self.answers.pop(f"/repos/{repo}/rulesets/0", None)
         if limits is not None:
             self.answers[f"/repos/{repo}/rulesets/0"] = {
-                "id": 0, "name": "agent limits", "source_type": "Repository", "enforcement": limit_enforcement,
-                "target": "branch", "bypass_actors": list(limits), "rules": limit,
-                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}}
-            self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(repo, 0, data)
-        self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
-                                                            "protection": {"required_status_checks": {"contexts": []}}}
+                "id": 0,
+                "name": "agent limits",
+                "source_type": "Repository",
+                "enforcement": limit_enforcement,
+                "target": "branch",
+                "bypass_actors": list(limits),
+                "rules": limit,
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            }
+            self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(
+                repo, 0, data
+            )
+        self.answers[f"/repos/{repo}/branches/{quoted}"] = {
+            "name": branch,
+            "protected": True,
+            "protection": {"required_status_checks": {"contexts": []}},
+        }
         if merged is True:
             merged = max(self.issues.get(repo, {0: None})) + 1
         if merged is not None:
@@ -849,8 +1189,11 @@ sys.exit(answer["status"])
             return
         self.answers[path] = {
             "required_pull_request_reviews": {"required_approving_review_count": 0},
-            "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False},
-            "enforce_admins": {"enabled": True}, **(protection or {})}
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "enforce_admins": {"enabled": True},
+            **(protection or {}),
+        }
         for name in [name for name, value in self.answers[path].items() if value is None]:
             del self.answers[path][name]
 
@@ -860,62 +1203,107 @@ sys.exit(answer["status"])
 
     def rulesets(self, repo):
         prefix = f"/repos/{repo}/rulesets/"
-        return sorted((entry for path, entry in self.answers.items() if path.startswith(prefix)),
-                      key=lambda entry: entry["id"])
+        return sorted(
+            (entry for path, entry in self.answers.items() if path.startswith(prefix)),
+            key=lambda entry: entry["id"],
+        )
 
     def org_ruleset(self, repo, name):
         """A ruleset of repo's organization named name, with no rule.
         Its repo path refuses a PUT."""
         number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
         self.answers[f"/repos/{repo}/rulesets/{number}"] = {
-            "id": number, "name": name, "source_type": "Organization", "enforcement": "active", "target": "branch",
-            "bypass_actors": [], "conditions": {}, "rules": []}
+            "id": number,
+            "name": name,
+            "source_type": "Organization",
+            "enforcement": "active",
+            "target": "branch",
+            "bypass_actors": [],
+            "conditions": {},
+            "rules": [],
+        }
 
     def create_ruleset(self, repo, data):
         """POST /repos/<repo>/rulesets: a ruleset numbered after repo's.
         Its rules apply on the default branch while it is active and includes it.
         422 for a name another of the repo's own rulesets holds, as GitHub answers."""
-        if any(entry.get("name") == data.get("name") for entry in self.rulesets(repo)
-               if entry["source_type"] == "Repository"):
+        if any(
+            entry.get("name") == data.get("name")
+            for entry in self.rulesets(repo)
+            if entry["source_type"] == "Repository"
+        ):
             return 422, {"message": "Validation Failed", "errors": ["Name must be unique"]}
         number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
-        self.server.puts[f"/repos/{repo}/rulesets/{number}"] = lambda data: self.update_ruleset(repo, number, data)
+        self.server.puts[f"/repos/{repo}/rulesets/{number}"] = lambda data: self.update_ruleset(
+            repo, number, data
+        )
         return self.update_ruleset(repo, number, data, 201)
 
     def update_ruleset(self, repo, number, data, status=200):
         """PUT /repos/<repo>/rulesets/<id>: replaces the ruleset.
         Its rules apply on the default branch while it is an active branch ruleset including it."""
-        self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(data, id=number, source_type="Repository")
+        self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(
+            data, id=number, source_type="Repository"
+        )
         branch = urllib.parse.quote(self.answers[f"/repos/{repo}"]["default_branch"], safe="")
         path = f"/repos/{repo}/rules/branches/{branch}"
         include = ((data.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
-        given = data.get("enforcement") == "active" and data.get("target") == "branch" \
+        given = (
+            data.get("enforcement") == "active"
+            and data.get("target") == "branch"
             and ("~DEFAULT_BRANCH" in include or "~ALL" in include)
-        self.answers[path] = [rule for rule in self.answers[path] if rule.get("ruleset_id") != number] + [
+        )
+        self.answers[path] = [
+            rule for rule in self.answers[path] if rule.get("ruleset_id") != number
+        ] + [
             {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": number}
-            for rule in data["rules"] if given]
+            for rule in data["rules"]
+            if given
+        ]
         return status, dict(data, id=number, source_type="Repository")
 
     def listed_pulls(self, repo, params):
         state = params.get("state", "open")
-        return [entry for _, entry in sorted(self.pulls.get(repo, {}).items(), reverse=True)
-                if state in ("all", entry["state"]) and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
-                and ("head" not in params or params["head"] == f"{entry['head']['repo']['full_name'].split('/')[0]}:"
-                     f"{entry['head']['ref']}")]
+        return [
+            entry
+            for _, entry in sorted(self.pulls.get(repo, {}).items(), reverse=True)
+            if state in ("all", entry["state"])
+            and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
+            and (
+                "head" not in params
+                or params["head"]
+                == f"{entry['head']['repo']['full_name'].split('/')[0]}:{entry['head']['ref']}"
+            )
+        ]
 
     def milestone(self, repo, number, title, description="", state="open"):
         self.milestones.setdefault(repo, []).append(
-            {"number": number, "title": title, "description": description, "state": state})
+            {"number": number, "title": title, "description": description, "state": state}
+        )
 
-    def feature(self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"):
+    def feature(
+        self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"
+    ):
         """An open feature issue titled for branch with task lines,
         and its PR numbered pull when given: ready unless draft, its Closes line naming the issue."""
         owned = f"- Owner: `{owner}`\n\n" if owner else ""
-        self.issue(repo, number, author, title=f"`{branch}`: a feature",
-                   body=f"{owned}## Tasks\n\n- [ ] repo#{number}.1 First: Planned\n- [ ] repo#{number}.2 Second: Planned")
+        self.issue(
+            repo,
+            number,
+            author,
+            title=f"`{branch}`: a feature",
+            body=f"{owned}## Tasks\n\n- [ ] repo#{number}.1 First: Planned\n- [ ] repo#{number}.2 Second: Planned",
+        )
         if pull is not None:
-            self.pull(repo, pull, author, head=branch, draft=draft, sha=sha, body=f"- Closes #{number}\n\n"
-                      "## Needs attention\n\nNothing: ready to merge.")
+            self.pull(
+                repo,
+                pull,
+                author,
+                head=branch,
+                draft=draft,
+                sha=sha,
+                body=f"- Closes #{number}\n\n## Needs attention\n\nNothing: ready to merge.",
+            )
 
     def epic(self, repo, number, *subs):
         """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
@@ -925,17 +1313,28 @@ sys.exit(answer["status"])
 
     def review_record(self, repo, number, sha):
         """The feature review record of PR number that lets the review gates of epc pr ready pass on sha."""
-        data = {"review": "feature", "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}]}
-        self.comment(repo, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
-                     "2026-01-01T00:00:00Z")
+        data = {
+            "review": "feature",
+            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
+        }
+        self.comment(
+            repo,
+            number,
+            "alice",
+            f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+            "2026-01-01T00:00:00Z",
+        )
 
     def sub_issues(self, repo, number, *refs):
         self.subs[(repo, number)] = list(refs)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
-            self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]]
+            self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]
+        ]
 
     def sub_ref(self, data):
-        return next((ref for ref, held in self.ids.items() if held == data.get("sub_issue_id")), None)
+        return next(
+            (ref for ref, held in self.ids.items() if held == data.get("sub_issue_id")), None
+        )
 
     def add_sub(self, repo, number, data):
         """POST /repos/<repo>/issues/<n>/sub_issues: adds the issue sub_issue_id names last;
@@ -981,24 +1380,34 @@ sys.exit(answer["status"])
         Its lists of PRs, issues and milestones answer, empty at first.
         Its Actions approve no pull request.
         A fork answers a POST of merge-upstream (merge_upstream)."""
-        self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public",
-                                          "fork": fork or parent is not None,
-                                          "permissions": {"admin": False, "maintain": False, "push": push,
-                                                          "pull": True},
-                                          **({"parent": {"full_name": parent}} if parent else {})}
+        self.answers[f"/repos/{repo}"] = {
+            "full_name": repo,
+            "private": private,
+            "default_branch": default,
+            "visibility": "private" if private else "public",
+            "fork": fork or parent is not None,
+            "permissions": {"admin": False, "maintain": False, "push": push, "pull": True},
+            **({"parent": {"full_name": parent}} if parent else {}),
+        }
         if fork or parent is not None:
-            self.server.posts[f"/repos/{repo}/merge-upstream"] = lambda data: self.merge_upstream(repo, data)
+            self.server.posts[f"/repos/{repo}/merge-upstream"] = lambda data: self.merge_upstream(
+                repo, data
+            )
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
-            entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
+            entry
+            for entry in self.milestones.get(repo, ())
+            if params.get("state", "open") in ("all", entry["state"])
+        ]
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {
-            "default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
+            "default_workflow_permissions": "read",
+            "can_approve_pull_request_reviews": False,
+        }
         if self.everywhere:
             self.install(repo)
 
@@ -1008,14 +1417,23 @@ sys.exit(answer["status"])
         Its default branch answers the first unserved GETs 404.
         held: the POST answers fork as the stub serves it.
         parentless: the POST's answer leaves out the parent."""
+
         def make(data):
             if not held:
-                self.repo(fork, default=self.answers[f"/repos/{upstream}"]["default_branch"], parent=upstream)
-                self.answers[f"/repos/{fork}"].update(has_issues=False, created_at=self.now or datetime.datetime.now(
-                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.repo(
+                    fork,
+                    default=self.answers[f"/repos/{upstream}"]["default_branch"],
+                    parent=upstream,
+                )
+                self.answers[f"/repos/{fork}"].update(
+                    has_issues=False,
+                    created_at=self.now
+                    or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                )
                 self.served(fork, unserved)
             answer = self.answers[f"/repos/{fork}"]
             return 202, {k: v for k, v in answer.items() if k != "parent"} if parentless else answer
+
         self.server.posts[f"/repos/{upstream}/forks"] = make
 
     def served(self, repo, unserved=0):
@@ -1037,15 +1455,26 @@ sys.exit(answer["status"])
         fork, upstream = self.forks[repo]
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(GITCONFIG))
-        run = subprocess.run(["git", "push", "-q", str(fork), f"refs/heads/{branch}:refs/heads/{branch}"],
-                             cwd=upstream, env=env, capture_output=True, text=True)
+        run = subprocess.run(
+            ["git", "push", "-q", str(fork), f"refs/heads/{branch}:refs/heads/{branch}"],
+            cwd=upstream,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         if run.returncode != 0:
             return 409, {"message": "There are merge conflicts"}
-        return 200, {"message": f"Successfully fetched and fast-forwarded from upstream {branch}",
-                     "merge_type": "fast-forward"}
+        return 200, {
+            "message": f"Successfully fetched and fast-forwarded from upstream {branch}",
+            "merge_type": "fast-forward",
+        }
 
     def secret(self, repo, name, environment=None):
-        place = f"/environments/{urllib.parse.quote(environment, safe='')}" if environment else "/actions"
+        place = (
+            f"/environments/{urllib.parse.quote(environment, safe='')}"
+            if environment
+            else "/actions"
+        )
         secrets = self.answers[f"/repos/{repo}{place}/secrets"]
         secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
         secrets["total_count"] = len(secrets["secrets"])
@@ -1055,22 +1484,42 @@ sys.exit(answer["status"])
         from protected branches where protected,
         or from the policies given, each (name, type): branch or tag.
         Its secrets list is empty."""
-        policy = None if policies is None and not protected else {
-            "protected_branches": protected, "custom_branch_policies": not protected}
+        policy = (
+            None
+            if policies is None and not protected
+            else {"protected_branches": protected, "custom_branch_policies": not protected}
+        )
         listed = self.answers[f"/repos/{repo}/environments"]
-        listed["environments"].append({"id": len(listed["environments"]) + 1, "name": name,
-                                       "deployment_branch_policy": policy})
+        listed["environments"].append(
+            {
+                "id": len(listed["environments"]) + 1,
+                "name": name,
+                "deployment_branch_policy": policy,
+            }
+        )
         listed["total_count"] = len(listed["environments"])
         quoted = urllib.parse.quote(name, safe="")
-        entries = [{"id": number, "name": rule, "type": kind} for number, (rule, kind) in enumerate(policies or (), 1)]
+        entries = [
+            {"id": number, "name": rule, "type": kind}
+            for number, (rule, kind) in enumerate(policies or (), 1)
+        ]
         self.answers[f"/repos/{repo}/environments/{quoted}/deployment-branch-policies"] = {
-            "total_count": len(entries), "branch_policies": entries}
-        self.answers[f"/repos/{repo}/environments/{quoted}/secrets"] = {"total_count": 0, "secrets": []}
+            "total_count": len(entries),
+            "branch_policies": entries,
+        }
+        self.answers[f"/repos/{repo}/environments/{quoted}/secrets"] = {
+            "total_count": 0,
+            "secrets": [],
+        }
 
     def file(self, repo, path, text=""):
         self.answers[f"/repos/{repo}/contents/{path}"] = {
-            "name": path.rpartition("/")[2], "path": path, "type": "file", "encoding": "base64",
-            "content": base64.b64encode(text.encode()).decode()}
+            "name": path.rpartition("/")[2],
+            "path": path,
+            "type": "file",
+            "encoding": "base64",
+            "content": base64.b64encode(text.encode()).decode(),
+        }
 
     def between(self, path, action):
         # action runs before the next PATCH of path applies.
@@ -1089,37 +1538,64 @@ sys.exit(answer["status"])
         """A comment, stamping the item;
         a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
         self.comment_ids += 1
-        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time,
-                 "author_association": self.associated(repo, author)}
+        entry = {
+            "id": self.comment_ids,
+            "user": user(author),
+            "body": body,
+            "created_at": time,
+            "author_association": self.associated(repo, author),
+        }
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)
         self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
 
     def review(self, repo, number, author, body, time, state="COMMENTED"):
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
-            {"user": user(author), "body": body, "submitted_at": time, "state": state,
-             "author_association": self.associated(repo, author)})
+            {
+                "user": user(author),
+                "body": body,
+                "submitted_at": time,
+                "state": state,
+                "author_association": self.associated(repo, author),
+            }
+        )
         self.stamp(repo, number, time)
 
-    def review_comment(self, repo, number, author, body, time, path="file.py", line=1, reply_to=None):
+    def review_comment(
+        self, repo, number, author, body, time, path="file.py", line=1, reply_to=None
+    ):
         """A review comment, returning its id; reply_to: the id of its thread's first comment.
         POST /repos/<repo>/pulls/<n>/comments/<id>/replies adds a reply in its thread."""
         self.comment_ids += 1
-        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time, "path": path,
-                 "line": line, "author_association": self.associated(repo, author),
-                 "html_url": f"https://github.test/{repo}/pull/{number}#discussion_r{self.comment_ids}"}
+        entry = {
+            "id": self.comment_ids,
+            "user": user(author),
+            "body": body,
+            "created_at": time,
+            "path": path,
+            "line": line,
+            "author_association": self.associated(repo, author),
+            "html_url": f"https://github.test/{repo}/pull/{number}#discussion_r{self.comment_ids}",
+        }
         if reply_to:
             entry["in_reply_to_id"] = reply_to
         self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(entry)
         if not reply_to:
-            self.server.posts[f"/repos/{repo}/pulls/{number}/comments/{entry['id']}/replies"] = \
+            self.server.posts[f"/repos/{repo}/pulls/{number}/comments/{entry['id']}/replies"] = (
                 lambda data: self.reply_review(repo, number, entry["id"], data)
+            )
         self.stamp(repo, number, time)
         return entry["id"]
 
     def reply_review(self, repo, number, thread, data):
-        found = self.review_comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z",
-                                    reply_to=thread)
+        found = self.review_comment(
+            repo,
+            number,
+            self.actor(),
+            data["body"],
+            self.now or "2026-01-01T00:00:00Z",
+            reply_to=thread,
+        )
         return 201, self.answers[f"/repos/{repo}/pulls/{number}/comments"][-1] | {"id": found}
 
     def association(self, repo, login, value):
@@ -1133,7 +1609,12 @@ sys.exit(answer["status"])
     def permission(self, repo, login, role):
         """role: admin, maintain, write, triage, read or none."""
         legacy = {"maintain": "write", "triage": "read"}.get(role, role)
-        self.answers[f"/repos/{repo}/collaborators/{login}/permission"] = {"permission": legacy, "role_name": role}
+        self.answers[f"/repos/{repo}/collaborators/{login}/permission"] = {
+            "permission": legacy,
+            "role_name": role,
+        }
 
     def permission_requests(self, repo, login):
-        return sum(path == f"/repos/{repo}/collaborators/{login}/permission" for path in self.requests)
+        return sum(
+            path == f"/repos/{repo}/collaborators/{login}/permission" for path in self.requests
+        )

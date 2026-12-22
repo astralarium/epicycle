@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Runs Git LFS's post-commit step where .gitattributes sets filter=lfs and git-lfs is installed."""
+
 import sys
 from pathlib import Path
 

@@ -9,8 +9,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
-MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
-                   r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
+MODEL = re.compile(
+    r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
+    r"|\b(claude|gpt|o[134]|codex)-[\w.]",
+    re.IGNORECASE,
+)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 
@@ -28,7 +31,7 @@ def role_table(text):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if cells == ["Role", "Agent", "Size", "Effort"]:
             rows = []
-            for row in lines[i + 2:]:
+            for row in lines[i + 2 :]:
                 if not row.startswith("|"):
                     break
                 rows.append([c.strip() for c in row.strip().strip("|").split("|")])
@@ -54,7 +57,9 @@ class ModelSizesTest(unittest.TestCase):
                 self.assertIsNotNone(front)
                 self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
 
-    def test_each_size_the_deliver_skills_role_table_names_is_one_of_the_sizes_epc_maps_to_models(self):
+    def test_each_size_the_deliver_skills_role_table_names_is_one_of_the_sizes_epc_maps_to_models(
+        self,
+    ):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
         named = set()
         for role, _agent, size, _effort in rows:

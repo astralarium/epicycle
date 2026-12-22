@@ -22,8 +22,10 @@ AGENTS_MD = check.AGENTS_MD
 CLAUDE_MD = check.CLAUDE_MD
 # The guard hook: `epc guard`; exit 2 blocks where epc is missing from PATH,
 # since an agent treats any other failing exit as a pass.
-GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
-         f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
+GUARD = (
+    'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
+    f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard'
+)
 
 
 def session_harness(env: dict[str, str] | None = None) -> str | None:
@@ -40,16 +42,23 @@ CODEX_CONFIG = ".codex/config.toml"
 # The Codex table and key holding the lock folder, read from .codex/config.toml as text.
 CODEX_TABLE = "sandbox_workspace_write"
 CODEX_ROOTS = "writable_roots"
-TOML_STRING = re.compile(r'"""(?:[^\\]|\\.)*?"""|\'\'\'.*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'', re.S)
+TOML_STRING = re.compile(
+    r'"""(?:[^\\]|\\.)*?"""|\'\'\'.*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'', re.S
+)
 TOML_KEY_PART = re.compile(r"""[A-Za-z0-9_-]+|"[^"\n]*"|'[^'\n]*'""")
 # A key/value pair: the key, dotted or not, and the value.
-TOML_PAIR = re.compile(rf"((?:{TOML_KEY_PART.pattern})(?:\s*\.\s*(?:{TOML_KEY_PART.pattern}))*)\s*=\s*(.*)", re.S)
+TOML_PAIR = re.compile(
+    rf"((?:{TOML_KEY_PART.pattern})(?:\s*\.\s*(?:{TOML_KEY_PART.pattern}))*)\s*=\s*(.*)", re.S
+)
 TOML_ARRAY_TOKEN = re.compile(TOML_STRING.pattern + r"|[\[\]]", re.S)
 # A token of an inline table: the writable_roots key, from the brace or comma before it to its
 # value; a string; a bracket or a brace.
 CODEX_INLINE_TOKEN = re.compile(
     r"""(?P<roots>[{,]\s*(?:writable_roots|"writable_roots"|'writable_roots')\s*=\s*)|"""
-    + TOML_STRING.pattern + r"|[\[\]{}]", re.S)
+    + TOML_STRING.pattern
+    + r"|[\[\]{}]",
+    re.S,
+)
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 GH_SHIM = ".claude/shims/gh"
@@ -73,14 +82,24 @@ DENY = (
 )
 ASK = tuple(
     f"{tool}({path})"
-    for path in ("/.epicycle/**", "/epicycle.json", "/.claude/settings.json",
-                 "/.claude/settings.local.json", "/.codex/hooks.json", f"/{GH_SHIM}")
+    for path in (
+        "/.epicycle/**",
+        "/epicycle.json",
+        "/.claude/settings.json",
+        "/.claude/settings.local.json",
+        "/.codex/hooks.json",
+        f"/{GH_SHIM}",
+    )
     for tool in ("Edit", "Write")
 )
 # The workspace also asks before edits to each repo's config, in every checkout.
 WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "Write"))
 # Link folder -> (kit folder, suffix of an entry).
-LINKS = {".claude/skills": ("skills", ""), ".agents/skills": ("skills", ""), ".claude/agents": ("agents", ".md")}
+LINKS = {
+    ".claude/skills": ("skills", ""),
+    ".agents/skills": ("skills", ""),
+    ".claude/agents": ("agents", ".md"),
+}
 CODEX_AGENTS = ".codex/agents"
 # First line of each Codex agent epc writes; the project owns a file opening otherwise.
 CODEX_HEADER = "# Written by epc from {source}; `epc install` and `epc update` rewrite the file.\n"
@@ -101,7 +120,9 @@ class Failure(config.ConfigError):
 def unmanaged(primary):
     """The repo of the primary checkout primary is unmanaged: its default branch,
     the primary's HEAD, holds no epicycle.json."""
-    return (primary / ".git").exists() and hooks.git_output(primary, "cat-file", "-e", f"HEAD:{layout.CONFIG}") is None
+    return (primary / ".git").exists() and hooks.git_output(
+        primary, "cat-file", "-e", f"HEAD:{layout.CONFIG}"
+    ) is None
 
 
 def conventions_note(workspace, repo):
@@ -123,7 +144,9 @@ def toml_string(text, multiline=False):
 
 
 def toml_text(text):
-    if "'''" not in text and not any(c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text):
+    if "'''" not in text and not any(
+        c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text
+    ):
         return f"'''\n{text}'''"
     return toml_string(text, multiline=True)
 
@@ -145,15 +168,21 @@ def codex_agent(path, text, source):
     if missing:
         raise Failure(f"{path}: its front matter lacks {' and '.join(missing)}")
     # Plain one-line values only; quoted values and block scalars are refused.
-    styled = [key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))]
+    styled = [
+        key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))
+    ]
     if styled:
-        raise Failure(f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
-                      "without quotes, > or |")
-    body = "\n".join(lines[end + 1:]).strip("\n") + "\n"
-    return (CODEX_HEADER.format(source=source)
-            + f"name = {toml_string(fields['name'])}\n"
-            + f"description = {toml_string(fields['description'])}\n"
-            + f"developer_instructions = {toml_text(body)}\n")
+        raise Failure(
+            f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
+            "without quotes, > or |"
+        )
+    body = "\n".join(lines[end + 1 :]).strip("\n") + "\n"
+    return (
+        CODEX_HEADER.format(source=source)
+        + f"name = {toml_string(fields['name'])}\n"
+        + f"description = {toml_string(fields['description'])}\n"
+        + f"developer_instructions = {toml_text(body)}\n"
+    )
 
 
 def is_kit_codex_agent(path):
@@ -172,7 +201,11 @@ def has_hook(settings, command):
             continue
         commands = entry.get("hooks")
         for hook in commands if isinstance(commands, list) else []:
-            if isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == command:
+            if (
+                isinstance(hook, dict)
+                and hook.get("type") == "command"
+                and hook.get("command") == command
+            ):
                 return True
     return False
 
@@ -180,9 +213,12 @@ def has_hook(settings, command):
 def has_env_hook(settings):
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     entries = hooks.get("SessionStart") if isinstance(hooks, dict) else None
-    return any(isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == ENV_HOOK
-               for entry in (entries if isinstance(entries, list) else []) if isinstance(entry, dict)
-               for hook in (entry.get("hooks") if isinstance(entry.get("hooks"), list) else []))
+    return any(
+        isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == ENV_HOOK
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        for hook in (entry.get("hooks") if isinstance(entry.get("hooks"), list) else [])
+    )
 
 
 def member(data, key, kind, rel, default):
@@ -202,7 +238,8 @@ def with_guard(data, rel, claude):
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
     if claude and not has_env_hook(data):
         member(hooks, "SessionStart", list, f"{rel}: hooks", []).append(
-            {"hooks": [{"type": "command", "command": ENV_HOOK}]})
+            {"hooks": [{"type": "command", "command": ENV_HOOK}]}
+        )
     if claude:
         allowed = member(data, "permissions", dict, rel, {})
         for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
@@ -220,7 +257,11 @@ def settings_gaps(data, claude):
     allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
     for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
         present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
-        gaps += [f"lacks the permissions.{kind} entry {entry}" for entry in wanted if entry not in present]
+        gaps += [
+            f"lacks the permissions.{kind} entry {entry}"
+            for entry in wanted
+            if entry not in present
+        ]
     return gaps
 
 
@@ -312,7 +353,7 @@ def inline_roots(value):
     for token in CODEX_INLINE_TOKEN.finditer(value):
         opens = token[0][0] in "[{"
         if token["roots"] is not None and depth + opens == 1:
-            return value[token.end():]
+            return value[token.end() :]
         depth += 1 if opens else -1 if token[0] in "]}" else 0
     return None
 
@@ -367,9 +408,13 @@ class Harness:
         rel = self.rel(path)
         if self.dry:
             if path.is_symlink():
-                self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}")
+                self.stale.append(
+                    f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
+                )
             elif path.exists():
-                self.stale.append(f"{rel} is a file; the harness replaces it with its link to {value}")
+                self.stale.append(
+                    f"{rel} is a file; the harness replaces it with its link to {value}"
+                )
             else:
                 self.stale.append(f"{rel} is missing; the harness links it to {value}")
         else:
@@ -408,8 +453,13 @@ class Harness:
         if same and (not executable or os.access(path, os.X_OK)):
             return
         if self.dry:
-            state = "lacks its executable mode" if same else "differs from what the harness writes" if path.is_file() \
+            state = (
+                "lacks its executable mode"
+                if same
+                else "differs from what the harness writes"
+                if path.is_file()
                 else "is missing"
+            )
             self.stale.append(f"{self.rel(path)} {state}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -439,7 +489,9 @@ class Harness:
             return True
         for _, primary in self.primaries():
             base = Path(os.path.relpath(primary, self.root)).parts
-            if parts == base + tuple(rel.split("/")) + (name,) or (key and parts == base + (key, name)):
+            if parts == base + tuple(rel.split("/")) + (name,) or (
+                key and parts == base + (key, name)
+            ):
                 return True
         return False
 
@@ -450,8 +502,10 @@ class Harness:
             if at == self.root:
                 continue
             if at.is_symlink() or (at.exists() and not at.is_dir()):
-                self.note(f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness writes nothing "
-                          f"under {self.rel(at)}")
+                self.note(
+                    f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness writes nothing "
+                    f"under {self.rel(at)}"
+                )
                 return None
         return folder
 
@@ -476,10 +530,14 @@ class Harness:
                         found.setdefault(entry.name, []).append((repo, entry))
         for name, holders in sorted(found.items()):
             if len(holders) > 1:
-                self.notes.append(f"{rel}/{name} is left out: the repos {', '.join(r for r, _ in holders)} each "
-                                  "hold one")
+                self.notes.append(
+                    f"{rel}/{name} is left out: the repos {', '.join(r for r, _ in holders)} each "
+                    "hold one"
+                )
             elif name in kit:
-                self.notes.append(f"{rel}/{name} of the repo {holders[0][0]} is left out: the kit's takes the name")
+                self.notes.append(
+                    f"{rel}/{name} of the repo {holders[0][0]} is left out: the kit's takes the name"
+                )
             else:
                 wanted[name] = ("link", self.rel(holders[0][1]))
 
@@ -491,9 +549,13 @@ class Harness:
         folder = self.folder(rel)
         if folder is None:
             return
-        wanted = {name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
-                  for name, (kind, value) in wanted.items()}
-        replaced = set()  # a dry run's links pointing elsewhere and the kit Codex agents it replaces
+        wanted = {
+            name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
+            for name, (kind, value) in wanted.items()
+        }
+        replaced = (
+            set()
+        )  # a dry run's links pointing elsewhere and the kit Codex agents it replaces
         if folder.is_dir():
             for entry in sorted(folder.iterdir()):
                 if self.owned(entry, rel, key):
@@ -502,7 +564,11 @@ class Harness:
                             replaced.add(entry.name)
                         else:
                             self.remove(entry)
-                elif key is None and is_kit_codex_agent(entry) and wanted.get(entry.name, ("",))[0] != "file":
+                elif (
+                    key is None
+                    and is_kit_codex_agent(entry)
+                    and wanted.get(entry.name, ("",))[0] != "file"
+                ):
                     if self.dry and entry.name in wanted:
                         replaced.add(entry.name)
                     else:
@@ -515,7 +581,9 @@ class Harness:
                 self.write_file(path, value)
                 continue
             if (path.exists() or path.is_symlink()) and name not in replaced:
-                self.note(f"{rel}/{name} belongs to the workspace and stays; the harness leaves it out")
+                self.note(
+                    f"{rel}/{name} belongs to the workspace and stays; the harness leaves it out"
+                )
                 continue
             if kind == "link":
                 self.link(path, value)
@@ -524,7 +592,10 @@ class Harness:
 
     def links(self):
         for rel, (key, suffix) in LINKS.items():
-            kit = {name: ("link", self.rel(self.tree / key / name)) for name in self.kit_names(key, suffix)}
+            kit = {
+                name: ("link", self.rel(self.tree / key / name))
+                for name in self.kit_names(key, suffix)
+            }
             wanted = dict(kit)
             self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
@@ -538,7 +609,10 @@ class Harness:
                 text = None if path.is_symlink() else path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 text = None
-            wanted[f"{path.stem}.toml"] = ("file", codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"))
+            wanted[f"{path.stem}.toml"] = (
+                "file",
+                codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"),
+            )
         kit = dict(wanted)
         self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
@@ -562,9 +636,15 @@ class Harness:
         imports already held, by the block or the user's text, are left out.
         current: the lines the workspace block holds now."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
-        text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
+        text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
+            encoding="utf-8"
+        )
         conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
-        imports = [f"@{self.rel(conventions)}"] if conventions.is_file() and not self.holds_conventions() else []
+        imports = (
+            [f"@{self.rel(conventions)}"]
+            if conventions.is_file() and not self.holds_conventions()
+            else []
+        )
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             imports.append(f"@{self.rel(primary / AGENTS_MD)}")
@@ -581,7 +661,12 @@ class Harness:
         lines = check.read_lines(self.root, AGENTS_MD)
         found = [b for b in check.find_blocks(AGENTS_MD, lines) if b.name == BLOCK]
         inside = {i for b in found for i in range(b.start, b.end + 1)}
-        held = {word for i, line in check.outside_code(lines) if i not in inside for word in line.split()}
+        held = {
+            word
+            for i, line in check.outside_code(lines)
+            if i not in inside
+            for word in line.split()
+        }
         text = self.block_text(held, {lines[i].strip() for i in inside})
         if not found:
             lines = check.with_block(lines, BLOCK, text)
@@ -589,7 +674,7 @@ class Harness:
             newline = "\r\n" if lines[found[0].start].endswith("\r\n") else "\n"
             content = [line + newline for line in text.rstrip("\n").split("\n")]
             for block in reversed(found):
-                lines = lines[:block.start + 1] + content + lines[block.end:]
+                lines = lines[: block.start + 1] + content + lines[block.end :]
         self.write_file(path, "".join(lines))
 
     def claude_md(self):
@@ -602,12 +687,21 @@ class Harness:
         if any(check.AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
             return
         text = "".join(lines)
-        self.write_file(path, text + ("" if not text or text.endswith("\n") else "\n")
-                        + ("\n" if text.strip() else "") + f"@{AGENTS_MD}\n")
+        self.write_file(
+            path,
+            text
+            + ("" if not text or text.endswith("\n") else "\n")
+            + ("\n" if text.strip() else "")
+            + f"@{AGENTS_MD}\n",
+        )
 
     def gh_shim(self):
         if self.folder(str(Path(GH_SHIM).parent)) is not None:
-            self.write_file(self.root / GH_SHIM, GH_SHIM_TEXT.format(lib=f"{self.rel(self.tree)}/lib"), executable=True)
+            self.write_file(
+                self.root / GH_SHIM,
+                GH_SHIM_TEXT.format(lib=f"{self.rel(self.tree)}/lib"),
+                executable=True,
+            )
 
     def settings(self):
         for rel, claude in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
@@ -627,7 +721,9 @@ class Harness:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as error:
-                self.note(f"cannot create the lock folder {folder}: {error.strerror or error}; run `mkdir -p {shlex.quote(str(folder))}`")
+                self.note(
+                    f"cannot create the lock folder {folder}: {error.strerror or error}; run `mkdir -p {shlex.quote(str(folder))}`"
+                )
         path = self.root / CLAUDE_SETTINGS
         if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is not None and self.writable(path):
             text, data = read_json(path, CLAUDE_SETTINGS)
@@ -636,7 +732,9 @@ class Harness:
                 allowed.append(str(folder))
                 if self.dry:
                     if text:
-                        self.stale.append(f"{CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite entry {folder}")
+                        self.stale.append(
+                            f"{CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite entry {folder}"
+                        )
                 else:
                     self.write_file(path, json_text(data, text))
         path = self.root / CODEX_CONFIG
@@ -648,18 +746,30 @@ class Harness:
             raise Failure(f"{CODEX_CONFIG} is no text file epc can read: {error}")
         if any(CODEX_TABLE in line for line in text.splitlines()):
             if not codex_holds(text, folder):
-                add = (f"`{toml_string(str(folder))}` to its {CODEX_ROOTS}" if codex_roots(text)
-                       else f"to {CODEX_TABLE} `{codex_roots_line(folder)}`")
-                self.note(f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its {CODEX_ROOTS}; "
-                          f"the harness leaves it as it is: add {add}")
+                add = (
+                    f"`{toml_string(str(folder))}` to its {CODEX_ROOTS}"
+                    if codex_roots(text)
+                    else f"to {CODEX_TABLE} `{codex_roots_line(folder)}`"
+                )
+                self.note(
+                    f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its {CODEX_ROOTS}; "
+                    f"the harness leaves it as it is: add {add}"
+                )
             return
         table = f"[{CODEX_TABLE}]\n{codex_roots_line(folder)}\n"
         if self.dry and path.is_file():
-            self.stale.append(f"{CODEX_CONFIG} lacks the table [{CODEX_TABLE}] holding the lock folder {folder} in "
-                              f"{CODEX_ROOTS}")
+            self.stale.append(
+                f"{CODEX_CONFIG} lacks the table [{CODEX_TABLE}] holding the lock folder {folder} in "
+                f"{CODEX_ROOTS}"
+            )
             return
-        self.write_file(path, text + ("\n" if text and not text.endswith("\n") else "") + ("\n" if text.strip() else "")
-                        + table)
+        self.write_file(
+            path,
+            text
+            + ("\n" if text and not text.endswith("\n") else "")
+            + ("\n" if text.strip() else "")
+            + table,
+        )
 
     def ignores(self):
         for rel in IGNORES:
@@ -667,9 +777,14 @@ class Harness:
             if not self.writable(path):
                 continue
             text = path.read_text(encoding="utf-8") if path.is_file() else ""
-            if any(line.strip() in (".tasks", ".tasks/", "/.tasks", "/.tasks/") for line in text.splitlines()):
+            if any(
+                line.strip() in (".tasks", ".tasks/", "/.tasks", "/.tasks/")
+                for line in text.splitlines()
+            ):
                 continue
-            self.write_file(path, text + ("\n" if text and not text.endswith("\n") else "") + IGNORED + "\n")
+            self.write_file(
+                path, text + ("\n" if text and not text.endswith("\n") else "") + IGNORED + "\n"
+            )
 
     def vscode(self):
         path = self.root / VSCODE_SETTINGS
@@ -678,10 +793,15 @@ class Harness:
         try:
             text, data = read_json(path, VSCODE_SETTINGS)
         except Failure as error:
-            self.notes.append(f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand")
+            self.notes.append(
+                f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand"
+            )
             return
         data.setdefault("git.autoRepositoryDetection", "subFolders")
-        if not isinstance(data.get("git.repositoryScanMaxDepth"), int) or data["git.repositoryScanMaxDepth"] < SCAN_DEPTH:
+        if (
+            not isinstance(data.get("git.repositoryScanMaxDepth"), int)
+            or data["git.repositoryScanMaxDepth"] < SCAN_DEPTH
+        ):
             data["git.repositoryScanMaxDepth"] = SCAN_DEPTH
         ignored = data.setdefault("git.repositoryScanIgnoredFolders", ["node_modules"])
         if isinstance(ignored, list) and ".tasks" not in ignored:
@@ -714,7 +834,9 @@ def write(workspace):
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported.
     """
-    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit)
+    workspace = layout.Workspace(
+        Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
+    )
     done = Harness(workspace, kit_tree(workspace)).write()
     for note in done.notes:
         print(f"epc: {note}")

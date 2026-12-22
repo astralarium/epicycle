@@ -52,14 +52,14 @@ copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
 ## Layout
 
-| Path | Holds |
-|---|---|
-| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
-| `hooks/` | git hooks |
-| `bin/` | `epc` and the commit checker |
-| `lib/` | modules behind `bin/` |
-| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+| Path                                                                                                                | Holds                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `skills/`, `agents/`                                                                                                | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml`                       |
+| `blocks/`                                                                                                           | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `hooks/`                                                                                                            | git hooks                                                                                                                                 |
+| `bin/`                                                                                                              | `epc` and the commit checker                                                                                                              |
+| `lib/`                                                                                                              | modules behind `bin/`                                                                                                                     |
+| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command                                                                                 |
 
 ## The consumer interface
 
@@ -85,14 +85,14 @@ An adopted repo holds the items below.
 `epc install` writes a missing conventions block and `CLAUDE.md`,
 and, in a task worktree, a missing config:
 
-| Item | Where |
-|---|---|
-| Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
-| Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
-| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
+| Item                                                                                           | Where                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conventions                                                                                    | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md`                                                                                                                                                                                                                    |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions          | `AGENTS.md`, after the `conventions` block                                                                                                                                                                                                                                                                 |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections                                                                                                                                                                                      |
+| Kit config                                                                                     | `epicycle.json` (fields: `epc -h`)                                                                                                                                                                                                                                                                         |
+| The check per change kind, the base check and user checks, if any                              | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| UI driver, if any                                                                              | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions`                                                                               |
 
 Each block names the project sections that follow it.
 `epc update` moves the pin in one change on a branch
@@ -158,11 +158,11 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
 ## Git hooks and agent guard
 
-| Hook | Refuses |
-|---|---|
+| Hook         | Refuses                                                                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
-| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
+| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes                                          |
+| `pre-push`   | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref                            |
 
 In the kit, each commit's `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
@@ -186,16 +186,16 @@ and of every fork the one below.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
 
-| Setting | Why |
-|---|---|
-| Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
-| Auto-merge off | the user merges each PR |
-| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
-| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
-| Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
-| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
-| No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
-| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off | a workflow on a branch the bot pushed approves as another account |
+| Setting                                                                                                                                                                                                     | Why                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Merge commits only: squash and rebase merging off                                                                                                                                                           | a feature's task commits and their `Task:` trailers stay in the history                                       |
+| Auto-merge off                                                                                                                                                                                              | the user merges each PR                                                                                       |
+| Automatically delete head branches on                                                                                                                                                                       | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base                   |
+| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included                                                                                             | every change reaches it through a PR the user merges                                                          |
+| Its CI checks required, by a ruleset or the branch protection                                                                                                                                               | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
+| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass                                      |
+| No Actions secret a workflow on another branch reads                                                                                                                                                        | the agents' bot pushes branches, whose workflows run                                                          |
+| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off                                                                                                             | a workflow on a branch the bot pushed approves as another account                                             |
 
 Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
 `non_fast_forward`, `deletion`) or the branch protection gives it with admins included.

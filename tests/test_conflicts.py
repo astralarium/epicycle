@@ -44,12 +44,20 @@ class ConflictsTest(unittest.TestCase):
         return self.commit(f"feat: change {', '.join(files)} on {branch}")
 
     def snapshot(self):
-        return (git("for-each-ref", cwd=self.repo), git("status", "--porcelain", cwd=self.repo),
-                git("ls-files", "-s", cwd=self.repo), git("rev-parse", "HEAD", cwd=self.repo))
+        return (
+            git("for-each-ref", cwd=self.repo),
+            git("status", "--porcelain", cwd=self.repo),
+            git("ls-files", "-s", cwd=self.repo),
+            git("rev-parse", "HEAD", cwd=self.repo),
+        )
 
     def test_merge_tree_names_each_path_two_branches_change_in_the_same_lines(self):
-        ours = self.change({"a.txt": "one\n" + "".join(TAIL), "b.txt": "one\n" + "".join(TAIL)}, "one")
-        theirs = self.change({"a.txt": "two\n" + "".join(TAIL), "b.txt": "two\n" + "".join(TAIL)}, "two")
+        ours = self.change(
+            {"a.txt": "one\n" + "".join(TAIL), "b.txt": "one\n" + "".join(TAIL)}, "one"
+        )
+        theirs = self.change(
+            {"a.txt": "two\n" + "".join(TAIL), "b.txt": "two\n" + "".join(TAIL)}, "two"
+        )
         tree, paths = conflicts.merge_tree(self.repo, ours, theirs)
         self.assertEqual(sorted(paths), ["a.txt", "b.txt"])
 
@@ -58,7 +66,9 @@ class ConflictsTest(unittest.TestCase):
         theirs = self.change({"a.txt": "".join(HEAD) + "two\n"}, "two")
         tree, paths = conflicts.merge_tree(self.repo, ours, theirs)
         self.assertEqual(paths, [])
-        self.assertEqual(git("show", f"{tree}:a.txt", cwd=self.repo), "one\n" + "".join(TAIL[:-1]) + "two")
+        self.assertEqual(
+            git("show", f"{tree}:a.txt", cwd=self.repo), "one\n" + "".join(TAIL[:-1]) + "two"
+        )
 
     def test_merge_tree_leaves_every_branch_the_index_and_each_worktree_as_they_were(self):
         ours = self.change({"a.txt": "one\n" + "".join(TAIL)}, "one")
@@ -84,19 +94,27 @@ class ConflictsTest(unittest.TestCase):
         two = self.change({"b.txt": "".join(HEAD) + "two\n"}, "two", one)
         self.assertEqual(conflicts.steps_clean(self.repo, head, [(one, None), (two, None)]), [])
 
-    def test_steps_clean_names_the_conflict_of_a_second_step_that_conflicts_only_on_the_first_steps_result(self):
+    def test_steps_clean_names_the_conflict_of_a_second_step_that_conflicts_only_on_the_first_steps_result(
+        self,
+    ):
         head = self.change({"a.txt": "head\n" + "".join(TAIL)}, "head")
         one = self.change({"a.txt": "".join(HEAD) + "one\n"}, "one")
         two = self.change({"a.txt": "".join(HEAD) + "two\n"}, "two")
         self.assertEqual(conflicts.steps_clean(self.repo, head, [(two, None)]), [])
-        self.assertEqual(conflicts.steps_clean(self.repo, head, [(one, None), (two, None)]), ["a.txt"])
+        self.assertEqual(
+            conflicts.steps_clean(self.repo, head, [(one, None), (two, None)]), ["a.txt"]
+        )
 
     def test_steps_clean_keeps_an_s_ours_steps_first_parents_tree(self):
         head = self.change({"b.txt": "head\n" + "".join(TAIL)}, "head")
         first = self.change({"a.txt": "first\n" + "".join(TAIL)}, "first")
         second = self.change({"a.txt": "second\n" + "".join(TAIL)}, "second")
-        self.assertEqual(conflicts.steps_clean(self.repo, head, [(first, None), (second, None)]), ["a.txt"])
-        self.assertEqual(conflicts.steps_clean(self.repo, head, [(first, conflicts.OURS), (second, None)]), [])
+        self.assertEqual(
+            conflicts.steps_clean(self.repo, head, [(first, None), (second, None)]), ["a.txt"]
+        )
+        self.assertEqual(
+            conflicts.steps_clean(self.repo, head, [(first, conflicts.OURS), (second, None)]), []
+        )
 
     def test_steps_clean_writes_no_commit_after_its_last_step(self):
         ours = self.change({"a.txt": "".join(HEAD)}, "ours")

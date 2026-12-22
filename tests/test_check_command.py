@@ -26,14 +26,20 @@ def tearDownModule():
 class CheckCommandTest(TurnCase):
     def epc_check(self, *args, cwd, ok=True, env=None):
         """The result of `epc check` with args; its exit status is 0 where ok, else 1."""
-        result = subprocess.run([str(a) for a in self.epc_argv("check", *args)], cwd=cwd, env=env or self.env,
-                                capture_output=True, text=True, timeout=TIMEOUT)
+        result = subprocess.run(
+            [str(a) for a in self.epc_argv("check", *args)],
+            cwd=cwd,
+            env=env or self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
 
     def logged(self, name):
-        return f"echo {name} \"$(pwd -P)\" >>{shlex.quote(str(self.log))} && {self.probe()}"
+        return f'echo {name} "$(pwd -P)" >>{shlex.quote(str(self.log))} && {self.probe()}'
 
     def lines(self):
         return self.log.read_text().splitlines()
@@ -53,19 +59,27 @@ class CheckCommandTest(TurnCase):
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: start", cwd=path)
         return path
 
-    def test_epc_check_runs_check_commit_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(self):
-        checkout = self.task_checkout(check={"commit": self.logged("commit"), "merge": self.logged("merge")})
+    def test_epc_check_runs_check_commit_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
+        self,
+    ):
+        checkout = self.task_checkout(
+            check={"commit": self.logged("commit"), "merge": self.logged("merge")}
+        )
         self.epc_check(cwd=checkout)
         self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
         self.in_turn()
 
     def test_epc_check_merge_runs_check_merge(self):
-        checkout = self.task_checkout(check={"commit": self.logged("commit"), "merge": self.logged("merge")})
+        checkout = self.task_checkout(
+            check={"commit": self.logged("commit"), "merge": self.logged("merge")}
+        )
         self.epc_check("--merge", cwd=checkout)
         self.assertEqual(self.lines(), [f"merge {checkout.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_merge_runs_check_commit_in_a_checkout_whose_config_holds_no_check_merge(self):
+    def test_epc_check_merge_runs_check_commit_in_a_checkout_whose_config_holds_no_check_merge(
+        self,
+    ):
         checkout = self.task_checkout(check={"commit": self.logged("commit")})
         self.epc_check("--merge", cwd=checkout)
         self.assertEqual(self.lines(), [f"commit {checkout.resolve()}"])
@@ -80,14 +94,17 @@ class CheckCommandTest(TurnCase):
         self.in_turn()
 
     def test_epc_check_in_a_checkout_without_its_own_epicycle_json_runs_the_check_of_the_workspaces_entry_for_its_repo(
-            self):
+        self,
+    ):
         checkout = self.task_checkout(check=self.logged("entry"))
         self.assertFalse((checkout / "epicycle.json").exists())
         self.epc_check(cwd=checkout)
         self.assertEqual(self.lines(), [f"entry {checkout.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_in_a_standalone_checkout_holding_its_own_epicycle_json_runs_its_check_in_a_turn(self):
+    def test_epc_check_in_a_standalone_checkout_holding_its_own_epicycle_json_runs_its_check_in_a_turn(
+        self,
+    ):
         path = self.standalone({"check": self.logged("own")})
         self.epc_check(cwd=path)
         self.assertEqual(self.lines(), [f"own {path.resolve()}"])
@@ -102,13 +119,28 @@ class CheckCommandTest(TurnCase):
     def test_epc_check_run_inside_a_turn_runs_its_check_inside_that_turn(self):
         checkout = self.task_checkout(check=self.probe())
         marker = self.dir / "marker"
-        argv = [KIT_BIN / "epc", "lock", "--", "sh", "-c", 'printf %s "$EPICYCLE_TURN" >"$1"; shift; exec "$@"', "sh",
-                marker, *self.epc_argv("check")]
-        result = subprocess.run([str(a) for a in argv], cwd=checkout, env=self.env, capture_output=True, text=True,
-                                timeout=TIMEOUT)
+        argv = [
+            KIT_BIN / "epc",
+            "lock",
+            "--",
+            "sh",
+            "-c",
+            'printf %s "$EPICYCLE_TURN" >"$1"; shift; exec "$@"',
+            "sh",
+            marker,
+            *self.epc_argv("check"),
+        ]
+        result = subprocess.run(
+            [str(a) for a in argv],
+            cwd=checkout,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn(WAITING, result.stderr)
-        found, = records(self.record)
+        (found,) = records(self.record)
         self.assertTrue(found["held"])
         self.assertEqual(found["marker"], marker.read_text())
 
@@ -118,14 +150,22 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(result.stderr, "epc check: the check `exit 3` failed (exit 3)\n")
         self.free()
 
-    def test_epc_check_exits_1_on_a_refusal_by_the_lock_with_the_launchers_line_and_one_naming_the_lock(self):
+    def test_epc_check_exits_1_on_a_refusal_by_the_lock_with_the_launchers_line_and_one_naming_the_lock(
+        self,
+    ):
         checkout = self.task_checkout(check=self.probe())
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
-        result = self.epc_check(cwd=checkout, ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache")))
+        result = self.epc_check(
+            cwd=checkout, ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))
+        )
         line = f"epc: cannot write {blocked / 'cache'}"
-        self.assertTrue(result.stderr.startswith(f"epc check: epc lock refused the check `{self.probe()}`: {line}"),
-                        result.stderr)
+        self.assertTrue(
+            result.stderr.startswith(
+                f"epc check: epc lock refused the check `{self.probe()}`: {line}"
+            ),
+            result.stderr,
+        )
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
         self.assertEqual(result.stderr.count(line), 1, result.stderr)
         self.assertNotIn("failed (exit", result.stderr)
@@ -140,35 +180,49 @@ class CheckCommandTest(TurnCase):
         checkout = self.task_checkout()
         self.hold()
         result = self.epc_check(cwd=checkout)
-        self.assertEqual(result.stderr, "epc check: warning: plain holds no check; declare check.commit in the "
-                                        "workspace's entry for plain\n")
+        self.assertEqual(
+            result.stderr,
+            "epc check: warning: plain holds no check; declare check.commit in the "
+            "workspace's entry for plain\n",
+        )
 
     def test_epc_check_outside_a_git_checkout_refuses_in_one_line(self):
         outside = self.dir / "nowhere"
         outside.mkdir()
         result = self.epc_check(cwd=outside, ok=False)
-        self.assertEqual(result.stderr, "epc check: runs inside a git checkout; cd into a checkout\n")
+        self.assertEqual(
+            result.stderr, "epc check: runs inside a git checkout; cd into a checkout\n"
+        )
 
-    def test_epc_check_in_a_checkout_outside_a_workspace_holding_no_epicycle_json_refuses_in_one_line(self):
+    def test_epc_check_in_a_checkout_outside_a_workspace_holding_no_epicycle_json_refuses_in_one_line(
+        self,
+    ):
         path = self.standalone()
         result = self.epc_check(cwd=path, ok=False)
-        self.assertEqual(result.stderr, f"epc check: {path.resolve()} holds no epicycle.json, and no workspace lists "
-                                        "this checkout; run `epc convert`\n")
+        self.assertEqual(
+            result.stderr,
+            f"epc check: {path.resolve()} holds no epicycle.json, and no workspace lists "
+            "this checkout; run `epc convert`\n",
+        )
 
-    def test_epc_check_in_a_worktree_outside_its_workspace_holding_no_epicycle_json_names_its_move_into_it(self):
+    def test_epc_check_in_a_worktree_outside_its_workspace_holding_no_epicycle_json_names_its_move_into_it(
+        self,
+    ):
         self.task_checkout(check="true")
         stray = self.dir / "stray"
         git("worktree", "add", "-q", "-b", "stray", str(stray), cwd=self.ws / "main" / "plain")
         result = self.epc_check(cwd=stray, ok=False)
-        self.assertEqual(result.stderr, f"epc check: {stray.resolve()} holds no epicycle.json, and no workspace holds "
-                                        "this checkout; run `epc convert --worktrees "
-                                        f"{self.ws.resolve()}`\n")
+        self.assertEqual(
+            result.stderr,
+            f"epc check: {stray.resolve()} holds no epicycle.json, and no workspace holds "
+            "this checkout; run `epc convert --worktrees "
+            f"{self.ws.resolve()}`\n",
+        )
 
     def test_epc_check_prints_no_rename_hint(self):
         checkout = self.task_checkout(check="true")
         result = self.epc_check(cwd=checkout)
         self.assertEqual((result.stdout, result.stderr), ("", ""))
-
 
 
 if __name__ == "__main__":

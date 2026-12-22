@@ -1,4 +1,3 @@
-
 ## Writing
 
 ### Prose
@@ -44,13 +43,13 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 ### Notes
 
-| Kind | Home | Ends when |
-|---|---|---|
-| Record: decisions with reasons, evidence, and alternatives | epic and feature issues, PR bodies, commits, and docs | never |
-| Standing note: work status, pointers to records, next steps | one local file per epic, rewritten in place | its content reaches the record |
-| Private reference: names kept out of repos | local notes | the names are no longer needed |
-| Conventions note: unmanaged repo commit, PR and merge rules | `<ws>/.notes/unmanaged/<repo>.md` | the repo adopts the kit or leaves the workspace |
-| Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad | the session ends; research and plans end when a summary reaches the record |
+| Kind                                                           | Home                                                  | Ends when                                                                  |
+| -------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| Record: decisions with reasons, evidence, and alternatives     | epic and feature issues, PR bodies, commits, and docs | never                                                                      |
+| Standing note: work status, pointers to records, next steps    | one local file per epic, rewritten in place           | its content reaches the record                                             |
+| Private reference: names kept out of repos                     | local notes                                           | the names are no longer needed                                             |
+| Conventions note: unmanaged repo commit, PR and merge rules    | `<ws>/.notes/unmanaged/<repo>.md`                     | the repo adopts the kit or leaves the workspace                            |
+| Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad                                | the session ends; research and plans end when a summary reaches the record |
 
 Write to the record where it has a home, else to the standing note.
 A note points to the record and never restates it.

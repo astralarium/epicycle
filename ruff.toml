@@ -1,0 +1,13 @@
+line-length = 100
+target-version = "py39"
+extend-exclude = ["tests/fixtures"]
+extend-include = [
+    "bin/check-commit-message",
+    "bin/epc",
+    "hooks/post-checkout",
+    "hooks/post-commit",
+    "hooks/post-merge",
+    "hooks/pre-commit",
+    "hooks/pre-push",
+    "tests/run-tests",
+]

@@ -24,16 +24,29 @@ ZERO = re.compile(r"0+")
 
 
 def is_ancestor(old, new):
-    return subprocess.run(["git", "merge-base", "--is-ancestor", old, new],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", old, new],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
 
 
 LFS_ATTRIBUTE = r"^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)"
 
 
 def lfs_on(root):
-    return subprocess.run(["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
-                          cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return (
+        subprocess.run(
+            ["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
 
 
 def symref_target(output):
@@ -49,13 +62,24 @@ def default_branch(remote, url=None, cwd=None):
     None when neither names one.
     A cwd runs git there, the hooks' git variables aside."""
     env = config.project_env() if cwd is not None else None
-    local = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
-                           cwd=cwd, env=env, capture_output=True, text=True)
+    local = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
     prefix = f"refs/remotes/{remote}/"
     if local.returncode == 0 and local.stdout.strip().startswith(prefix):
-        return local.stdout.strip()[len(prefix):]
-    asked = subprocess.run(["git", "ls-remote", "--symref", url or remote, "HEAD"],
-                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        return local.stdout.strip()[len(prefix) :]
+    asked = subprocess.run(
+        ["git", "ls-remote", "--symref", url or remote, "HEAD"],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     return symref_target(asked.stdout) if asked.returncode == 0 else None
 
 
@@ -65,7 +89,9 @@ def push_refusals(remote, refs, default):
     default returns the remote's default branch; called only for a push naming a branch.
     An unreadable default branch leaves none protected: the first push to an empty remote passes."""
     lines = [line for line in refs.splitlines() if line.split()]
-    branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
+    branches = any(
+        len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
+    )
     protected = default() if branches else None
     out = []
     for line in lines:
@@ -75,11 +101,15 @@ def push_refusals(remote, refs, default):
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
         if protected is not None and remote_ref == f"refs/heads/{protected}":
-            out.append(f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
-                       f"the user's override is `git push --no-verify`")
+            out.append(
+                f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
+                f"the user's override is `git push --no-verify`"
+            )
         elif remote_ref.startswith("refs/heads/task/"):
-            out.append(f"refusing {remote_ref} on {remote}: task branches stay local; run "
-                       "`epc task finish`")
+            out.append(
+                f"refusing {remote_ref} on {remote}: task branches stay local; run "
+                "`epc task finish`"
+            )
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
@@ -113,8 +143,10 @@ def pre_push(args, refs):
     if not lfs_on(root):
         return 0
     if not shutil.which("git-lfs"):
-        print(f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
-              file=sys.stderr)
+        print(
+            f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
+            file=sys.stderr,
+        )
         return 1
     if refs and not refs.endswith("\n"):
         refs += "\n"
@@ -139,15 +171,26 @@ def shim(name):
 
 
 def is_lfs_hook(name, text):
-    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
-    return (name in LFS_HOOKS and bool(lines) and lines[-1] == f'git lfs {name} "$@"'
-            and all(line.startswith("command -v git-lfs ") for line in lines[:-1]))
+    lines = [
+        line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")
+    ]
+    return (
+        name in LFS_HOOKS
+        and bool(lines)
+        and lines[-1] == f'git lfs {name} "$@"'
+        and all(line.startswith("command -v git-lfs ") for line in lines[:-1])
+    )
 
 
 def git_output(root, *args):
     """stdout, None where git fails."""
-    run = subprocess.run(["git", *config.bare_args(root), *args], cwd=root, capture_output=True, text=True,
-                         env=config.project_env())
+    run = subprocess.run(
+        ["git", *config.bare_args(root), *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     return run.stdout.strip() if run.returncode == 0 else None
 
 
@@ -174,7 +217,11 @@ def own_hook(root):
     for name in NAMES:
         path = folder / name
         text = read_text(path) if path.is_file() else None
-        if (path.exists() or path.is_symlink()) and text != shim(name) and not is_lfs_hook(name, text or ""):
+        if (
+            (path.exists() or path.is_symlink())
+            and text != shim(name)
+            and not is_lfs_hook(name, text or "")
+        ):
             return path
     return None
 
@@ -184,7 +231,9 @@ def write_shims(root):
     A hook file of other content stops the call before any change."""
     own = own_hook(root)
     if own:
-        raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside, then write the shims again")
+        raise config.ConfigError(
+            f"{own} is a hook of the repo's own; move it aside, then write the shims again"
+        )
     folder = hooks_dir(root)
     held = git_output(root, "config", "--local", "--get", "core.hooksPath")
     if held is not None:

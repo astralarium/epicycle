@@ -101,10 +101,13 @@ These findings take the place of the Findings lists, and the review runs no chec
 
 ## Output
 
-Give the output as plain lines, unfenced:
+Give the output as plain lines, with no fence around them.
+The form:
 
+```
 F1 defect  <path>:<line> Claim: <one sentence> Evidence: <input → wrong output,
 failing test, or spec quote with its citation> Fix: <optional, one sentence>
+```
 
 Each finding opens `F<n> defect` or `F<n> suggestion`, numbered from F1.
 A plan finding's location is `#<issue> <task>`, as in `F1 defect  #12 lib#12.3`.

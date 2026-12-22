@@ -15,7 +15,9 @@ def merge_tree(primary, ours, theirs):
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs]
-    run = subprocess.run(["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env())
+    run = subprocess.run(
+        ["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env()
+    )
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
         said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
@@ -38,6 +40,19 @@ def steps_clean(primary, head, steps):
                 return paths
         if at == len(steps) - 1:
             break
-        current = git("-c", "user.name=epc", "-c", "user.email=epc@localhost", "commit-tree", tree,
-                      "-p", current, "-p", theirs, "-m", "merge", cwd=primary)
+        current = git(
+            "-c",
+            "user.name=epc",
+            "-c",
+            "user.email=epc@localhost",
+            "commit-tree",
+            tree,
+            "-p",
+            current,
+            "-p",
+            theirs,
+            "-m",
+            "merge",
+            cwd=primary,
+        )
     return []

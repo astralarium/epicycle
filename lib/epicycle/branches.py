@@ -14,16 +14,25 @@ def task_branch(feature, task):
 
 
 def has_ref(primary, ref):
-    return subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=primary, capture_output=True,
-                          env=config.project_env()).returncode == 0
+    return (
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=primary,
+            capture_output=True,
+            env=config.project_env(),
+        ).returncode
+        == 0
+    )
 
 
 def default_base(primary, repo):
     """(origin's default branch, its ref) in the checkout at primary."""
     found = hooks.default_branch("origin", cwd=primary)
     if not found:
-        raise Failure(f"cannot read the default branch of the origin of {primary}; run "
-                      f"`git -C {shlex.quote(str(primary))} remote set-head origin --auto`")
+        raise Failure(
+            f"cannot read the default branch of the origin of {primary}; run "
+            f"`git -C {shlex.quote(str(primary))} remote set-head origin --auto`"
+        )
     if not has_ref(primary, f"refs/remotes/origin/{found}"):
         raise Failure(f"the origin of {repo} holds no branch {found}, its default branch")
     return found, f"refs/remotes/origin/{found}"

@@ -28,16 +28,21 @@ class CheckScriptTest(unittest.TestCase):
 
     def stub_blocks(self, code):
         (self.root / "lib" / "epicycle" / "check.py").write_text(
-            f"import sys\nopen('ran', 'a').write('blocks\\n')\nsys.exit({code})\n")
+            f"import sys\nopen('ran', 'a').write('blocks\\n')\nsys.exit({code})\n"
+        )
 
     def stub(self, name, code, delay=0):
         path = self.root / "tests" / name
-        path.write_text(f"#!/bin/sh\nsleep {delay}\necho {name} ran | tee -a '{self.root}/ran'\nexit {code}\n")
+        path.write_text(
+            f"#!/bin/sh\nsleep {delay}\necho {name} ran | tee -a '{self.root}/ran'\nexit {code}\n"
+        )
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def run_check(self):
         env = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
-        result = subprocess.run([str(self.root / "check")], capture_output=True, text=True, env=env, timeout=60)
+        result = subprocess.run(
+            [str(self.root / "check")], capture_output=True, text=True, env=env, timeout=60
+        )
         ran = (self.root / "ran").read_text().split() if (self.root / "ran").exists() else []
         return result, ran
 
@@ -70,14 +75,20 @@ class CheckScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("check failed", result.stderr)
 
-    def test_sigterm_ends_the_run_with_143_and_stops_the_distribution_test_and_removes_its_temp_file(self):
+    def test_sigterm_ends_the_run_with_143_and_stops_the_distribution_test_and_removes_its_temp_file(
+        self,
+    ):
         for name in ("run-tests", "test-distribution"):
             path = self.root / "tests" / name
             path.write_text(f"#!/bin/sh\necho $$ > '{self.root}/{name}.pid'\nexec sleep 60\n")
         tmp = self.root / "tmp"
         tmp.mkdir()
-        proc = subprocess.Popen([str(self.root / "check")], env=dict(os.environ, TMPDIR=str(tmp)),
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(
+            [str(self.root / "check")],
+            env=dict(os.environ, TMPDIR=str(tmp)),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         pids = {}
 
         def cleanup():
@@ -88,6 +99,7 @@ class CheckScriptTest(unittest.TestCase):
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
+
         self.addCleanup(cleanup)
         deadline = time.time() + 30
         while len(pids) < 2 and time.time() < deadline:

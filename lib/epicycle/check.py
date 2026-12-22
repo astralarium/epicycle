@@ -44,7 +44,7 @@ def words(text):
             out += paragraph_words(" ".join(paragraph))
             paragraph = []
         elif not (RULE.fullmatch(line) or ("-" in line and SEPARATOR_ROW.fullmatch(line))):
-            paragraph.append(line[LINE_MARKUP.match(line).end():])
+            paragraph.append(line[LINE_MARKUP.match(line).end() :])
     return out
 
 
@@ -52,7 +52,7 @@ def paragraph_words(text):
     """The words of one paragraph, its lines joined, so a code span may wrap."""
     out, at = [], 0
     for span in [*CODE_SPAN.finditer(text), None]:
-        prose = text[at:span.start() if span else len(text)]
+        prose = text[at : span.start() if span else len(text)]
         prose = ESCAPE.sub(r"\1", CELL_BORDER.sub(" ", prose))
         out += [w for w in (EMPHASIS.sub("", w) for w in prose.split()) if w]
         if span:
@@ -83,11 +83,15 @@ def split_code(lines):
     for i, line in enumerate(lines):
         line = line.rstrip("\r\n")
         opens = FENCE.match(line)
-        if opens and opens.group(1)[0] == "`" and "`" in line[opens.end():]:
+        if opens and opens.group(1)[0] == "`" and "`" in line[opens.end() :]:
             opens = None  # a backtick fence's info string holds no backtick
         if fence:
-            if opens and opens.group(1)[0] == fence[0] and len(opens.group(1)) >= len(fence) \
-                    and not line[opens.end():].strip():
+            if (
+                opens
+                and opens.group(1)[0] == fence[0]
+                and len(opens.group(1)) >= len(fence)
+                and not line[opens.end() :].strip()
+            ):
                 fence = None
             continue
         if opens:
@@ -111,13 +115,17 @@ def find_blocks(rel, lines):
         if open_at is None:
             open_at = (match.group(1), i)
         elif match.group(1) != open_at[0]:
-            raise config.ConfigError(f"{rel}:{open_at[1] + 1}: block {open_at[0]} is closed by a "
-                                     f"{match.group(1)} marker at line {i + 1}")
+            raise config.ConfigError(
+                f"{rel}:{open_at[1] + 1}: block {open_at[0]} is closed by a "
+                f"{match.group(1)} marker at line {i + 1}"
+            )
         else:
             found.append(Block(open_at[0], open_at[1], i))
             open_at = None
     if open_at:
-        raise config.ConfigError(f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker")
+        raise config.ConfigError(
+            f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker"
+        )
     return found
 
 
@@ -128,7 +136,9 @@ def with_block(lines, name, text):
     """The lines with the block name holding text added before the first section,
     else before a fence left open to the end, else at the end, set off by blank lines."""
     outside, opened = split_code(lines)
-    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
+    at = next(
+        (i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened
+    )
     newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
     before, after = list(lines[:at]), lines[at:]
     if before and not before[-1].endswith("\n"):
@@ -149,7 +159,9 @@ def read_lines(root, rel, why=""):
     except FileNotFoundError:
         return []
     except UnicodeDecodeError as error:
-        raise config.ConfigError(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
+        raise config.ConfigError(
+            f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})"
+        )
 
 
 def block_problems(rel, lines, found, texts, at):
@@ -159,9 +171,11 @@ def block_problems(rel, lines, found, texts, at):
         if block.name not in texts:
             problems.append(f"{where}: block {block.name} is not in {at}")
             continue
-        kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
+        kit, here = words(texts[block.name]), words("".join(lines[block.start + 1 : block.end]))
         if kit != here:
-            problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
+            problems.append(
+                f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}"
+            )
     return problems
 
 
@@ -178,8 +192,10 @@ def pinned_blocks(workspace, version):
     if version:
         tree = launcher.version_tree(workspace.root, version)
         if tree is None:
-            raise config.ConfigError(f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
-                                     "missing; run `epc install` in the checkout")
+            raise config.ConfigError(
+                f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
+                "missing; run `epc install` in the checkout"
+            )
     else:
         try:
             tree = launcher.pinned_tree(workspace)
@@ -193,7 +209,9 @@ def decoded(rel, data):
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise config.ConfigError(f"{rel}: is not valid UTF-8 ({error.reason} at byte {error.start})")
+        raise config.ConfigError(
+            f"{rel}: is not valid UTF-8 ({error.reason} at byte {error.start})"
+        )
 
 
 def lines_of(rel, data):
@@ -203,8 +221,13 @@ def lines_of(rel, data):
 def commit_files(repository, commit, rels):
     """{rel: its bytes} of each file of rels that commit holds; links within its tree followed."""
     asked = "".join(f"{commit}:{rel}\n" for rel in rels).encode()
-    run = subprocess.run(["git", "cat-file", "--batch", "--follow-symlinks"], input=asked, cwd=repository,
-                         capture_output=True, env=config.project_env())
+    run = subprocess.run(
+        ["git", "cat-file", "--batch", "--follow-symlinks"],
+        input=asked,
+        cwd=repository,
+        capture_output=True,
+        env=config.project_env(),
+    )
     if run.returncode != 0:
         said = run.stderr.decode(errors="replace").strip() or f"exit {run.returncode}"
         raise config.ConfigError(f"git cat-file in {repository}: {said}")
@@ -216,21 +239,33 @@ def commit_files(repository, commit, rels):
             continue
         size = int(fields[1] if len(fields) == 2 else fields[2])
         if fields[1:2] == [b"blob"]:
-            found[rel] = run.stdout[at:at + size]
+            found[rel] = run.stdout[at : at + size]
         at += size + 1
     return found
 
 
 def commit_blocks(repository, commit):
     """(the block texts, the kit's name)"""
-    listed = subprocess.run(["git", "ls-tree", "-z", commit, "--", "blocks/"], cwd=repository, capture_output=True,
-                            env=config.project_env())
-    rels = [entry.split(b"\t", 1)[1].decode() for entry in listed.stdout.split(b"\0")
-            if b"\t" in entry and entry.split(b" ")[1] == b"blob" and entry.endswith(b".md")]
+    listed = subprocess.run(
+        ["git", "ls-tree", "-z", commit, "--", "blocks/"],
+        cwd=repository,
+        capture_output=True,
+        env=config.project_env(),
+    )
+    rels = [
+        entry.split(b"\t", 1)[1].decode()
+        for entry in listed.stdout.split(b"\0")
+        if b"\t" in entry and entry.split(b" ")[1] == b"blob" and entry.endswith(b".md")
+    ]
     if listed.returncode != 0 or not rels:
         raise config.ConfigError(f"the kit at commit {launcher.short(commit)} has no blocks/")
-    return ({Path(rel).stem: decoded(rel, data) for rel, data in commit_files(repository, commit, rels).items()},
-            f"the blocks/ of commit {launcher.short(commit)}")
+    return (
+        {
+            Path(rel).stem: decoded(rel, data)
+            for rel, data in commit_files(repository, commit, rels).items()
+        },
+        f"the blocks/ of commit {launcher.short(commit)}",
+    )
 
 
 def commit_pin(repository, commit):
@@ -289,7 +324,11 @@ def verification(root, kit=KIT, commit=None):
         texts, at = kit()
     else:
         texts = kit_blocks(kit)
-        at = "the kit's blocks/" if Path(root).resolve() == Path(kit).resolve() else f"the kit's blocks/ at {kit}"
+        at = (
+            "the kit's blocks/"
+            if Path(root).resolve() == Path(kit).resolve()
+            else f"the kit's blocks/ at {kit}"
+        )
     for rel, lines, found in marked:
         problems += block_problems(rel, lines, found, texts, at)
     return problems
@@ -305,8 +344,9 @@ def run(hook="pre-commit"):
     if cfg.check_commit is None:
         config.warn_no_check(hook, root.name, root)
         return 0
-    status = subprocess.run(cfg.check_commit, shell=True, cwd=root, env=config.project_env(),
-                            pass_fds=lock.turn_fds()).returncode
+    status = subprocess.run(
+        cfg.check_commit, shell=True, cwd=root, env=config.project_env(), pass_fds=lock.turn_fds()
+    ).returncode
     if status != 0:
         print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
         return 1

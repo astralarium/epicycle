@@ -36,6 +36,7 @@ A part left out falls back:
 
 Where neither this skill's Check per change kind nor that `check.commit` gives a check,
 the repo has none; the user gets an item proposing one.
+
 <!-- epicycle:verify -->
 
 ## Checks
@@ -74,9 +75,9 @@ One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`
 
 ## Check per change kind
 
-| Change | Check |
-|---|---|
-| any change | `./check` |
+| Change                                                                                                                                                   | Check            |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| any change                                                                                                                                               | `./check`        |
 | `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks

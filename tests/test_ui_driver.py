@@ -27,11 +27,15 @@ SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
 CONFIG = {"version": "", "commit": "", "check": "true"}
 HOLDERS = {
-    "simulator": {"docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
-                  "docs/agents/simulator-driver.md": "ui-driver"},
-    "browser": {"docs/skills/browser-workflow/SKILL.md": "ui-workflow",
-                "docs/agents/browser-driver.md": "ui-driver",
-                "docs/agents/browser-driver.toml": "ui-driver"},
+    "simulator": {
+        "docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
+        "docs/agents/simulator-driver.md": "ui-driver",
+    },
+    "browser": {
+        "docs/skills/browser-workflow/SKILL.md": "ui-workflow",
+        "docs/agents/browser-driver.md": "ui-driver",
+        "docs/agents/browser-driver.toml": "ui-driver",
+    },
 }
 
 
@@ -41,7 +45,9 @@ def setUpModule():
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
     for name in KIT_PATHS:
-        shutil.copytree(ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(
+            ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
+        )
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
@@ -70,7 +76,9 @@ class UiDriverBlocksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_doctor(self):
+    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_doctor(
+        self,
+    ):
         self.assertEqual(sorted(p.name for p in SHAPES.iterdir() if p.is_dir()), sorted(HOLDERS))
         for shape, holders in HOLDERS.items():
             with self.subTest(shape=shape):

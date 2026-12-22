@@ -13,7 +13,9 @@ from epicycle import environment  # noqa: E402
 
 
 class VariableTest(unittest.TestCase):
-    def test_a_variable_unset_or_empty_reads_as_its_default_and_one_holding_no_default_as_the_empty_string(self):
+    def test_a_variable_unset_or_empty_reads_as_its_default_and_one_holding_no_default_as_the_empty_string(
+        self,
+    ):
         with mock.patch.dict(os.environ, {"EPICYCLE_REMOTE": "", "EPICYCLE_USER": ""}):
             os.environ.pop("EPICYCLE_GITHUB_API", None)
             os.environ.pop("EPICYCLE_AGENT", None)
@@ -33,7 +35,9 @@ class VariableTest(unittest.TestCase):
             os.environ["EPICYCLE_USER"] = "second"
             self.assertEqual(environment.USER.read(), "second")
 
-    def test_the_copy_a_child_process_takes_holds_the_process_environment_less_the_names_given(self):
+    def test_the_copy_a_child_process_takes_holds_the_process_environment_less_the_names_given(
+        self,
+    ):
         with mock.patch.dict(os.environ, {"EPICYCLE_USER": "a", "EPICYCLE_AGENT": "1"}):
             taken = environment.copy(without=("EPICYCLE_USER",))
             self.assertNotIn("EPICYCLE_USER", taken)

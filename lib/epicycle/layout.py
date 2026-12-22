@@ -87,7 +87,9 @@ def workspace_repos(folder):
     if data is None or "repos" not in data:
         return None
     if not isinstance(data["repos"], dict):
-        raise LayoutError(f"{Path(folder) / CONFIG}: repos must be an object, repo name to its entry")
+        raise LayoutError(
+            f"{Path(folder) / CONFIG}: repos must be an object, repo name to its entry"
+        )
     return data["repos"]
 
 
@@ -141,7 +143,9 @@ def is_workspace(folder):
     repos = workspace_repos(folder)
     if repos is None:
         return False
-    return checkout_root(folder) is None or any((folder / PRIMARY / repo / ".git").exists() for repo in repos)
+    return checkout_root(folder) is None or any(
+        (folder / PRIMARY / repo / ".git").exists() for repo in repos
+    )
 
 
 def find_workspace(directory):
@@ -161,7 +165,7 @@ def gitdir_of(root):
         return None
     if not text.startswith("gitdir:"):
         return None
-    return (root / text[len("gitdir:"):].strip()).resolve()
+    return (root / text[len("gitdir:") :].strip()).resolve()
 
 
 def common_dir(gitdir):
@@ -184,8 +188,11 @@ def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path 
     and at each folder of GIT_CEILING_DIRECTORIES above directory.
     None outside a checkout."""
     start = Path(directory).resolve()
-    ceilings = {Path(folder).resolve() for folder in environment.GIT_CEILING_DIRECTORIES.read().split(os.pathsep)
-                if folder}
+    ceilings = {
+        Path(folder).resolve()
+        for folder in environment.GIT_CEILING_DIRECTORIES.read().split(os.pathsep)
+        if folder
+    }
     for folder in (start, *start.parents):
         if folder == top or (folder != start and folder in ceilings):
             return None
@@ -234,7 +241,10 @@ def laid_out(workspace, parts):
 def repo_of(workspace, gitdir):
     """None where no repo matches."""
     common = common_dir(gitdir)
-    return next((repo for repo in workspace.repos if (path(workspace, repo) / ".git").resolve() == common), None)
+    return next(
+        (repo for repo in workspace.repos if (path(workspace, repo) / ".git").resolve() == common),
+        None,
+    )
 
 
 def kind(workspace, checkout, in_tasks):
@@ -242,7 +252,9 @@ def kind(workspace, checkout, in_tasks):
     else a task under .tasks, else a feature;
     (None, None) for any other .git folder or file."""
     if (checkout / ".git").is_dir():
-        repo = next((repo for repo in workspace.repos if path(workspace, repo).resolve() == checkout), None)
+        repo = next(
+            (repo for repo in workspace.repos if path(workspace, repo).resolve() == checkout), None
+        )
         return ("primary", repo) if repo else (None, None)
     gitdir = gitdir_of(checkout)
     repo = repo_of(workspace, gitdir) if gitdir is not None and is_linked(gitdir) else None
@@ -262,8 +274,11 @@ def place(workspace, directory):
     # a branch folder opens with no dot, as git refuses such a branch name.
     if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
         if parts[:1] == (TASKS,):
-            return Place(workspace, folder=parts[1] if len(parts) > 1 else None,
-                         task=parts[2] if len(parts) > 2 else None)
+            return Place(
+                workspace,
+                folder=parts[1] if len(parts) > 1 else None,
+                task=parts[2] if len(parts) > 2 else None,
+            )
         return Place(workspace, folder=parts[0] if parts and not parts[0].startswith(".") else None)
     laid, folder, task = laid_out(workspace, rel) if found else (None, None, None)
     if laid is not None and laid != repo:
@@ -293,7 +308,9 @@ def subfolders(folder, dot=True):
 
 def bases(workspace):
     root = workspace.root.resolve()
-    return subfolders(root, dot=False) + [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
+    return subfolders(root, dot=False) + [
+        task for folder in subfolders(root / TASKS) for task in subfolders(folder)
+    ]
 
 
 def linked_places(workspace, repo):
@@ -312,11 +329,13 @@ def moved_worktrees(workspace, repo):
             text = (place / ".git").read_text(encoding="utf-8").strip()
         except (OSError, ValueError):
             continue
-        named = Path(text[len("gitdir:"):].strip()) if text.startswith("gitdir:") else None
+        named = Path(text[len("gitdir:") :].strip()) if text.startswith("gitdir:") else None
         if named is None or named.parent.name != "worktrees":
             continue
         try:
-            recorded = Path((admins / named.name / "gitdir").read_text(encoding="utf-8").strip()).parent
+            recorded = Path(
+                (admins / named.name / "gitdir").read_text(encoding="utf-8").strip()
+            ).parent
         except (OSError, ValueError):
             continue
         if recorded.is_absolute() and recorded != root and root not in recorded.parents:

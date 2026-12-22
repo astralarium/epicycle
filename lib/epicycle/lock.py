@@ -24,11 +24,15 @@ HOLDER = "holder"
 REFUSED = 75
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
-WAITING_GONE = ("epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
-                "{lister} {path}")
+WAITING_GONE = (
+    "epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
+    "{lister} {path}"
+)
 UNWRITABLE = "epc: cannot write {path}: {error}; allow writes to {folder}"
 UNLOCKABLE = "epc: cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
-PARENT_GONE = "epc: the caller exited while its command waited for the check turn; the command did not run"
+PARENT_GONE = (
+    "epc: the caller exited while its command waited for the check turn; the command did not run"
+)
 PASSED = (signal.SIGTERM, signal.SIGHUP)
 ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # Seconds.
@@ -57,8 +61,11 @@ def open_files(folder, paths, fds):
         for path in paths:
             fds.append(os.open(path, os.O_RDWR | os.O_CREAT, 0o666))
     except OSError as error:
-        raise Refusal(UNWRITABLE.format(path=error.filename or folder, error=error.strerror or error,
-                                        folder=folder))
+        raise Refusal(
+            UNWRITABLE.format(
+                path=error.filename or folder, error=error.strerror or error, folder=folder
+            )
+        )
 
 
 def try_lock(fd, check):
@@ -151,18 +158,24 @@ def proc_parent(pid):
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("utf-8", "replace")
-        return int(stat[stat.rindex(")") + 2:].split()[1])
+        return int(stat[stat.rindex(")") + 2 :].split()[1])
     except (OSError, ValueError, IndexError):
         return 0
 
 
 def ps_parents():
     try:
-        run = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True)
+        run = subprocess.run(
+            ["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True
+        )
     except OSError:
         return {}
     pairs = (line.split() for line in run.stdout.splitlines()) if run.returncode == 0 else ()
-    return {int(pair[0]): int(pair[1]) for pair in pairs if len(pair) == 2 and all(f.isdigit() for f in pair)}
+    return {
+        int(pair[0]): int(pair[1])
+        for pair in pairs
+        if len(pair) == 2 and all(f.isdigit() for f in pair)
+    }
 
 
 def ancestors():
@@ -181,8 +194,13 @@ def ancestors():
 def checked_out_branch(checkout: str | Path) -> str | None:
     env = environment.copy(without=("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
     try:
-        run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
-                             text=True, env=env)
+        run = subprocess.run(
+            ["git", "symbolic-ref", "-q", "--short", "HEAD"],
+            cwd=checkout,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
     except OSError:
         return None
     return (run.stdout.strip() or None) if run.returncode == 0 else None
@@ -273,7 +291,11 @@ class Turn:
         except OSError as error:
             print(f"epc: cannot run {command[0]}: {error.strerror or error}", file=sys.stderr)
             # A name searched on PATH whose last entry is a file fails with ENOTDIR; execvp skips it.
-            missing = error.errno == errno.ENOENT or error.errno == errno.ENOTDIR and "/" not in command[0]
+            missing = (
+                error.errno == errno.ENOENT
+                or error.errno == errno.ENOTDIR
+                and "/" not in command[0]
+            )
             return 127 if missing else 126
         self.child = child
         for signum in self.pending:
@@ -311,8 +333,11 @@ def take(command: list[str], watch: bool = False) -> int:
             lines = read_holder(holder_fd)
             pids = holder_pids(lines)
             marker = read_marker(check)
-            inside = (marker if marker in pids and alive(marker)
-                      else next((pid for pid in ancestors() if pid in pids), None))
+            inside = (
+                marker
+                if marker in pids and alive(marker)
+                else next((pid for pid in ancestors() if pid in pids), None)
+            )
             if inside is None and holds_turn(check_fd, holder_fd):
                 inside = os.getpid()
             if inside is not None:
@@ -320,8 +345,15 @@ def take(command: list[str], watch: bool = False) -> int:
             if not try_lock(check_fd, check):
                 gone = pids and not any(map(alive, pids))
                 lister = "lsof" if shutil.which("lsof") else "fuser"
-                print(WAITING_GONE.format(holder=lines[0], lister=lister, path=check) if gone
-                      else WAITING.format(holder=lines[0]) if lines else WAITING_ANY, file=sys.stderr, flush=True)
+                print(
+                    WAITING_GONE.format(holder=lines[0], lister=lister, path=check)
+                    if gone
+                    else WAITING.format(holder=lines[0])
+                    if lines
+                    else WAITING_ANY,
+                    file=sys.stderr,
+                    flush=True,
+                )
                 wait(check_fd, check, Watch(parent) if watch else None, saved)
         line = f"{place}, since {time.strftime('%Y-%m-%d %H:%M:%S')}, pid {os.getpid()}\n"
         turn = Turn(saved)
@@ -329,7 +361,9 @@ def take(command: list[str], watch: bool = False) -> int:
             os.ftruncate(holder_fd, 0)
             os.pwrite(holder_fd, line.encode(), 0)
         except OSError as error:
-            raise Refusal(UNWRITABLE.format(path=holder, error=error.strerror or error, folder=folder))
+            raise Refusal(
+                UNWRITABLE.format(path=holder, error=error.strerror or error, folder=folder)
+            )
         fds.append(fcntl.fcntl(check_fd, fcntl.F_DUPFD, INHERITED))
         status = turn.run(command, {**environment.copy(), MARKER: f"{os.getpid()}:{check}"})
         try:

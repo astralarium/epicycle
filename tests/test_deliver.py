@@ -34,7 +34,9 @@ class DeliverTest(unittest.TestCase):
         raw = DELIVER.read_text(encoding="utf-8")
         spans = [s for s in SPAN.findall(raw) if s.startswith("epc ")]
         self.assertTrue(spans)
-        outside = [s for s in SPAN.findall(raw) if "--" in s and not s.startswith(("epc ", "gh ", "git "))]
+        outside = [
+            s for s in SPAN.findall(raw) if "--" in s and not s.startswith(("epc ", "gh ", "git "))
+        ]
         self.assertEqual(outside, [])
         for span in spans:
             words = [w.strip("[]") for w in span.split()[1:]]
@@ -51,12 +53,16 @@ class DeliverTest(unittest.TestCase):
 
 
 class PrTemplateTest(unittest.TestCase):
-    def test_the_pr_templates_headings_are_the_sections_epc_pr_body_orders_and_its_needs_attention_line_is_the_one_epc_writes(self):
-        text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
+    def test_the_pr_templates_headings_are_the_sections_epc_pr_body_orders_and_its_needs_attention_line_is_the_one_epc_writes(
+        self,
+    ):
+        text = (TEMPLATES / "pr.md.tmpl").read_text(encoding="utf-8")
         self.assertEqual(tuple(re.findall(r"(?m)^#+ (.+)$", text)), body.PR_SECTIONS)
         lines = text.splitlines()
         span = body.section(lines, body.NEEDS_ATTENTION)
-        self.assertEqual([line for line in lines[span[0] + 1:span[1]] if line], [body.EMPTY_NEEDS])
+        self.assertEqual(
+            [line for line in lines[span[0] + 1 : span[1]] if line], [body.EMPTY_NEEDS]
+        )
 
 
 if __name__ == "__main__":

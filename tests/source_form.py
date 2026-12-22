@@ -37,7 +37,7 @@ def check_markdown(path, text):
     front = 0
     if lines and lines[0].rstrip() == "---":
         front = next((n for n, line in enumerate(lines[1:], 2) if line.rstrip() == "---"), 0)
-    for n, line in enumerate(lines[1:front - 1], 2) if front else ():
+    for n, line in enumerate(lines[1 : front - 1], 2) if front else ():
         if line[:1] in (" ", "\t"):
             found.append((n, "front matter field continued on an indented line"))
     fence = ""
@@ -109,7 +109,9 @@ def check_python(path, text):
 
 
 def is_python(path, text):
-    return path.suffix == ".py" or (not path.suffix and text.startswith("#!") and "python" in text.split("\n", 1)[0])
+    return path.suffix == ".py" or (
+        not path.suffix and text.startswith("#!") and "python" in text.split("\n", 1)[0]
+    )
 
 
 def check(path):
@@ -147,9 +149,17 @@ class Normalise(ast.NodeTransformer):
             for stmt in stmts:
                 if isinstance(stmt, (ast.Import, ast.ImportFrom)) and len(stmt.names) > 1:
                     for name in stmt.names:
-                        out.append(ast.copy_location(
-                            type(stmt)(**{**{k: getattr(stmt, k) for k in stmt._fields}, "names": [name]}),
-                            stmt))
+                        out.append(
+                            ast.copy_location(
+                                type(stmt)(
+                                    **{
+                                        **{k: getattr(stmt, k) for k in stmt._fields},
+                                        "names": [name],
+                                    }
+                                ),
+                                stmt,
+                            )
+                        )
                 else:
                     out.append(stmt)
             stmts[:] = out

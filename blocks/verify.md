@@ -1,4 +1,3 @@
-
 ## Contract
 
 - A change is verified when the check its kind runs passes on this machine.

@@ -66,7 +66,9 @@ def tag_name(version):
 def previous_release():
     """(version, commit) of the highest release tag, or (None, None)."""
     releases = []
-    refs = git("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags")
+    refs = git(
+        "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags"
+    )
     for line in refs.splitlines():
         name, sha, peeled = (line.split(" ") + [""])[:3]
         match = TAG.fullmatch(name)
@@ -81,10 +83,17 @@ def release(major):
     version, previous = previous_release()
     if previous == target:
         raise Refusal(f"HEAD is still {tag_name(version)} ({target[:12]}); nothing to release")
-    if previous and subprocess.run(["git", "merge-base", "--is-ancestor", previous, target],
-                                   capture_output=True).returncode != 0:
-        raise Refusal(f"HEAD ({target[:12]}) lacks {tag_name(version)} ({previous[:12]}); "
-                      "release a main that holds the previous release")
+    if (
+        previous
+        and subprocess.run(
+            ["git", "merge-base", "--is-ancestor", previous, target], capture_output=True
+        ).returncode
+        != 0
+    ):
+        raise Refusal(
+            f"HEAD ({target[:12]}) lacks {tag_name(version)} ({previous[:12]}); "
+            "release a main that holds the previous release"
+        )
     if previous:
         text, bump = changes(f"{previous}..{target}")
         version = (version[MAJOR] + 1, 0, 0) if major else next_version(version, bump)
@@ -96,9 +105,14 @@ def release(major):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python3 -m epicycle.release",
-                                     description="Tags HEAD as the kit's next release.")
-    parser.add_argument("--major", action="store_true", help="tag the next major whatever the commits (v1.0.0 from 0.x)")
+    parser = argparse.ArgumentParser(
+        prog="python3 -m epicycle.release", description="Tags HEAD as the kit's next release."
+    )
+    parser.add_argument(
+        "--major",
+        action="store_true",
+        help="tag the next major whatever the commits (v1.0.0 from 0.x)",
+    )
     args = parser.parse_args(argv)
     try:
         print(release(args.major))

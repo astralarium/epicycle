@@ -42,8 +42,14 @@ class EssentialsTest(KitTest):
                     self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
 
     def test_epc_with_no_command_prints_a_row_per_command_with_its_summary_and_exits_0(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
-                                text=True, timeout=60)
+        result = subprocess.run(
+            [sys.executable, "-B", str(EPC)],
+            cwd=self.dir,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.splitlines())
         for line in result.stdout.splitlines():
@@ -52,8 +58,15 @@ class EssentialsTest(KitTest):
 
     def test_epc_host_setup_is_refused_as_an_unknown_command(self):
         def refusal(word):
-            return subprocess.run([sys.executable, "-B", str(EPC), word, "setup"], cwd=self.dir, env=self.env,
-                                  capture_output=True, text=True, timeout=60)
+            return subprocess.run(
+                [sys.executable, "-B", str(EPC), word, "setup"],
+                cwd=self.dir,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+
         host, bogus = refusal("host"), refusal("bogus")
         self.assertEqual((host.returncode, host.stdout), (2, ""))
         self.assertIn("invalid choice: 'host'", host.stderr)
@@ -62,20 +75,35 @@ class EssentialsTest(KitTest):
 
 
 class OldestPythonTest(unittest.TestCase):
-
-    def test_every_python_source_of_the_kit_parses_under_each_python_from_3_9_to_3_11_on_the_path(self):
-        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-        sources = [str(ROOT / name) for name in tracked if name.endswith(".py")
-                   or (ROOT / name).is_file() and (ROOT / name).read_bytes().startswith(b"#!") and
-                   b"python" in (ROOT / name).read_bytes().split(b"\n", 1)[0]]
-        found = [python for python in (shutil.which(f"python3.{minor}") for minor in (9, 10, 11)) if python]
+    def test_every_python_source_of_the_kit_parses_under_each_python_from_3_9_to_3_11_on_the_path(
+        self,
+    ):
+        tracked = subprocess.run(
+            ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.split()
+        sources = [
+            str(ROOT / name)
+            for name in tracked
+            if name.endswith(".py")
+            or (ROOT / name).is_file()
+            and (ROOT / name).read_bytes().startswith(b"#!")
+            and b"python" in (ROOT / name).read_bytes().split(b"\n", 1)[0]
+        ]
+        found = [
+            python
+            for python in (shutil.which(f"python3.{minor}") for minor in (9, 10, 11))
+            if python
+        ]
         if not found:
             self.skipTest("no Python from 3.9 to 3.11 on the PATH")
         parse = "import ast, sys\nfor path in sys.argv[1:]:\n    ast.parse(open(path, encoding='utf-8').read(), path)\n"
         for python in found:
             with self.subTest(python=python):
-                run = subprocess.run([python, "-I", "-c", parse, *sources], capture_output=True, text=True)
+                run = subprocess.run(
+                    [python, "-I", "-c", parse, *sources], capture_output=True, text=True
+                )
                 self.assertEqual(run.returncode, 0, run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

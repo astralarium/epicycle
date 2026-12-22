@@ -41,7 +41,6 @@ BACKTICKS = re.compile(r"`+")
 
 @dataclass
 class Plan:
-
     path: str  # the file, or the PR reference
     title: str
     body: str
@@ -54,8 +53,10 @@ class Plan:
 def check_branch(branch, where, fix="name it <type>/<slug>"):
     kind, _, slug = branch.partition("/")
     if kind not in commit_message.TYPES or not slug or any(char.isspace() for char in branch):
-        raise items.Failure(f"{where}: its branch {branch} is outside <type>/<slug>; {fix}, the type one of "
-                            f"{', '.join(commit_message.TYPES)}")
+        raise items.Failure(
+            f"{where}: its branch {branch} is outside <type>/<slug>; {fix}, the type one of "
+            f"{', '.join(commit_message.TYPES)}"
+        )
 
 
 def read_file(path):
@@ -67,18 +68,26 @@ def read_file(path):
     lines = text.replace("\r\n", "\n").split("\n")
     title = lines[0].strip()
     if not title or len(lines) < 3 or lines[1].strip():
-        raise items.Failure(f"{path}: open the file with its title line, then a blank line, then its body")
+        raise items.Failure(
+            f"{path}: open the file with its title line, then a blank line, then its body"
+        )
     branch = title_branch(title)
     if branch is None:
-        raise items.Failure(f"{path}: its title names no branch; open it with `<branch>`: <summary>")
+        raise items.Failure(
+            f"{path}: its title names no branch; open it with `<branch>`: <summary>"
+        )
     check_branch(branch, path)
     text = "\n".join(lines[2:]).strip("\n") + "\n"
     if base_index(text) is None:
-        raise items.Failure(f"{path}: its body holds no Base line; add - Base: <feature or base branch>")
+        raise items.Failure(
+            f"{path}: its body holds no Base line; add - Base: <feature or base branch>"
+        )
     names = task_repos(text)
     if len(names) > 1:
-        raise items.Failure(f"{path}: its task ids name the repos {', '.join(names)}; a feature is one repo: "
-                            "split it into a file per repo")
+        raise items.Failure(
+            f"{path}: its task ids name the repos {', '.join(names)}; a feature is one repo: "
+            "split it into a file per repo"
+        )
     return Plan(str(path), title, text, branch, names[0] if names else None)
 
 
@@ -94,23 +103,35 @@ def placed_in(plans, names, repo, host):
     """Places each plan in the repo its task ids name, else in repo (None: the backlog)."""
     placed = []
     for plan in plans:
-        own = repo is not None and plan.name == repo.rpartition("/")[2] and plan.name not in (names or {})
+        own = (
+            repo is not None
+            and plan.name == repo.rpartition("/")[2]
+            and plan.name not in (names or {})
+        )
         if plan.name is None and repo is None:
-            raise items.Failure(f"{plan.path}: its task ids name no repo; a backlog feature names its repo in them: "
-                                "write <repo>#N.<k>")
+            raise items.Failure(
+                f"{plan.path}: its task ids name no repo; a backlog feature names its repo in them: "
+                "write <repo>#N.<k>"
+            )
         if plan.name is None or own:
             where = repo
         elif names is None:
-            raise items.Failure(f"{plan.path}: its task ids name {plan.name}; run `epc plan add` inside the workspace holding "
-                                f"{plan.name}")
+            raise items.Failure(
+                f"{plan.path}: its task ids name {plan.name}; run `epc plan add` inside the workspace holding "
+                f"{plan.name}"
+            )
         elif plan.name in names:
             where = names[plan.name]
             if where is None:
-                raise items.Failure(f"{plan.path}: its task ids name {plan.name}, whose origin is off {host.name}; "
-                                    f"move the file's tasks to a {host.name} repo of the epic")
+                raise items.Failure(
+                    f"{plan.path}: its task ids name {plan.name}, whose origin is off {host.name}; "
+                    f"move the file's tasks to a {host.name} repo of the epic"
+                )
         else:
-            raise items.Failure(f"{plan.path}: its task ids name {plan.name}, a repo the workspace lacks; "
-                                "run `epc repo add <url>`, or name a repo of the workspace")
+            raise items.Failure(
+                f"{plan.path}: its task ids name {plan.name}, a repo the workspace lacks; "
+                "run `epc repo add <url>`, or name a repo of the workspace"
+            )
         placed.append(dataclasses.replace(plan, repo=where))
     return placed
 
@@ -122,7 +143,9 @@ def base_branch(text):
 def base_index(text):
     """None without a Base line."""
     lines = body.lines_of(text)[0]
-    return next((index for index in body.unfenced(lines) if BASE_LINE.fullmatch(lines[index])), None)
+    return next(
+        (index for index in body.unfenced(lines) if BASE_LINE.fullmatch(lines[index])), None
+    )
 
 
 def rebased(text, posted):
@@ -132,7 +155,7 @@ def rebased(text, posted):
     number = posted.get(match.group(1).strip("`"))
     if number is None:
         return text
-    lines[index] = lines[index][:match.start(1)] + f"#{number}" + lines[index][match.end(1):]
+    lines[index] = lines[index][: match.start(1)] + f"#{number}" + lines[index][match.end(1) :]
     return "\n".join(lines)
 
 
@@ -141,11 +164,13 @@ def outside_spans(line, edit):
     out, done, at = [], 0, 0
     while at < len(runs):
         opening = runs[at]
-        closing = next((run for run in runs[at + 1:] if len(run.group()) == len(opening.group())), None)
+        closing = next(
+            (run for run in runs[at + 1 :] if len(run.group()) == len(opening.group())), None
+        )
         if closing is None:
             at += 1
             continue
-        out += [edit(line[done:opening.start()]), line[opening.start():closing.end()]]
+        out += [edit(line[done : opening.start()]), line[opening.start() : closing.end()]]
         done = closing.end()
         at = runs.index(closing) + 1
     return "".join(out) + edit(line[done:])
@@ -163,10 +188,14 @@ def filled(text, number, kept=None):
 def with_epic(text, ref):
     """Replaces or adds the Epic line ahead of the first heading; ref None drops the line."""
     lines = text.split("\n")
-    head = list(itertools.takewhile(lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)))
+    head = list(
+        itertools.takewhile(
+            lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)
+        )
+    )
     index = next((index for index in head if EPIC_LINE.fullmatch(lines[index])), None)
     if ref is None:
-        return text if index is None else "\n".join(lines[:index] + lines[index + 1:])
+        return text if index is None else "\n".join(lines[:index] + lines[index + 1 :])
     line = f"- Epic: {ref}"
     if index is None:
         return "\n".join([line, *lines])
@@ -183,13 +212,20 @@ def item_ref(text, repo):
     return named or repo, number
 
 
-def milestone_of(session, repo, ref, path, other=", or move the file's tasks to a repo of the epic"):
+def milestone_of(
+    session, repo, ref, path, other=", or move the file's tasks to a repo of the epic"
+):
     """path: the item posting there; other: the refusal's fix besides opening the milestone."""
-    found = [milestone for milestone in session.milestones(repo, "open")
-             if key(ref) in map(key, epic.epics_named(milestone.description))]
+    found = [
+        milestone
+        for milestone in session.milestones(repo, "open")
+        if key(ref) in map(key, epic.epics_named(milestone.description))
+    ]
     if not found:
-        raise items.Failure(f"{path}: {repo} has no open milestone naming {named(ref)}; open one whose "
-                            f"description holds Epic: {named(ref)}{other}")
+        raise items.Failure(
+            f"{path}: {repo} has no open milestone naming {named(ref)}; open one whose "
+            f"description holds Epic: {named(ref)}{other}"
+        )
     return found[0]
 
 
@@ -213,7 +249,6 @@ def fix_ref(names, ref):
 
 @dataclass
 class Checked:
-
     milestones: dict  # owner/repo -> Milestone naming the epic; None in the backlog
     ahead: object  # Details of the --before sub-issue; None without --before
     placed: set  # keys of the epic's sub-issues
@@ -235,16 +270,26 @@ def checked(session, place, plans, before, made=None):
     placed = {sub.key for sub in subs}
     ahead = before and next((sub for sub in subs if sub.key == key(before)), None)
     for plan in plans:
-        twin = next((other for other in plans
-                     if (other.repo, other.branch) == (plan.repo, plan.branch) and other is not plan), None)
+        twin = next(
+            (
+                other
+                for other in plans
+                if (other.repo, other.branch) == (plan.repo, plan.branch) and other is not plan
+            ),
+            None,
+        )
         if twin is not None:
-            raise items.Failure(f"{plan.path} and {twin.path} each name {plan.branch} of {plan.repo}; drop one")
+            raise items.Failure(
+                f"{plan.path} and {twin.path} each name {plan.branch} of {plan.repo}; drop one"
+            )
     for plan in plans:
         base = base_branch(plan.body)
         homes = {other.repo for other in plans if other.branch == base}
         if homes and plan.repo not in homes:
-            raise items.Failure(f"{plan.path}: its Base {base} is a feature of {sorted(homes)[0]}; name a feature "
-                                f"of {plan.repo} by its issue, #<n>, or {plan.repo}'s base branch")
+            raise items.Failure(
+                f"{plan.path}: its Base {base} is a feature of {sorted(homes)[0]}; name a feature "
+                f"of {plan.repo} by its issue, #<n>, or {plan.repo}'s base branch"
+            )
     held = {}
     for plan_repo in milestones:
         for issue in session.open_issues(plan_repo):
@@ -255,18 +300,28 @@ def checked(session, place, plans, before, made=None):
         epic_ref = place and short(*place, plan.repo)
         for issue in held.get((plan.repo, plan.branch), ()):
             if (made is not None and issue.key == made.key) or posted_before(
-                    issue, plan, milestones[plan.repo], epic_ref, branches):
+                issue, plan, milestones[plan.repo], epic_ref, branches
+            ):
                 earlier[(plan.repo, plan.branch)] = issue
                 branches[(plan.repo, plan.branch)] = issue.number
             else:
-                raise items.Failure(f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
-                                    "drop the file, or name another branch in its title")
+                raise items.Failure(
+                    f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
+                    "drop the file, or name another branch in its title"
+                )
     # A --before item outside the sub-issues passes where each plan's issue is among them.
-    if before is not None and ahead is None and not all(
+    if (
+        before is not None
+        and ahead is None
+        and not all(
             (plan.repo, plan.branch) in earlier and earlier[(plan.repo, plan.branch)].key in placed
-            for plan in plans):
-        raise items.Failure(f"--before {named(before)} names no sub-issue of {named(place)}; "
-                            "name one of its sub-issues")
+            for plan in plans
+        )
+    ):
+        raise items.Failure(
+            f"--before {named(before)} names no sub-issue of {named(place)}; "
+            "name one of its sub-issues"
+        )
     return Checked(milestones, ahead, placed, earlier)
 
 
@@ -279,8 +334,10 @@ def posted_before(issue, plan, milestone, epic_ref, branches):
     if issue.title != plan.title or issue.milestone != (milestone.title if milestone else ""):
         return False
     expected = with_epic(rebased(plan.body, same_repo(branches, plan.repo)), epic_ref)
-    return (filled(issue.body.replace("\r\n", "\n"), issue.number, plan.kept).rstrip()
-            == filled(expected, issue.number, plan.kept).rstrip())
+    return (
+        filled(issue.body.replace("\r\n", "\n"), issue.number, plan.kept).rstrip()
+        == filled(expected, issue.number, plan.kept).rstrip()
+    )
 
 
 def put_status(session, issue, status, rerun, out):
@@ -288,7 +345,10 @@ def put_status(session, issue, status, rerun, out):
     try:
         session.set_status(issue, status)
     except provider.HostError as error:
-        print(f"{issue.reference}: its status {status} went unwritten: {error}; run `{shlex.join(rerun)}` again", file=out)
+        print(
+            f"{issue.reference}: its status {status} went unwritten: {error}; run `{shlex.join(rerun)}` again",
+            file=out,
+        )
 
 
 def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None):
@@ -310,16 +370,24 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
             issue = found.earlier.get((plan.repo, plan.branch))
             if issue is None:
                 failing = f"posting {plan.path}"
-                text = with_epic(rebased(plan.body, same_repo(branches, plan.repo)),
-                                 place and short(*place, plan.repo))
+                text = with_epic(
+                    rebased(plan.body, same_repo(branches, plan.repo)),
+                    place and short(*place, plan.repo),
+                )
                 milestone = found.milestones[plan.repo]
-                issue = session.create_issue(plan.repo, plan.title, text, ISSUE_TYPE, milestone and milestone.number)
+                issue = session.create_issue(
+                    plan.repo, plan.title, text, ISSUE_TYPE, milestone and milestone.number
+                )
             posted.append(issue)
             branches[(plan.repo, plan.branch)] = issue.number
-            steps = todo[issue.reference] = ["its task ids",
-                                             *([where] if place and issue.key not in found.placed else [])]
+            steps = todo[issue.reference] = [
+                "its task ids",
+                *([where] if place and issue.key not in found.placed else []),
+            ]
             failing = f"{issue.reference}: {steps[0]}"
-            session.edit_body(plan.repo, issue.number, lambda held: filled(held, issue.number, plan.kept))
+            session.edit_body(
+                plan.repo, issue.number, lambda held: filled(held, issue.number, plan.kept)
+            )
             steps.pop(0)
             if steps:
                 failing = f"{issue.reference}: {steps[0]}"
@@ -335,19 +403,22 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:
-        parts = [f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps]
-        left = [plan.path for plan in plans[len(posted):]]
+        parts = [
+            f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps
+        ]
+        left = [plan.path for plan in plans[len(posted) :]]
         if left:
             parts.append(f"files left {', '.join(left)}")
         done = ", ".join(issue.reference for issue in posted) or "none"
-        raise items.Failure(f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}; "
-                            f"run `{shlex.join(rerun)}` again") from None
+        raise items.Failure(
+            f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}; "
+            f"run `{shlex.join(rerun)}` again"
+        ) from None
     return posted
 
 
 @dataclass
 class Patch:
-
     pull: object  # Details of the PR
     name: str  # the repo's name in the workspace
     commit: str  # the patch's task commit, twelve hex digits
@@ -364,20 +435,31 @@ def landed(ws, name, pull, rerun):
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):
         git("fetch", "-q", "origin", cwd=primary)
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):
-        raise items.Failure(f"{pull.reference}: its head {pull.sha[:12]} is missing from origin of {name}; "
-                            f"run `{shlex.join(rerun)}` again once origin holds that commit")
+        raise items.Failure(
+            f"{pull.reference}: its head {pull.sha[:12]} is missing from origin of {name}; "
+            f"run `{shlex.join(rerun)}` again once origin holds that commit"
+        )
     base = tracking.base_ref(primary, name, pull.base)
-    found = [commit for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha) if held == task]
+    found = [
+        commit
+        for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha)
+        if held == task
+    ]
     if not found:
-        raise items.Failure(f"{pull.reference} holds no commit of {task} past {pull.base}; run "
-                            f"`{tracking.finish_command(task, pull.head, tracking.MESSAGE, None)}`")
+        raise items.Failure(
+            f"{pull.reference} holds no commit of {task} past {pull.base}; run "
+            f"`{tracking.finish_command(task, pull.head, tracking.MESSAGE, None)}`"
+        )
     return found[-1][:12]
 
 
 def made_from(issue, name, commit):
     entries = tracking.task_entries(body.lines_of(issue.body)[0])
-    return any(entries[task][2:] == (tracking.DONE, commit)
-               for task in (f"{name}#{issue.number}.1", f"{name}#N.1") if task in entries)
+    return any(
+        entries[task][2:] == (tracking.DONE, commit)
+        for task in (f"{name}#{issue.number}.1", f"{name}#N.1")
+        if task in entries
+    )
 
 
 def patch_of(session, ws, names, ref, rerun):
@@ -387,21 +469,31 @@ def patch_of(session, ws, names, ref, rerun):
     if pull.kind != "pr":
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
     if not session.trusted(pull.repo, pull.author):
-        raise items.Failure(f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}: "
-                            "opened by an author outside the core trust level; epc takes no branch from that PR")
+        raise items.Failure(
+            f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}: "
+            "opened by an author outside the core trust level; epc takes no branch from that PR"
+        )
     if pull.fork:
-        raise items.Failure(f"{pull.reference} is a fork's PR; --pr takes a PR of a branch of {pull.repo}")
+        raise items.Failure(
+            f"{pull.reference} is a fork's PR; --pr takes a PR of a branch of {pull.repo}"
+        )
     if pull.state not in ("open", "draft"):
         raise items.Failure(f"{pull.reference} is {pull.state}; --pr takes a patch's open PR")
     check_branch(pull.head, pull.reference, "open the patch's PR from a <type>/<slug> branch")
-    name = next((held for held, own in names.items() if own and own.lower() == pull.repo.lower()), None)
+    name = next(
+        (held for held, own in names.items() if own and own.lower() == pull.repo.lower()), None
+    )
     if name is None:
-        raise items.Failure(f"the workspace holds no repo whose origin is {pull.repo}; run `epc repo add <url>`")
+        raise items.Failure(
+            f"the workspace holds no repo whose origin is {pull.repo}; run `epc repo add <url>`"
+        )
     worktree.chosen_repos(ws, [name], ws.root)
     task = tracking.patch_task(name)
     if pull.head in worktree.task_features(ws, name, task):
-        raise items.Failure(f"a task folder holds {task} of {pull.head}; run "
-                            f"`{tracking.finish_command(task, pull.head, tracking.MESSAGE, None)}` first")
+        raise items.Failure(
+            f"a task folder holds {task} of {pull.head}; run "
+            f"`{tracking.finish_command(task, pull.head, tracking.MESSAGE, None)}` first"
+        )
     try:
         decisions = body.held_decisions(pull.body)
     except ValueError as error:
@@ -410,13 +502,17 @@ def patch_of(session, ws, names, ref, rerun):
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
     made = issue if issue is not None and made_from(issue, name, commit) else None
     if issue is not None and made is None:
-        raise items.Failure(f"{pull.head} has the feature issue {issue.reference}; add the line - Closes #{issue.number} "
-                            f"to {pull.reference}'s body: run `gh pr edit {pull.number} -R {pull.repo} --body-file <file>`")
+        raise items.Failure(
+            f"{pull.head} has the feature issue {issue.reference}; add the line - Closes #{issue.number} "
+            f"to {pull.reference}'s body: run `gh pr edit {pull.number} -R {pull.repo} --body-file <file>`"
+        )
     held = membership.feature_named(pull)
     if held is not None and (made is None or key(held) != made.key):
         ref = short(*held, pull.repo)
-        raise items.Failure(f"{pull.reference} names the feature issue {ref} in its Closes line; drop its Closes line, "
-                            f"or reopen {ref}")
+        raise items.Failure(
+            f"{pull.reference} names the feature issue {ref} in its Closes line; drop its Closes line, "
+            f"or reopen {ref}"
+        )
     return Patch(pull, name, commit, made, decisions)
 
 
@@ -429,9 +525,19 @@ def patch_owner(session, ws, patch, out):
     try:
         return session.tokens.bot()
     except provider.HostError as error:
-        add = ["epc", "worktree", "add", pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])]
-        print(f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
-              f"line; run `{shlex.join(add)}` to write the line", file=out, flush=True)
+        add = [
+            "epc",
+            "worktree",
+            "add",
+            pull.head,
+            *(["--repo", patch.name] if len(ws.repos) > 1 else []),
+        ]
+        print(
+            f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
+            f"line; run `{shlex.join(add)}` to write the line",
+            file=out,
+            flush=True,
+        )
         return None
 
 
@@ -440,7 +546,7 @@ def without_decisions(text):
     span = body.section(lines, body.DECISIONS)
     if span is None:
         return text
-    head, tail = body.trimmed(lines[:span[0]]), body.trimmed(lines[span[1]:])
+    head, tail = body.trimmed(lines[: span[0]]), body.trimmed(lines[span[1] :])
     out = head + ([""] if head and tail else []) + tail
     return newline.join(out) + (newline if text.endswith(newline) else "")
 
@@ -449,22 +555,44 @@ def patch_plan(patch):
     """Title "`<branch>`: <summary>"; body: Base line, a `## Tasks` line for the task commit,
     the PR's Decisions."""
     pull = patch.pull
-    title = pull.title[len(provider.DRAFT_PREFIX):] if pull.title.startswith(provider.DRAFT_PREFIX) else pull.title
+    title = (
+        pull.title[len(provider.DRAFT_PREFIX) :]
+        if pull.title.startswith(provider.DRAFT_PREFIX)
+        else pull.title
+    )
     summary = tracking.summary(title)
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
-    held = body.trimmed(lines[span[0] + 1:span[1]]) if span else []
-    text = "\n".join([f"- Base: `{pull.base}`", "", f"## {tracking.TASKS}", "",
-                      f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
-                      *(["", f"## {body.DECISIONS}", "", *held] if held else []), ""])
+    held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
+    text = "\n".join(
+        [
+            f"- Base: `{pull.base}`",
+            "",
+            f"## {tracking.TASKS}",
+            "",
+            f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
+            *(["", f"## {body.DECISIONS}", "", *held] if held else []),
+            "",
+        ]
+    )
     if patch.owner is not None:
         text = tracking.with_owner(text, patch.owner)
-    return Plan(pull.reference, f"`{pull.head}`: {summary}", text, pull.head, patch.name, pull.repo, body.DECISIONS)
+    return Plan(
+        pull.reference,
+        f"`{pull.head}`: {summary}",
+        text,
+        pull.head,
+        patch.name,
+        pull.repo,
+        body.DECISIONS,
+    )
 
 
 def epic_held(issue):
     lines = body.lines_of(issue.body)[0]
-    for index in itertools.takewhile(lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)):
+    for index in itertools.takewhile(
+        lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)
+    ):
         match = epic.PULL_EPIC_LINE.fullmatch(lines[index])
         if match:
             return membership.reference(match.group(1), issue.repo)
@@ -478,20 +606,28 @@ def made_place(session, patch, place, names, pull_fix, rerun):
     held = epic_held(issue)
     holds = f"{'Epic: ' + named(held) if held else 'no Epic line'} and the milestone {issue.milestone or 'none'}"
     if issue.milestone:
-        found = next((item for item in session.milestones(issue.repo) if item.title == issue.milestone), None)
+        found = next(
+            (item for item in session.milestones(issue.repo) if item.title == issue.milestone), None
+        )
         epics = [key(ref) for ref in epic.epics_named(found.description)] if found else []
         agree = held is not None and key(held) in epics
     else:
         agree = held is None
     if not agree:
-        raise items.Failure(f"{issue.reference} holds {holds}, which disagree; restore its Epic line, or clear its "
-                            f"milestone, then run `{shlex.join(rerun)}` again")
-    milestone = milestone_of(session, issue.repo, place, patch.pull.reference).title if place else ""
+        raise items.Failure(
+            f"{issue.reference} holds {holds}, which disagree; restore its Epic line, or clear its "
+            f"milestone, then run `{shlex.join(rerun)}` again"
+        )
+    milestone = (
+        milestone_of(session, issue.repo, place, patch.pull.reference).title if place else ""
+    )
     if (held and key(held)) == (place and key(place)) and issue.milestone == milestone:
         return
     where = fix_ref(names, held) if held else "--backlog"
-    raise items.Failure(f"{issue.reference}, the feature issue made from {patch.pull.reference}, holds {holds}; "
-                        f"run `epc plan add {where} --pr {pull_fix}`")
+    raise items.Failure(
+        f"{issue.reference}, the feature issue made from {patch.pull.reference}, holds {holds}; "
+        f"run `epc plan add {where} --pr {pull_fix}`"
+    )
 
 
 def pull_lines(text, number, epic_lines):
@@ -520,21 +656,27 @@ def moved(session, patch, issue, place, rerun, item, out):
             raise items.Failure(str(error)) from None
         for line in loose:
             if line not in held_loose:
-                raise items.Failure(f"{pull.reference} holds the unnamed Decision {line.splitlines()[0]!r}, which "
-                                    f"{issue.reference} lacks; run `epc issue decide {item} "
-                                    f"<name> --file <file>`, drop it from the PR, then run `{shlex.join(rerun)}` again")
+                raise items.Failure(
+                    f"{pull.reference} holds the unnamed Decision {line.splitlines()[0]!r}, which "
+                    f"{issue.reference} lacks; run `epc issue decide {item} "
+                    f"<name> --file <file>`, drop it from the PR, then run `{shlex.join(rerun)}` again"
+                )
         for name, decision in given.items():
             if name not in held:
                 try:
                     text = body.put_decision(text, name, decision)
                 except ValueError as error:
-                    raise items.Failure(f"{issue.reference}: {error}; run "
-                                        f"`epc issue decide {item} {shlex.quote(name)} --file <file> --topic <topic>`, "
-                                        f"then `{shlex.join(rerun)}`") from None
+                    raise items.Failure(
+                        f"{issue.reference}: {error}; run "
+                        f"`epc issue decide {item} {shlex.quote(name)} --file <file> --topic <topic>`, "
+                        f"then `{shlex.join(rerun)}`"
+                    ) from None
             elif body.decision_lines(name, held[name]) != body.decision_lines(name, decision):
-                raise items.Failure(f"{pull.reference} and {issue.reference} each hold the Decision {name}, with other "
-                                    f"text; to keep the PR's, run `epc issue decide {item} {shlex.quote(name)} "
-                                    f"--file <file>`, then `{shlex.join(rerun)}`")
+                raise items.Failure(
+                    f"{pull.reference} and {issue.reference} each hold the Decision {name}, with other "
+                    f"text; to keep the PR's, run `epc issue decide {item} {shlex.quote(name)} "
+                    f"--file <file>`, then `{shlex.join(rerun)}`"
+                )
         return text
 
     step = f"{issue.reference}: the Decisions of {pull.reference}"
@@ -543,9 +685,13 @@ def moved(session, patch, issue, place, rerun, item, out):
             session.edit_body(issue.repo, issue.number, merged)
         step = f"{pull.reference}: its Closes line"
         epic_lines = tracking.epic_line(session, pull.repo, place)
-        wrote = session.edit_body(pull.repo, pull.number, lambda text: pull_lines(text, issue.number, epic_lines))
+        wrote = session.edit_body(
+            pull.repo, pull.number, lambda text: pull_lines(text, issue.number, epic_lines)
+        )
     except provider.HostError as error:
-        raise items.Failure(f"{step} failed: {error}; posted {issue.reference}; run `{shlex.join(rerun)}` again") from None
+        raise items.Failure(
+            f"{step} failed: {error}; posted {issue.reference}; run `{shlex.join(rerun)}` again"
+        ) from None
     print(f"{pull.reference} Closes #{issue.number}" + ("" if wrote else ", already"), file=out)
 
 
@@ -560,13 +706,19 @@ def check_patches(session, ws, names, plans, head):
             continue
         task = tracking.patch_task(name)
         if (layout.path(ws, name, plan.branch, task) / ".git").exists():
-            raise items.Failure(f"{plan.path}: {plan.branch} holds the open patch task {task}; run "
-                                f"`{tracking.finish_command(task, plan.branch, tracking.MESSAGE)}`, then "
-                                f"`{shlex.join(head)} --pr <pr>`")
-        if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(issues, ws, name, plan.branch):
+            raise items.Failure(
+                f"{plan.path}: {plan.branch} holds the open patch task {task}; run "
+                f"`{tracking.finish_command(task, plan.branch, tracking.MESSAGE)}`, then "
+                f"`{shlex.join(head)} --pr <pr>`"
+            )
+        if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(
+            issues, ws, name, plan.branch
+        ):
             fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
-            raise items.Failure(f"{plan.path}: {plan.branch} holds the landed patch task {task}; "
-                                + fix.replace("epc plan add <epic>", shlex.join(head)))
+            raise items.Failure(
+                f"{plan.path}: {plan.branch} holds the landed patch task {task}; "
+                + fix.replace("epc plan add <epic>", shlex.join(head))
+            )
 
 
 def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
@@ -579,8 +731,10 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
     if not backlog and (text is None or worktree.item_of(text) is None):
         raise items.Failure(f"name the epic, or pass --backlog: {USAGE}")
     if backlog and before is not None:
-        raise items.Failure("--before places features among an epic's sub-issues; drop --before, or name the epic in "
-                            "place of --backlog")
+        raise items.Failure(
+            "--before places features among an epic's sub-issues; drop --before, or name the epic in "
+            "place of --backlog"
+        )
     if pull is not None and files:
         raise items.Failure(f"--pr takes no file; post the files in a run of their own: {USAGE}")
     if pull is None and not files:
@@ -593,8 +747,13 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
     before = before and item_ref(before, place[0])
     root = layout.find_workspace(Path(cwd))
     names = epic.workspace_names(root, host)
-    head = ["epc", "plan", "add", *([fix_ref(names, place)] if place else ["--backlog"]),
-            *(["--before", fix_ref(names, before)] if before else [])]
+    head = [
+        "epc",
+        "plan",
+        "add",
+        *([fix_ref(names, place)] if place else ["--backlog"]),
+        *(["--before", fix_ref(names, before)] if before else []),
+    ]
     try:
         if pull is None:
             plans = placed_in([read_file(path) for path in files], names, place and place[0], host)
@@ -605,7 +764,9 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
             return 0
         _, pull_repo, pull_number = items.resolve(pull, None, cwd)
         if root is None:
-            raise items.Failure("--pr takes a PR of a workspace's repo; run `epc plan add` inside the workspace")
+            raise items.Failure(
+                "--pr takes a PR of a workspace's repo; run `epc plan add` inside the workspace"
+            )
         session = provider.session_of(host)
         ws = config.load_workspace(root)
         pull_fix = fix_ref(names, (pull_repo, pull_number))
@@ -615,8 +776,16 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
             made_place(session, patch, place, names, pull_fix, rerun)
         else:
             patch.owner = patch_owner(session, ws, patch, out)
-        issue = post(session, place, [patch_plan(patch)], before, epic.served_repos(names), rerun, out,
-                     patch.made)[0]
+        issue = post(
+            session,
+            place,
+            [patch_plan(patch)],
+            before,
+            epic.served_repos(names),
+            rerun,
+            out,
+            patch.made,
+        )[0]
         moved(session, patch, issue, place, rerun, fix_ref(names, (issue.repo, issue.number)), out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
@@ -625,7 +794,6 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
 
 @dataclass
 class Moving:
-
     left: list  # (owner/repo, number) of each epic left: those the Epic line and the milestone name
     holders: list  # those of left whose sub-issues hold the issue
     milestone: object  # the Milestone to join; None in the backlog
@@ -639,15 +807,21 @@ def feature_of(session, ref, names):
     """Returns (Details, the branch the title names); refuses a PR, and a title naming no branch."""
     issue = session.details(*ref)
     if not session.trusted(issue.repo, issue.author):
-        raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
-                            "the core trust level; name a feature issue you or a writer opened")
+        raise items.Failure(
+            f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
+            "the core trust level; name a feature issue you or a writer opened"
+        )
     if issue.kind != "issue":
         held = membership.feature_named(issue)
-        raise items.Failure(f"{issue.reference} is a PR; name its feature issue"
-                            + (f": {fix_ref(names, held)}" if held else ""))
+        raise items.Failure(
+            f"{issue.reference} is a PR; name its feature issue"
+            + (f": {fix_ref(names, held)}" if held else "")
+        )
     branch = title_branch(issue.title)
     if branch is None:
-        raise items.Failure(f"the title of {issue.reference} names no branch; title it \"`<type>/<slug>`: <summary>\"")
+        raise items.Failure(
+            f'the title of {issue.reference} names no branch; title it "`<type>/<slug>`: <summary>"'
+        )
     return issue, branch
 
 
@@ -666,10 +840,19 @@ def base_key(session, issue):
 
 def check_open_pull(session, issue, branch):
     """A move calls it where the Base or the epic changes; a cancel always calls it."""
-    pull = next((pull for pull in session.head_pulls(issue.repo, branch, "open") if session.trusted_open(pull)), None)
+    pull = next(
+        (
+            pull
+            for pull in session.head_pulls(issue.repo, branch, "open")
+            if session.trusted_open(pull)
+        ),
+        None,
+    )
     if pull is not None:
-        raise items.Failure(f"{pull.reference}, the PR of {branch}, is open; run "
-                            f"`gh pr close {pull.number} -R {pull.repo}` first")
+        raise items.Failure(
+            f"{pull.reference}, the PR of {branch}, is open; run "
+            f"`gh pr close {pull.number} -R {pull.repo}` first"
+        )
 
 
 def dependents_of(session, issue, branch):
@@ -696,16 +879,22 @@ def check_dependents(session, issue, dependents, names, place, cancelling=False)
         return
     one = len(dependents) == 1
     where = f"--epic {fix_ref(names, place)}" if place else "--backlog"
-    fixes = "run " + ", then ".join(f"`epc plan move {fix_ref(names, (other.repo, other.number))} {where}`"
-                                    for other in dependents)
+    fixes = "run " + ", then ".join(
+        f"`epc plan move {fix_ref(names, (other.repo, other.number))} {where}`"
+        for other in dependents
+    )
     if cancelling:
         fixes += ", or run " + ", then ".join(
-            f"`epc plan cancel {fix_ref(names, (other.repo, other.number))} --reason <text>`" for other in dependents)
+            f"`epc plan cancel {fix_ref(names, (other.repo, other.number))} --reason <text>`"
+            for other in dependents
+        )
     default = session.default_branch(issue.repo)
     stacked = ", ".join(other.reference for other in dependents)
-    raise items.Failure(f"the Base {'line' if one else 'lines'} of {stacked} {'names' if one else 'name'} "
-                        f"{issue.reference}; unstack {'the feature' if one else 'each feature'} first, "
-                        f"{'its Base' if one else 'their Bases'} becoming {default}: {fixes}")
+    raise items.Failure(
+        f"the Base {'line' if one else 'lines'} of {stacked} {'names' if one else 'name'} "
+        f"{issue.reference}; unstack {'the feature' if one else 'each feature'} first, "
+        f"{'its Base' if one else 'their Bases'} becoming {default}: {fixes}"
+    )
 
 
 def epics_held(session, issue):
@@ -734,34 +923,48 @@ def moving(session, issue, place, before, dependents=(), names=None):
     subs = session.sub_issues(*place)
     if not within:
         joined = {sub.key for sub in subs}
-        check_dependents(session, issue, [other for other in dependents if other.key not in joined], names, place)
+        check_dependents(
+            session, issue, [other for other in dependents if other.key not in joined], names, place
+        )
     ahead = None
     if before is not None:
         ahead = next((sub for sub in subs if sub.key == key(before) != issue.key), None)
         if ahead is None:
-            raise items.Failure(f"--before {named(before)} names no other sub-issue of {named(place)}; name one of "
-                                f"its sub-issues besides {issue.reference}")
+            raise items.Failure(
+                f"--before {named(before)} names no other sub-issue of {named(place)}; name one of "
+                f"its sub-issues besides {issue.reference}"
+            )
     order = [sub.key for sub in subs if sub.key != issue.key]
     order.insert(order.index(ahead.key) if ahead else len(order), issue.key)
     based = base_key(session, issue) if within else None
     if based in order and order.index(based) > order.index(issue.key):
-        raise items.Failure(f"--before {named(before)} places {issue.reference} ahead of its Base {named(based)} among "
-                            f"{named(place)}'s sub-issues; name a sub-issue after {named(based)}, or drop --before")
-    behind = sorted((other for other in dependents if other.key in order[:order.index(issue.key)]),
-                    key=lambda other: order.index(other.key))
+        raise items.Failure(
+            f"--before {named(before)} places {issue.reference} ahead of its Base {named(based)} among "
+            f"{named(place)}'s sub-issues; name a sub-issue after {named(based)}, or drop --before"
+        )
+    behind = sorted(
+        (other for other in dependents if other.key in order[: order.index(issue.key)]),
+        key=lambda other: order.index(other.key),
+    )
     if behind:
         first = behind[0]
         placing = f"--before {named(before)}" if before else "a move to last"
         whose = "whose Base line names" if len(behind) == 1 else "whose Base lines name"
         stacked = ", ".join(other.reference for other in behind)
-        said = (f"{placing} places {issue.reference} after {stacked}, {whose} {issue.reference}, among "
-                f"{named(place)}'s sub-issues")
+        said = (
+            f"{placing} places {issue.reference} after {stacked}, {whose} {issue.reference}, among "
+            f"{named(place)}'s sub-issues"
+        )
         first_ref = fix_ref(names, (first.repo, first.number))
         if based in order and order.index(first.key) < order.index(based):
-            raise items.Failure(f"{said}, {first.reference} ahead of {issue.reference}'s Base {named(based)}; run "
-                                f"`epc plan move {first_ref} --epic {fix_ref(names, place)}`")
-        raise items.Failure(f"{said}; run `epc plan move {fix_ref(names, (issue.repo, issue.number))} "
-                            f"--epic {fix_ref(names, place)} --before {first_ref}`")
+            raise items.Failure(
+                f"{said}, {first.reference} ahead of {issue.reference}'s Base {named(based)}; run "
+                f"`epc plan move {first_ref} --epic {fix_ref(names, place)}`"
+            )
+        raise items.Failure(
+            f"{said}; run `epc plan move {fix_ref(names, (issue.repo, issue.number))} "
+            f"--epic {fix_ref(names, place)} --before {first_ref}`"
+        )
     status = BACKLOG if target.status == BACKLOG else TODO
     if within and not left and issue.status in KEPT:
         status = issue.status
@@ -773,7 +976,7 @@ def in_place(subs, issue, ahead):
     if issue.key not in keys:
         return False
     at = keys.index(issue.key) + 1
-    return keys[at:at + 1] == [ahead.key] if ahead else at == len(keys)
+    return keys[at : at + 1] == [ahead.key] if ahead else at == len(keys)
 
 
 def moved_body(text, epic_ref, base):
@@ -797,8 +1000,11 @@ def write_move(session, issue, place, found, names, rerun, out):
     tracking.Owned stops the write with its own message."""
     refreshed, step = [], "its Epic and Base lines"
     try:
-        session.edit_body(issue.repo, issue.number,
-                          lambda text: moved_body(text, place and short(*place, issue.repo), found.base))
+        session.edit_body(
+            issue.repo,
+            issue.number,
+            lambda text: moved_body(text, place and short(*place, issue.repo), found.base),
+        )
         step = "its sub-issue"
         for ref in found.holders:
             session.remove_sub_issue(*ref, issue)
@@ -819,9 +1025,14 @@ def write_move(session, issue, place, found, names, rerun, out):
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:
-        later = [f", then `epc epic refresh {fix_ref(names, ref)}`" for ref in found.left if ref not in refreshed]
-        raise items.Failure(f"{issue.reference}: {step} failed: {error}; run `{shlex.join(rerun)}` again{''.join(later)}") \
-            from None
+        later = [
+            f", then `epc epic refresh {fix_ref(names, ref)}`"
+            for ref in found.left
+            if ref not in refreshed
+        ]
+        raise items.Failure(
+            f"{issue.reference}: {step} failed: {error}; run `{shlex.join(rerun)}` again{''.join(later)}"
+        ) from None
 
 
 def check_local(ws, name, branch):
@@ -829,52 +1040,74 @@ def check_local(ws, name, branch):
     if not (primary / ".git").exists():
         return
     prefix = task_branch(branch, "")
-    found = sorted((entry for entry in worktree.worktrees(primary)
-                    if entry.branch == branch or (entry.branch or "").startswith(prefix)),
-                   key=lambda entry: entry.branch == branch)
+    found = sorted(
+        (
+            entry
+            for entry in worktree.worktrees(primary)
+            if entry.branch == branch or (entry.branch or "").startswith(prefix)
+        ),
+        key=lambda entry: entry.branch == branch,
+    )
     if not found:
         return
     fixes = []
     for entry in found:
         if entry.branch != branch:
-            folder = entry.branch[len(prefix):]
+            folder = entry.branch[len(prefix) :]
             task = layout.folder_task(folder)
             if folder == worktree.MERGE_TASK:
                 fixes.append(worktree.abort_fix(branch))
             elif task is not None:
-                fixes.append(f"epc worktree remove {task}" + (f" {shlex.quote(branch)}" if layout.task_issue(task) == 0
-                                                              else ""))
-    fixes += [f"epc worktree remove {shlex.quote(branch)}"] * any(entry.branch == branch for entry in found)
+                fixes.append(
+                    f"epc worktree remove {task}"
+                    + (f" {shlex.quote(branch)}" if layout.task_issue(task) == 0 else "")
+                )
+    fixes += [f"epc worktree remove {shlex.quote(branch)}"] * any(
+        entry.branch == branch for entry in found
+    )
     paths = ", ".join(entry.path for entry in found)
-    raise items.Failure(f"{paths} {'holds' if len(found) == 1 else 'hold'} {branch} or its tasks; first run "
-                        + ", then ".join(f"`{fix}`" for fix in fixes))
+    raise items.Failure(
+        f"{paths} {'holds' if len(found) == 1 else 'hold'} {branch} or its tasks; first run "
+        + ", then ".join(f"`{fix}`" for fix in fixes)
+    )
 
 
 def held_repo(names, repo):
     """Returns None outside a workspace, or where no repo matches."""
-    return next((name for name, own in (names or {}).items() if own and own.lower() == repo.lower()), None)
+    return next(
+        (name for name, own in (names or {}).items() if own and own.lower() == repo.lower()), None
+    )
 
 
 def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdout):
     if backlog == (epic_text is not None):
         raise items.Failure(f"name the epic, or pass --backlog: {MOVE_USAGE}")
     if backlog and before is not None:
-        raise items.Failure("--before places features among an epic's sub-issues; drop --before, or name the epic in "
-                            "place of --backlog")
+        raise items.Failure(
+            "--before places features among an epic's sub-issues; drop --before, or name the epic in "
+            "place of --backlog"
+        )
     host, repo, number = items.resolve(text, None, cwd)
     target = epic_text and items.resolve(epic_text, None, cwd)[1:]
     before = before and item_ref(before, target[0])
     root = layout.find_workspace(Path(cwd))
     names = epic.workspace_names(root, host)
-    rerun = ["epc", "plan", "move", fix_ref(names, (repo, number)),
-             *(["--epic", fix_ref(names, target)] if target else ["--backlog"]),
-             *(["--before", fix_ref(names, before)] if before else [])]
+    rerun = [
+        "epc",
+        "plan",
+        "move",
+        fix_ref(names, (repo, number)),
+        *(["--epic", fix_ref(names, target)] if target else ["--backlog"]),
+        *(["--before", fix_ref(names, before)] if before else []),
+    ]
     try:
         session = provider.session_of(host)
         issue, branch = feature_of(session, (repo, number), names)
         if issue.state != "open":
-            raise items.Failure(f"{issue.reference} is closed; a move takes an open feature issue: run "
-                                f"`gh issue reopen {issue.number} -R {issue.repo}`")
+            raise items.Failure(
+                f"{issue.reference} is closed; a move takes an open feature issue: run "
+                f"`gh issue reopen {issue.number} -R {issue.repo}`"
+            )
         found = moving(session, issue, target, before, dependents_of(session, issue, branch), names)
         if found.base is not None or found.left:
             check_open_pull(session, issue, branch)
@@ -904,15 +1137,27 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
             print(f"{issue.reference} is closed, already", file=out)
             return 0
         check_open_pull(session, issue, branch)
-        check_dependents(session, issue, dependents_of(session, issue, branch), names, None, cancelling=True)
-        merged = next((pull for pull in session.head_pulls(issue.repo, branch, "closed")
-                       if pull.state == "merged" and membership.belongs(session, pull, issue)), None)
+        check_dependents(
+            session, issue, dependents_of(session, issue, branch), names, None, cancelling=True
+        )
+        merged = next(
+            (
+                pull
+                for pull in session.head_pulls(issue.repo, branch, "closed")
+                if pull.state == "merged" and membership.belongs(session, pull, issue)
+            ),
+            None,
+        )
         if merged is not None:
             fix = f"`gh issue close {issue.number} -R {issue.repo}`"
             if body.pending(issue.body):
-                fix = (f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
-                       f"then {fix}")
-            raise items.Failure(f"{merged.reference}, the PR of {branch}, merged; its feature landed: run {fix}")
+                fix = (
+                    f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
+                    f"then {fix}"
+                )
+            raise items.Failure(
+                f"{merged.reference}, the PR of {branch}, merged; its feature landed: run {fix}"
+            )
         name = held_repo(names, issue.repo)
         ws = config.load_workspace(root) if name else None
         local = name is not None and (layout.path(ws, name) / ".git").exists()
@@ -929,6 +1174,8 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
     try:
         session.close_issue(issue.repo, issue.number, "not_planned")
     except provider.HostError as error:
-        raise items.Failure(f"{issue.reference}: its close failed: {error}; run `{shlex.join(rerun)}` again") from None
+        raise items.Failure(
+            f"{issue.reference}: its close failed: {error}; run `{shlex.join(rerun)}` again"
+        ) from None
     print(f"{issue.reference} closed as not planned", file=out)
     return 0

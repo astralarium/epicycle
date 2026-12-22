@@ -43,12 +43,37 @@ GH_LOCAL = {"version", "help", "completion"}
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
-API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
-              "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
+API_VALUES = {
+    "-X",
+    "--method",
+    "-F",
+    "--field",
+    "-f",
+    "--raw-field",
+    "-H",
+    "--header",
+    "--input",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+    "-p",
+    "--preview",
+    "--cache",
+    "--hostname",
+}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
-KIT_URL = launcher.REMOTE[:-len(".git")]
-PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
-               "actions": "read", "checks": "read", "statuses": "read", "metadata": "read"}
+KIT_URL = launcher.REMOTE[: -len(".git")]
+PERMISSIONS = {
+    "contents": "write",
+    "issues": "write",
+    "pull_requests": "write",
+    "workflows": "write",
+    "actions": "read",
+    "checks": "read",
+    "statuses": "read",
+    "metadata": "read",
+}
 NEW_APP = "https://github.com/settings/apps/new"
 CALLBACK = "/callback"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
@@ -145,15 +170,28 @@ def find_app(root: Path, data: dict) -> App:
     app, text = environment.APP.read().strip(), environment.APP_KEY.read()
     if app or text.strip():
         if not app.isdigit() or not text.strip():
-            raise Failure("EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both")
-        return App(int(app), key_text=text, place=(
-            "EPICYCLE_APP", "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run `epc agent setup` "
-                            "and set both to the new app's"))
+            raise Failure(
+                "EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both"
+            )
+        return App(
+            int(app),
+            key_text=text,
+            place=(
+                "EPICYCLE_APP",
+                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run `epc agent setup` "
+                "and set both to the new app's",
+            ),
+        )
     entry = data.get("agent")
     if entry is not None:
-        return App(entry["app"], key_path(entry["key"], root), place=(
-            f"the agent field of {Path(root) / config.CONFIG}",
-            "correct that field, or run `epc agent setup` and set the field to the new app"))
+        return App(
+            entry["app"],
+            key_path(entry["key"], root),
+            place=(
+                f"the agent field of {Path(root) / config.CONFIG}",
+                "correct that field, or run `epc agent setup` and set the field to the new app",
+            ),
+        )
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
@@ -161,14 +199,19 @@ def find_app(root: Path, data: dict) -> App:
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
-        raise Failure(f"{path} is no valid JSON: {error}; fix its JSON, or delete the file and run `epc agent setup`")
+        raise Failure(
+            f"{path} is no valid JSON: {error}; fix its JSON, or delete the file and run `epc agent setup`"
+        )
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
     problems = config.agent_problems(entry, "")
     if problems:
         raise Failure(f"{path}: {'; '.join(problems)}; {fix}")
-    return App(entry["app"], key_path(entry["key"], path.parent),
-               place=(path, "correct its app and key, or delete the file and run `epc agent setup`"))
+    return App(
+        entry["app"],
+        key_path(entry["key"], path.parent),
+        place=(path, "correct its app and key, or delete the file and run `epc agent setup`"),
+    )
 
 
 def default_repo(cwd, data):
@@ -181,9 +224,11 @@ def default_repo(cwd, data):
     except (layout.LayoutError, config.ConfigError):
         place = None
     named = place.repo if place is not None else None
-    urls = [provider.origin_url(root) if root is not None else "",
-            config.origin(repos[named]) if named in repos else "",
-            *(config.origin(entry) for entry in list(repos.values())[:1])]
+    urls = [
+        provider.origin_url(root) if root is not None else "",
+        config.origin(repos[named]) if named in repos else "",
+        *(config.origin(entry) for entry in list(repos.values())[:1]),
+    ]
     urls = [url for url in urls if url]
     if not urls:
         raise Failure("names no repo outside a checkout or workspace; pass -R <owner>/<repo>")
@@ -230,7 +275,9 @@ def jwt(app):
         raise Failure(OPENSSL)
     issued = int(time.time()) - ISSUED_BACK
     header = encoded(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
-    claims = encoded(json.dumps({"iat": issued, "exp": issued + JWT_LIFE, "iss": str(app.id)}).encode())
+    claims = encoded(
+        json.dumps({"iat": issued, "exp": issued + JWT_LIFE, "iss": str(app.id)}).encode()
+    )
     signed = f"{header}.{claims}"
     if app.key_text is None:
         run = sign(openssl, app.key_path, signed)
@@ -238,19 +285,27 @@ def jwt(app):
     else:
         with tempfile.TemporaryDirectory(prefix="epicycle-agent.") as folder:
             key = Path(folder) / "key.pem"
-            with open(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
+            with open(
+                os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8"
+            ) as out:
                 out.write(app.key_text)
             run = sign(openssl, key, signed)
         source = "EPICYCLE_APP_KEY"
     if run.returncode != 0:
-        last = (run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"])[0]
-        raise Failure(f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
-                      "`epc agent setup` for a new app")
+        last = (
+            run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
+        )[0]
+        raise Failure(
+            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
+            "`epc agent setup` for a new app"
+        )
     return f"{signed}.{encoded(run.stdout)}"
 
 
 def sign(openssl, key, text):
-    return subprocess.run([openssl, "dgst", "-sha256", "-sign", str(key)], input=text.encode(), capture_output=True)
+    return subprocess.run(
+        [openssl, "dgst", "-sha256", "-sign", str(key)], input=text.encode(), capture_output=True
+    )
 
 
 def answer(error):
@@ -263,8 +318,11 @@ def answer(error):
 
 def failed(error, what):
     if error.status == 401:
-        return Failure(f"the host refused the app's JWT: {answer(error)}; check the app's ID and key", 401,
-                       error.headers)
+        return Failure(
+            f"the host refused the app's JWT: {answer(error)}; check the app's ID and key",
+            401,
+            error.headers,
+        )
     return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
 
 
@@ -287,7 +345,11 @@ def app_entry(app, session=None):
         if error.status == 404:
             raise missing(app) from None
         raise failed(error, "app") from None
-    if not isinstance(data, dict) or not data.get("slug") or not isinstance(data.get("owner"), dict):
+    if (
+        not isinstance(data, dict)
+        or not data.get("slug")
+        or not isinstance(data.get("owner"), dict)
+    ):
         raise Failure(f"{host.base()}/app: malformed answer")
     return data
 
@@ -347,14 +409,20 @@ def mint(app, repo):
         if error.status != 404:
             raise failed(error, f"installation for {repo}") from None
         slug = app_entry(app, session)["slug"]
-        raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install the app at "
-                           f"{install_page(slug)}") from None
+        raise NotInstalled(
+            f"the agents' app {slug} is not installed on {repo}; install the app at "
+            f"{install_page(slug)}"
+        ) from None
     try:
-        data = session.get(f"{base}/app/installations/{installation['id']}/access_tokens", method="POST")[0]
+        data = session.get(
+            f"{base}/app/installations/{installation['id']}/access_tokens", method="POST"
+        )[0]
         minted, expires_at = data["token"], data["expires_at"]
         expiry(expires_at)
     except provider.HostError as error:
-        raise Failure(f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers) from None
+        raise Failure(
+            f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers
+        ) from None
     except (KeyError, TypeError, ValueError):
         minted = None
     if not isinstance(minted, str) or not minted:
@@ -398,9 +466,13 @@ def bot_author(app, token=None):
     login = f"{app_entry(app)['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token)
     try:
-        number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get("id")
+        number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get(
+            "id"
+        )
     except provider.HostError as error:
-        raise Failure(f"the host gave no user {login}: {answer(error)}", error.status, error.headers) from None
+        raise Failure(
+            f"the host gave no user {login}: {answer(error)}", error.status, error.headers
+        ) from None
     except AttributeError:
         number = None
     if not isinstance(number, int):
@@ -409,7 +481,9 @@ def bot_author(app, token=None):
 
 
 def is_author(entry):
-    return isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
+    return (
+        isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
+    )
 
 
 def installation_token(app, repo, renew=False):
@@ -459,9 +533,16 @@ class Tokens:
             self.user = self.host.token()
             if self.user is None:
                 held = self.held.get(repo.lower()) if repo else None
-                cause = str(held) if isinstance(held, NotInstalled) else NO_APP if self.app is None else None
-                raise provider.HostError(f"{cause}, {READS}" if cause and in_session() else self.host.no_token(),
-                                         200)
+                cause = (
+                    str(held)
+                    if isinstance(held, NotInstalled)
+                    else NO_APP
+                    if self.app is None
+                    else None
+                )
+                raise provider.HostError(
+                    f"{cause}, {READS}" if cause and in_session() else self.host.no_token(), 200
+                )
         return self.user
 
     @staticmethod
@@ -498,7 +579,11 @@ class Tokens:
     def renew(self, repo):
         """Mints a new token for repo after the host refused the old one;
         True where repo takes the app's token."""
-        if self.app is None or repo is None or isinstance(self.held.get(repo.lower()), NotInstalled):
+        if (
+            self.app is None
+            or repo is None
+            or isinstance(self.held.get(repo.lower()), NotInstalled)
+        ):
             return False
         self.mint(repo, renew=True)
         return True
@@ -569,8 +654,10 @@ def doctor(cwd, repos):
     with contextlib.suppress(OSError):
         mode = stat.S_IMODE(folder.stat().st_mode)
         if mode & 0o077:
-            problems.append(f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run "
-                            f"`chmod 700 {shlex.quote(str(folder))}`")
+            problems.append(
+                f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run "
+                f"`chmod 700 {shlex.quote(str(folder))}`"
+            )
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:
@@ -591,7 +678,9 @@ def doctor(cwd, repos):
             if not installed(session, repo):
                 notices.append(f"{label}: {not_installed(slug, repo)}")
         except provider.HostError as error:
-            notices.append(f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}")
+            notices.append(
+                f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
+            )
     return problems, notices
 
 
@@ -636,20 +725,31 @@ def env(cwd: str | Path) -> int:
                 raise ModelsProblem("; ".join(problems))
         except config.ConfigError as error:
             fix = "fix the models field" if isinstance(error, ModelsProblem) else "fix the file"
-            print(f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}, the built-in model "
-                  "table applies", file=sys.stderr)
+            print(
+                f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}, the built-in model "
+                "table applies",
+                file=sys.stderr,
+            )
             data = {}
     table = config.resolved_models(found, data)
     if table:
-        print("export EPICYCLE_MODELS=" + shlex.quote(" ".join(f"{size}={model}" for size, model in table.items())))
+        print(
+            "export EPICYCLE_MODELS="
+            + shlex.quote(" ".join(f"{size}={model}" for size, model in table.items()))
+        )
     return 0
 
 
 def manifest(login, name, redirect):
-    return {"name": f"{login}-epicycle" + (f"-{name}" if name else ""),
-            "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
-            "url": KIT_URL, "redirect_url": redirect,
-            "public": True, "default_events": [], "default_permissions": dict(PERMISSIONS)}
+    return {
+        "name": f"{login}-epicycle" + (f"-{name}" if name else ""),
+        "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
+        "url": KIT_URL,
+        "redirect_url": redirect,
+        "public": True,
+        "default_events": [],
+        "default_permissions": dict(PERMISSIONS),
+    }
 
 
 def manifest_page(state, data):
@@ -672,6 +772,7 @@ def redirect_query(login, name):
     import http.server
     import secrets
     import webbrowser
+
     state, found = secrets.token_urlsafe(16), []
 
     class Page(http.server.BaseHTTPRequestHandler):
@@ -685,8 +786,12 @@ def redirect_query(login, name):
             elif path == CALLBACK:
                 found.append(urllib.parse.parse_qs(query))
                 matched = found[0].get("state") == [state]
-                self.reply(200 if matched else 400, "Return to the terminal." if matched else
-                           f"The redirect's state differs from the page's; {again()}.")
+                self.reply(
+                    200 if matched else 400,
+                    "Return to the terminal."
+                    if matched
+                    else f"The redirect's state differs from the page's; {again()}.",
+                )
             else:
                 self.reply(404, "")
 
@@ -704,7 +809,9 @@ def redirect_query(login, name):
     with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
         local = f"http://127.0.0.1:{server.server_port}"
         page = manifest_page(state, manifest(login, name, local + CALLBACK))
-        print(f"Create the app on GitHub through {local}/; waiting for GitHub's redirect.", flush=True)
+        print(
+            f"Create the app on GitHub through {local}/; waiting for GitHub's redirect.", flush=True
+        )
         webbrowser.open(f"{local}/")
         try:
             while not found:
@@ -752,17 +859,30 @@ def setup(name):
     if not code:
         raise Failure(f"GitHub's redirect holds no code; {again()}")
     try:
-        app = session.get(f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
-                          method="POST")[0]
+        app = session.get(
+            f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
+            method="POST",
+        )[0]
     except provider.HostError as error:
         if error.status:
             raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
-        raise Failure(f"the host's answer to the conversion went unread: {error}; {again(possibly=True)}") from None
-    number, slug, pem = (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
-    if not isinstance(number, int) or not isinstance(slug, str) or not SLUG.fullmatch(slug) \
-            or not isinstance(pem, str) or not pem:
+        raise Failure(
+            f"the host's answer to the conversion went unread: {error}; {again(possibly=True)}"
+        ) from None
+    number, slug, pem = (
+        (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
+    )
+    if (
+        not isinstance(number, int)
+        or not isinstance(slug, str)
+        or not SLUG.fullmatch(slug)
+        or not isinstance(pem, str)
+        or not pem
+    ):
         named = slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
-        raise Failure(f"the host's answer to the conversion is unreadable; {again(named, created=True)}")
+        raise Failure(
+            f"the host's answer to the conversion is unreadable; {again(named, created=True)}"
+        )
     owner = provider.login(app.get("owner"))
     if owner != login:
         raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {again(slug)}")
@@ -776,18 +896,23 @@ def setup(name):
         if not kept:
             write_private(path, json.dumps({"app": number, "key": str(key)}, indent=2) + "\n")
     except OSError as error:
-        raise Failure(f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; "
-                      f"{again(slug)}") from None
+        raise Failure(
+            f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; "
+            f"{again(slug)}"
+        ) from None
     print(f"Created the app {slug}, ID {number}; its key: {key}.")
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
         print(f"Your default app stays the one in {path}.")
-        print(f"To use this app in a workspace, add \"agent\": {entry} to its epicycle.json.")
-        print(f"To use this app in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
-              "to the key's text.")
+        print(f'To use this app in a workspace, add "agent": {entry} to its epicycle.json.')
+        print(
+            f"To use this app in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
+            "to the key's text."
+        )
     else:
         print(f"Set as your default app in {path}.")
     import webbrowser
+
     print(f"Install the app on the workspace's repos: {install_page(slug)}")
     webbrowser.open(install_page(slug))
     return 0
@@ -799,11 +924,22 @@ def command_repo(args):
     for word in words:
         if word == "--":
             break
-        value = next(words, "") if word in ("-R", "--repo") else \
-            word[len("--repo="):] if word.startswith("--repo=") else word[2:] if word.startswith("-R") else None
+        value = (
+            next(words, "")
+            if word in ("-R", "--repo")
+            else word[len("--repo=") :]
+            if word.startswith("--repo=")
+            else word[2:]
+            if word.startswith("-R")
+            else None
+        )
         if value is not None:
             parts = value.rstrip("/").split("/")
-            return "/".join(parts[-2:]) if REPO.fullmatch("/".join(parts[-2:])) and len(parts) <= 3 else None
+            return (
+                "/".join(parts[-2:])
+                if REPO.fullmatch("/".join(parts[-2:])) and len(parts) <= 3
+                else None
+            )
     if args[:1] != ["api"]:
         return None
     words = iter(args[1:])
@@ -841,8 +977,10 @@ def local(args):
     if words[:1] and words[0] in guard.GH_LOCAL and words[1:2] == ["exec"]:
         return False
     helps = guard.gh_help(args)
-    head = args[:args.index("--")] if "--" in args else args
-    helped = any(word in helps and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head))
+    head = args[: args.index("--")] if "--" in args else args
+    helped = any(
+        word in helps and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head)
+    )
     return not words or words[0] in guard.GH_LOCAL | GH_LOCAL or helped
 
 
@@ -865,8 +1003,11 @@ def gh(args: list[str], shim: str | Path) -> int:
             return 1
         if not isinstance(error, NoApp):
             env["GH_TOKEN"] = NO_TOKEN
-    path = [entry for entry in environment.PATH.read().split(os.pathsep)
-            if entry and Path(entry).resolve() != folder]
+    path = [
+        entry
+        for entry in environment.PATH.read().split(os.pathsep)
+        if entry and Path(entry).resolve() != folder
+    ]
     found = shutil.which("gh", path=os.pathsep.join(path))
     if found is None:
         print(f"epc gh shim: no gh on PATH past {folder}; install gh", file=sys.stderr)

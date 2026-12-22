@@ -22,8 +22,13 @@ def every_parser(parser):
 
 
 def epc(*args):
-    return subprocess.run([sys.executable, "-B", str(EPC), *args], cwd=ROOT, capture_output=True, text=True,
-                          timeout=60)
+    return subprocess.run(
+        [sys.executable, "-B", str(EPC), *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
 
 
 class HelpTest(unittest.TestCase):
@@ -51,7 +56,9 @@ class HelpTest(unittest.TestCase):
                 with self.subTest(command=words, option=option):
                     run = epc(*words, option)
                     self.assertEqual(run.returncode, 0, run.stderr)
-                    self.assertTrue(run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout)
+                    self.assertTrue(
+                        run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout
+                    )
 
     def test_a_help_row_wraps_at_100_columns_keeping_each_backticked_span_on_one_line(self):
         text = cli.row("  NAME  ", "word " * 17 + "x `epc agent env` and more words after it")

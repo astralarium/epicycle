@@ -30,7 +30,9 @@ def setUpModule():
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
     for name in KIT_PATHS:
         if (ROOT / name).is_dir():
-            shutil.copytree(ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(
+                ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
+            )
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
@@ -70,7 +72,9 @@ class InstallScaffoldTest(unittest.TestCase):
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         return self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
 
-    def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_task_start_epc_install_and_epc_task_finish(self):
+    def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_task_start_epc_install_and_epc_task_finish(
+        self,
+    ):
         checkout = self.task(check="true")
         result = self.epc("install", cwd=checkout)
         self.assertIn("epc: created epicycle.json\n", result.stdout)
@@ -83,46 +87,80 @@ class InstallScaffoldTest(unittest.TestCase):
         git("commit", "-qm", "chore: take epicycle", cwd=checkout)
         self.epc("task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)
         feature = self.ws / "feat-x" / "plain"
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1")
-        self.assertEqual(git("show", "--name-only", "--format=", "HEAD", cwd=feature).split(),
-                         ["AGENTS.md", "CLAUDE.md", "epicycle.json"])
-        self.assertEqual(json.loads((feature / "epicycle.json").read_text()),
-                         {"version": "v0.1.0", "commit": COMMIT, "check": "true"})
+        self.assertEqual(
+            git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1"
+        )
+        self.assertEqual(
+            git("show", "--name-only", "--format=", "HEAD", cwd=feature).split(),
+            ["AGENTS.md", "CLAUDE.md", "epicycle.json"],
+        )
+        self.assertEqual(
+            json.loads((feature / "epicycle.json").read_text()),
+            {"version": "v0.1.0", "commit": COMMIT, "check": "true"},
+        )
         self.assertEqual(block((feature / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
 
-    def test_epc_install_in_a_primary_checkout_without_epicycle_json_refuses_naming_a_task_worktree(self):
+    def test_epc_install_in_a_primary_checkout_without_epicycle_json_refuses_naming_a_task_worktree(
+        self,
+    ):
         self.task(check="true")
         primary = self.ws / "main" / "plain"
         result = self.epc("install", cwd=primary, ok=False)
-        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
-                                        "then `epc install` in the task worktree\n")
+        self.assertEqual(
+            result.stderr,
+            "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
+            "then `epc install` in the task worktree\n",
+        )
         self.assertFalse((primary / "epicycle.json").exists())
 
-    def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(self):
+    def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(
+        self,
+    ):
         self.task(check="true")
         feature = self.ws / "feat-x" / "plain"
         result = self.epc("install", cwd=feature, ok=False)
-        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
-                                        "then `epc install` in the task worktree\n")
+        self.assertEqual(
+            result.stderr,
+            "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
+            "then `epc install` in the task worktree\n",
+        )
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(self):
-        checkout = self.task(check={"commit": "make check", "merge": "make full"}, checkout={"setup": "true"})
+        checkout = self.task(
+            check={"commit": "make check", "merge": "make full"}, checkout={"setup": "true"}
+        )
         result = self.epc("install", cwd=checkout)
         self.assertNotIn("warning", result.stderr)
-        self.assertEqual(json.loads((checkout / "epicycle.json").read_text()),
-                         {"version": "v0.1.0", "commit": COMMIT,
-                          "check": {"commit": "make check", "merge": "make full"}, "checkout": {"setup": "true"}})
+        self.assertEqual(
+            json.loads((checkout / "epicycle.json").read_text()),
+            {
+                "version": "v0.1.0",
+                "commit": COMMIT,
+                "check": {"commit": "make check", "merge": "make full"},
+                "checkout": {"setup": "true"},
+            },
+        )
 
-    def test_epc_install_in_a_repo_whose_workspace_entry_holds_no_check_writes_a_starter_without_one_and_warns(self):
+    def test_epc_install_in_a_repo_whose_workspace_entry_holds_no_check_writes_a_starter_without_one_and_warns(
+        self,
+    ):
         checkout = self.task()
         result = self.epc("install", cwd=checkout)
-        self.assertEqual(json.loads((checkout / "epicycle.json").read_text()), {"version": "v0.1.0", "commit": COMMIT})
-        self.assertIn("epc: warning: plain holds no check; declare check.commit in its epicycle.json\n", result.stderr)
+        self.assertEqual(
+            json.loads((checkout / "epicycle.json").read_text()),
+            {"version": "v0.1.0", "commit": COMMIT},
+        )
+        self.assertIn(
+            "epc: warning: plain holds no check; declare check.commit in its epicycle.json\n",
+            result.stderr,
+        )
 
-    def test_epc_install_adds_the_agents_md_import_to_an_existing_claude_md_and_keeps_its_text(self):
+    def test_epc_install_adds_the_agents_md_import_to_an_existing_claude_md_and_keeps_its_text(
+        self,
+    ):
         text = "# Claude\n\nProject notes.\n"
         checkout = self.task(files={"CLAUDE.md": text}, check="true")
         result = self.epc("install", cwd=checkout)

@@ -36,7 +36,13 @@ class Step:
     """
 
     def __init__(self, number, item, held, args, judgement=False):
-        self.number, self.item, self.held, self.args, self.judgement = number, item, held, args, judgement
+        self.number, self.item, self.held, self.args, self.judgement = (
+            number,
+            item,
+            held,
+            args,
+            judgement,
+        )
 
     def command(self):
         return shlex.join(["epc", *self.args])
@@ -50,7 +56,9 @@ def unread(host):
     try:
         yield
     except provider.HostError as error:
-        raise Unread(f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again") from None
+        raise Unread(
+            f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again"
+        ) from None
 
 
 class Feature:
@@ -65,7 +73,14 @@ class Feature:
     """
 
     def __init__(self, ws, repo, own, branch, root, session, tasks):
-        self.repo, self.own, self.branch, self.root, self.session, self.tasks = repo, own, branch, root, session, tasks
+        self.repo, self.own, self.branch, self.root, self.session, self.tasks = (
+            repo,
+            own,
+            branch,
+            root,
+            session,
+            tasks,
+        )
         self.primary = layout.path(ws, repo)
         self.pull = self.issue = None
         self.owned = False
@@ -85,7 +100,13 @@ class Epic:
     """
 
     def __init__(self, session, issue, subs, found, patches):
-        self.session, self.issue, self.subs, self.found, self.patches = session, issue, subs, found, patches
+        self.session, self.issue, self.subs, self.found, self.patches = (
+            session,
+            issue,
+            subs,
+            found,
+            patches,
+        )
         self.pulls = epic.ordered(found, subs, patches)
 
     def contains(self, pull):
@@ -117,7 +138,11 @@ class Reading:
         found = self.cache.setdefault(("pulls", repo.lower()), None)
         if found is None:
             with unread(session.host):
-                found = [pull for pull in session.open_pulls(repo) if not pull.fork and session.trusted_open(pull)]
+                found = [
+                    pull
+                    for pull in session.open_pulls(repo)
+                    if not pull.fork and session.trusted_open(pull)
+                ]
             self.cache[("pulls", repo.lower())] = found
         return found
 
@@ -140,8 +165,15 @@ class Reading:
                 continue
             branch = worktree.folder_branch(primary, place.folder)
             if branch is not None:
-                feature = Feature(self.ws, place.repo, own, branch, place.root, self.session(host),
-                                  tasks.get((place.repo, place.folder), []))
+                feature = Feature(
+                    self.ws,
+                    place.repo,
+                    own,
+                    branch,
+                    place.root,
+                    self.session(host),
+                    tasks.get((place.repo, place.folder), []),
+                )
                 self.load(feature)
                 found.append(feature)
         return found
@@ -151,8 +183,10 @@ class Reading:
         With the agents' app, a feature issue's Owner line names the bot, a patch's PR alone holds it;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
-        pulls = sorted((pull for pull in self.pulls(session, feature.own) if pull.head == feature.branch),
-                       key=lambda pull: pull.number)
+        pulls = sorted(
+            (pull for pull in self.pulls(session, feature.own) if pull.head == feature.branch),
+            key=lambda pull: pull.number,
+        )
         feature.pull = pulls[-1] if pulls else None
         with unread(session.host):
             feature.issue = self.issues(session, feature.own).feature(feature.branch, feature.own)
@@ -181,8 +215,11 @@ class Reading:
                             raise
                         continue
                     for milestone in milestones:
-                        named += [ref for ref in epic.epics_named(milestone.description)
-                                  if epic.key(ref) not in map(epic.key, named)]
+                        named += [
+                            ref
+                            for ref in epic.epics_named(milestone.description)
+                            if epic.key(ref) not in map(epic.key, named)
+                        ]
             for repo, number in named:
                 held = self.epic_of(session, repo, number, repos)
                 if held is not None:
@@ -203,12 +240,19 @@ class Reading:
             if " 404" in str(error) or " 410" in str(error):
                 return None
             raise
-        found = {sub.key: [] if epic.feature_head(session, sub) is None
-                 else epic.claims(session, sub, self.pulls(session, sub.repo)) for sub in subs}
+        found = {
+            sub.key: []
+            if epic.feature_head(session, sub) is None
+            else epic.claims(session, sub, self.pulls(session, sub.repo))
+            for sub in subs
+        }
         claimed = {pull.key for pulls in found.values() for pull in pulls}
         named = [repo, *(other for other in repos if other.lower() != repo.lower())]
-        patches = [pull for name in named
-                   for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)]
+        patches = [
+            pull
+            for name in named
+            for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)
+        ]
         return Epic(session, issue, subs, found, patches)
 
 
@@ -224,10 +268,16 @@ def listed_merges(text):
 
 
 def refreshes(ws, epics):
-    return [Step(REFRESH, held.issue.reference, "its Merge next list differs from its open PRs",
-                 ["epic", "refresh", items.fix_item(held.issue, ws.root)])
-            for held in epics
-            if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)]
+    return [
+        Step(
+            REFRESH,
+            held.issue.reference,
+            "its Merge next list differs from its open PRs",
+            ["epic", "refresh", items.fix_item(held.issue, ws.root)],
+        )
+        for held in epics
+        if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)
+    ]
 
 
 def epic_of(epics, pull):
@@ -241,13 +291,20 @@ def ready_ahead(feature, epics, pulls):
         if feature.pull is not None and held.contains(feature.pull):
             at = [pull.key for pull in held.pulls].index(feature.pull.key)
             before = held.pulls[:at]
-        elif feature.pull is None and feature.issue is not None \
-                and feature.issue.key in (sub.key for sub in held.subs):
+        elif (
+            feature.pull is None
+            and feature.issue is not None
+            and feature.issue.key in (sub.key for sub in held.subs)
+        ):
             place = [sub.key for sub in held.subs].index(feature.issue.key)
             before = [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
         else:
             continue
-        return [pull for pull in before if pull.state == READY and pull.repo.lower() == feature.own.lower()]
+        return [
+            pull
+            for pull in before
+            if pull.state == READY and pull.repo.lower() == feature.own.lower()
+        ]
     return []
 
 
@@ -258,17 +315,24 @@ def moves(ws, feature, ahead, left=()):
     primary, local = feature.primary, f"refs/heads/{feature.branch}"
     heads = []
     try:
-        name, ref = worktree.merge_base_of(ws, feature.repo, primary, feature.branch, None,
-                                           [feature.pull] if feature.pull else [])
+        name, ref = worktree.merge_base_of(
+            ws, feature.repo, primary, feature.branch, None, [feature.pull] if feature.pull else []
+        )
         if name not in left:
             heads.append((name, None, ref))
     except worktree.BaseUnread as error:
-        raise Unread(f"the base of {error.feature} went unread: {error.why}; run `epc next` again") from None
+        raise Unread(
+            f"the base of {error.feature} went unread: {error.why}; run `epc next` again"
+        ) from None
     except Failure:
         pass
     for pull in ahead:
-        if pull.head == feature.branch or pull.head in left or any(pull.head == name for name, _, _ in heads) \
-                or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        if (
+            pull.head == feature.branch
+            or pull.head in left
+            or any(pull.head == name for name, _, _ in heads)
+            or not has_ref(primary, f"{pull.sha}^{{commit}}")
+        ):
             continue
         try:
             name, ref = worktree.base_of(primary, feature.repo, pull.head)
@@ -276,9 +340,16 @@ def moves(ws, feature, ahead, left=()):
             continue
         if worktree.is_ancestor(primary, pull.sha, ref):
             heads.append((name, pull.head, ref))
-    return [Move(name, argument, git("rev-parse", ref, cwd=primary),
-                 conflicts.steps_clean(primary, local, worktree.merge_steps(ref)))
-            for name, argument, ref in heads if git("rev-list", "-1", ref, "--not", local, cwd=primary)]
+    return [
+        Move(
+            name,
+            argument,
+            git("rev-parse", ref, cwd=primary),
+            conflicts.steps_clean(primary, local, worktree.merge_steps(ref)),
+        )
+        for name, argument, ref in heads
+        if git("rev-list", "-1", ref, "--not", local, cwd=primary)
+    ]
 
 
 def next_to_merge(feature, epics):
@@ -287,7 +358,11 @@ def next_to_merge(feature, epics):
     held = epic_of(epics, feature.pull)
     if held is None:
         return True
-    drafts = [pull for pull in held.pulls if pull.state == "draft" and pull.repo.lower() == feature.own.lower()]
+    drafts = [
+        pull
+        for pull in held.pulls
+        if pull.state == "draft" and pull.repo.lower() == feature.own.lower()
+    ]
     return drafts[0].key == feature.pull.key
 
 
@@ -295,19 +370,32 @@ def takes_clean(feature, epics):
     """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
     no finish is under way, and it is at its start (no PR, no task branch) or its draft PR is next to merge."""
     root = feature.root
-    if git("branch", "--show-current", cwd=root) != feature.branch or git("status", "--porcelain", cwd=root):
+    if git("branch", "--show-current", cwd=root) != feature.branch or git(
+        "status", "--porcelain", cwd=root
+    ):
         return False
     if any(worktree.is_detached(place.root) for place in feature.tasks):
         return False
     if feature.pull is not None:
         return next_to_merge(feature, epics)
-    return not git("for-each-ref", "--format=%(refname)", f"refs/heads/task/{feature.branch}/", cwd=feature.primary)
+    return not git(
+        "for-each-ref",
+        "--format=%(refname)",
+        f"refs/heads/task/{feature.branch}/",
+        cwd=feature.primary,
+    )
 
 
 def merge_args(ws, feature, argument, clean):
     named = ["--repo", feature.repo] if len(ws.repos) > 1 else []
-    return ["worktree", "merge", *(["--clean-only"] if clean else []), feature.branch, *([argument] if argument else []),
-            *named]
+    return [
+        "worktree",
+        "merge",
+        *(["--clean-only"] if clean else []),
+        feature.branch,
+        *([argument] if argument else []),
+        *named,
+    ]
 
 
 def drafts(ws, feature, epics):
@@ -329,15 +417,39 @@ def drafts(ws, feature, epics):
 def merges(ws, feature, epics, ahead, left=()):
     """Steps 4 to 6 of a feature whose PR is a draft or which has none."""
     if feature.merging():
-        return [Step(CONTINUE, feature.branch, "a merge is under way",
-                     ["worktree", "merge", "--continue", feature.branch], True)]
+        return [
+            Step(
+                CONTINUE,
+                feature.branch,
+                "a merge is under way",
+                ["worktree", "merge", "--continue", feature.branch],
+                True,
+            )
+        ]
     found = moves(ws, feature, ahead, left)
-    out = [Step(CONFLICT, feature.branch, f"conflicts with {move.name} in {', '.join(move.paths)}",
-                merge_args(ws, feature, move.argument, False), True) for move in found if move.paths]
+    out = [
+        Step(
+            CONFLICT,
+            feature.branch,
+            f"conflicts with {move.name} in {', '.join(move.paths)}",
+            merge_args(ws, feature, move.argument, False),
+            True,
+        )
+        for move in found
+        if move.paths
+    ]
     clean = [move for move in found if not move.paths] if not out else []
     if clean and takes_clean(feature, epics):
-        out += [Step(CLEAN, feature.branch, f"{move.name} holds {move.tip[:12]}, which {feature.branch} lacks, and "
-                     "merges cleanly", merge_args(ws, feature, move.argument, True)) for move in clean]
+        out += [
+            Step(
+                CLEAN,
+                feature.branch,
+                f"{move.name} holds {move.tip[:12]}, which {feature.branch} lacks, and "
+                "merges cleanly",
+                merge_args(ws, feature, move.argument, True),
+            )
+            for move in clean
+        ]
     return out
 
 
@@ -349,7 +461,9 @@ def due(ws):
     try:
         return plan(ws)
     except provider.HostError as error:
-        raise Unread(f"the host went unread: {worktree.one_line(error)}; run `epc next` again") from None
+        raise Unread(
+            f"the host went unread: {worktree.one_line(error)}; run `epc next` again"
+        ) from None
 
 
 def plan(ws):
@@ -357,22 +471,41 @@ def plan(ws):
     features = reading.features()
     epics = reading.epics()
     owned = [feature for feature in features if feature.owned]
-    ahead = {feature.branch + feature.repo: [] if feature.ready() else ready_ahead(
-        feature, epics, reading.pulls(feature.session, feature.own)) for feature in owned}
-    heads = [(feature.repo, pull.head) for feature in owned for pull in ahead[feature.branch + feature.repo]]
+    ahead = {
+        feature.branch + feature.repo: []
+        if feature.ready()
+        else ready_ahead(feature, epics, reading.pulls(feature.session, feature.own))
+        for feature in owned
+    }
+    heads = [
+        (feature.repo, pull.head)
+        for feature in owned
+        for pull in ahead[feature.branch + feature.repo]
+    ]
     heads += [(feature.repo, feature.pull.base) for feature in owned if feature.pull is not None]
     todo = sync.work(ws, heads)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
-        raise Unread(f"origin of {repo} went unread: {worktree.one_line(why)}; run `epc next` again")
+        raise Unread(
+            f"origin of {repo} went unread: {worktree.one_line(why)}; run `epc next` again"
+        )
     steps = []
     held = [(repo, why) for repo, why in todo.fetch.items()]
-    held += [(repo, f"its primary fast-forwards to {upstream}") for repo, upstream in todo.forward.items()]
+    held += [
+        (repo, f"its primary fast-forwards to {upstream}")
+        for repo, upstream in todo.forward.items()
+    ]
     held += [(branch, "its merged folder stands") for branch in todo.remove()]
     if held:
         held.sort(key=lambda entry: entry[0])
-        steps.append(Step(SYNC, ", ".join(dict.fromkeys(name for name, _ in held)),
-                          "; ".join(why for _, why in held), ["sync"]))
+        steps.append(
+            Step(
+                SYNC,
+                ", ".join(dict.fromkeys(name for name, _ in held)),
+                "; ".join(why for _, why in held),
+                ["sync"],
+            )
+        )
     steps += refreshes(ws, epics)
     named = set()
     for feature in owned:

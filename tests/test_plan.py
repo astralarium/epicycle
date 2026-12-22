@@ -26,7 +26,9 @@ class PlanTest(unittest.TestCase):
             with self.subTest(span=span):
                 parser = epc_command(*command)
                 self.assertIsNotNone(parser)
-                for option in (o for w in words for o in w.strip("[]()").split("|") if o.startswith("--")):
+                for option in (
+                    o for w in words for o in w.strip("[]()").split("|") if o.startswith("--")
+                ):
                     self.assertIn(option, epc_options(parser))
 
 

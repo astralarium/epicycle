@@ -33,8 +33,13 @@ class Failure(Exception):
 
 def git(*args, cwd):
     """git's stdout; a failing git raises Failure with its stderr."""
-    run = subprocess.run(["git", *config.bare_args(cwd), *args], cwd=cwd, capture_output=True, text=True,
-                         env=config.project_env())
+    run = subprocess.run(
+        ["git", *config.bare_args(cwd), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
     return run.stdout.strip()
@@ -43,9 +48,11 @@ def git(*args, cwd):
 def repo_name(url):
     name = re.sub(r"/+\.git/*$", "", url.rstrip("/"))
     name = re.split(r"[/:]", name)[-1]
-    name = name[:-len(".git")] if name.endswith(".git") else name
+    name = name[: -len(".git")] if name.endswith(".git") else name
     if not config.names_repo_folder(name):
-        raise Failure(f"{url} takes the repo name {name!r}, which names no repo folder: {config.REPO_NAME_RULE}")
+        raise Failure(
+            f"{url} takes the repo name {name!r}, which names no repo folder: {config.REPO_NAME_RULE}"
+        )
     return name
 
 
@@ -74,7 +81,9 @@ def local_pin(primaries, pins=(), own_kit=False):
     if own_kit or any(launcher.is_own_kit(Path(primary)) for primary in primaries):
         return layout.MAIN, None
     pins = [*pins, *(launcher.read_pin(primary) for primary in primaries)]
-    pins = [(version, commit) for version, commit in pins if launcher.RELEASE.fullmatch(version or "")]
+    pins = [
+        (version, commit) for version, commit in pins if launcher.RELEASE.fullmatch(version or "")
+    ]
     return max(pins, key=lambda found: launcher.release_key(found[0])) if pins else None
 
 
@@ -100,7 +109,10 @@ def write_config(root, repos, version, commit):
     path = Path(root) / CONFIG
     if path.exists():
         return False
-    data = {"repos": {name: {"remotes": remotes} for name, remotes in repos.items()}, "version": version}
+    data = {
+        "repos": {name: {"remotes": remotes} for name, remotes in repos.items()},
+        "version": version,
+    }
     if commit:
         data["commit"] = commit
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -145,7 +157,7 @@ def gh_resolved(checkout):
     held = {}
     for line in found.splitlines():
         key, _, value = line.partition(" ")
-        held[key[len("remote."):-len(f".{GH_RESOLVED}")]] = value
+        held[key[len("remote.") : -len(f".{GH_RESOLVED}")]] = value
     rank = {name: index for index, name in enumerate(GH_RANK)}
     return dict(sorted(held.items(), key=lambda item: rank.get(item[0].lower(), len(GH_RANK))))
 
@@ -166,10 +178,21 @@ def gh_default_problem(checkout):
     if picked == "origin" and value == "base":
         return None
     at = f"git -C {shlex.quote(str(checkout))} config"
-    fix = [f"{at} --unset-all {shlex.quote(f'remote.{name}.{GH_RESOLVED}')}" for name in held if name != "origin"]
+    fix = [
+        f"{at} --unset-all {shlex.quote(f'remote.{name}.{GH_RESOLVED}')}"
+        for name in held
+        if name != "origin"
+    ]
     fix.append(f"{at} remote.origin.{GH_RESOLVED} base")
-    named = f"the remote {picked}" if value == "base" else f"{value}, from remote.{picked}.{GH_RESOLVED}"
-    return f"gh's default repo is {named}, and agents work in origin; make it origin: " + " && ".join(fix)
+    named = (
+        f"the remote {picked}"
+        if value == "base"
+        else f"{value}, from remote.{picked}.{GH_RESOLVED}"
+    )
+    return (
+        f"gh's default repo is {named}, and agents work in origin; make it origin: "
+        + " && ".join(fix)
+    )
 
 
 def lay_out(root, releases=None):
@@ -182,8 +205,11 @@ def lay_out(root, releases=None):
     workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
         launcher.workspace_release(workspace, workspace.version, workspace.commit, releases)
-    primaries = {repo: layout.path(workspace, repo) for repo in workspace.repos
-                 if (layout.path(workspace, repo) / ".git").exists()}
+    primaries = {
+        repo: layout.path(workspace, repo)
+        for repo in workspace.repos
+        if (layout.path(workspace, repo) / ".git").exists()
+    }
     for primary in primaries.values():
         if (primary / CONFIG).is_file():
             hooks.write_shims(primary)
@@ -205,7 +231,11 @@ def lay_out(root, releases=None):
 
 def finish(root, releases):
     workspace = lay_out(root, releases)
-    pinned = f"{workspace.version} ({launcher.short(workspace.commit)})" if workspace.commit else workspace.version
+    pinned = (
+        f"{workspace.version} ({launcher.short(workspace.commit)})"
+        if workspace.commit
+        else workspace.version
+    )
     print(f"epc: the workspace {root} runs {pinned}")
     return 0
 
@@ -251,8 +281,10 @@ def init(path=None, cwd=None, releases=None):
         raise Failure(f"{root} sits in the workspace {held}; run `epc repo add <url>` there")
     top = layout.checkout_root(root)
     if top:
-        raise Failure(f"{root} sits in the checkout {top}; init a workspace outside {top}, or run "
-                      f"`epc convert {shlex.quote(str(top))}`")
+        raise Failure(
+            f"{root} sits in the checkout {top}; init a workspace outside {top}, or run "
+            f"`epc convert {shlex.quote(str(top))}`"
+        )
     if root.exists() and not root.is_dir():
         raise Failure(f"{root} exists and is no folder")
     if (root / CONFIG).exists():
@@ -279,7 +311,9 @@ def clone(urls, path=None, cwd=None, releases=None, fork=False):
     if twin:
         raise Failure(twin)
     if path is None and len(specs) > 1:
-        raise Failure(f"takes --dir <dir> with several repos: the workspace's folder; run `epc clone {given} --dir <dir>`")
+        raise Failure(
+            f"takes --dir <dir> with several repos: the workspace's folder; run `epc clone {given} --dir <dir>`"
+        )
     root = (cwd / (path or specs[0].name)).resolve()
     held = layout.find_workspace(root)
     if held and held != root:
@@ -288,10 +322,14 @@ def clone(urls, path=None, cwd=None, releases=None, fork=False):
         workspace = config.load_workspace(root)
         unlisted = [found.given for found in specs if found.name not in workspace.repos]
         if unlisted:
-            raise Failure(f"{root} is a workspace without {', '.join(s.name for s in specs if s.name not in workspace.repos)}; "
-                          f"run `epc repo add {'--fork ' if fork else ''}{' '.join(unlisted)}` there")
+            raise Failure(
+                f"{root} is a workspace without {', '.join(s.name for s in specs if s.name not in workspace.repos)}; "
+                f"run `epc repo add {'--fork ' if fork else ''}{' '.join(unlisted)}` there"
+            )
         for found in specs:
-            rename = f"; run `epc repo add --fork {other_name(found.value, found.name)}={found.value}`"
+            rename = (
+                f"; run `epc repo add --fork {other_name(found.value, found.name)}={found.value}`"
+            )
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
         return finish(root, releases)
@@ -336,29 +374,36 @@ def listed_origin(workspace, found, cwd, holder, hint=""):
     upstream = config.upstream(entry)
     if upstream is None and same_repo(found.value, config.origin(entry), cwd):
         primary = layout.path(workspace, found.name)
-        raise Failure(f"{holder} holds {found.name} from {found.value}, the upstream itself; to work in the user's "
-                      f"fork, list it as origin and {found.value} as {config.UPSTREAM} in repos.{found.name}.remotes "
-                      f"of {workspace.root / CONFIG}, run `git -C {shlex.quote(str(primary))} remote set-url "
-                      f"origin <fork>` to point the checkout at the fork, then run `epc sync`")
+        raise Failure(
+            f"{holder} holds {found.name} from {found.value}, the upstream itself; to work in the user's "
+            f"fork, list it as origin and {found.value} as {config.UPSTREAM} in repos.{found.name}.remotes "
+            f"of {workspace.root / CONFIG}, run `git -C {shlex.quote(str(primary))} remote set-url "
+            f"origin <fork>` to point the checkout at the fork, then run `epc sync`"
+        )
     if upstream is None:
         other = f"; else {hint[2:]}" if hint else ""
         raise Failure(unlisted_upstream(workspace, found.name, found.value, holder, other))
     if not same_repo(found.value, upstream, cwd):
-        raise Failure(f"{holder} holds {found.name} listing upstream {upstream}, and {found.value} is another "
-                      f"upstream{hint}")
+        raise Failure(
+            f"{holder} holds {found.name} listing upstream {upstream}, and {found.value} is another "
+            f"upstream{hint}"
+        )
     return config.origin(entry)
 
 
 def unlisted_upstream(workspace, name, upstream, holder, other=""):
-    return (f"{holder} holds {name} from {config.origin(workspace.repos[name])} listing no upstream; where it is "
-            f"the fork of {upstream}, set repos.{name}.remotes.{config.UPSTREAM} to {upstream} in "
-            f"{workspace.root / CONFIG}, then run `epc sync`{other}")
+    return (
+        f"{holder} holds {name} from {config.origin(workspace.repos[name])} listing no upstream; where it is "
+        f"the fork of {upstream}, set repos.{name}.remotes.{config.UPSTREAM} to {upstream} in "
+        f"{workspace.root / CONFIG}, then run `epc sync`{other}"
+    )
 
 
 def same_repo(url, origin, cwd):
     """url, as given in cwd, names the repo of origin: one owner/repo on one code host,
     ignoring case, or same_origin."""
     from . import provider
+
     (host, repo), (held_host, held) = provider.provider(url), provider.provider(origin)
     if host is not None and held_host is host and repo.lower() == held.lower():
         return True
@@ -388,8 +433,10 @@ def install(root, version=None, update=False, releases=None):
     before = workspace.version
     if before == layout.MAIN and not version:
         if update:
-            raise Failure(f"{Path(root) / CONFIG} pins {layout.MAIN}, which runs the kit's primary checkout; "
-                          "it moves with that checkout")
+            raise Failure(
+                f"{Path(root) / CONFIG} pins {layout.MAIN}, which runs the kit's primary checkout; "
+                "it moves with that checkout"
+            )
         return write_harness(root)
     releases = releases or launcher.Releases()
     if version:
@@ -404,8 +451,10 @@ def install(root, version=None, update=False, releases=None):
     data = json.loads(text)
     if (data.get("version"), data.get("commit")) != (version, commit):
         path.write_text(config.pinned_text(text, data, version, commit), encoding="utf-8")
-        print(f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
-              "each repo keeps its own pin")
+        print(
+            f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
+            "each repo keeps its own pin"
+        )
     else:
         print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
     if launcher.same_kit(tree, harness.KIT):
@@ -496,7 +545,7 @@ class Journal:
 
     def makedirs(self, folder):
         missing = [folder, *folder.parents]
-        missing = missing[:next(i for i, f in enumerate(missing) if f.exists())]
+        missing = missing[: next(i for i, f in enumerate(missing) if f.exists())]
         for found in reversed(missing):
             self.mkdir(found)
 
@@ -531,7 +580,11 @@ def rmdir_made(folder):
 def git_at(path):
     """The git option naming the repo at path in a printed command: --git-dir for a bare repo,
     which safe.bareRepository=explicit reads through it alone, else -C."""
-    return f"--git-dir={shlex.quote(str(path))}" if config.bare_args(path) else f"-C {shlex.quote(str(path))}"
+    return (
+        f"--git-dir={shlex.quote(str(path))}"
+        if config.bare_args(path)
+        else f"-C {shlex.quote(str(path))}"
+    )
 
 
 def is_primary(folder):
@@ -542,7 +595,9 @@ def origin_of(checkout):
     try:
         return git("remote", "get-url", "origin", cwd=checkout)
     except Failure:
-        raise NoOrigin(f"{checkout} has no origin; run `git -C {shlex.quote(str(checkout))} remote add origin <url>`") from None
+        raise NoOrigin(
+            f"{checkout} has no origin; run `git -C {shlex.quote(str(checkout))} remote add origin <url>`"
+        ) from None
 
 
 def remotes_of(checkout):
@@ -554,19 +609,31 @@ def remotes_of(checkout):
 
 def is_relative_path(url):
     colon, slash = url.find(":"), url.find("/")
-    return "://" not in url and not (colon != -1 and (slash == -1 or colon < slash)) and not os.path.isabs(url)
+    return (
+        "://" not in url
+        and not (colon != -1 and (slash == -1 or colon < slash))
+        and not os.path.isabs(url)
+    )
 
 
 def relative_remotes(checkout, remotes):
-    return [(name, url, (checkout / url).resolve()) for name, url in remotes.items() if is_relative_path(url)]
+    return [
+        (name, url, (checkout / url).resolve())
+        for name, url in remotes.items()
+        if is_relative_path(url)
+    ]
 
 
 def is_bare(gitdir):
     """Whether core.bare is true in the repo of gitdir, read through git,
     so a config.worktree under extensions.worktreeConfig counts;
     False where gitdir holds no repo."""
-    run = subprocess.run(["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
-                         capture_output=True, text=True, env=config.project_env())
+    run = subprocess.run(
+        ["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     return run.returncode == 0 and run.stdout.strip() == "true"
 
 
@@ -584,7 +651,9 @@ def bare_home(common):
     """The folder a bare repo stands for: the folder holding it as .git or naming it in a .git file;
     else the bare repo itself."""
     parent = common.parent
-    if common.name == ".git" or ((parent / ".git").is_file() and layout.gitdir_of(parent) == common):
+    if common.name == ".git" or (
+        (parent / ".git").is_file() and layout.gitdir_of(parent) == common
+    ):
         return parent
     return common
 
@@ -601,7 +670,11 @@ def bare_in_folder(folder):
         common = bare_common(sub if (sub / ".git").exists() else None, sub)
         if common is None:
             continue
-        named = f"{sub} is a bare repo" if common == sub else f"the repo of {sub}, {common}, is a bare repo"
+        named = (
+            f"{sub} is a bare repo"
+            if common == sub
+            else f"the repo of {sub}, {common}, is a bare repo"
+        )
         out.append(Refusal(named, f"run `epc convert --worktrees {bare_home(common)}`"))
     return out
 
@@ -611,19 +684,34 @@ def no_primary(top):
     or the move into the workspace its primary sits in."""
     gitdir = layout.gitdir_of(top)
     common = layout.common_dir(gitdir) if gitdir else None
-    if common and common.name == ".git" and gitdir.parent == common / "worktrees" and is_primary(common.parent):
+    if (
+        common
+        and common.name == ".git"
+        and gitdir.parent == common / "worktrees"
+        and is_primary(common.parent)
+    ):
         held = layout.find_workspace(common.parent)
         if held:
-            return Refusal(f"{top} is a linked worktree of the workspace {held}",
-                           f"run `epc convert --worktrees {held}`", user=True)
-        return Refusal(f"{top} is a linked worktree", f"run `epc convert {shlex.quote(str(common.parent))}`")
-    return Refusal(f"{top} is no primary checkout: its .git is a file", "convert a checkout whose .git is a folder")
+            return Refusal(
+                f"{top} is a linked worktree of the workspace {held}",
+                f"run `epc convert --worktrees {held}`",
+                user=True,
+            )
+        return Refusal(
+            f"{top} is a linked worktree", f"run `epc convert {shlex.quote(str(common.parent))}`"
+        )
+    return Refusal(
+        f"{top} is no primary checkout: its .git is a file",
+        "convert a checkout whose .git is a folder",
+    )
 
 
 def held_checkouts(folder):
     main = folder / layout.PRIMARY
     found = [f for f in layout.subfolders(folder, dot=False) if is_primary(f)]
-    return found + ([] if is_primary(main) else [f for f in layout.subfolders(main, dot=False) if is_primary(f)])
+    return found + (
+        [] if is_primary(main) else [f for f in layout.subfolders(main, dot=False) if is_primary(f)]
+    )
 
 
 def in_place(target, name=None):
@@ -645,10 +733,18 @@ def in_place(target, name=None):
             return top, [], [no_primary(top)]
         held = held_checkouts(target) if target != top else []
         if held:
-            return top, [], [Refusal(f"{target} sits in the checkout {top} and holds checkouts of its own: "
-                                     f"{', '.join(f.name for f in held)}",
-                                     f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; to convert the folder of "
-                                     f"checkouts, run `GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} epc convert {shlex.quote(str(target))}`")]
+            return (
+                top,
+                [],
+                [
+                    Refusal(
+                        f"{target} sits in the checkout {top} and holds checkouts of its own: "
+                        f"{', '.join(f.name for f in held)}",
+                        f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; to convert the folder of "
+                        f"checkouts, run `GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} epc convert {shlex.quote(str(target))}`",
+                    )
+                ],
+            )
         try:
             name = name or repo_name(origin_of(top))
         except Failure as error:
@@ -660,12 +756,26 @@ def in_place(target, name=None):
         return target, [], bare
     held = held_checkouts(target)
     if not held:
-        return target, [], [Refusal(f"{target} is no git checkout and holds none", "name a checkout or a folder of "
-                                    "checkouts")]
+        return (
+            target,
+            [],
+            [
+                Refusal(
+                    f"{target} is no git checkout and holds none",
+                    "name a checkout or a folder of checkouts",
+                )
+            ],
+        )
     moves = first_into_main([Move(f.name, f, main / f.name) for f in held], main)
-    shared = [[move for move in moves if move.target == place] for place in dict.fromkeys(m.target for m in moves)]
-    shared = [f"{' and '.join(str(move.source) for move in group)} each go to {group[0].target}"
-              for group in shared if len(group) > 1]
+    shared = [
+        [move for move in moves if move.target == place]
+        for place in dict.fromkeys(m.target for m in moves)
+    ]
+    shared = [
+        f"{' and '.join(str(move.source) for move in group)} each go to {group[0].target}"
+        for group in shared
+        if len(group) > 1
+    ]
     if shared:
         return target, [], [Refusal("; ".join(shared), "rename one, then convert", user=True)]
     return target, moves, []
@@ -697,14 +807,19 @@ def bare_repo(path):
 def worktree_list(checkout):
     """A Listed per linked worktree of the repo of checkout, a primary checkout,
     a bare repo or a linked worktree of one, but checkout itself."""
-    run = subprocess.run(["git", *config.bare_args(checkout), "worktree", "list", "--porcelain", "-z"], cwd=checkout,
-                         capture_output=True, text=True, env=config.project_env())
+    run = subprocess.run(
+        ["git", *config.bare_args(checkout), "worktree", "list", "--porcelain", "-z"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     if run.returncode != 0:
         raise Failure(f"git worktree list in {checkout}: {run.stderr.strip()}")
     out, entry, first = [], None, True
     for field in run.stdout.split("\0"):
         if field.startswith("worktree "):
-            entry = Listed(Path(field[len("worktree "):]))
+            entry = Listed(Path(field[len("worktree ") :]))
         elif not field:
             # Git run in a linked worktree lists a bare repo's own entry without "bare" where
             # core.bare lives in config.worktree.
@@ -714,9 +829,9 @@ def worktree_list(checkout):
         elif entry is None:
             continue
         elif field.startswith("branch refs/heads/"):
-            entry.branch = field[len("branch refs/heads/"):]
+            entry.branch = field[len("branch refs/heads/") :]
         elif field == "locked" or field.startswith("locked "):
-            entry.lock = field[len("locked "):]
+            entry.lock = field[len("locked ") :]
         elif field == "prunable" or field.startswith("prunable "):
             entry.prunable = True
         elif field == "bare":
@@ -725,21 +840,30 @@ def worktree_list(checkout):
 
 
 # Files in a worktree's git dir while an operation is under way.
-OPERATIONS = {"rebase-merge": "a rebase", "rebase-apply": "a rebase", "MERGE_HEAD": "a merge",
-              "BISECT_LOG": "a bisect", "CHERRY_PICK_HEAD": "a cherry-pick", "REVERT_HEAD": "a revert"}
+OPERATIONS = {
+    "rebase-merge": "a rebase",
+    "rebase-apply": "a rebase",
+    "MERGE_HEAD": "a merge",
+    "BISECT_LOG": "a bisect",
+    "CHERRY_PICK_HEAD": "a cherry-pick",
+    "REVERT_HEAD": "a revert",
+}
 
 
 def operation_branch(git_dir):
     """The branch an operation detached in the checkout whose git dir is git_dir:
     a rebase's or a bisect's; None for none."""
-    for name, prefix in (("rebase-merge/head-name", "refs/heads/"), ("rebase-apply/head-name", "refs/heads/"),
-                         ("BISECT_START", "")):
+    for name, prefix in (
+        ("rebase-merge/head-name", "refs/heads/"),
+        ("rebase-apply/head-name", "refs/heads/"),
+        ("BISECT_START", ""),
+    ):
         try:
             text = (git_dir / name).read_text(encoding="utf-8").strip()
         except (OSError, ValueError):
             continue
         if text.startswith(prefix) and text != prefix:
-            return text[len(prefix):]
+            return text[len(prefix) :]
     return None
 
 
@@ -761,8 +885,13 @@ def stranded_submodules(worktrees, moved, then):
         if not git("submodule", "foreach", "--quiet", "--recursive", "pwd", cwd=path):
             continue
         if os.path.relpath(gitdir, path) != os.path.relpath(moved(gitdir), moved(path)):
-            out.append(Refusal(f"the worktree {path} holds submodules, which lose their git dirs in the move",
-                               f"run `git -C {shlex.quote(str(path))} submodule deinit --all`, then {then}", user=True))
+            out.append(
+                Refusal(
+                    f"the worktree {path} holds submodules, which lose their git dirs in the move",
+                    f"run `git -C {shlex.quote(str(path))} submodule deinit --all`, then {then}",
+                    user=True,
+                )
+            )
     return out
 
 
@@ -770,17 +899,30 @@ def move_refusals(moves, then):
     out = []
     for move in moves:
         gitdir = layout.gitdir_of(move.source)
-        out += [Refusal(f"{move.source} is in the middle of {name}", f"finish or abort the {name[2:]}, then {then}", user=True)
-                for name in (in_progress(gitdir) if gitdir else [])]
+        out += [
+            Refusal(
+                f"{move.source} is in the middle of {name}",
+                f"finish or abort the {name[2:]}, then {then}",
+                user=True,
+            )
+            for name in (in_progress(gitdir) if gitdir else [])
+        ]
     for move in moves:
-        out += [refusal for refusal in (parked_refusal(move, then), filesystem_refusal(move.source, move, then))
-                if refusal]
+        out += [
+            refusal
+            for refusal in (parked_refusal(move, then), filesystem_refusal(move.source, move, then))
+            if refusal
+        ]
     return out
 
 
 def parked_refusal(move, then):
     parked = aside(move.source)
-    if move.moves and move.source in move.target.parents and (parked.exists() or parked.is_symlink()):
+    if (
+        move.moves
+        and move.source in move.target.parents
+        and (parked.exists() or parked.is_symlink())
+    ):
         return Refusal(f"{parked} exists", f"move it aside, then {then}", user=True)
     return None
 
@@ -788,8 +930,11 @@ def parked_refusal(move, then):
 def filesystem_refusal(path, move, then):
     landing = next(folder for folder in move.target.parents if folder.exists())
     if move.moves and path.stat().st_dev != landing.stat().st_dev:
-        return Refusal(f"{path} sits on another filesystem than {move.target}",
-                       f"move it to {landing}'s filesystem, or pick a --dir on its own, then {then}", user=True)
+        return Refusal(
+            f"{path} sits on another filesystem than {move.target}",
+            f"move it to {landing}'s filesystem, or pick a --dir on its own, then {then}",
+            user=True,
+        )
     return None
 
 
@@ -809,7 +954,11 @@ def placement_refusals(move, moves):
         except config.ConfigError as error:
             return out + [Refusal(str(error))]
         if own:
-            out.append(Refusal(f"{own} is a hook of the repo's own", "move it aside, then convert", user=True))
+            out.append(
+                Refusal(
+                    f"{own} is a hook of the repo's own", "move it aside, then convert", user=True
+                )
+            )
     return out
 
 
@@ -869,7 +1018,9 @@ def place_worktrees(root, names, move, listed, stale):
     out = []
     for found in listed:
         # A fold moves after the worktrees, which leave it from where they sit.
-        source = stale.get(found.path) or moved_path(found.path, [] if isinstance(move, Bare) else [move])
+        source = stale.get(found.path) or moved_path(
+            found.path, [] if isinstance(move, Bare) else [move]
+        )
         missing = found.path not in stale and not found.path.exists()
         tree = Worktree(move.name, found, move.source, move.target, source, missing)
         if tree.peer or at_place(root, names, move.name, source):
@@ -911,60 +1062,127 @@ def worktree_refusals(worktrees, moves, then):
     out = []
     for tree in worktrees:
         if tree.outside and tree.missing:
-            out.append(Refusal(f"the worktree {tree.path} is missing",
-                               f"bring it back, or run `git {git_at(tree.home)} worktree prune`; then {then}", user=True))
+            out.append(
+                Refusal(
+                    f"the worktree {tree.path} is missing",
+                    f"bring it back, or run `git {git_at(tree.home)} worktree prune`; then {then}",
+                    user=True,
+                )
+            )
         elif tree.outside and tree.branch is None:
-            out.append(Refusal(f"the worktree {tree.path} is detached, and a branch names its folder",
-                               f"run `git -C {shlex.quote(str(tree.path))} switch -c <branch>`; then {then}",
-                               user=True))
+            out.append(
+                Refusal(
+                    f"the worktree {tree.path} is detached, and a branch names its folder",
+                    f"run `git -C {shlex.quote(str(tree.path))} switch -c <branch>`; then {then}",
+                    user=True,
+                )
+            )
         elif tree.outside and not tree.moves:
-            out.append(Refusal(f"the branch {tree.branch} of the worktree {tree.path} takes a folder the layout "
-                               "keeps", f"run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; then {then}", user=True))
+            out.append(
+                Refusal(
+                    f"the branch {tree.branch} of the worktree {tree.path} takes a folder the layout "
+                    "keeps",
+                    f"run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; then {then}",
+                    user=True,
+                )
+            )
         if tree.missing or not tree.shifts:
             continue
         if tree.lock is not None and not tree.peer:
-            out.append(Refusal(f"the worktree {tree.path} is locked{f' ({tree.lock})' if tree.lock else ''}",
-                               f"run `git {git_at(tree.home)} worktree unlock {shlex.quote(str(tree.path))}`; then {then}"))
+            out.append(
+                Refusal(
+                    f"the worktree {tree.path} is locked{f' ({tree.lock})' if tree.lock else ''}",
+                    f"run `git {git_at(tree.home)} worktree unlock {shlex.quote(str(tree.path))}`; then {then}",
+                )
+            )
         gitdir = layout.gitdir_of(tree.path)
-        out += [Refusal(f"the worktree {tree.path} is in the middle of {name}", f"finish or abort the {name[2:]}, then {then}", user=True)
-                for name in (in_progress(gitdir) if gitdir else [])]
+        out += [
+            Refusal(
+                f"the worktree {tree.path} is in the middle of {name}",
+                f"finish or abort the {name[2:]}, then {then}",
+                user=True,
+            )
+            for name in (in_progress(gitdir) if gitdir else [])
+        ]
     moving = [tree for tree in worktrees if tree.moves]
     groups = {}
     for tree in moving:
         groups.setdefault(str(tree.target).lower(), []).append(tree)
     for group in groups.values():
         if len(group) > 1:
-            out.append(Refusal(f"the branches {' and '.join(tree.branch for tree in group)} of the worktrees "
-                               f"{' and '.join(str(tree.path) for tree in group)} share the folder "
-                               f"{group[0].target.parent}",
-                               f"run `git -C <worktree> branch -m <type>/<slug>` for one; then {then}", user=True))
+            out.append(
+                Refusal(
+                    f"the branches {' and '.join(tree.branch for tree in group)} of the worktrees "
+                    f"{' and '.join(str(tree.path) for tree in group)} share the folder "
+                    f"{group[0].target.parent}",
+                    f"run `git -C <worktree> branch -m <type>/<slug>` for one; then {then}",
+                    user=True,
+                )
+            )
     carried = [move.source for move in moves if move.moves] + [tree.source for tree in worktrees]
     carried += [move.common for move in moves if isinstance(move, Bare)]
     homes = [bare_home(move.common) for move in moves if isinstance(move, Bare)]
     for tree in moving:
-        out += [Refusal(f"the worktree {other.path} sits in the worktree {tree.path}, which moves, while it stays",
-                        f"move it out by hand, then {then}", user=True)
-                for other in worktrees if other is not tree and not other.moves and tree.path in other.path.parents]
+        out += [
+            Refusal(
+                f"the worktree {other.path} sits in the worktree {tree.path}, which moves, while it stays",
+                f"move it out by hand, then {then}",
+                user=True,
+            )
+            for other in worktrees
+            if other is not tree and not other.moves and tree.path in other.path.parents
+        ]
         folder = tree.target.parent
         # The conversion owns the root holding folder, or joined refuses it.
-        kept = folder.exists() and not within(folder, carried) and not any(same_path(folder, home) for home in homes)
-        repo = (None if not kept
-                else "a checkout" if layout.checkout_root(folder, top=folder.parent)
-                else "a bare repo" if bare_common(None, folder) else None)
+        kept = (
+            folder.exists()
+            and not within(folder, carried)
+            and not any(same_path(folder, home) for home in homes)
+        )
+        repo = (
+            None
+            if not kept
+            else "a checkout"
+            if layout.checkout_root(folder, top=folder.parent)
+            else "a bare repo"
+            if bare_common(None, folder)
+            else None
+        )
         if repo:
-            out.append(Refusal(f"the branch folder {folder} of the worktree {tree.path} is {repo} the conversion "
-                               "leaves in place",
-                               f"move it aside, or run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; "
-                               f"then {then}", user=True))
-        holder = next((other for other in worktrees if other is not tree and not other.missing
-                       and (other.source == tree.target or other.source in tree.target.parents)), None)
+            out.append(
+                Refusal(
+                    f"the branch folder {folder} of the worktree {tree.path} is {repo} the conversion "
+                    "leaves in place",
+                    f"move it aside, or run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; "
+                    f"then {then}",
+                    user=True,
+                )
+            )
+        holder = next(
+            (
+                other
+                for other in worktrees
+                if other is not tree
+                and not other.missing
+                and (other.source == tree.target or other.source in tree.target.parents)
+            ),
+            None,
+        )
         if holder is not None:
-            out.append(Refusal(f"{tree.target} lies in the worktree {holder.path}", f"move one by hand, then {then}",
-                               user=True))
+            out.append(
+                Refusal(
+                    f"{tree.target} lies in the worktree {holder.path}",
+                    f"move one by hand, then {then}",
+                    user=True,
+                )
+            )
         elif tree.source not in tree.target.parents and taken(tree.target, moves):
             out.append(Refusal(f"{tree.target} exists", f"move it aside, then {then}", user=True))
-        out += [refusal for refusal in (parked_refusal(tree, then), filesystem_refusal(tree.path, tree, then))
-                if refusal]
+        out += [
+            refusal
+            for refusal in (parked_refusal(tree, then), filesystem_refusal(tree.path, tree, then))
+            if refusal
+        ]
     present = [tree.path for tree in worktrees if not tree.missing and tree.path.exists()]
     out += stranded_submodules(present, lambda path: final_path(path, moves, worktrees), then)
     return out
@@ -988,15 +1206,20 @@ def within(path, folders):
 
 
 def read_git(*args, cwd):
-    run = subprocess.run(["git", *config.bare_args(cwd), *args], cwd=cwd, capture_output=True, text=True,
-                         env=config.project_env())
+    run = subprocess.run(
+        ["git", *config.bare_args(cwd), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     return run.stdout.strip() if run.returncode == 0 else None
 
 
 def default_branch(checkout):
     head = read_git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", cwd=checkout)
     if head and head.startswith("origin/"):
-        return head[len("origin/"):]
+        return head[len("origin/") :]
     return read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout) or None
 
 
@@ -1008,15 +1231,20 @@ def suggested_base(checkout, branch, others, placed=()):
     default = default_branch(checkout)
     if default is None or default == branch:
         return None
-    ref = default if read_git("rev-parse", "-q", "--verify", f"refs/heads/{default}", cwd=checkout) \
+    ref = (
+        default
+        if read_git("rev-parse", "-q", "--verify", f"refs/heads/{default}", cwd=checkout)
         else f"origin/{default}"
+    )
     count = read_git("rev-list", "--count", f"{ref}..{branch}", cwd=checkout)
     if count is None:
         return None
     best, ref, distance = default, ref, int(count)
     head = read_git("rev-parse", branch, cwd=checkout)
     for other in others:
-        if other in (branch, default) or (other not in placed and read_git("rev-parse", other, cwd=checkout) == head):
+        if other in (branch, default) or (
+            other not in placed and read_git("rev-parse", other, cwd=checkout) == head
+        ):
             continue
         if read_git("merge-base", "--is-ancestor", other, branch, cwd=checkout) is None:
             continue
@@ -1032,22 +1260,35 @@ def base_lines(worktrees, linked):
     with the git config commands setting them; a branch holding a base already takes none.
     linked: every linked worktree of their repos, whose branches are the candidate bases."""
     from . import worktree  # worktree imports this module
+
     out = []
     for tree in worktrees:
         key = f"branch.{tree.branch}.{worktree.BASE_KEY}"
         if read_git("config", "--get", key, cwd=tree.home) is not None:
             continue
-        others = [other.branch for other in linked if other.name == tree.name and other.branch and not other.peer
-                  and layout.TASKS not in Path(other.target).parts]
-        placed = [other.branch for other in linked if other.name == tree.name and other.branch and not other.moves]
+        others = [
+            other.branch
+            for other in linked
+            if other.name == tree.name
+            and other.branch
+            and not other.peer
+            and layout.TASKS not in Path(other.target).parts
+        ]
+        placed = [
+            other.branch
+            for other in linked
+            if other.name == tree.name and other.branch and not other.moves
+        ]
         found = suggested_base(tree.home, tree.branch, others, placed)
         if found is None:
             continue
         base, start = found
         primary = shlex.quote(str(tree.primary))
-        out.append(f"the feature {tree.branch} of {tree.name}: base {base}, start {start[:12]}; run "
-                   f"`git -C {primary} config {shlex.quote(key)} {shlex.quote(base)} && "
-                   f"git -C {primary} config {shlex.quote(f'branch.{tree.branch}.{worktree.START_KEY}')} {start}`")
+        out.append(
+            f"the feature {tree.branch} of {tree.name}: base {base}, start {start[:12]}; run "
+            f"`git -C {primary} config {shlex.quote(key)} {shlex.quote(base)} && "
+            f"git -C {primary} config {shlex.quote(f'branch.{tree.branch}.{worktree.START_KEY}')} {start}`"
+        )
     return out
 
 
@@ -1055,8 +1296,13 @@ def holders(folder):
     """(pid, command) of each other process whose working directory sits in folder,
     as lsof reports it; none where lsof is missing."""
     try:
-        run = subprocess.run(["lsof", "-w", "-b", "-d", "cwd", "-F", "pcn"], cwd="/", capture_output=True,
-                             text=True, timeout=30)
+        run = subprocess.run(
+            ["lsof", "-w", "-b", "-d", "cwd", "-F", "pcn"],
+            cwd="/",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return []
     out, pid, command = [], None, None
@@ -1099,8 +1345,10 @@ def undone(journal, error):
     None for an interrupt undone whole."""
     stuck = journal.rollback()
     if stuck:
-        return Failure(f"cannot move the checkouts ({str(error) or type(error).__name__}), and these stay moved: "
-                       + "; ".join(stuck))
+        return Failure(
+            f"cannot move the checkouts ({str(error) or type(error).__name__}), and these stay moved: "
+            + "; ".join(stuck)
+        )
     if isinstance(error, (OSError, Failure)):
         return Failure(f"cannot move the checkouts, and moved none: {error}")
     return None
@@ -1133,11 +1381,17 @@ def place(moves, strays, linked):
     with interrupting():
         try:
             for move in moves:
-                present = [tree.path for tree in linked.get(move.name, []) if not tree.missing and tree.path.exists()]
+                present = [
+                    tree.path
+                    for tree in linked.get(move.name, [])
+                    if not tree.missing and tree.path.exists()
+                ]
                 if present:
                     home = move.common if isinstance(move, Bare) else move.source
-                    journal.step(lambda home=home, present=present: repair(home, present),
-                                 f"the linked worktrees of {home} need a repair: run `git {git_at(home)} worktree repair`")
+                    journal.step(
+                        lambda home=home, present=present: repair(home, present),
+                        f"the linked worktrees of {home} need a repair: run `git {git_at(home)} worktree repair`",
+                    )
             for move in bares:
                 move.park_repo(journal)
             for move in moves:
@@ -1148,10 +1402,17 @@ def place(moves, strays, linked):
             for move in bares:
                 move.place(journal)
             for move in moves:
-                repair(move.target, [tree.target for tree in linked.get(move.name, []) if tree.target.exists()])
+                repair(
+                    move.target,
+                    [tree.target for tree in linked.get(move.name, []) if tree.target.exists()],
+                )
             for move in bares:
                 move.check()
-            problems = [problem for move in moves for problem in misplaced(move.target, linked.get(move.name, []))]
+            problems = [
+                problem
+                for move in moves
+                for problem in misplaced(move.target, linked.get(move.name, []))
+            ]
             if problems:
                 raise Failure("; ".join(problems))
             raise_caught()
@@ -1177,8 +1438,10 @@ def interrupting():
     Outside the main thread it changes nothing."""
     names = [name for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
     try:
-        held = {name: signal.signal(getattr(signal, name), lambda signum, frame: CAUGHT.append(signum))
-                for name in names}
+        held = {
+            name: signal.signal(getattr(signal, name), lambda signum, frame: CAUGHT.append(signum))
+            for name in names
+        }
     except ValueError:
         held = {}
     HOLDING[0] += 1
@@ -1205,9 +1468,14 @@ def raise_caught():
 
 
 def repair(primary, paths):
-    run = subprocess.run(["git", *config.bare_args(primary), "worktree", "repair", *map(str, paths)], cwd=primary,
-                         capture_output=True, text=True, env=config.project_env())
-    for line in (run.stderr.strip().splitlines() if run.returncode != 0 else []):
+    run = subprocess.run(
+        ["git", *config.bare_args(primary), "worktree", "repair", *map(str, paths)],
+        cwd=primary,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
+    for line in run.stderr.strip().splitlines() if run.returncode != 0 else []:
         print(f"epc: warning: git worktree repair: {line}", file=sys.stderr)
 
 
@@ -1219,8 +1487,10 @@ def misplaced(primary, worktrees):
             continue
         found = listed.get(tree.target.resolve())
         if found is None or found.prunable:
-            out.append(f"git lists the worktree {tree.target} {'as prunable' if found else 'elsewhere'}; run "
-                       f"`git -C {shlex.quote(str(primary))} worktree repair {shlex.quote(str(tree.target))}`")
+            out.append(
+                f"git lists the worktree {tree.target} {'as prunable' if found else 'elsewhere'}; run "
+                f"`git -C {shlex.quote(str(primary))} worktree repair {shlex.quote(str(tree.target))}`"
+            )
     return out
 
 
@@ -1262,8 +1532,10 @@ def stage_version(root, version, commit, releases):
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
         if isinstance(error, OSError):
-            raise Failure(f"cannot place the version folder of {version} beside {root}, and moved nothing: "
-                          f"{error}") from error
+            raise Failure(
+                f"cannot place the version folder of {version} beside {root}, and moved nothing: "
+                f"{error}"
+            ) from error
         raise
     return stage
 
@@ -1273,7 +1545,10 @@ def joined(specs, directory, cwd):
     a Move per checkout, the Refusals found)
     of the checkouts of specs joining one workspace at directory.
     directory defaults to the folder each sits in."""
-    refusals, found = [], []  # found: (Spec, its checkout's root or its bare repo's home, the bare repo or None)
+    refusals, found = (
+        [],
+        [],
+    )  # found: (Spec, its checkout's root or its bare repo's home, the bare repo or None)
     for item in specs:
         target = (cwd / item.value).resolve()
         top = layout.checkout_root(target) if target.exists() else None
@@ -1289,8 +1564,13 @@ def joined(specs, directory, cwd):
     if directory is None:
         parents = sorted({top.parent for _, top, _ in found})
         if len(parents) > 1:
-            refusals.append(Refusal(f"the checkouts sit in {', '.join(map(str, parents))}",
-                                    "name the workspace's folder: --dir <dir>", user=True))
+            refusals.append(
+                Refusal(
+                    f"the checkouts sit in {', '.join(map(str, parents))}",
+                    "name the workspace's folder: --dir <dir>",
+                    user=True,
+                )
+            )
         if len(parents) != 1:
             return None, None, [], refusals
         root = parents[0]
@@ -1299,10 +1579,19 @@ def joined(specs, directory, cwd):
     held = layout.find_workspace(root)
     workspace = config.load_workspace(root) if held == root else None
     if held and held != root:
-        refusals.append(Refusal(f"{root} sits in the workspace {held}", f"pass --dir {shlex.quote(str(held))} to join the workspace"))
+        refusals.append(
+            Refusal(
+                f"{root} sits in the workspace {held}",
+                f"pass --dir {shlex.quote(str(held))} to join the workspace",
+            )
+        )
     elif held is None and layout.checkout_root(root):
-        refusals.append(Refusal(f"{root} sits in the checkout {layout.checkout_root(root)}",
-                                f"pick a --dir outside {layout.checkout_root(root)}"))
+        refusals.append(
+            Refusal(
+                f"{root} sits in the checkout {layout.checkout_root(root)}",
+                f"pick a --dir outside {layout.checkout_root(root)}",
+            )
+        )
     elif root.exists() and not root.is_dir():
         refusals.append(Refusal(f"{root} exists and is no folder"))
     moves, targets = [], {}
@@ -1317,15 +1606,30 @@ def joined(specs, directory, cwd):
             if top == layout.path(workspace, name).resolve():
                 moves.append(Move(name, top, top))
             else:
-                refusals.append(Refusal(f"the workspace {root} holds {name}", f"name the checkout: <name>={top}", user=True))
+                refusals.append(
+                    Refusal(
+                        f"the workspace {root} holds {name}",
+                        f"name the checkout: <name>={top}",
+                        user=True,
+                    )
+                )
             continue
         inside = layout.find_workspace(top)
         if inside:
-            refusals.append(Refusal(f"{top} sits in the workspace {inside}", f"name a checkout outside {inside}"))
+            refusals.append(
+                Refusal(
+                    f"{top} sits in the workspace {inside}", f"name a checkout outside {inside}"
+                )
+            )
             continue
         if target in targets:
-            refusals.append(Refusal(f"{targets[target]} and {top} each go to {target}",
-                                    "name one: <name>=<path>", user=True))
+            refusals.append(
+                Refusal(
+                    f"{targets[target]} and {top} each go to {target}",
+                    "name one: <name>=<path>",
+                    user=True,
+                )
+            )
             continue
         targets[target] = top
         if common is None:
@@ -1336,11 +1640,22 @@ def joined(specs, directory, cwd):
         refusals += reasons
     main = root / layout.PRIMARY
     plain = main.is_dir() and not main.is_symlink() and not (main / ".git").exists()
-    if workspace is None and (main.exists() or main.is_symlink()) and not plain \
-            and main not in {move.source for move in moves}:
-        fix = (f"move it aside, or run `epc convert <path>... {main}`" if (main / ".git").exists()
-               else "move it aside, then convert")
-        refusals.append(Refusal(f"{main} exists, where the workspace holds its primary checkouts", fix, user=True))
+    if (
+        workspace is None
+        and (main.exists() or main.is_symlink())
+        and not plain
+        and main not in {move.source for move in moves}
+    ):
+        fix = (
+            f"move it aside, or run `epc convert <path>... {main}`"
+            if (main / ".git").exists()
+            else "move it aside, then convert"
+        )
+        refusals.append(
+            Refusal(
+                f"{main} exists, where the workspace holds its primary checkouts", fix, user=True
+            )
+        )
     return root, workspace, first_into_main(moves, main), refusals
 
 
@@ -1371,7 +1686,9 @@ class Bare(Move):
         self.common, self.branch, self.fold, self.admin = common, None, None, None
         home = bare_home(common)
         self.pointer = home / ".git" if home != common and (home / ".git").is_file() else None
-        self.refspecs = (bare_git(common, "config", "--get-all", "remote.origin.fetch") or "").splitlines()
+        self.refspecs = (
+            bare_git(common, "config", "--get-all", "remote.origin.fetch") or ""
+        ).splitlines()
         self.fetch, self.offline = not self.refspecs, False
         self.parked = []  # what place parks, deleted by finish
 
@@ -1380,7 +1697,11 @@ class Bare(Move):
         return self.fold is None
 
     def tree_file(self, path):
-        return bare_git(self.common, "show", f"refs/heads/{self.branch}:{path}") if self.branch else None
+        return (
+            bare_git(self.common, "show", f"refs/heads/{self.branch}:{path}")
+            if self.branch
+            else None
+        )
 
     def tree_pin(self):
         try:
@@ -1388,12 +1709,21 @@ class Bare(Move):
         except ValueError:
             data = {}
         data = data if isinstance(data, dict) else {}
-        return tuple(value if isinstance(value, str) and value else None for value in (data.get("version"),
-                                                                                         data.get("commit")))
+        return tuple(
+            value if isinstance(value, str) and value else None
+            for value in (data.get("version"), data.get("commit"))
+        )
 
     def own_kit(self):
-        return (bool(self.branch) and self.tree_file(CONFIG) is not None and self.tree_pin()[0] is None
-                and bare_git(self.common, "cat-file", "-e", f"refs/heads/{self.branch}:{launcher.COMMAND}") is not None)
+        return (
+            bool(self.branch)
+            and self.tree_file(CONFIG) is not None
+            and self.tree_pin()[0] is None
+            and bare_git(
+                self.common, "cat-file", "-e", f"refs/heads/{self.branch}:{launcher.COMMAND}"
+            )
+            is not None
+        )
 
     def parks(self):
         out = [aside(self.common), *([aside(self.pointer)] if self.pointer else [])]
@@ -1403,18 +1733,34 @@ class Bare(Move):
         return out
 
     def lines(self):
-        out = [f"fold the linked worktree {self.source} into the primary checkout {self.target}, its .git the bare "
-               f"repo {self.common}" if self.fold else
-               f"move the bare repo {self.common} to {self.target / '.git'} and check out {self.branch} in "
-               f"{self.target}, the primary checkout"]
+        out = [
+            f"fold the linked worktree {self.source} into the primary checkout {self.target}, its .git the bare "
+            f"repo {self.common}"
+            if self.fold
+            else f"move the bare repo {self.common} to {self.target / '.git'} and check out {self.branch} in "
+            f"{self.target}, the primary checkout"
+        ]
         if self.fold and bare_git(self.common, "rev-parse", "--show-ref-format") == "reftable":
-            out.append(f"drop the HEAD reflog of {self.source}, which the reftable format keeps in the worktree's "
-                       "own tables")
+            out.append(
+                f"drop the HEAD reflog of {self.source}, which the reftable format keeps in the worktree's "
+                "own tables"
+            )
         out += [f"remove {self.pointer}, which names the bare repo"] if self.pointer else []
-        out += [f"set origin's fetch refspec {REFSPEC} in {self.target}, fetch origin and set origin/HEAD"] \
-            if self.fetch else []
-        out += [f"set the upstream of {self.branch} in {self.target} to origin/{self.branch}, unless origin lacks "
-                f"{self.branch}"] if self.untracked() else []
+        out += (
+            [
+                f"set origin's fetch refspec {REFSPEC} in {self.target}, fetch origin and set origin/HEAD"
+            ]
+            if self.fetch
+            else []
+        )
+        out += (
+            [
+                f"set the upstream of {self.branch} in {self.target} to origin/{self.branch}, unless origin lacks "
+                f"{self.branch}"
+            ]
+            if self.untracked()
+            else []
+        )
         return out
 
     def park_repo(self, journal):
@@ -1446,11 +1792,18 @@ class Bare(Move):
         if admin is not None and (admin / "index").is_file():
             journal.rename(admin / "index", index)
         for file in (gitdir / "config", gitdir / "config.worktree"):
-            value = read_git("config", "--file", str(file), "--get", "core.bare", cwd=primary) if file.is_file() \
+            value = (
+                read_git("config", "--file", str(file), "--get", "core.bare", cwd=primary)
+                if file.is_file()
                 else None
+            )
             if value is not None:
-                journal.step(lambda file=file, value=value: git("config", "--file", str(file), "core.bare", value,
-                                                                cwd=primary), f"{file} sets core.bare false")
+                journal.step(
+                    lambda file=file, value=value: git(
+                        "config", "--file", str(file), "core.bare", value, cwd=primary
+                    ),
+                    f"{file} sets core.bare false",
+                )
                 git("config", "--file", str(file), "core.bare", "false", cwd=primary)
         self.point_head(journal, gitdir)
         if admin is not None:
@@ -1459,7 +1812,9 @@ class Bare(Move):
             self.parked.append(folded(gitdir, admin.name))
             return
         orig = read_git("rev-parse", "-q", "--verify", "ORIG_HEAD", cwd=primary)
-        journal.step(lambda: clear_tree(primary, orig), f"{primary} holds the files git reset --hard wrote")
+        journal.step(
+            lambda: clear_tree(primary, orig), f"{primary} holds the files git reset --hard wrote"
+        )
         git("-c", "core.logAllRefUpdates=false", "reset", "-q", "--hard", cwd=primary)
 
     def park(self, journal, path):
@@ -1485,9 +1840,16 @@ class Bare(Move):
         if held is not None:
             back = ("symbolic-ref", "HEAD", held)
         else:
-            back = ("update-ref", "--no-deref", "HEAD",
-                    git(f"--git-dir={gitdir}", "rev-parse", "HEAD", cwd=self.target))
-        journal.step(lambda: git(f"--git-dir={gitdir}", *back, cwd=self.target), f"HEAD of {gitdir} names {head}")
+            back = (
+                "update-ref",
+                "--no-deref",
+                "HEAD",
+                git(f"--git-dir={gitdir}", "rev-parse", "HEAD", cwd=self.target),
+            )
+        journal.step(
+            lambda: git(f"--git-dir={gitdir}", *back, cwd=self.target),
+            f"HEAD of {gitdir} names {head}",
+        )
         git(f"--git-dir={gitdir}", "symbolic-ref", "HEAD", head, cwd=self.target)
 
     def check(self):
@@ -1504,15 +1866,30 @@ class Bare(Move):
                 print(f"epc: warning: cannot remove {path}: {error}", file=sys.stderr)
 
     def untracked(self):
-        return bool(self.branch) and bare_git(self.common, "config", "--get", f"branch.{self.branch}.merge") is None
+        return (
+            bool(self.branch)
+            and bare_git(self.common, "config", "--get", f"branch.{self.branch}.merge") is None
+        )
 
     def hand_steps(self):
         target = shlex.quote(str(self.target))
-        out = [f"git -C {target} config remote.origin.fetch '{REFSPEC}'", f"git -C {target} fetch origin",
-               f"git -C {target} remote set-head origin -a"] if self.fetch else []
-        out += [f"git -C {target} config branch.{self.branch}.remote origin",
-                f"git -C {target} config branch.{self.branch}.merge refs/heads/{self.branch}"] \
-            if self.untracked() else []
+        out = (
+            [
+                f"git -C {target} config remote.origin.fetch '{REFSPEC}'",
+                f"git -C {target} fetch origin",
+                f"git -C {target} remote set-head origin -a",
+            ]
+            if self.fetch
+            else []
+        )
+        out += (
+            [
+                f"git -C {target} config branch.{self.branch}.remote origin",
+                f"git -C {target} config branch.{self.branch}.merge refs/heads/{self.branch}",
+            ]
+            if self.untracked()
+            else []
+        )
         return out
 
     def track(self):
@@ -1521,11 +1898,22 @@ class Bare(Move):
         The config needs no remote-tracking ref."""
         if read_git("config", "--get", f"branch.{self.branch}.merge", cwd=self.target) is not None:
             return
-        ref_decides = not self.offline or read_git("config", "--get", "remote.origin.url", cwd=self.target) is None
-        if ref_decides and read_git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{self.branch}",
-                                    cwd=self.target) is None:
-            print(f"epc: warning: origin holds no {self.branch}; epc sync fast-forwards {self.target} once its "
-                  f"branch tracks one: run `git -C {shlex.quote(str(self.target))} branch --set-upstream-to <remote branch>`", file=sys.stderr)
+        ref_decides = (
+            not self.offline
+            or read_git("config", "--get", "remote.origin.url", cwd=self.target) is None
+        )
+        if (
+            ref_decides
+            and read_git(
+                "rev-parse", "-q", "--verify", f"refs/remotes/origin/{self.branch}", cwd=self.target
+            )
+            is None
+        ):
+            print(
+                f"epc: warning: origin holds no {self.branch}; epc sync fast-forwards {self.target} once its "
+                f"branch tracks one: run `git -C {shlex.quote(str(self.target))} branch --set-upstream-to <remote branch>`",
+                file=sys.stderr,
+            )
             return
         git("config", f"branch.{self.branch}.remote", "origin", cwd=self.target)
         git("config", f"branch.{self.branch}.merge", f"refs/heads/{self.branch}", cwd=self.target)
@@ -1577,39 +1965,75 @@ def bare_move(name, common, target, then):
     its Refusals)."""
     move = Bare(name, common, target)
     if bare_git(common, "config", "--type=bool", "--get", "remote.origin.mirror") == "true":
-        return move, [Refusal(f"{common} is a mirror clone, whose fetch overwrites its local branches",
-                              f"clone a checkout of its origin, then {then} that")]
-    out = [Refusal(f"{common} fetches origin into its local branches ({refspec}), so a fetch overwrites the local branches",
-                   f"run `git --git-dir={shlex.quote(str(common))} config --replace-all remote.origin.fetch "
-                   f"'{REFSPEC}'`; then {then}")
-           for refspec in move.refspecs if writes_branches(refspec)]
+        return move, [
+            Refusal(
+                f"{common} is a mirror clone, whose fetch overwrites its local branches",
+                f"clone a checkout of its origin, then {then} that",
+            )
+        ]
+    out = [
+        Refusal(
+            f"{common} fetches origin into its local branches ({refspec}), so a fetch overwrites the local branches",
+            f"run `git --git-dir={shlex.quote(str(common))} config --replace-all remote.origin.fetch "
+            f"'{REFSPEC}'`; then {then}",
+        )
+        for refspec in move.refspecs
+        if writes_branches(refspec)
+    ]
     if bare_git(common, "config", "--get", "core.worktree") is not None:
-        out.append(Refusal(f"{common} sets core.worktree", f"run `git --git-dir={shlex.quote(str(common))} config --unset "
-                                                           f"core.worktree`; then {then}"))
+        out.append(
+            Refusal(
+                f"{common} sets core.worktree",
+                f"run `git --git-dir={shlex.quote(str(common))} config --unset "
+                f"core.worktree`; then {then}",
+            )
+        )
     try:
         listed = worktree_list(common)
     except Failure as error:
         return move, out + [Refusal(str(error))]
-    out += [Refusal(f"the worktree {found.path} sits in the bare repo {common}",
-                    f"run `git --git-dir={shlex.quote(str(common))} worktree move {shlex.quote(str(found.path))} <path>`; then {then}", user=True)
-            for found in listed if common in found.path.parents]
+    out += [
+        Refusal(
+            f"the worktree {found.path} sits in the bare repo {common}",
+            f"run `git --git-dir={shlex.quote(str(common))} worktree move {shlex.quote(str(found.path))} <path>`; then {then}",
+            user=True,
+        )
+        for found in listed
+        if common in found.path.parents
+    ]
     origin_head = bare_git(common, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
-    branch = (origin_head[len("origin/"):] if origin_head and origin_head.startswith("origin/")
-              else bare_git(common, "symbolic-ref", "-q", "--short", "HEAD"))
+    branch = (
+        origin_head[len("origin/") :]
+        if origin_head and origin_head.startswith("origin/")
+        else bare_git(common, "symbolic-ref", "-q", "--short", "HEAD")
+    )
     if branch is None:
-        return move, out + [Refusal(f"the default branch of {common} is unknown: its HEAD is detached",
-                                    f"run `git --git-dir={shlex.quote(str(common))} symbolic-ref HEAD "
-                                    f"refs/heads/<default branch>`; then {then}", user=True)]
+        return move, out + [
+            Refusal(
+                f"the default branch of {common} is unknown: its HEAD is detached",
+                f"run `git --git-dir={shlex.quote(str(common))} symbolic-ref HEAD "
+                f"refs/heads/<default branch>`; then {then}",
+                user=True,
+            )
+        ]
     move.branch = branch
     if bare_git(common, "rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}") is None:
-        return move, out + [Refusal(f"the default branch {branch} of {common} has no commits",
-                                    f"run `git --git-dir={shlex.quote(str(common))} branch {branch} <commit>`; then {then}", user=True)]
+        return move, out + [
+            Refusal(
+                f"the default branch {branch} of {common} has no commits",
+                f"run `git --git-dir={shlex.quote(str(common))} branch {branch} <commit>`; then {then}",
+                user=True,
+            )
+        ]
     fold = next((found for found in listed if listed_branch(found) == branch), None)
     if fold is not None:
         move.fold, move.source, move.admin = fold, fold.path, layout.gitdir_of(fold.path)
         out += fold_refusals(move, then)
-    out += [Refusal(f"{parked} exists", f"move it aside, then {then}", user=True) for parked in move.parks()
-            if os.path.lexists(parked)]
+    out += [
+        Refusal(f"{parked} exists", f"move it aside, then {then}", user=True)
+        for parked in move.parks()
+        if os.path.lexists(parked)
+    ]
     if fold is None:
         return move, out
     landing = filesystem_refusal(common, Move(name, common, target / ".git"), then)
@@ -1634,41 +2058,99 @@ def fold_refusals(move, then):
     tree, admin, common = move.source, move.admin, move.common
     reasons = []  # (what, its fix)
     if move.fold.prunable or not tree.exists() or admin is None:
-        reasons.append(("is missing", f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree prune`"))
+        reasons.append(
+            (
+                "is missing",
+                f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree prune`",
+            )
+        )
     else:
         if move.fold.lock is not None:
             lock = f" ({move.fold.lock})" if move.fold.lock else ""
-            reasons.append((f"is locked{lock}", f"run `git --git-dir={shlex.quote(str(common))} worktree unlock {shlex.quote(str(tree))}`"))
+            reasons.append(
+                (
+                    f"is locked{lock}",
+                    f"run `git --git-dir={shlex.quote(str(common))} worktree unlock {shlex.quote(str(tree))}`",
+                )
+            )
         settings = admin / "config.worktree"
         if settings.is_file() and read_git("config", "--file", str(settings), "--list", cwd=tree):
-            reasons.append((f"holds per-worktree config in {settings}",
-                            f"move its settings to {common / 'config'} and empty {settings}"))
+            reasons.append(
+                (
+                    f"holds per-worktree config in {settings}",
+                    f"move its settings to {common / 'config'} and empty {settings}",
+                )
+            )
         sparse = admin / "info" / "sparse-checkout"
         if sparse.exists():
-            reasons.append((f"holds sparse-checkout patterns in {sparse}",
-                            f"run `git -C {shlex.quote(str(tree))} sparse-checkout disable`, then delete {sparse}"))
+            reasons.append(
+                (
+                    f"holds sparse-checkout patterns in {sparse}",
+                    f"run `git -C {shlex.quote(str(tree))} sparse-checkout disable`, then delete {sparse}",
+                )
+            )
         if (admin / "modules").exists():
-            reasons.append((f"holds submodules in {admin / 'modules'}",
-                            f"run `git -C {shlex.quote(str(tree))} submodule deinit --all`, then delete {admin / 'modules'}"))
-        refs = read_git("for-each-ref", "--format=%(refname)", "refs/worktree/", "refs/bisect/", "refs/rewritten/",
-                        cwd=tree)
+            reasons.append(
+                (
+                    f"holds submodules in {admin / 'modules'}",
+                    f"run `git -C {shlex.quote(str(tree))} submodule deinit --all`, then delete {admin / 'modules'}",
+                )
+            )
+        refs = read_git(
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/worktree/",
+            "refs/bisect/",
+            "refs/rewritten/",
+            cwd=tree,
+        )
         if refs:
-            reasons.append((f"holds the per-worktree refs {', '.join(refs.splitlines())}",
-                            f"end the operation holding them, or run `git -C {shlex.quote(str(tree))} update-ref -d <ref>`"))
+            reasons.append(
+                (
+                    f"holds the per-worktree refs {', '.join(refs.splitlines())}",
+                    f"end the operation holding them, or run `git -C {shlex.quote(str(tree))} update-ref -d <ref>`",
+                )
+            )
         if read_git("rev-parse", "--shared-index-path", cwd=tree):
-            reasons.append(("holds a split index",
-                            f"run `git -C {shlex.quote(str(tree))} update-index --no-split-index`"))
+            reasons.append(
+                (
+                    "holds a split index",
+                    f"run `git -C {shlex.quote(str(tree))} update-index --no-split-index`",
+                )
+            )
         if not in_progress(admin):
-            reasons += [(f"holds {found}, which the fold cannot carry", fix)
-                        for found, fix in unknown_entries(tree, admin) if not (refs and admin / "refs" in found.parents)]
-    return [Refusal(f"the worktree {tree} holds the default branch {move.branch} and cannot fold into the primary "
-                    f"checkout: it {what}", f"{fix}; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`; "
-                    f"then {then}", user=True) for what, fix in reasons]
+            reasons += [
+                (f"holds {found}, which the fold cannot carry", fix)
+                for found, fix in unknown_entries(tree, admin)
+                if not (refs and admin / "refs" in found.parents)
+            ]
+    return [
+        Refusal(
+            f"the worktree {tree} holds the default branch {move.branch} and cannot fold into the primary "
+            f"checkout: it {what}",
+            f"{fix}; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`; then {then}",
+            user=True,
+        )
+        for what, fix in reasons
+    ]
 
 
 # What a fold's admin dir may hold: git's per-worktree state the primary checkout takes or drops.
-INERT = {"HEAD", "ORIG_HEAD", "FETCH_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "index", "logs", "commondir", "gitdir",
-         "reftable", "config.worktree", "locked", "modules"}
+INERT = {
+    "HEAD",
+    "ORIG_HEAD",
+    "FETCH_HEAD",
+    "AUTO_MERGE",
+    "COMMIT_EDITMSG",
+    "index",
+    "logs",
+    "commondir",
+    "gitdir",
+    "reftable",
+    "config.worktree",
+    "locked",
+    "modules",
+}
 
 
 def unknown_entries(tree, admin):
@@ -1682,15 +2164,23 @@ def unknown_entries(tree, admin):
         if name in INERT or name.startswith("sharedindex."):
             continue
         if name == "sequencer":
-            out.append((entry, f"run `git -C {shlex.quote(str(tree))} cherry-pick --continue`, or `git -C {shlex.quote(str(tree))} "
-                               "cherry-pick --quit`"))
+            out.append(
+                (
+                    entry,
+                    f"run `git -C {shlex.quote(str(tree))} cherry-pick --continue`, or `git -C {shlex.quote(str(tree))} "
+                    "cherry-pick --quit`",
+                )
+            )
         elif name in ("MERGE_MSG", "SQUASH_MSG"):
             out.append((entry, f"run `git -C {shlex.quote(str(tree))} commit`, or delete {entry}"))
         elif name == "refs" and (admin / "reftable").is_dir():
             continue  # the reftable format's stub, its refs in reftable
         elif name in ("refs", "info"):
-            out += [(found, f"delete {found}") for found in sorted(entry.rglob("*"))
-                    if not found.is_dir() and found != admin / "info" / "sparse-checkout"]
+            out += [
+                (found, f"delete {found}")
+                for found in sorted(entry.rglob("*"))
+                if not found.is_dir() and found != admin / "info" / "sparse-checkout"
+            ]
         else:
             out.append((entry, f"finish the operation writing {entry}, or delete {entry}"))
     return out
@@ -1715,17 +2205,34 @@ class Plan:
     relay      the folder is the workspace already
     """
 
-    def __init__(self, root, workspace, moves, refusals, worktrees=False,
-                 rerun="epc convert --worktrees", relay=False):
-        self.root, self.workspace, self.moves, self.refusals = root, workspace, moves, list(refusals)
+    def __init__(
+        self,
+        root,
+        workspace,
+        moves,
+        refusals,
+        worktrees=False,
+        rerun="epc convert --worktrees",
+        relay=False,
+    ):
+        self.root, self.workspace, self.moves, self.refusals = (
+            root,
+            workspace,
+            moves,
+            list(refusals),
+        )
         self.relay = relay
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
         self.refusals += move_refusals(self.new, "convert")
-        self.refusals += [reason for move in self.new for reason in placement_refusals(move, self.new)]
+        self.refusals += [
+            reason for move in self.new for reason in placement_refusals(move, self.new)
+        ]
         stray = moves and all(move.source != root for move in moves) and (root / CONFIG).is_file()
         if workspace is None and stray and layout.workspace_repos(root) is None:
-            self.refusals.append(Refusal(f"{root / CONFIG} holds no repos", "move it aside, then convert", user=True))
+            self.refusals.append(
+                Refusal(f"{root / CONFIG} holds no repos", "move it aside, then convert", user=True)
+            )
         self.remotes = {}
         for move in self.new:
             try:
@@ -1734,7 +2241,9 @@ class Plan:
                 self.refusals.append(failure_refusal(error))
         repos = {name: {"remotes": remotes} for name, remotes in self.remotes.items()}
         repos.update({name: entry for name, entry in held.items()})
-        self.refusals += [Refusal(problem) for problem in config.workspace_problems({"repos": repos})]
+        self.refusals += [
+            Refusal(problem) for problem in config.workspace_problems({"repos": repos})
+        ]
         self.linked = self.place_worktrees() if root is not None else {}
         trees = [tree for listed in self.linked.values() for tree in listed]
         self.strays = inner_first(tree for tree in trees if tree.moves)
@@ -1743,40 +2252,81 @@ class Plan:
         bares = [move for move in moves if isinstance(move, Bare)]
         for move in bares:
             if not move.fresh:
-                self.refusals += [Refusal(f"the worktree {move.source}, which folds into {move.target}, sits in the "
-                                          f"checkout {other.source}, which moves", f"move one by hand, then run `{rerun}`", user=True)
-                                  for other in moves if other is not move and other.moves
-                                  and not (isinstance(other, Bare) and other.fresh)
-                                  and other.source in move.source.parents]
+                self.refusals += [
+                    Refusal(
+                        f"the worktree {move.source}, which folds into {move.target}, sits in the "
+                        f"checkout {other.source}, which moves",
+                        f"move one by hand, then run `{rerun}`",
+                        user=True,
+                    )
+                    for other in moves
+                    if other is not move
+                    and other.moves
+                    and not (isinstance(other, Bare) and other.fresh)
+                    and other.source in move.source.parents
+                ]
             for tree in trees:
-                if not tree.moves and (tree.source == move.target or tree.source in move.target.parents):
-                    self.refusals.append(Refusal(f"the worktree {tree.path} holds {move.target}, the primary checkout "
-                                                 f"of {move.name}, and stays", f"move it out by hand, then run `{rerun}`",
-                                                 user=True))
+                if not tree.moves and (
+                    tree.source == move.target or tree.source in move.target.parents
+                ):
+                    self.refusals.append(
+                        Refusal(
+                            f"the worktree {tree.path} holds {move.target}, the primary checkout "
+                            f"of {move.name}, and stays",
+                            f"move it out by hand, then run `{rerun}`",
+                            user=True,
+                        )
+                    )
                 if move.fresh or not tree.moves:
                     continue
                 if move.source in tree.target.parents:
-                    self.refusals.append(Refusal(f"{tree.target} lies in the worktree {move.source}, which folds into "
-                                                 f"{move.target}", f"move one by hand, then run `{rerun}`", user=True))
+                    self.refusals.append(
+                        Refusal(
+                            f"{tree.target} lies in the worktree {move.source}, which folds into "
+                            f"{move.target}",
+                            f"move one by hand, then run `{rerun}`",
+                            user=True,
+                        )
+                    )
                 if tree.path in move.source.parents:
-                    self.refusals.append(Refusal(f"the worktree {move.source}, which folds into {move.target}, sits in "
-                                                 f"the worktree {tree.path}, which moves",
-                                                 f"move one by hand, then run `{rerun}`", user=True))
+                    self.refusals.append(
+                        Refusal(
+                            f"the worktree {move.source}, which folds into {move.target}, sits in "
+                            f"the worktree {tree.path}, which moves",
+                            f"move one by hand, then run `{rerun}`",
+                            user=True,
+                        )
+                    )
         self.unplaced = bool(outside or bares) and not worktrees
         if self.unplaced and outside:
-            self.refusals.append(Refusal(f"the linked worktrees {', '.join(str(tree.path) for tree in outside)} sit "
-                                         "outside the layout; --worktrees moves them as the plan shows",
-                                         f"review the plan, then run `{rerun}`"))
+            self.refusals.append(
+                Refusal(
+                    f"the linked worktrees {', '.join(str(tree.path) for tree in outside)} sit "
+                    "outside the layout; --worktrees moves them as the plan shows",
+                    f"review the plan, then run `{rerun}`",
+                )
+            )
         if self.unplaced:
-            self.refusals += [Refusal(f"{move.common} is a bare repo; --worktrees makes it the primary checkout "
-                                      f"{move.target} as the plan shows", f"review the plan, then run `{rerun}`")
-                              for move in bares]
+            self.refusals += [
+                Refusal(
+                    f"{move.common} is a bare repo; --worktrees makes it the primary checkout "
+                    f"{move.target} as the plan shows",
+                    f"review the plan, then run `{rerun}`",
+                )
+                for move in bares
+            ]
         self.bases = base_lines(self.strays, trees)
         self.peers = self.folder_peers()
         fresh = [move for move in moves if isinstance(move, Bare) and move.fresh]
-        self.pinned = None if workspace else local_pin([move.source for move in moves if move not in fresh],
-                                                       [move.tree_pin() for move in fresh],
-                                                       any(move.own_kit() for move in fresh))
+        self.pinned = (
+            None
+            if workspace
+            else local_pin(
+                [move.source for move in moves if move not in fresh],
+                [move.tree_pin() for move in fresh],
+                any(move.own_kit() for move in fresh),
+            )
+        )
         self.updates = self.hand_updates()
         self.refusals = list({str(refusal): refusal for refusal in self.refusals}.values())
 
@@ -1790,8 +2340,14 @@ class Plan:
             except Failure as error:
                 self.refusals.append(Refusal(str(error)))
                 continue
-            stale = ({recorded: place for place, recorded in layout.moved_worktrees(self.workspace, move.name)}
-                     if move.name in held else {})
+            stale = (
+                {
+                    recorded: place
+                    for place, recorded in layout.moved_worktrees(self.workspace, move.name)
+                }
+                if move.name in held
+                else {}
+            )
             out[move.name] = place_worktrees(self.root, names, move, listed, stale)
         return out
 
@@ -1800,20 +2356,42 @@ class Plan:
         every repo of the workspace, or those the branch's epicyclePeers names,
         less those the folder holds."""
         from . import worktree  # worktree imports this module
-        names = list(dict.fromkeys([*(self.workspace.repos if self.workspace else ()), *(m.name for m in self.moves)]))
+
+        names = list(
+            dict.fromkeys(
+                [*(self.workspace.repos if self.workspace else ()), *(m.name for m in self.moves)]
+            )
+        )
         out = {}
         for tree in self.strays:
             if tree.branch in out:
                 continue
             key = f"branch.{tree.branch}.{worktree.PEERS_KEY}"
-            choice = next((value for value in (read_git("config", "--get", key, cwd=move.source) for move in self.moves)
-                           if value is not None), None)
-            wanted = (names if choice is None else [] if choice == worktree.NO_PEERS
-                      else [name for name in choice.split(",") if name in names])
+            choice = next(
+                (
+                    value
+                    for value in (
+                        read_git("config", "--get", key, cwd=move.source) for move in self.moves
+                    )
+                    if value is not None
+                ),
+                None,
+            )
+            wanted = (
+                names
+                if choice is None
+                else []
+                if choice == worktree.NO_PEERS
+                else [name for name in choice.split(",") if name in names]
+            )
             filled = {other.name for other in self.strays if other.branch == tree.branch}
             folder = tree.target.parent
-            out[tree.branch] = [name for name in wanted if name not in filled
-                                and not ((folder / name).exists() or (folder / name).is_symlink())]
+            out[tree.branch] = [
+                name
+                for name in wanted
+                if name not in filled
+                and not ((folder / name).exists() or (folder / name).is_symlink())
+            ]
         return {branch: repos for branch, repos in out.items() if repos}
 
     def hand_updates(self):
@@ -1823,27 +2401,43 @@ class Plan:
             out.append("update paths to the old checkouts in scripts, aliases and editor settings")
         for move in moving:
             for name, url, named in relative_remotes(move.source, self.remotes.get(move.name, {})):
-                out.append(f"the remote {name} of {move.name} names {url}, relative to {move.source}; run "
-                           f"`git -C {shlex.quote(str(move.target))} remote set-url {name} "
-                           f"{shlex.quote(str(named))}`")
+                out.append(
+                    f"the remote {name} of {move.name} names {url}, relative to {move.source}; run "
+                    f"`git -C {shlex.quote(str(move.target))} remote set-url {name} "
+                    f"{shlex.quote(str(named))}`"
+                )
         if not moving:
             return out
-        out.append(f"each repo's own agent settings ({REPO_ONLY}) load only in sessions opened in that repo; move "
-                   f"what the workspace needs to {self.root}")
+        out.append(
+            f"each repo's own agent settings ({REPO_ONLY}) load only in sessions opened in that repo; move "
+            f"what the workspace needs to {self.root}"
+        )
         return out
 
     def lines(self, refusals=True):
-        out = [f"{self.root} is already the workspace; convert lays it out again" if self.relay
-               else f"the checkouts join the workspace {self.root}" if self.workspace
-               else f"{self.root} becomes the workspace" if self.root else "the workspace's folder is unknown"]
+        out = [
+            f"{self.root} is already the workspace; convert lays it out again"
+            if self.relay
+            else f"the checkouts join the workspace {self.root}"
+            if self.workspace
+            else f"{self.root} becomes the workspace"
+            if self.root
+            else "the workspace's folder is unknown"
+        ]
         for move in self.moves:
             if isinstance(move, Bare):
                 out += move.lines()
             elif not self.relay:
-                out.append(f"move {move.source} to {move.target}" if move.moves
-                           else f"keep {move.source} where it is")
-            out += [f"move the linked worktree {tree.path} to {tree.target}"
-                    for tree in self.linked.get(move.name, []) if tree.moves]
+                out.append(
+                    f"move {move.source} to {move.target}"
+                    if move.moves
+                    else f"keep {move.source} where it is"
+                )
+            out += [
+                f"move the linked worktree {tree.path} to {tree.target}"
+                for tree in self.linked.get(move.name, [])
+                if tree.moves
+            ]
         if self.remotes:
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
         if self.workspace is None:
@@ -1851,7 +2445,10 @@ class Plan:
             out.append(f"pin the workspace at {version}")
         for branch, repos in self.peers.items():
             folder = self.root / layout.branch_folder(branch)
-            out += [f"add a peer of {repo} at {folder / repo}, at its origin's default branch" for repo in repos]
+            out += [
+                f"add a peer of {repo} at {folder / repo}, at its origin's default branch"
+                for repo in repos
+            ]
         out += self.bases + self.updates
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
@@ -1861,14 +2458,19 @@ class Plan:
         a signal while place holds rolls back,
         and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
-            stage = stage_version(root, version, commit, releases) if self.workspace is None else None
+            stage = (
+                stage_version(root, version, commit, releases) if self.workspace is None else None
+            )
             try:
                 leaving = [(move.source, move.target) for move in self.new if move.moves]
                 leaving += [(tree.path, tree.target) for tree in self.strays if tree.path.exists()]
                 for source, target in leaving:
                     for pid, command in holders(source):
-                        print(f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
-                              f"to {target}", file=sys.stderr)
+                        print(
+                            f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
+                            f"to {target}",
+                            file=sys.stderr,
+                        )
                 place(self.moves, self.strays, self.linked)
                 self.placed = True
                 if stage is not None:
@@ -1882,7 +2484,9 @@ class Plan:
 
     def run(self, releases):
         root = self.root
-        version, commit = resolved_pin(self.pinned, releases) if self.workspace is None else (None, None)
+        version, commit = (
+            resolved_pin(self.pinned, releases) if self.workspace is None else (None, None)
+        )
         bares = [move for move in self.moves if isinstance(move, Bare)]
         steps = [step for move in bares for step in move.hand_steps()]
         self.placed = False
@@ -1893,11 +2497,15 @@ class Plan:
                 raise Failure("interrupted; moved none") from None
             moved = ", ".join(str(tree.target) for tree in self.strays)
             by_hand = f"; run the setup of each worktree it moved by hand: {moved}" if moved else ""
-            raise Failure(f"interrupted after the moves; the config, the setups and the peers stay undone: run "
-                          f"`epc convert {shlex.quote(str(root))}`, then `epc sync`, which fills the peers{by_hand}"
-                          + (f"; set up each primary made from a bare repo: run {', then '.join(f'`{step}`' for step in steps)}"
-                             if steps else "")) \
-                from None
+            raise Failure(
+                f"interrupted after the moves; the config, the setups and the peers stay undone: run "
+                f"`epc convert {shlex.quote(str(root))}`, then `epc sync`, which fills the peers{by_hand}"
+                + (
+                    f"; set up each primary made from a bare repo: run {', then '.join(f'`{step}`' for step in steps)}"
+                    if steps
+                    else ""
+                )
+            ) from None
         for move in bares:
             if move.fetch:
                 move.fetch_origin()
@@ -1921,6 +2529,7 @@ class Plan:
             except Failure as error:
                 problems.append(str(error))
         from . import worktree  # worktree imports this module
+
         for branch, repos in self.peers.items():
             try:
                 plans = worktree.feature_peers(workspace, branch, repos)
@@ -1943,17 +2552,30 @@ def foreign_checkouts(workspace, target):
         return []
     top = layout.checkout_root(target, top=root)
     tops = [top] if top else [sub for sub in layout.subfolders(target) if (sub / ".git").exists()]
-    return [Refusal(f"{found} sits in the workspace {root} and is no checkout of the workspace",
-                    f"move it out of the workspace, then run `epc convert <path> --dir {shlex.quote(str(root))}`", user=True)
-            for found in tops if layout.place(workspace, found).kind is None]
+    return [
+        Refusal(
+            f"{found} sits in the workspace {root} and is no checkout of the workspace",
+            f"move it out of the workspace, then run `epc convert <path> --dir {shlex.quote(str(root))}`",
+            user=True,
+        )
+        for found in tops
+        if layout.place(workspace, found).kind is None
+    ]
 
 
 def relay(held, target, worktrees, rerun):
     workspace = config.load_workspace(held)
     primaries = [(repo, layout.path(workspace, repo)) for repo in workspace.repos]
     moves = [Move(repo, primary, primary) for repo, primary in primaries if is_primary(primary)]
-    return Plan(held, workspace, moves, foreign_checkouts(workspace, target), worktrees=worktrees, rerun=rerun,
-                relay=True)
+    return Plan(
+        held,
+        workspace,
+        moves,
+        foreign_checkouts(workspace, target),
+        worktrees=worktrees,
+        rerun=rerun,
+        relay=True,
+    )
 
 
 def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, releases=None):
@@ -1963,7 +2585,9 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
     dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
-    rerun = shlex.join(["epc", "convert", *paths, *(["--dir", directory] if directory else []), "--worktrees"])
+    rerun = shlex.join(
+        ["epc", "convert", *paths, *(["--dir", directory] if directory else []), "--worktrees"]
+    )
     if len(specs) == 1 and directory is None:
         target = (cwd / specs[0].value).resolve()
         if not target.is_dir():
@@ -1980,7 +2604,9 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
         for line in plan.lines():
             print(f"epc: {line}")
         if plan.refusals:
-            raise Failure(f"the dry run changed nothing; {len(plan.refusals)} refused, each named above with its fix")
+            raise Failure(
+                f"the dry run changed nothing; {len(plan.refusals)} refused, each named above with its fix"
+            )
         print("epc: a dry run: changed nothing")
         return 0
     if plan.refusals:
@@ -2003,6 +2629,7 @@ def fork_target(found):
     """(the code host, the owner/repo there) of the upstream URL of the Spec found;
     refuses a URL no host serves."""
     from . import provider
+
     host, upstream = provider.provider(found.value)
     if host is None:
         raise Failure(f"--fork takes the URL of a repo on GitHub: {found.value}")
@@ -2020,6 +2647,7 @@ def take_forks(specs, cwd, rerun):
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun."""
     from . import agent
     from . import provider
+
     targets = [fork_target(found) for found in specs]
     sessions, forks, upstreams, served = {}, [], {}, []
     for found, (host, upstream) in zip(specs, targets):
@@ -2036,19 +2664,30 @@ def take_forks(specs, cwd, rerun):
                 fork, made = session.make_fork(upstream)
                 parent = session.parent(fork)
                 if (parent or "").lower() != upstream.lower():
-                    fix = f"add {parent} with --fork, or run `{rerun}` again" if parent else f"run `{rerun}` again"
-                    raise Failure(f"the host answers {fork}, a fork of {parent or 'no repo'}, as the user's fork of "
-                                  f"{upstream}; {fix} once {fork} is gone")
+                    fix = (
+                        f"add {parent} with --fork, or run `{rerun}` again"
+                        if parent
+                        else f"run `{rerun}` again"
+                    )
+                    raise Failure(
+                        f"the host answers {fork}, a fork of {parent or 'no repo'}, as the user's fork of "
+                        f"{upstream}; {fix} once {fork} is gone"
+                    )
             if made:
-                print(f"epc: made the fork {fork} of {upstream}; its Actions start off: turn them on at "
-                      f"{host.actions_page(fork)} where its workflows should run", flush=True)
+                print(
+                    f"epc: made the fork {fork} of {upstream}; its Actions start off: turn them on at "
+                    f"{host.actions_page(fork)} where its workflows should run",
+                    flush=True,
+                )
             step = f"reading the default branch of the fork {fork}"
             await_fork(session, fork, upstream, rerun)
             step = f"turning on the issues of the fork {fork}"
             if session.turn_on_issues(fork):
                 print(f"epc: turned on the issues of the fork {fork}")
         except provider.HostError as error:
-            raise Failure(f"{step} failed on {host.name}: {agent.answer(error)}; run `{rerun}` again") from None
+            raise Failure(
+                f"{step} failed on {host.name}: {agent.answer(error)}; run `{rerun}` again"
+            ) from None
         forks.append(Spec(found.given, found.name, host.fork_url(found.value, fork)))
         upstreams[found.name] = found.value
         served.append(fork)
@@ -2063,8 +2702,10 @@ def await_fork(session, fork, upstream, rerun):
     began, pause = time.monotonic(), FORK_PAUSE
     while not session.serves(fork, branch):
         if time.monotonic() - began >= FORK_WAIT:
-            raise Failure(f"{session.host.name} serves no fork {fork} of {upstream} after {FORK_WAIT} s; run `{rerun}` "
-                          "again once the host serves the fork")
+            raise Failure(
+                f"{session.host.name} serves no fork {fork} of {upstream} after {FORK_WAIT} s; run `{rerun}` "
+                "again once the host serves the fork"
+            )
         time.sleep(pause)
         pause = min(pause * 2, FORK_PAUSE_MAX)
 
@@ -2074,6 +2715,7 @@ def install_note(cwd, forks):
     or what left the installation unread; None without the app or where it covers each fork."""
     from . import agent
     from . import provider
+
     if not forks:
         return None
     try:
@@ -2133,7 +2775,9 @@ def clone_all(specs, root, cwd, held, upstreams=None):
             if found.name in upstreams:
                 git("remote", "add", config.UPSTREAM, upstreams[found.name], cwd=target)
                 git("fetch", "-q", config.UPSTREAM, cwd=target)
-                entries[found.name][config.UPSTREAM] = git("remote", "get-url", config.UPSTREAM, cwd=target)
+                entries[found.name][config.UPSTREAM] = git(
+                    "remote", "get-url", config.UPSTREAM, cwd=target
+                )
             held[origin] = found.name
             print(f"epc: cloned {found.value} into {target}")
     except BaseException:
@@ -2167,19 +2811,32 @@ def repo_add(urls, cwd=None, releases=None, fork=False):
     for found in specs:
         rename = f"; run `epc repo add {flag}{other_name(found.value, found.name)}={found.value}`"
         if found.name in workspace.repos:
-            listed[found.name] = listed_origin(workspace, found, cwd, "the workspace", rename) if fork else found.value
+            listed[found.name] = (
+                listed_origin(workspace, found, cwd, "the workspace", rename)
+                if fork
+                else found.value
+            )
             if not fork:
                 check_listed(workspace, found.name, found.value, cwd, "the workspace", rename)
             continue
-        shared = next((held for held, entry in workspace.repos.items()
-                       if (same_repo if fork else same_origin)(found.value, config.origin(entry), cwd)
-                       or fork and config.upstream(entry) and same_repo(found.value, config.upstream(entry), cwd)),
-                      None)
+        shared = next(
+            (
+                held
+                for held, entry in workspace.repos.items()
+                if (same_repo if fork else same_origin)(found.value, config.origin(entry), cwd)
+                or fork
+                and config.upstream(entry)
+                and same_repo(found.value, config.upstream(entry), cwd)
+            ),
+            None,
+        )
         if shared:
             raise Failure(f"the workspace holds {found.value} as {shared}")
         twin = next((held for held in workspace.repos if held.lower() == found.name.lower()), None)
         if twin:
-            raise Failure(f"the workspace holds {twin}, one name with {found.name} ignoring case{rename}")
+            raise Failure(
+                f"the workspace holds {twin}, one name with {found.name} ignoring case{rename}"
+            )
         target = root / layout.PRIMARY / found.name
         if target.exists() or target.is_symlink():
             raise Failure(f"{target} exists")
@@ -2190,12 +2847,26 @@ def repo_add(urls, cwd=None, releases=None, fork=False):
     if fork:
         new, upstreams = take_forks(new, cwd, f"epc repo add --fork {given}")
         for found in new:
-            held = next((name for name, entry in workspace.repos.items() if config.upstream(entry) is None
-                         and same_repo(found.value, config.origin(entry), cwd)), None)
+            held = next(
+                (
+                    name
+                    for name, entry in workspace.repos.items()
+                    if config.upstream(entry) is None
+                    and same_repo(found.value, config.origin(entry), cwd)
+                ),
+                None,
+            )
             if held:
-                raise Failure(unlisted_upstream(workspace, held, upstreams[found.name], "the workspace"))
-    added = clone_all(new, root, cwd, {config.origin(entry): name for name, entry in workspace.repos.items()},
-                        upstreams)
+                raise Failure(
+                    unlisted_upstream(workspace, held, upstreams[found.name], "the workspace")
+                )
+    added = clone_all(
+        new,
+        root,
+        cwd,
+        {config.origin(entry): name for name, entry in workspace.repos.items()},
+        upstreams,
+    )
     if added:
         add_to_config(root, added)
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
@@ -2205,6 +2876,7 @@ def repo_add(urls, cwd=None, releases=None, fork=False):
     except (Failure, config.ConfigError) as error:
         failed.append(str(error))
     from . import worktree  # worktree imports this module
+
     for name in added:
         try:
             worktree.add_peers(root, name)

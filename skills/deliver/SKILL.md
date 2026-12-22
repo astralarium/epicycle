@@ -9,21 +9,21 @@ You orchestrate: plan, brief subagents,
 read their checks' runs, finish tasks, keep the issues current.
 A result a subagent reports counts once you, or the finishing hook, rerun it.
 
-| Role | Agent | Size | Effort |
-| --- | --- | --- | --- |
-| Look up, keep the books, edit mechanically | any, or inline | sm | low |
-| Plan an epic | `planner` | xl | high |
-| Plan a feature or a change, re-judge a `Depends on` | `planner` | lg | high |
-| Review a new epic's plan | two `reviewer`s | xl and lg, the lg-size one on another model family where the harness offers one | high |
-| Review a new feature's plan | two `reviewer`s | lg and md, the md-size one on another model family where the harness offers one | high |
-| Review a plan's edits: its rest re-planned, a changed Decision | `reviewer` | lg | medium |
-| Implement a task | `implementer` | md; lg after two failed attempts | medium |
-| Review a task, a fix task included | `reviewer` | md | medium |
-| Feature review | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches the guard, the hooks, tokens or keys | high |
-| Epic review, before a release | two `reviewer`s | xl and lg | high |
-| Fix review | `reviewer` | the review's strongest size | medium |
-| Resolution review | `reviewer` | lg | medium |
-| Rule a dispute | `reviewer` | xl | high |
+| Role                                                           | Agent           | Size                                                                                                                  | Effort |
+| -------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- | ------ |
+| Look up, keep the books, edit mechanically                     | any, or inline  | sm                                                                                                                    | low    |
+| Plan an epic                                                   | `planner`       | xl                                                                                                                    | high   |
+| Plan a feature or a change, re-judge a `Depends on`            | `planner`       | lg                                                                                                                    | high   |
+| Review a new epic's plan                                       | two `reviewer`s | xl and lg, the lg-size one on another model family where the harness offers one                                       | high   |
+| Review a new feature's plan                                    | two `reviewer`s | lg and md, the md-size one on another model family where the harness offers one                                       | high   |
+| Review a plan's edits: its rest re-planned, a changed Decision | `reviewer`      | lg                                                                                                                    | medium |
+| Implement a task                                               | `implementer`   | md; lg after two failed attempts                                                                                      | medium |
+| Review a task, a fix task included                             | `reviewer`      | md                                                                                                                    | medium |
+| Feature review                                                 | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches the guard, the hooks, tokens or keys | high   |
+| Epic review, before a release                                  | two `reviewer`s | xl and lg                                                                                                             | high   |
+| Fix review                                                     | `reviewer`      | the review's strongest size                                                                                           | medium |
+| Resolution review                                              | `reviewer`      | lg                                                                                                                    | medium |
+| Rule a dispute                                                 | `reviewer`      | xl                                                                                                                    | high   |
 
 ## Sizing
 
@@ -185,7 +185,7 @@ a fix task takes its line from `epc task add` first.
    - `answered`: an answered item
    - `confirmed`: a test or command confirms the fix
 5. **Finish.** `epc task finish <task> -m <message>`;
-   a patch's first finish adds its PR's goal and verification as `templates/pr.md` orders them,
+   a patch's first finish adds its PR's goal and verification as `templates/pr.md.tmpl` orders them,
    and its epic where it has one:
    `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`.
    A failed finish leaves the feature branch unchanged:
@@ -343,7 +343,7 @@ A required CLA is the user's item too.
    or into the epic's Decisions through `epc issue decide`, so briefs point at open issues and docs.
 2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.
 3. Make the PR body final: `epc pr body <n> --file <sections>`,
-   its sections as `templates/pr.md` orders them.
+   its sections as `templates/pr.md.tmpl` orders them.
    `epc` writes the Closes and Epic lines, the Needs attention boxes and Review,
    each ruling with its reason.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.

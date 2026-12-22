@@ -13,15 +13,19 @@ ROOT = Path(__file__).resolve().parent.parent
 CONVENTIONS = ROOT / "blocks" / "conventions.md"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
-ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
+}
 
 
 def reword(text, index):
     """The file content with its word at index changed, and that word."""
     words = list(re.finditer(r"\S+", text))
     word = words[index]
-    return text[:word.start()] + "changed" + text[word.end():], word.group()
+    return text[: word.start()] + "changed" + text[word.end() :], word.group()
 
 
 def marked(name, text):
@@ -41,23 +45,37 @@ class VerificationTest(unittest.TestCase):
         verify = (ROOT / "blocks" / "verify.md").read_text(encoding="utf-8")
         conventions_here, kit_word = reword(conventions, 40)
         verify_here, verify_word = reword(verify, 20)
-        (work / "AGENTS.md").write_text(
-            "# Project\n\n" + marked("conventions", conventions_here))
+        (work / "AGENTS.md").write_text("# Project\n\n" + marked("conventions", conventions_here))
         skill = work / VERIFY_SKILL
         skill.parent.mkdir(parents=True)
         skill.write_text("# Verify\n\n" + marked("verify", verify_here))
-        result = subprocess.run([sys.executable, "-B", "-m", "epicycle.check", str(work)], cwd=ROOT / "lib", env=ENV,
-                                capture_output=True, text=True)
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "epicycle.check", str(work)],
+            cwd=ROOT / "lib",
+            env=ENV,
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         at = f"the kit's blocks/ at {ROOT}"
         lines = result.stderr.splitlines()
         self.assertEqual(len(lines), 2, result.stderr)
-        self.assertTrue(lines[0].startswith(
-            f'verification: AGENTS.md:3: block conventions differs from {at} at word '), lines[0])
+        self.assertTrue(
+            lines[0].startswith(
+                f"verification: AGENTS.md:3: block conventions differs from {at} at word "
+            ),
+            lines[0],
+        )
         self.assertTrue(lines[0].endswith(f': "{kit_word}" in the kit, "changed" here'), lines[0])
-        self.assertTrue(lines[1].startswith(
-            f'verification: {VERIFY_SKILL}:3: block verify differs from {at} at word '), lines[1])
-        self.assertTrue(lines[1].endswith(f': "{verify_word}" in the kit, "changed" here'), lines[1])
+        self.assertTrue(
+            lines[1].startswith(
+                f"verification: {VERIFY_SKILL}:3: block verify differs from {at} at word "
+            ),
+            lines[1],
+        )
+        self.assertTrue(
+            lines[1].endswith(f': "{verify_word}" in the kit, "changed" here'), lines[1]
+        )
 
 
 if __name__ == "__main__":

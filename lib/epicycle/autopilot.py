@@ -42,7 +42,9 @@ def alone(root):
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise Failure("an autopilot runs in this workspace already; run `epc watch` to wait on the host") from None
+            raise Failure(
+                "an autopilot runs in this workspace already; run `epc watch` to wait on the host"
+            ) from None
         yield
 
 
@@ -69,7 +71,13 @@ class Autopilot:
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.mark = self.complaint = self.child = self.pending = None
         self.running = False
-        self.first, self.noted, self.stale, self.stopping, self.polled = True, False, False, False, False
+        self.first, self.noted, self.stale, self.stopping, self.polled = (
+            True,
+            False,
+            False,
+            False,
+            False,
+        )
 
     @property
     def watch(self):
@@ -99,11 +107,20 @@ class Autopilot:
             primary = layout.path(self.ws, repo)
             if not (primary / ".git").is_dir():
                 continue
-            for command in (["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
-                            ["worktree", "list", "--porcelain"], ["ls-remote", "--heads", "origin"]):
+            for command in (
+                ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
+                ["worktree", "list", "--porcelain"],
+                ["ls-remote", "--heads", "origin"],
+            ):
                 try:
-                    run = subprocess.run(["git", *command], cwd=primary, capture_output=True, text=True,
-                                         env=dict(config.project_env(), GIT_TERMINAL_PROMPT="0"), timeout=30)
+                    run = subprocess.run(
+                        ["git", *command],
+                        cwd=primary,
+                        capture_output=True,
+                        text=True,
+                        env=dict(config.project_env(), GIT_TERMINAL_PROMPT="0"),
+                        timeout=30,
+                    )
                     found.append(f"{repo}\n{run.stdout}{run.returncode}")
                 except subprocess.TimeoutExpired:
                     found.append(f"{repo}\ntimed out")
@@ -141,7 +158,9 @@ class Autopilot:
                 words = shlex.split(match.group(1))[1:3] if match else None
             except ValueError:
                 words = None
-            if line not in self.told and not any(item == step.item and words == step.args[:2] for step in found):
+            if line not in self.told and not any(
+                item == step.item and words == step.args[:2] for step in found
+            ):
                 self.told.add(line)
                 self.notice(item, line)
         self.carry = []
@@ -187,8 +206,14 @@ class Autopilot:
         self.tried[command], self.polled = step.held, False
         self.running, self.pending = True, None
         try:
-            proc = subprocess.Popen([*self.epc, *step.args], cwd=self.ws.root, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True, errors="replace")
+            proc = subprocess.Popen(
+                [*self.epc, *step.args],
+                cwd=self.ws.root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+            )
             self.child = proc
             if self.pending is not None:
                 proc.send_signal(self.pending)
@@ -236,8 +261,17 @@ class Autopilot:
         return 0
 
 
-def main(since=None, cwd=None, out=sys.stdout, err=sys.stderr, sleep=time.sleep, clock=time.monotonic,
-         schedule=watch.interval, epc=None, built=None):
+def main(
+    since=None,
+    cwd=None,
+    out=sys.stdout,
+    err=sys.stderr,
+    sleep=time.sleep,
+    clock=time.monotonic,
+    schedule=watch.interval,
+    epc=None,
+    built=None,
+):
     """The exit status: 0 once the orchestrator has something to do, 1 where the host refuses.
     epc: the command prefix of each step; built receives the Autopilot."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
@@ -245,13 +279,16 @@ def main(since=None, cwd=None, out=sys.stdout, err=sys.stderr, sleep=time.sleep,
         raise Failure(launcher.CONVERT)
     if epc is None:
         from . import setup
+
         epc = setup.epc_argv()
     ws = config.load_workspace(root)
     os.chdir(root)
     pilot = Autopilot(ws, watch.Waiter("epc autopilot", err, sleep, clock, schedule), out, err, epc)
     if built is not None:
         built(pilot)
-    held = {number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)}
+    held = {
+        number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)
+    }
     try:
         with alone(root):
             return pilot.run((), since)

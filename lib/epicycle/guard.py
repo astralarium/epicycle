@@ -27,9 +27,14 @@ OTHER = "other"
 UNRESOLVED = "unresolved"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
-KIND_NAMES = {"primary": "the primary checkout", "feature": "a feature worktree", "peer": "a peer",
-              "task": "a task worktree", OTHER: "a folder outside the layout's checkouts",
-              UNRESOLVED: "a checkout the guard cannot resolve"}
+KIND_NAMES = {
+    "primary": "the primary checkout",
+    "feature": "a feature worktree",
+    "peer": "a peer",
+    "task": "a task worktree",
+    OTHER: "a folder outside the layout's checkouts",
+    UNRESOLVED: "a checkout the guard cannot resolve",
+}
 # The fix key for every kind not named.
 OTHERWISE = ""
 
@@ -37,6 +42,7 @@ OTHERWISE = ""
 class Rule(NamedTuple):
     """Blocks `command` in `where` carrying one of `words` (an option, else its first argument),
     or every form of it where `words` is empty; with `match`, only where it names the form."""
+
     command: str
     words: tuple
     where: str
@@ -58,7 +64,11 @@ def options_named(found, names):
 
 def path_folder(found, arguments, target, checkouts):
     """`git worktree add <path>` alone, which names its new branch after the path's last folder."""
-    return "" if len(arguments) == 1 and LITERAL.fullmatch(os.path.basename(arguments[0].rstrip("/"))) else None
+    return (
+        ""
+        if len(arguments) == 1 and LITERAL.fullmatch(os.path.basename(arguments[0].rstrip("/")))
+        else None
+    )
 
 
 def changes_branch(found, arguments, target, checkouts):
@@ -82,7 +92,9 @@ COMMENT_FIELDS = {"comments", "reviews", "latestReviews"}
 
 
 def reads_comments(found, arguments, target, checkouts):
-    fields = [field.strip() for option, value in found if option == "--json" for field in value.split(",")]
+    fields = [
+        field.strip() for option, value in found if option == "--json" for field in value.split(",")
+    ]
     if options_named(found, ("--json",)):
         return next((f"--json {field}" for field in fields if field in COMMENT_FIELDS), None)
     return options_named(found, ("--comments", "-c"))
@@ -91,14 +103,21 @@ def reads_comments(found, arguments, target, checkouts):
 def removes_checkout(found, arguments, target, checkouts):
     flag = options_named(found, ("-f", "--force"))
     path = resolve(arguments[0], target) if flag and arguments else None
-    if path is None or not os.path.isdir(path) or layout.checkout_root(path) != Path(path).resolve():
+    if (
+        path is None
+        or not os.path.isdir(path)
+        or layout.checkout_root(path) != Path(path).resolve()
+    ):
         return None
     kind = checkouts(path)
     return f"{flag} of {KIND_NAMES[kind]}" if kind in LAYOUT_KINDS else None
 
 
 def rebasing(found, arguments, target, checkouts):
-    return next((option for option, value in found if option in ("-r", "--rebase") and value != "false"), None)
+    return next(
+        (option for option, value in found if option in ("-r", "--rebase") and value != "false"),
+        None,
+    )
 
 
 def api_approval(found, arguments, target, checkouts):
@@ -112,14 +131,25 @@ def api_approval(found, arguments, target, checkouts):
         for query in api_mutations(found):
             mutation = APPROVAL_MUTATION.search(query)
             variables = set(EVENT_VARIABLE.findall(query))
-            if mutation and (EVENT_APPROVE.search(query) or any(
-                    value == "APPROVE" and (name in variables or name.endswith("[event]")) for name, value in fields)):
+            if mutation and (
+                EVENT_APPROVE.search(query)
+                or any(
+                    value == "APPROVE" and (name in variables or name.endswith("[event]"))
+                    for name, value in fields
+                )
+            ):
                 return f"graphql {mutation.group()}"
         return None
-    if not arguments or not APPROVAL_ENDPOINT.fullmatch(arguments[0].partition("?")[0]) \
-            or options_named(found, ("--input",)) or api_method(found) == "GET":
+    if (
+        not arguments
+        or not APPROVAL_ENDPOINT.fullmatch(arguments[0].partition("?")[0])
+        or options_named(found, ("--input",))
+        or api_method(found) == "GET"
+    ):
         return None
-    approves = any(name == "event" and value.upper() == "APPROVE" for name, value in api_fields(found))
+    approves = any(
+        name == "event" and value.upper() == "APPROVE" for name, value in api_fields(found)
+    )
     return arguments[0] if approves else None
 
 
@@ -127,7 +157,9 @@ def api_merge(found, arguments, target, checkouts):
     """A `gh api` merge of a pull request, as the words naming it after `gh api`:
     a write to its merge; a GraphQL mutation merging it or enabling its auto-merge."""
     if arguments[:1] == ["graphql"]:
-        mutations = [mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)]
+        mutations = [
+            mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)
+        ]
         return f"graphql {mutations[0]}" if mutations else None
     if not arguments or not MERGE_ENDPOINT.fullmatch(arguments[0].partition("?")[0]):
         return None
@@ -135,8 +167,17 @@ def api_merge(found, arguments, target, checkouts):
 
 
 # Options making the -m text partial (git adds its own text) or leaving no commit to check.
-MESSAGE_FROM_GIT = ("--fixup", "--squash", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
-                    "--dry-run")
+MESSAGE_FROM_GIT = (
+    "--fixup",
+    "--squash",
+    "-C",
+    "--reuse-message",
+    "-c",
+    "--reedit-message",
+    "-t",
+    "--template",
+    "--dry-run",
+)
 
 
 def message_errors(found: list, target: Optional[str]) -> list:
@@ -144,7 +185,11 @@ def message_errors(found: list, target: Optional[str]) -> list:
     where the checkout holds epicycle.json; [] for a message not read literally:
     a substitution or variable, `-F` (the commit-msg hook judges it), git's own text."""
     root = layout.checkout_root(target) if target is not None else None
-    if root is None or not (root / layout.CONFIG).is_file() or options_named(found, MESSAGE_FROM_GIT):
+    if (
+        root is None
+        or not (root / layout.CONFIG).is_file()
+        or options_named(found, MESSAGE_FROM_GIT)
+    ):
         return []
     texts = [value for option, value in found if option in ("-m", "--message")]
     if not texts or options_named(found, ("-F", "--file")):
@@ -165,10 +210,16 @@ DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
 USER_WORK = "leave its uncommitted work to the user"
 DISCARD_FIXES = {"feature": USER_WORK, "peer": USER_WORK, OTHERWISE: DISCARD_FIX}
 USER_FILES = "leave the files to the user"
-CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "run `git clean -n` to list the files"}
+CLEAN_FIXES = {
+    "feature": USER_FILES,
+    "peer": USER_FILES,
+    OTHERWISE: "run `git clean -n` to list the files",
+}
 WORKTREE_FIX = "run `epc worktree add <branch>`"
-CHECKOUT_FIX = ("run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
-                "`epc worktree add <branch> --take` to take its feature over, only at the user's word")
+CHECKOUT_FIX = (
+    "run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
+    "`epc worktree add <branch> --take` to take its feature over, only at the user's word"
+)
 BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
 PEER_FIX = "run `epc worktree add <branch> --repo <repo>`"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
@@ -179,52 +230,148 @@ NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run `epc agent setup`"
-FORK_BLOCK = ("{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
-              "to run `{0}`")
-DOCTOR_FIX_BLOCK = ("epc doctor --fix changes the user's repository settings on the host; ask the user to run "
-                    "`epc doctor --fix` in a terminal outside the agent session")
+FORK_BLOCK = (
+    "{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
+    "to run `{0}`"
+)
+DOCTOR_FIX_BLOCK = (
+    "epc doctor --fix changes the user's repository settings on the host; ask the user to run "
+    "`epc doctor --fix` in a terminal outside the agent session"
+)
 
 RULES = (
-    Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
+    Rule(
+        "git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"
+    ),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
-    Rule("git stash", (), EVERY, "uses the one stash list every worktree shares",
-         {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
+    Rule(
+        "git stash",
+        (),
+        EVERY,
+        "uses the one stash list every worktree shares",
+        {**DISCARD_FIXES, "task": "commit work in progress on its branch"},
+        allow=("list", "show"),
+    ),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
-    Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
-    Rule("gh pr ready", ("--undo",), EVERY, "returns a pull request to draft", "run `epc pr draft <n>`"),
-    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the user approves; run {READY}"),
-    Rule("gh api", (), EVERY, "approves a pull request", f"the user approves; run {READY}", match=api_approval),
-    Rule("gh api", (), EVERY, "merges a pull request", f"the user merges; run {READY}", match=api_merge),
-    Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
-         f"add --draft; {READY} marks the PR ready", unless=("-d", "--draft", "--dry-run")),
+    Rule(
+        "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
+    ),
+    Rule(
+        "gh pr ready",
+        ("--undo",),
+        EVERY,
+        "returns a pull request to draft",
+        "run `epc pr draft <n>`",
+    ),
+    Rule(
+        "gh pr review",
+        ("-a", "--approve"),
+        EVERY,
+        "approves a pull request",
+        f"the user approves; run {READY}",
+    ),
+    Rule(
+        "gh api",
+        (),
+        EVERY,
+        "approves a pull request",
+        f"the user approves; run {READY}",
+        match=api_approval,
+    ),
+    Rule(
+        "gh api",
+        (),
+        EVERY,
+        "merges a pull request",
+        f"the user merges; run {READY}",
+        match=api_merge,
+    ),
+    Rule(
+        "gh pr create",
+        (),
+        EVERY,
+        "opens a pull request ready for review",
+        f"add --draft; {READY} marks the PR ready",
+        unless=("-d", "--draft", "--dry-run"),
+    ),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <n>`", match=reads_comments),
-    Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run `epc issue view <n>`", match=reads_comments),
+    Rule(
+        "gh issue view",
+        (),
+        EVERY,
+        COMMENTS_REASON,
+        "run `epc issue view <n>`",
+        match=reads_comments,
+    ),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
-    Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
-         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
-         match=removes_checkout),
-    Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder", WORKTREE_FIX,
-         unless=("-b", "-B", "-d", "--detach"), match=path_folder),
+    Rule(
+        "git worktree remove",
+        (),
+        EVERY,
+        "discards the removed checkout's uncommitted work",
+        "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
+        match=removes_checkout,
+    ),
+    Rule(
+        "git worktree add",
+        (),
+        RESOLVED,
+        "names a new branch after the path's last folder",
+        WORKTREE_FIX,
+        unless=("-b", "-B", "-d", "--detach"),
+        match=path_folder,
+    ),
     Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES),
-    Rule("git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES),
-    Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work",
-         DISCARD_FIXES),
-    Rule("git clean", ("-f", "--force"), FAST_FORWARD, "deletes untracked files",
-         CLEAN_FIXES, unless=("-n", "--dry-run")),
+    Rule(
+        "git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES
+    ),
+    Rule(
+        "git switch",
+        ("-f", "--force", "--discard-changes"),
+        FAST_FORWARD,
+        "discards uncommitted work",
+        DISCARD_FIXES,
+    ),
+    Rule(
+        "git clean",
+        ("-f", "--force"),
+        FAST_FORWARD,
+        "deletes untracked files",
+        CLEAN_FIXES,
+        unless=("-n", "--dry-run"),
+    ),
     Rule("git commit", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=DRY_RUN),
     Rule("git revert", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
     Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
     Rule("git am", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME + AM_RESUME),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=RESUME),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES),
-    Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES,
-         match=changes_branch),
-    Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
-         {"primary": f"the user merges; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
-         unless=("--ff-only",) + RESUME),
-    Rule("git pull", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=("--ff-only",) + DRY_RUN,
-         match=rebasing),
+    Rule(
+        "git checkout",
+        (),
+        FAST_FORWARD,
+        "changes the checkout's branch",
+        BRANCH_FIXES,
+        match=changes_branch,
+    ),
+    Rule(
+        "git merge",
+        (),
+        FAST_FORWARD,
+        MERGE_REASON,
+        {"primary": f"the user merges; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+        unless=("--ff-only",) + RESUME,
+    ),
+    Rule(
+        "git pull",
+        (),
+        FAST_FORWARD,
+        "rewrites the branch",
+        PULL_FIX,
+        unless=("--ff-only",) + DRY_RUN,
+        match=rebasing,
+    ),
     Rule("git pull", (), FAST_FORWARD, MERGE_REASON, PULL_FIX, unless=("--ff-only",) + DRY_RUN),
 )
 
@@ -238,13 +385,38 @@ class Options(NamedTuple):
     long: frozenset = frozenset()
 
 
-GIT_OPTIONS = Options(short="Cc", long=frozenset({
-    "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
+GIT_OPTIONS = Options(
+    short="Cc",
+    long=frozenset(
+        {
+            "--git-dir",
+            "--work-tree",
+            "--namespace",
+            "--config-env",
+            "--super-prefix",
+            "--attr-source",
+        }
+    ),
+)
 GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
 GH_VIEW_OPTIONS = Options(short="Rqt", long=frozenset({"--repo", "--json", "--jq", "--template"}))
-GH_API_OPTIONS = Options(short="XFfHqtp", long=frozenset({
-    "--method", "--field", "--raw-field", "--header", "--input", "--jq", "--template", "--preview", "--cache",
-    "--hostname"}))
+GH_API_OPTIONS = Options(
+    short="XFfHqtp",
+    long=frozenset(
+        {
+            "--method",
+            "--field",
+            "--raw-field",
+            "--header",
+            "--input",
+            "--jq",
+            "--template",
+            "--preview",
+            "--cache",
+            "--hostname",
+        }
+    ),
+)
 FIELDS = ("-F", "-f", "--field", "--raw-field")
 # A GraphQL mutation operation: the keyword opening the document or following an operation's
 # closing brace.
@@ -262,30 +434,84 @@ MERGE_MUTATION = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\
 EVENT_APPROVE = re.compile(r"\bevent\s*:\s*APPROVE\b")
 EVENT_VARIABLE = re.compile(r"\bevent\s*:\s*\$(\w+)")
 SUBCOMMAND_OPTIONS = {
-    "git commit": Options(short="mFCct", attached="Su", long=frozenset({
-        "--message", "--file", "--author", "--date", "--template", "--reuse-message", "--reedit-message",
-        "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"})),
-    "git push": Options(short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})),
+    "git commit": Options(
+        short="mFCct",
+        attached="Su",
+        long=frozenset(
+            {
+                "--message",
+                "--file",
+                "--author",
+                "--date",
+                "--template",
+                "--reuse-message",
+                "--reedit-message",
+                "--fixup",
+                "--squash",
+                "--trailer",
+                "--cleanup",
+                "--pathspec-from-file",
+            }
+        ),
+    ),
+    "git push": Options(
+        short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})
+    ),
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
     "git worktree add": Options(short="bB", long=frozenset({"--reason"})),
     "git worktree remove": Options(),
-    "git merge": Options(short="mFsX", long=frozenset({
-        "--message", "--file", "--strategy", "--strategy-option", "--into-name"})),
+    "git merge": Options(
+        short="mFsX",
+        long=frozenset({"--message", "--file", "--strategy", "--strategy-option", "--into-name"}),
+    ),
     "git pull": Options(short="sX", long=frozenset({"--strategy", "--strategy-option"})),
-    "git rebase": Options(short="sXx", long=frozenset({"--onto", "--strategy", "--strategy-option", "--exec"})),
-    "git revert": Options(short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})),
-    "git cherry-pick": Options(short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})),
+    "git rebase": Options(
+        short="sXx", long=frozenset({"--onto", "--strategy", "--strategy-option", "--exec"})
+    ),
+    "git revert": Options(
+        short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})
+    ),
+    "git cherry-pick": Options(
+        short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})
+    ),
     "git checkout": Options(short="bB", long=frozenset({"--orphan", "--pathspec-from-file"})),
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
-    "git init": Options(short="b", long=frozenset({
-        "--template", "--separate-git-dir", "--object-format", "--ref-format", "--initial-branch"})),
+    "git init": Options(
+        short="b",
+        long=frozenset(
+            {
+                "--template",
+                "--separate-git-dir",
+                "--object-format",
+                "--ref-format",
+                "--initial-branch",
+            }
+        ),
+    ),
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr ready": GH_OPTIONS,
     "gh pr review": Options(short="bFR", long=frozenset({"--body", "--body-file", "--repo"})),
-    "gh pr create": Options(short="aBbFHlmprtTR", long=frozenset({
-        "--assignee", "--base", "--body", "--body-file", "--head", "--label", "--milestone", "--project",
-        "--reviewer", "--title", "--template", "--recover", "--repo"})),
+    "gh pr create": Options(
+        short="aBbFHlmprtTR",
+        long=frozenset(
+            {
+                "--assignee",
+                "--base",
+                "--body",
+                "--body-file",
+                "--head",
+                "--label",
+                "--milestone",
+                "--project",
+                "--reviewer",
+                "--title",
+                "--template",
+                "--recover",
+                "--repo",
+            }
+        ),
+    ),
     "gh pr view": GH_VIEW_OPTIONS,
     "gh issue view": GH_VIEW_OPTIONS,
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
@@ -293,9 +519,34 @@ SUBCOMMAND_OPTIONS = {
 }
 
 # The gh subcommands writing to the host (`new` aliases create); WORKFLOW_WRITES are gh workflow's.
-GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
-             "rerun", "cancel", "lock", "unlock", "transfer", "pin", "unpin", "develop", "fork", "sync", "rename",
-             "archive", "unarchive", "set", "upload"}
+GH_WRITES = {
+    "create",
+    "new",
+    "edit",
+    "comment",
+    "close",
+    "reopen",
+    "ready",
+    "review",
+    "merge",
+    "update-branch",
+    "delete",
+    "rerun",
+    "cancel",
+    "lock",
+    "unlock",
+    "transfer",
+    "pin",
+    "unpin",
+    "develop",
+    "fork",
+    "sync",
+    "rename",
+    "archive",
+    "unarchive",
+    "set",
+    "upload",
+}
 WORKFLOW_WRITES = {"run", "enable", "disable"}
 # gh groups acting on local config alone.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
@@ -362,7 +613,7 @@ def scan(text, i=0, nested=False, commands=None):
                 delimiters.append(text)
                 state["delimiter"] = False
             found = COMMAND_SHAPE.fullmatch("".join(shape))
-            body = found and substitution_body(text[len(found.group(1) or ""):])
+            body = found and substitution_body(text[len(found.group(1) or "") :])
             if body is not None and commands is not None:
                 commands.append((len(tokens) - 1, body))
         drop()
@@ -371,14 +622,14 @@ def scan(text, i=0, nested=False, commands=None):
     while i < len(text):
         char = text[i]
         if char == "\\":
-            if text[i + 1:i + 2] != "\n":
-                add(text[i + 1:i + 2], quoted=True)
+            if text[i + 1 : i + 2] != "\n":
+                add(text[i + 1 : i + 2], quoted=True)
             i += 2
         elif char == "'":
             end = text.find("'", i + 1)
             if end < 0:
                 raise Unparseable("an unclosed '")
-            add(text[i + 1:end], quoted=True)
+            add(text[i + 1 : end], quoted=True)
             i = end + 1
         elif char == '"' or text.startswith(("$'", '$"'), i):
             closer = text[i + 1] if char == "$" else char
@@ -420,7 +671,7 @@ def scan(text, i=0, nested=False, commands=None):
             start = i
             while i < len(text) and text[i] in OPERATOR_CHARS:
                 i += 1
-            if text[start:i].endswith("<<") and text[i:i + 1] == "-":
+            if text[start:i].endswith("<<") and text[i : i + 1] == "-":
                 i += 1
             operator = text[start:i]
             if descriptor and REDIRECT.fullmatch(operator):
@@ -441,8 +692,21 @@ def scan(text, i=0, nested=False, commands=None):
 
 # The escapes of `$'…'` text and the characters bash reads them as;
 # another escape stays as written.
-ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
-          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+ANSI_C = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
 
 
 def quoted(text, i, closer):
@@ -593,7 +857,7 @@ def command_words(words):
                     words = words[1:]
         elif os.path.basename(word) == "epc" and words[1:2] == ["lock"] and "--" in words[2:]:
             # epc lock [<options>] -- <command>: options stand before the first `--`.
-            words = words[words.index("--", 2):]
+            words = words[words.index("--", 2) :]
         elif word == "command":
             if words[1:2] and words[1] in ("-v", "-V"):
                 return [], placed
@@ -682,8 +946,7 @@ def invocation(name, args, here):
     """
     if name not in ("git", "gh"):
         return None
-    found, arguments = read_options(args, {"git": GIT_OPTIONS, "gh": GH_OPTIONS}[name],
-                                    first=True)
+    found, arguments = read_options(args, {"git": GIT_OPTIONS, "gh": GH_OPTIONS}[name], first=True)
     if any(option in HELP for option, _ in found):
         return None
     target = here
@@ -698,7 +961,7 @@ def invocation(name, args, here):
     # gh takes its options ahead of the action too: `gh pr -R <repo> view`.
     action = read_options(rest, GH_OPTIONS, first=True)[1] if name == "gh" else rest
     if action and f"{command} {action[0]}" in SUBCOMMAND_OPTIONS:
-        command, rest = f"{command} {action[0]}", rest[:len(rest) - len(action)] + action[1:]
+        command, rest = f"{command} {action[0]}", rest[: len(rest) - len(action)] + action[1:]
     found, arguments = read_options(rest, SUBCOMMAND_OPTIONS.get(command, Options()))
     return command, found, arguments, rest[0] if rest else None, target
 
@@ -720,9 +983,9 @@ def agent_setup(args):
 def user_fork(args):
     """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
     words = epc_command(args)
-    options = words[:words.index("--")] if "--" in words else words
+    options = words[: words.index("--")] if "--" in words else words
     for command in (["repo", "add"], ["clone"]):
-        if words[:len(command)] == command and "--fork" in options:
+        if words[: len(command)] == command and "--fork" in options:
             return " ".join(["epc", *command, "--fork"])
     return None
 
@@ -737,23 +1000,34 @@ def gh_help(args):
     but --help alone for gh repo edit and gh repo create (or new), whose -h is --homepage."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
-    return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
+    return (
+        {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
+    )
 
 
 def api_fields(found):
-    return [(value.partition("=")[0], value.partition("=")[2]) for option, value in found if option in FIELDS]
+    return [
+        (value.partition("=")[0], value.partition("=")[2])
+        for option, value in found
+        if option in FIELDS
+    ]
 
 
 def api_mutations(found):
     """The queries of a `gh api graphql` request holding a mutation,
     their strings emptied and their comments removed."""
-    queries = (GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
-               for name, value in api_fields(found) if name == "query")
+    queries = (
+        GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
+        for name, value in api_fields(found)
+        if name == "query"
+    )
     return [query for query in queries if MUTATION.search(query)]
 
 
 def api_method(found):
-    method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
+    method = next(
+        (value for option, value in reversed(found) if option in ("-X", "--method")), None
+    )
     if method is not None:
         return method.upper()
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
@@ -775,8 +1049,11 @@ def gh_write(args):
         method = api_method(found)
         if method == "GET":
             return None
-        return f"api -X {method}" if options_named(found, ("-X", "--method")) else \
-            f"api {options_named(found, FIELDS + ('--input',))}"
+        return (
+            f"api -X {method}"
+            if options_named(found, ("-X", "--method"))
+            else f"api {options_named(found, FIELDS + ('--input',))}"
+        )
     action = read_options(rest, GH_OPTIONS, first=True)[1][:1]
     writes = WORKFLOW_WRITES if group == "workflow" else GH_WRITES
     return f"{group} {action[0]}" if action and action[0] in writes else None
@@ -807,8 +1084,11 @@ class Checkouts:
         found = Path(directory)
         while not found.is_dir() and found != found.parent:
             found = found.parent
-        made = [repo for repo in self.initialized
-                if directory == repo or directory.startswith(repo.rstrip(os.sep) + os.sep)]
+        made = [
+            repo
+            for repo in self.initialized
+            if directory == repo or directory.startswith(repo.rstrip(os.sep) + os.sep)
+        ]
         if made:
             # A new repo: the checkout already holding the directory, if any, sits above it.
             root = layout.checkout_root(found)
@@ -826,6 +1106,7 @@ class Checkouts:
     def app(self, directory):
         if directory not in self.apps:
             from . import agent
+
             self.apps[directory] = agent.has_app(directory)
         return self.apps[directory]
 
@@ -883,16 +1164,31 @@ def judge(words, here, stack, checkouts):
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
             continue
         if rule.words:
-            word = next((word for word in rule.words
-                         if (word in options if word.startswith("-") else arguments[:1] == [word])), None)
+            word = next(
+                (
+                    word
+                    for word in rule.words
+                    if (word in options if word.startswith("-") else arguments[:1] == [word])
+                ),
+                None,
+            )
             if word is None:
                 continue
             named = f"{command} {word}"
         else:
-            named = f"{command} {following}" if rule.allow and following and not following.startswith("-") else command
+            named = (
+                f"{command} {following}"
+                if rule.allow and following and not following.startswith("-")
+                else command
+            )
         kind = checkouts(target)
-        if not kind or rule.where == RESOLVED and kind == UNRESOLVED \
-                or rule.where == FAST_FORWARD and kind not in FAST_FORWARD_KINDS:
+        if (
+            not kind
+            or rule.where == RESOLVED
+            and kind == UNRESOLVED
+            or rule.where == FAST_FORWARD
+            and kind not in FAST_FORWARD_KINDS
+        ):
             continue
         if rule.match:
             form = rule.match(found, arguments, target, checkouts)
@@ -904,12 +1200,21 @@ def judge(words, here, stack, checkouts):
     if command == "git commit":
         errors = message_errors(found, target)
         if errors:
-            return f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message", here, stack
+            return (
+                f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message",
+                here,
+                stack,
+            )
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
     form = gh_write(words[1:]) if name == "gh" and target is not None else None
     if form and checkouts(target) and not checkouts.app(target):
         from . import agent
-        return f"gh {form} {NO_APP_REASON} in {KIND_NAMES[checkouts(target)]}; {agent.SETUP}", here, stack
+
+        return (
+            f"gh {form} {NO_APP_REASON} in {KIND_NAMES[checkouts(target)]}; {agent.SETUP}",
+            here,
+            stack,
+        )
     return None, here, stack
 
 

@@ -47,7 +47,16 @@ class ReleaseTest(unittest.TestCase):
         return git("rev-parse", "HEAD", cwd=self.repo)
 
     def release(self, *args):
-        return run("python3", "-B", "-m", "epicycle.release", *args, cwd=self.repo, env=self.env, check=False)
+        return run(
+            "python3",
+            "-B",
+            "-m",
+            "epicycle.release",
+            *args,
+            cwd=self.repo,
+            env=self.env,
+            check=False,
+        )
 
     def released(self, tag, *args):
         result = self.release(*args)
@@ -72,12 +81,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.tags(), tags)
         return result
 
-    def test_the_next_version_follows_the_commits_since_the_previous_tag_a_breaking_change_bumps_the_minor_below_1_0_a_feat_the_minor_else_the_patch(self):
+    def test_the_next_version_follows_the_commits_since_the_previous_tag_a_breaking_change_bumps_the_minor_below_1_0_a_feat_the_minor_else_the_patch(
+        self,
+    ):
         self.released("v0.1.0")
         steps = [
             ("v0.1.1", ["docs: a note", "fix: a fix"]),
             ("v0.2.0", ["fix: a fix", "feat: a feature", "chore: tidy"]),
-            ("v0.3.0", ["feat: a feature", "feat!: a break\n\nBREAKING CHANGE: a break", "fix: a fix"]),
+            (
+                "v0.3.0",
+                ["feat: a feature", "feat!: a break\n\nBREAKING CHANGE: a break", "fix: a fix"],
+            ),
             ("v1.0.1", ["fix: a fix"]),
             ("v1.1.0", ["feat(blocks): a feature", "fix: a fix"]),
             ("v2.0.0", ["refactor!: a break\n\nBREAKING CHANGE: a break", "feat: a feature"]),
@@ -91,19 +105,39 @@ class ReleaseTest(unittest.TestCase):
                 head = [self.commit(message) for message in messages][-1]
                 self.released(tag)
                 self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.repo), head)
-        self.assertEqual(self.tags(), ["v0.1.0", "v0.1.1", "v0.2.0", "v0.3.0", "v1.0.0", "v1.0.1",
-                                       "v1.1.0", "v2.0.0", "v3.0.0"])
+        self.assertEqual(
+            self.tags(),
+            [
+                "v0.1.0",
+                "v0.1.1",
+                "v0.2.0",
+                "v0.3.0",
+                "v1.0.0",
+                "v1.0.1",
+                "v1.1.0",
+                "v2.0.0",
+                "v3.0.0",
+            ],
+        )
 
     def test_the_tag_message_holds_the_breaking_change_footers_since_the_previous_tag(self):
         self.commit("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
         self.released("v0.1.0")
-        self.commit("feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
-                    "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n")
+        self.commit(
+            "feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
+            "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n"
+        )
         self.commit("fix: a plain fix\n\nBody without a footer.\n")
-        head = self.commit("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n")
+        head = self.commit(
+            "feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n"
+        )
         self.released("v0.2.0")
-        self.assert_released("v0.2.0", head, "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
-                                             "- remove the Spec key from ## Workflow")
+        self.assert_released(
+            "v0.2.0",
+            head,
+            "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
+            "- remove the Spec key from ## Workflow",
+        )
 
     def test_the_first_release_is_v0_1_0_and_major_tags_the_next_major(self):
         first = self.commit("feat!: an early change\n\nBREAKING CHANGE: an early change")
@@ -137,7 +171,9 @@ class ReleaseTest(unittest.TestCase):
 
     def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self):
         self.released("v0.1.0")
-        head = self.commit("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n")
+        head = self.commit(
+            "feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n"
+        )
         self.released("v0.2.0")
         self.assert_released("v0.2.0", head, "- remove the Spec key from ## Workflow in AGENTS.md")
 
@@ -146,10 +182,20 @@ class ReleaseTest(unittest.TestCase):
         git("switch", "-q", "-c", "fix/change", cwd=self.repo)
         self.commit("fix: change")
         git("switch", "-q", "main", cwd=self.repo)
-        git("merge", "-q", "--no-ff", "-m", "Merge branch fix/change\n\nBREAKING CHANGE: the pull request body",
-            "fix/change", cwd=self.repo)
+        git(
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge branch fix/change\n\nBREAKING CHANGE: the pull request body",
+            "fix/change",
+            cwd=self.repo,
+        )
         self.released("v0.1.1")
-        self.assertEqual(git("tag", "--list", "--format=%(contents)", "v0.1.1", cwd=self.repo), "No breaking changes.")
+        self.assertEqual(
+            git("tag", "--list", "--format=%(contents)", "v0.1.1", cwd=self.repo),
+            "No breaking changes.",
+        )
 
     def test_the_tag_message_says_no_breaking_changes_when_no_commit_has_a_footer(self):
         self.released("v0.1.0")
@@ -205,24 +251,38 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
-        self.assertEqual([name for name, job in self.jobs.items() if re.search(r"-m epicycle\.release\b", job)], ["tag"])
+        self.assertEqual(
+            [name for name, job in self.jobs.items() if re.search(r"-m epicycle\.release\b", job)],
+            ["tag"],
+        )
         self.assertIn("check", self.needs("tag"))
         steps = section(self.jobs["tag"], "steps", 4)
         checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
-        self.assertRegex(checkout.group(1), r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$")
+        self.assertRegex(
+            checkout.group(1),
+            r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$",
+        )
         self.assertIn("tag", self.needs("publish"))
 
     def test_the_release_workflow_fails_a_run_off_main(self):
-        guard = re.search(r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n|[ \t]*\n)+)",
-                          self.jobs["main"], re.M)
+        guard = re.search(
+            r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n|[ \t]*\n)+)",
+            self.jobs["main"],
+            re.M,
+        )
         script = "".join(line[10:] + "\n" for line in guard.group(1).splitlines())
-        for ref, status, said in (("refs/heads/main", 0, ""), ("refs/heads/feat/x", 1, "release: run on main")):
+        for ref, status, said in (
+            ("refs/heads/main", 0, ""),
+            ("refs/heads/feat/x", 1, "release: run on main"),
+        ):
             with self.subTest(ref=ref):
                 result = run("bash", "-ec", script, cwd=ROOT, env=dict(ENV, REF=ref), check=False)
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertIn(said, result.stderr)
 
-    def test_the_check_workflow_runs_as_a_reusable_workflow_and_on_pull_requests_and_pushes_to_main(self):
+    def test_the_check_workflow_runs_as_a_reusable_workflow_and_on_pull_requests_and_pushes_to_main(
+        self,
+    ):
         on = section((WORKFLOWS / "check.yml").read_text(), "on")
         self.assertEqual(set(keys(on, 2)), {"pull_request", "push", "workflow_call"})
         self.assertEqual(section(on, "push", 2), "    branches:\n      - main\n")

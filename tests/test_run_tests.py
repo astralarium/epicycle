@@ -22,8 +22,11 @@ FIXTURES = ROOT / "tests" / "fixtures" / "run-tests"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import lock  # noqa: E402
 
-ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith("KIT_") and k not in ("FORCE_COLOR", "PYTHON_COLORS")}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if not k.startswith("KIT_") and k not in ("FORCE_COLOR", "PYTHON_COLORS")
+}
 
 PLAIN = [f"test_big.Plain.test_{n:02}" for n in range(10)]
 WITH_CLASS_SETUP = [f"test_big.WithClassSetup.test_{n:02}" for n in range(10)]
@@ -121,15 +124,19 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ran = Counter(label for _, label in self.logged() if not label.startswith("setup "))
         self.assertEqual(ran, Counter(PLAIN + WITH_CLASS_SETUP + SMALL))
-        self.assertEqual(result.stdout.splitlines()[-1].split(" in ")[0], "ran 22 tests, 0 skipped,")
+        self.assertEqual(
+            result.stdout.splitlines()[-1].split(" in ")[0], "ran 22 tests, 0 skipped,"
+        )
 
     def test_run_tests_prints_one_line_per_module_and_exits_0_when_every_test_passes(self):
         result = self.run_tests("passing")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(len(lines), 3, result.stdout)
-        self.assertEqual(sorted(line.split()[:3] for line in lines[:2]),
-                         [["ok", "test_big", "20"], ["ok", "test_small", "2"]])
+        self.assertEqual(
+            sorted(line.split()[:3] for line in lines[:2]),
+            [["ok", "test_big", "20"], ["ok", "test_small", "2"]],
+        )
         for line in lines[:2]:
             self.assertRegex(line, r" tests +0 skipped +\d+\.\d job s$")
         self.assertRegex(lines[-1], r"^ran 22 tests, 0 skipped, in \d+\.\d s: OK$")
@@ -140,8 +147,13 @@ class RunTestsTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"(?m)^FAIL  test_failing +2 tests")
         self.assertIn("AssertionError: the failing fixture's message", result.stdout)
         rerun = [line for line in result.stdout.splitlines() if line.startswith("rerun: ")]
-        self.assertEqual(rerun, [f"rerun: (cd {self.suite} && {shlex.quote(sys.executable)} -B -m unittest "
-                                 "test_failing.Failing.test_fails test_failing.Failing.test_passes)"])
+        self.assertEqual(
+            rerun,
+            [
+                f"rerun: (cd {self.suite} && {shlex.quote(sys.executable)} -B -m unittest "
+                "test_failing.Failing.test_fails test_failing.Failing.test_passes)"
+            ],
+        )
         self.assertRegex(result.stdout.splitlines()[-1], r"^ran 2 tests, 0 skipped, in .*: FAILED$")
 
     def test_run_tests_fails_a_module_that_cannot_be_imported(self):
@@ -159,7 +171,9 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("run-tests: ran 0 tests of 1 discovered", result.stdout)
         self.assertRegex(result.stdout.splitlines()[-1], r"^ran 0 tests, 0 skipped, in .*: FAILED$")
 
-    def test_run_tests_splits_a_class_above_the_job_size_into_jobs_that_each_run_the_modules_setup(self):
+    def test_run_tests_splits_a_class_above_the_job_size_into_jobs_that_each_run_the_modules_setup(
+        self,
+    ):
         result = self.run_tests("passing", "test_big.Plain")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         processes = {}
@@ -168,15 +182,19 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(sorted(len(labels) for labels in processes.values()), [3, 9])
         for labels in processes.values():
             self.assertEqual(labels[0], "setup test_big")
-        self.assertEqual(sorted(label for labels in processes.values() for label in labels[1:]), PLAIN)
+        self.assertEqual(
+            sorted(label for labels in processes.values() for label in labels[1:]), PLAIN
+        )
 
     def test_run_tests_keeps_a_class_with_a_class_setup_in_one_job(self):
         result = self.run_tests("passing", "test_big.WithClassSetup")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         logged = self.logged()
         self.assertEqual({pid for pid, _ in logged}, {logged[0][0]})
-        self.assertEqual([label for _, label in logged],
-                         ["setup test_big", "setup WithClassSetup", *WITH_CLASS_SETUP])
+        self.assertEqual(
+            [label for _, label in logged],
+            ["setup test_big", "setup WithClassSetup", *WITH_CLASS_SETUP],
+        )
 
     def test_run_tests_given_a_module_name_runs_that_module_alone(self):
         result = self.run_tests("passing", "test_small")
@@ -192,28 +210,43 @@ class RunTestsTest(unittest.TestCase):
             with self.subTest(jobs=jobs):
                 result = self.run_tests("passing", jobs=jobs)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(f"run-tests: KIT_TEST_JOBS is '{jobs}'; it takes a positive number", result.stderr)
+                self.assertIn(
+                    f"run-tests: KIT_TEST_JOBS is '{jobs}'; it takes a positive number",
+                    result.stderr,
+                )
                 self.assertEqual(self.log.read_text(), "")
 
     def test_run_tests_reports_the_skipped_tests_of_each_module_and_of_the_run(self):
         result = self.run_tests("skipping")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(sorted(line.split()[:5] for line in lines[:2]),
-                         [["ok", "test_one_skip", "2", "tests", "1"], ["ok", "test_two_skips", "3", "tests", "2"]])
+        self.assertEqual(
+            sorted(line.split()[:5] for line in lines[:2]),
+            [
+                ["ok", "test_one_skip", "2", "tests", "1"],
+                ["ok", "test_two_skips", "3", "tests", "2"],
+            ],
+        )
         self.assertRegex(lines[-1], r"^ran 5 tests, 3 skipped, in .*: OK$")
 
-    def test_run_tests_gives_each_job_a_cache_folder_of_its_own_under_its_temporary_root_and_neither_epicycle_cache_nor_the_launchers_marker(self):
+    def test_run_tests_gives_each_job_a_cache_folder_of_its_own_under_its_temporary_root_and_neither_epicycle_cache_nor_the_launchers_marker(
+        self,
+    ):
         (self.suite / "test_cache.py").write_text(CACHE_SUITE)
         caller = self.dir / "caller"
         command, env = self.command(None)
-        env.update(XDG_CACHE_HOME=str(caller / "xdg"), EPICYCLE_CACHE=str(caller / "epicycle"),
-                   **{lock.MARKER: f"1:{caller / 'epicycle' / 'lock' / 'check'}"})
+        env.update(
+            XDG_CACHE_HOME=str(caller / "xdg"),
+            EPICYCLE_CACHE=str(caller / "epicycle"),
+            **{lock.MARKER: f"1:{caller / 'epicycle' / 'lock' / 'check'}"},
+        )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         logged = [json.loads(variables) for _, variables in self.logged()]
         self.assertEqual(len(logged), 2)
-        self.assertEqual([(entry["EPICYCLE_CACHE"], entry[lock.MARKER]) for entry in logged], [(None, None)] * 2)
+        self.assertEqual(
+            [(entry["EPICYCLE_CACHE"], entry[lock.MARKER]) for entry in logged], [(None, None)] * 2
+        )
         caches = [Path(entry["XDG_CACHE_HOME"]) for entry in logged]
         self.assertNotEqual(caches[0], caches[1])
         for cache in caches:
@@ -227,8 +260,14 @@ class RunTestsTest(unittest.TestCase):
         command, env = self.command(None)
         env.update(EPICYCLE_CACHE=str(cache), RUN_TESTS_TURN=str(cache / "lock" / "check"))
         env.pop(lock.MARKER, None)
-        result = subprocess.run([str(ROOT / "tests" / "bin" / "epc"), "lock", "--", *command],
-                                cwd=self.dir, env=env, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            [str(ROOT / "tests" / "bin" / "epc"), "lock", "--", *command],
+            cwd=self.dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ran 1 tests", result.stdout)
 
@@ -236,9 +275,15 @@ class RunTestsTest(unittest.TestCase):
         command, env = self.command("hangup")
         ignored = signal.signal(signal.SIGHUP, signal.SIG_IGN)
         self.addCleanup(signal.signal, signal.SIGHUP, ignored)
-        runner = subprocess.Popen(command, cwd=self.dir, env=env, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True,
-                                  preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+        runner = subprocess.Popen(
+            command,
+            cwd=self.dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
+        )
         self.addCleanup(runner.kill)
         deadline = time.monotonic() + 30
         while not self.log.read_text() and time.monotonic() < deadline:
@@ -255,8 +300,13 @@ class RunTestsTest(unittest.TestCase):
 
     def slowest(self, result):
         """Returns the (seconds, module) of each line the run printed for --durations."""
-        return [(float(m.group(1)), m.group(2)) for m in
-                (re.match(r" *(\d+\.\d+) s  (\w+)  ", line) for line in result.stdout.splitlines()) if m]
+        return [
+            (float(m.group(1)), m.group(2))
+            for m in (
+                re.match(r" *(\d+\.\d+) s  (\w+)  ", line) for line in result.stdout.splitlines()
+            )
+            if m
+        ]
 
     @unittest.skipIf(sys.version_info < (3, 12), "unittest --durations needs Python 3.12")
     def test_run_tests_durations_prints_the_slowest_tests_with_their_seconds_and_modules(self):
@@ -288,9 +338,13 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(self.slowest(result), [])
         self.assertNotIn("Slowest", result.stdout)
 
-    def test_the_durations_version_check_refuses_python_3_11_in_one_line_naming_3_12_and_passes_3_12(self):
+    def test_the_durations_version_check_refuses_python_3_11_in_one_line_naming_3_12_and_passes_3_12(
+        self,
+    ):
         loader = importlib.machinery.SourceFileLoader("run_tests_module", str(RUNNER))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        module = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader(loader.name, loader)
+        )
         loader.exec_module(module)
         refusal = module.durations_refusal((3, 11, 9))
         self.assertEqual(len(refusal.splitlines()), 1)

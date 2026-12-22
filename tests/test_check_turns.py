@@ -179,7 +179,6 @@ def records(record):
 
 
 class TurnCase(test_worktree.WorktreeTestCase):
-
     def setUp(self):
         super().setUp()
         self.check = self.dir / "cache" / "lock" / "check"
@@ -207,16 +206,24 @@ class TurnCase(test_worktree.WorktreeTestCase):
             time.sleep(0.02)
 
     def probe(self):
-        return shlex.join([sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)])
+        return shlex.join(
+            [sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)]
+        )
 
     def start(self, argv, cwd=None, env=None, group=False):
         """(the process, the stdout file, the stderr file)."""
         n = len(self.processes)
         out, err = self.dir / f"started-{n}.out", self.dir / f"started-{n}.err"
         with open(out, "w") as stdout, open(err, "w") as stderr:
-            process = subprocess.Popen([str(a) for a in argv], cwd=cwd or self.dir, env=env or self.env,
-                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                       start_new_session=group)
+            process = subprocess.Popen(
+                [str(a) for a in argv],
+                cwd=cwd or self.dir,
+                env=env or self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                start_new_session=group,
+            )
         self.processes.append(process)
         return process, out, err
 
@@ -225,7 +232,9 @@ class TurnCase(test_worktree.WorktreeTestCase):
         n = len(self.releases)
         started, release = self.dir / f"held-{n}", self.dir / f"release-{n}"
         self.releases.append(release)
-        self.start([KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", HOLD, started, release])
+        self.start(
+            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", HOLD, started, release]
+        )
         self.until(started.exists, "the held turn")
         return release
 
@@ -241,17 +250,24 @@ class TurnCase(test_worktree.WorktreeTestCase):
         return status, out.read_text(), err.read_text()
 
     def in_turn(self):
-        found, = records(self.record)
+        (found,) = records(self.record)
         self.assertTrue(found["held"])
-        self.assertTrue(found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"])
+        self.assertTrue(
+            found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"]
+        )
 
     def epc_argv(self, *args):
         return [sys.executable, "-B", EPC, *args]
 
     def finish(self, task, *args, ok=True, env=None, cwd=None):
-        result = subprocess.run([str(a) for a in self.epc_argv("task", "finish", task, "feat/x", "-m", MESSAGE, *args)],
-                                cwd=cwd or self.ws, env=env or self.env, capture_output=True, text=True,
-                                timeout=TIMEOUT)
+        result = subprocess.run(
+            [str(a) for a in self.epc_argv("task", "finish", task, "feat/x", "-m", MESSAGE, *args)],
+            cwd=cwd or self.ws,
+            env=env or self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
@@ -285,34 +301,51 @@ class TurnCase(test_worktree.WorktreeTestCase):
 
     def unchanged(self, feature, checkout, task, head, stderr):
         branch = self.kept(feature, checkout, task, head)
-        self.assertIn(f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}, fix the failure there, then "
-                      f"run `epc task finish {task} feat/x -m <message>` again", stderr)
+        self.assertIn(
+            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}, fix the failure there, then "
+            f"run `epc task finish {task} feat/x -m <message>` again",
+            stderr,
+        )
 
     def refused(self, feature, checkout, task, head, stderr):
         self.kept(feature, checkout, task, head)
-        self.assertTrue(stderr.endswith(f"; feat/x stays at {head[:12]}; run `epc task finish {task} feat/x -m "
-                                        "<message>` again\n"), stderr)
+        self.assertTrue(
+            stderr.endswith(
+                f"; feat/x stays at {head[:12]}; run `epc task finish {task} feat/x -m "
+                "<message>` again\n"
+            ),
+            stderr,
+        )
         self.assertNotIn("fix the failure there", stderr)
 
     def running(self, *late):
         """(the command, its started file)."""
         started, release = self.dir / "running-started", self.dir / "running-release"
         self.releases.append(release)
-        return shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release), *map(str, late)]) + \
-            "; true", started
+        return shlex.join(
+            [sys.executable, "-B", "-c", RUNNING, str(started), str(release), *map(str, late)]
+        ) + "; true", started
 
     def ended_while_running(self, argv, cwd, started, signum=signal.SIGTERM):
         """Asserts argv exits 128 + signum; returns the check's pid."""
         process, out, err = self.start(argv, cwd=cwd)
         self.until(started.exists, "the running check")
         process.send_signal(signum)
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text()
+        )
         self.assertNotIn("Traceback", err.read_text())
         return int(started.read_text())
 
     def ended_before_the_next_take(self, pid):
-        result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
-                                cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
+        result = subprocess.run(
+            [str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
+            cwd=self.dir,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual((result.returncode, result.stdout), (0, "ended\n"), result.stderr)
 
     def end(self, pid):
@@ -327,7 +360,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         try:
             with open(f"/proc/{pid}/stat") as stat:
                 data = stat.read()
-            return data[data.rindex(")") + 2:].split()[0] == "Z"
+            return data[data.rindex(")") + 2 :].split()[0] == "Z"
         except FileNotFoundError:
             if os.path.isdir("/proc/self"):
                 return True
@@ -340,8 +373,14 @@ class TurnCase(test_worktree.WorktreeTestCase):
         return False
 
     def free(self):
-        result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", "true"], cwd=self.dir, env=self.env,
-                                capture_output=True, text=True, timeout=TIMEOUT)
+        result = subprocess.run(
+            [str(KIT_BIN / "epc"), "lock", "--", "true"],
+            cwd=self.dir,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
@@ -362,23 +401,41 @@ class WorktreeCheckTurnTest(TurnCase):
         self.assertEqual(status, 0, out + err)
         self.in_turn()
 
-
-    def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(self):
+    def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(
+        self,
+    ):
         feature = self.checked_merge()
         head = self.head("HEAD", feature)
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
-        result = subprocess.run([str(a) for a in self.epc_argv("worktree", "check", "feat/x")], cwd=self.ws,
-                                env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache")), capture_output=True,
-                                text=True, timeout=TIMEOUT)
+        result = subprocess.run(
+            [str(a) for a in self.epc_argv("worktree", "check", "feat/x")],
+            cwd=self.ws,
+            env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache")),
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        line, = result.stderr.splitlines()
-        self.assertTrue(line.startswith(f"epc worktree check: epc lock refused the check `{self.probe()}`: "
-                                        f"epc: cannot write {blocked / 'cache'}"), line)
-        self.assertTrue(line.endswith(f"; {head[:12]} of feat/x in plain stays unchecked; run `epc worktree check "
-                                      "feat/x` again"), line)
+        (line,) = result.stderr.splitlines()
+        self.assertTrue(
+            line.startswith(
+                f"epc worktree check: epc lock refused the check `{self.probe()}`: "
+                f"epc: cannot write {blocked / 'cache'}"
+            ),
+            line,
+        )
+        self.assertTrue(
+            line.endswith(
+                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc worktree check "
+                "feat/x` again"
+            ),
+            line,
+        )
         self.assertNotIn("land a fix", line)
-        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), "")
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+        )
         self.assertEqual(records(self.record), [])
 
 
@@ -399,7 +456,8 @@ class MergeTurnTest(TurnCase):
         self.in_turn()
 
     def test_epc_worktree_merge_shows_the_launchers_waiting_line_while_it_waits_in_a_repo_whose_hook_runs_the_check(
-            self):
+        self,
+    ):
         ws, feature = self.feature()
         self.set_check(feature, self.probe())
         head = self.merged(feature, "app")
@@ -410,7 +468,9 @@ class MergeTurnTest(TurnCase):
 
 
 class TaskFinishTurnTest(TurnCase):
-    def test_epc_task_finish_in_a_repo_whose_hook_leaves_the_check_out_runs_its_check_in_a_turn(self):
+    def test_epc_task_finish_in_a_repo_whose_hook_leaves_the_check_out_runs_its_check_in_a_turn(
+        self,
+    ):
         feature, checkout = self.plain(check=self.probe())
         head = self.head("HEAD", feature)
         out = self.finish("plain#1.1").stdout
@@ -418,7 +478,9 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
 
-    def test_epc_task_finish_in_a_repo_whose_hook_runs_the_check_runs_its_commit_in_a_turn_and_the_check_once(self):
+    def test_epc_task_finish_in_a_repo_whose_hook_runs_the_check_runs_its_commit_in_a_turn_and_the_check_once(
+        self,
+    ):
         feature, checkout = self.hooked(self.probe())
         head = self.head("HEAD", feature)
         out = self.finish("app#1.1").stdout
@@ -426,10 +488,14 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
 
-    def test_epc_task_finish_shows_the_launchers_waiting_line_while_it_waits_in_a_repo_whose_hook_runs_the_check(self):
+    def test_epc_task_finish_shows_the_launchers_waiting_line_while_it_waits_in_a_repo_whose_hook_runs_the_check(
+        self,
+    ):
         feature, checkout = self.hooked(self.probe())
         head = self.head("HEAD", feature)
-        status, out, err = self.waits(self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws)
+        status, out, err = self.waits(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws
+        )
         self.assertEqual(status, 0, out + err)
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
@@ -437,7 +503,8 @@ class TaskFinishTurnTest(TurnCase):
     def test_a_landing_shows_its_commits_output_on_failure_alone(self):
         flag = self.dir / "passes"
         feature, checkout = self.hooked(
-            f"echo said-on-stdout; echo said-on-stderr >&2; test -e {shlex.quote(str(flag))}")
+            f"echo said-on-stdout; echo said-on-stderr >&2; test -e {shlex.quote(str(flag))}"
+        )
         head = self.head("HEAD", feature)
         failed = self.finish("app#1.1", ok=False)
         self.assertIn("said-on-stdout", failed.stderr)
@@ -449,19 +516,24 @@ class TaskFinishTurnTest(TurnCase):
         self.assertNotIn("said-on", landed.stdout + landed.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_prints_its_git_c_checkout_commit_line_in_a_repo_whose_hook_runs_the_check(self):
+    def test_a_landing_prints_its_git_c_checkout_commit_line_in_a_repo_whose_hook_runs_the_check(
+        self,
+    ):
         feature, checkout = self.hooked(self.probe())
         out = self.finish("app#1.1").stdout.splitlines()
         primary, commit = self.ws / "main" / "app", self.head("HEAD", feature)
-        self.assertEqual([line for line in out if line.startswith("git ")], [
-            f"git -C {checkout} switch -q --detach feat/x",
-            f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
-            f"git -C {checkout} commit -q -m '{MESSAGE}' -m 'Task: app#1.1'",
-            f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
-            f"git -C {feature} merge -q --ff-only {commit}",
-            f"git -C {primary} worktree remove {checkout}",
-            f"git -C {primary} branch -q -D task/feat/x/app-1.1",
-        ])
+        self.assertEqual(
+            [line for line in out if line.startswith("git ")],
+            [
+                f"git -C {checkout} switch -q --detach feat/x",
+                f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
+                f"git -C {checkout} commit -q -m '{MESSAGE}' -m 'Task: app#1.1'",
+                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
+                f"git -C {feature} merge -q --ff-only {commit}",
+                f"git -C {primary} worktree remove {checkout}",
+                f"git -C {primary} branch -q -D task/feat/x/app-1.1",
+            ],
+        )
 
     def test_a_landing_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(self):
         feature, checkout = self.plain()
@@ -471,33 +543,52 @@ class TaskFinishTurnTest(TurnCase):
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_whose_check_fails_refuses_keeping_the_feature_branch_and_frees_the_turn(self):
+    def test_a_landing_whose_check_fails_refuses_keeping_the_feature_branch_and_frees_the_turn(
+        self,
+    ):
         feature, checkout = self.plain(check="exit 3")
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", ok=False).stderr
-        self.assertTrue(stderr.startswith("epc task finish: the check `exit 3` failed (exit 3); feat/x stays at "),
-                        stderr)
+        self.assertTrue(
+            stderr.startswith(
+                "epc task finish: the check `exit 3` failed (exit 3); feat/x stays at "
+            ),
+            stderr,
+        )
         self.unchanged(feature, checkout, "plain#1.1", head, stderr)
         self.free()
 
-    def test_a_landing_whose_check_exits_75_refuses_as_a_failed_check_exit_status_1_in_its_line(self):
+    def test_a_landing_whose_check_exits_75_refuses_as_a_failed_check_exit_status_1_in_its_line(
+        self,
+    ):
         feature, checkout = self.plain(check="exit 75")
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", ok=False).stderr
-        self.assertTrue(stderr.startswith("epc task finish: the check `exit 75` failed (exit 1); feat/x stays at "),
-                        stderr)
+        self.assertTrue(
+            stderr.startswith(
+                "epc task finish: the check `exit 75` failed (exit 1); feat/x stays at "
+            ),
+            stderr,
+        )
         self.unchanged(feature, checkout, "plain#1.1", head, stderr)
 
     def test_a_landing_the_lock_refuses_keeps_the_feature_branch_prints_the_launchers_line_and_names_the_lock_apart_from_a_failed_check(
-            self):
+        self,
+    ):
         feature, checkout = self.plain(check=self.probe())
         head = self.head("HEAD", feature)
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
-        stderr = self.finish("plain#1.1", ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))).stderr
+        stderr = self.finish(
+            "plain#1.1", ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))
+        ).stderr
         line = f"epc: cannot write {blocked / 'cache'}"
-        self.assertTrue(stderr.startswith(f"epc task finish: epc lock refused the check `{self.probe()}`: {line}"),
-                        stderr)
+        self.assertTrue(
+            stderr.startswith(
+                f"epc task finish: epc lock refused the check `{self.probe()}`: {line}"
+            ),
+            stderr,
+        )
         self.assertIn(f"; allow writes to {blocked / 'cache' / 'lock'}", stderr)
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertNotIn("failed (exit", stderr)
@@ -509,24 +600,41 @@ class TaskFinishTurnTest(TurnCase):
         head = self.head("HEAD", feature)
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
-        stderr = self.finish("plain#1.1", ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))).stderr
-        line, = stderr.splitlines()
-        self.assertTrue(line.startswith(f"epc task finish: epc lock refused the check `{self.probe()}`: "
-                                        f"epc: cannot write {blocked / 'cache'}"), line)
-        self.assertTrue(line.endswith(f"; allow writes to {blocked / 'cache' / 'lock'}; feat/x stays at {head[:12]}; "
-                                      "run `epc task finish plain#1.1 feat/x -m <message>` again"), line)
+        stderr = self.finish(
+            "plain#1.1", ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))
+        ).stderr
+        (line,) = stderr.splitlines()
+        self.assertTrue(
+            line.startswith(
+                f"epc task finish: epc lock refused the check `{self.probe()}`: "
+                f"epc: cannot write {blocked / 'cache'}"
+            ),
+            line,
+        )
+        self.assertTrue(
+            line.endswith(
+                f"; allow writes to {blocked / 'cache' / 'lock'}; feat/x stays at {head[:12]}; "
+                "run `epc task finish plain#1.1 feat/x -m <message>` again"
+            ),
+            line,
+        )
         self.kept(feature, checkout, "plain#1.1", head)
 
-    def test_epc_task_finish_ended_while_it_waits_its_turn_leaves_no_epc_lock_behind_and_commits_nothing(self):
+    def test_epc_task_finish_ended_while_it_waits_its_turn_leaves_no_epc_lock_behind_and_commits_nothing(
+        self,
+    ):
         feature, checkout = self.hooked(self.probe())
         head, start = self.head("HEAD", feature), self.head("HEAD", checkout)
         release = self.hold()
         holder = self.processes[-1]
-        process, out, err = self.start(self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE),
-                                       cwd=self.ws)
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
         process.terminate()
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
         self.assertNotIn("Traceback", err.read_text())
         release.touch()
         self.assertEqual(holder.wait(timeout=TIMEOUT), 0)
@@ -537,25 +645,29 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
 
     def test_epc_task_finish_ended_while_its_hooked_commits_check_holds_the_turn_ends_the_commit_before_another_take_gets_the_turn_and_lands_nothing(
-            self):
+        self,
+    ):
         check, started = self.running()
         feature, checkout = self.hooked(check)
         head, start = self.head("HEAD", feature), self.head("HEAD", checkout)
-        pid = self.ended_while_running(self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws,
-                                       started)
+        pid = self.ended_while_running(
+            self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws, started
+        )
         self.ended_before_the_next_take(pid)
         self.kept(feature, checkout, "app#1.1", head)
         self.assertEqual(self.head("HEAD", checkout), start)
         self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
 
     def test_epc_task_finish_ended_while_its_checks_shell_runs_a_child_ends_the_child_and_leaves_the_task_worktree_clean(
-            self):
+        self,
+    ):
         late = "late.txt"
         check, started = self.running(late)
         feature, checkout = self.plain(check=check)
         head = self.head("HEAD", feature)
-        pid = self.ended_while_running(self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), self.ws,
-                                       started)
+        pid = self.ended_while_running(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), self.ws, started
+        )
         self.ended_before_the_next_take(pid)
         self.releases[-1].touch()
         self.kept(feature, checkout, "plain#1.1", head)
@@ -566,13 +678,19 @@ class TaskFinishTurnTest(TurnCase):
         head = self.head("HEAD", feature)
         older = self.dir / "older"
         older.mkdir()
-        (older / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(EPC))} "$@"\n')
+        (older / "epc").write_text(
+            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(EPC))} "$@"\n'
+        )
         (older / "epc").chmod(0o755)
         env = dict(self.env, PATH=os.pathsep.join((str(older), self.env["PATH"])))
         stderr = self.finish("app#1.1", ok=False, env=env).stderr
-        self.assertTrue(stderr.startswith("epc task finish: epc lock refused the commit: epc lock: the installed epc "
-                                          "holds no check lock; run `pipx upgrade epicycle`; feat/x stays at "),
-                        stderr)
+        self.assertTrue(
+            stderr.startswith(
+                "epc task finish: epc lock refused the commit: epc lock: the installed epc "
+                "holds no check lock; run `pipx upgrade epicycle`; feat/x stays at "
+            ),
+            stderr,
+        )
         self.refused(feature, checkout, "app#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
@@ -581,8 +699,13 @@ class TaskFinishTurnTest(TurnCase):
         head = self.head("HEAD", feature)
         env = dict(self.env, PATH=restricted_path(self.dir / "tools"))
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
-        self.assertTrue(stderr.startswith("epc task finish: epc is missing from PATH; run `pipx install "
-                                          "epicycle`; feat/x stays at "), stderr)
+        self.assertTrue(
+            stderr.startswith(
+                "epc task finish: epc is missing from PATH; run `pipx install "
+                "epicycle`; feat/x stays at "
+            ),
+            stderr,
+        )
         self.refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
@@ -605,14 +728,18 @@ class TaskFinishTurnTest(TurnCase):
         slow = self.dir / "slow"
         slow.mkdir()
         line = "epc: cannot lock the check turn"
-        (slow / "epc").write_text(f'#!/bin/sh\nif [ "$1" = lock ]; then echo "{line}" >&2; sleep 1; exit 75; fi\n'
-                                  f'exec {shlex.quote(str(KIT_BIN / "epc"))} "$@"\n')
+        (slow / "epc").write_text(
+            f'#!/bin/sh\nif [ "$1" = lock ]; then echo "{line}" >&2; sleep 1; exit 75; fi\n'
+            f'exec {shlex.quote(str(KIT_BIN / "epc"))} "$@"\n'
+        )
         (slow / "epc").chmod(0o755)
         env = dict(self.env, PATH=os.pathsep.join((str(slow), self.env["PATH"])))
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
         self.assertEqual(stderr.count(line), 1, stderr)
-        self.assertIn(f"epc task finish: epc lock refused the check `{self.probe()}`: its line above; feat/x stays at ",
-                      stderr)
+        self.assertIn(
+            f"epc task finish: epc lock refused the check `{self.probe()}`: its line above; feat/x stays at ",
+            stderr,
+        )
         self.refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
@@ -620,59 +747,98 @@ class TaskFinishTurnTest(TurnCase):
         feature, checkout = self.plain(check=self.probe())
         head = self.head("HEAD", feature)
         marker = self.dir / "marker"
-        argv = [KIT_BIN / "epc", "lock", "--", "sh", "-c", 'printf %s "$EPICYCLE_TURN" >"$1"; shift; exec "$@"', "sh",
-                marker, *self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE)]
-        result = subprocess.run([str(a) for a in argv], cwd=self.ws, env=self.env, capture_output=True, text=True,
-                                timeout=TIMEOUT)
+        argv = [
+            KIT_BIN / "epc",
+            "lock",
+            "--",
+            "sh",
+            "-c",
+            'printf %s "$EPICYCLE_TURN" >"$1"; shift; exec "$@"',
+            "sh",
+            marker,
+            *self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+        ]
+        result = subprocess.run(
+            [str(a) for a in argv],
+            cwd=self.ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
-        found, = records(self.record)
+        (found,) = records(self.record)
         self.assertTrue(found["held"])
         self.assertEqual(found["marker"], marker.read_text())
 
 
 class CheckTurnTest(TurnCase):
-    def test_epc_check_ended_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(self):
+    def test_epc_check_ended_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
+        self,
+    ):
         check, started = self.running()
         checkout = self.plain(check=check)[1]
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
         self.ended_before_the_next_take(pid)
 
     def test_epc_check_interrupted_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
-            self):
+        self,
+    ):
         check, started = self.running()
         checkout = self.plain(check=check)[1]
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started, signal.SIGINT)
         self.ended_before_the_next_take(pid)
 
     def test_epc_check_ended_while_its_check_forks_a_stream_of_processes_ends_each_before_another_take_gets_the_turn(
-            self):
+        self,
+    ):
         started, head = self.dir / "stream-started", str(self.dir / "stre")
-        check = (f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
-                 "while :; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; done")
+        check = (
+            f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
+            "while :; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; done"
+        )
         checkout = self.plain(check=check)[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         self.until(lambda: self.tagged(head) > 1, "the check's processes")
         process.terminate()
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
-        result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", TAGGED, head, "am"],
-                                cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
+        result = subprocess.run(
+            [str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", TAGGED, head, "am"],
+            cwd=self.dir,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "0\n", ""))
 
     def test_a_process_a_check_leaves_in_a_session_of_its_own_holding_the_turns_descriptor_holds_no_turn_once_epc_check_is_ended(
-            self):
-        left, started, release = self.dir / "daemon-left", self.dir / "daemon-started", self.dir / "daemon-release"
+        self,
+    ):
+        left, started, release = (
+            self.dir / "daemon-left",
+            self.dir / "daemon-started",
+            self.dir / "daemon-release",
+        )
         self.releases.append(release)
-        checkout = self.plain(check=shlex.join([sys.executable, "-B", "-c", DAEMON, str(left), str(started),
-                                                str(release)]))[1]
+        checkout = self.plain(
+            check=shlex.join(
+                [sys.executable, "-B", "-c", DAEMON, str(left), str(started), str(release)]
+            )
+        )[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         daemon = int(left.read_text())
         self.addCleanup(self.end, daemon)
         process.terminate()
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
         self.assertFalse(self.gone(daemon))
         self.free()
 
@@ -686,32 +852,50 @@ class CheckTurnTest(TurnCase):
         self.ended_before_the_next_take(int(started.read_text()))
 
     def test_epc_check_killed_with_its_process_group_by_sigkill_leaves_no_check_running_when_the_next_take_gets_the_turn(
-            self):
+        self,
+    ):
         self.killed_with_its_group(signal.SIGKILL)
 
     def test_epc_check_sent_sigquit_with_its_process_group_leaves_no_check_running_when_the_next_take_gets_the_turn(
-            self):
+        self,
+    ):
         self.killed_with_its_group(signal.SIGQUIT)
 
-    def test_a_group_kill_of_the_caller_leaves_no_job_of_a_checks_own_session_running_beside_the_next_turn(self):
+    def test_a_group_kill_of_the_caller_leaves_no_job_of_a_checks_own_session_running_beside_the_next_turn(
+        self,
+    ):
         started, release = self.dir / "job-started", self.dir / "job-release"
         self.releases.append(release)
         ws, feature = self.feature()
-        self.set_check(feature, shlex.join([sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started),
-                                            str(release)]))
+        self.set_check(
+            feature,
+            shlex.join(
+                [sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started), str(release)]
+            ),
+        )
         run = "import sys; from epicycle import check; sys.exit(check.run())"
         env = dict(self.env, PYTHONPATH=str(ROOT / "lib"))
-        process, out, err = self.start([KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", run], cwd=feature,
-                                       env=env, group=True)
+        process, out, err = self.start(
+            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", run],
+            cwd=feature,
+            env=env,
+            group=True,
+        )
         self.until(started.exists, "the job")
         self.addCleanup(self.end, int(started.read_text()))
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=TIMEOUT)
         pid = int(started.read_text())
-        next_take, next_out, next_err = self.start([KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED,
-                                                    pid])
-        self.until(lambda: WAITING in next_err.read_text() or "waiting for another check" in next_err.read_text(),
-                   "the next take's waiting line")
+        next_take, next_out, next_err = self.start(
+            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED, pid]
+        )
+        self.until(
+            lambda: (
+                WAITING in next_err.read_text()
+                or "waiting for another check" in next_err.read_text()
+            ),
+            "the next take's waiting line",
+        )
         self.assertIsNone(next_take.poll())
         release.touch()
         self.assertEqual(next_take.wait(timeout=TIMEOUT), 0, next_err.read_text())
@@ -727,32 +911,55 @@ class CheckTurnTest(TurnCase):
         self.assertEqual(group.read_text(), str(process.pid))
 
     def test_a_check_that_pipes_an_endless_writer_into_head_n_1_finishes_in_the_turn(self):
-        checkout = self.plain(check=f"while :; do echo y; done | head -n 1 >/dev/null; {self.probe()}")[1]
-        result = subprocess.run([str(a) for a in self.epc_argv("check")], cwd=checkout, env=self.env,
-                                capture_output=True, text=True, timeout=TIMEOUT)
+        checkout = self.plain(
+            check=f"while :; do echo y; done | head -n 1 >/dev/null; {self.probe()}"
+        )[1]
+        result = subprocess.run(
+            [str(a) for a in self.epc_argv("check")],
+            cwd=checkout,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.in_turn()
 
     def test_a_checks_own_exit_status_75_makes_epc_check_exit_1(self):
         checkout = self.plain(check="exit 75")[1]
-        result = subprocess.run([str(a) for a in self.epc_argv("check")], cwd=checkout, env=self.env,
-                                capture_output=True, text=True, timeout=TIMEOUT)
-        self.assertEqual((result.returncode, result.stderr), (1, "epc check: the check `exit 75` failed (exit 1)\n"))
+        result = subprocess.run(
+            [str(a) for a in self.epc_argv("check")],
+            cwd=checkout,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(
+            (result.returncode, result.stderr),
+            (1, "epc check: the check `exit 75` failed (exit 1)\n"),
+        )
 
     def script(self, name, script, *args):
         """(the command, its started file)."""
         started, release = self.dir / f"{name}-started", self.dir / f"{name}-release"
         self.releases.append(release)
-        return shlex.join([sys.executable, "-B", "-c", script, str(started), *map(str, args), str(release)]), started
+        return shlex.join(
+            [sys.executable, "-B", "-c", script, str(started), *map(str, args), str(release)]
+        ), started
 
-    def test_epc_check_ended_while_its_check_ignores_termination_kills_the_check_within_the_grace_period(self):
+    def test_epc_check_ended_while_its_check_ignores_termination_kills_the_check_within_the_grace_period(
+        self,
+    ):
         check, started = self.script("ignoring", IGNORING)
         checkout = self.plain(check=check + "; true")[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         begun = time.monotonic()
         process.terminate()
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
         self.assertLess(time.monotonic() - begun, 20)
         self.ended_before_the_next_take(int(started.read_text()))
 
@@ -766,7 +973,9 @@ class CheckTurnTest(TurnCase):
         self.assertIsNone(process.poll())
         begun = time.monotonic()
         process.terminate()
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
+        )
         self.assertLess(time.monotonic() - begun, 5)
         self.ended_before_the_next_take(int(started.read_text()))
 
@@ -777,7 +986,9 @@ class CheckTurnTest(TurnCase):
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
         self.until(started.exists, "the running check")
         os.killpg(process.pid, signum)
-        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text())
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text()
+        )
         self.ended_before_the_next_take(int(started.read_text()))
         self.assertEqual(log.read_text().splitlines()[-1], "exit")
 
@@ -796,7 +1007,8 @@ class CheckTurnTest(TurnCase):
         self.assertEqual(log.read_text(), "TERM\nexit\n")
 
     def test_epc_check_ended_while_its_checks_child_outlives_its_parent_ends_the_child_before_another_take_gets_the_turn(
-            self):
+        self,
+    ):
         log = self.dir / "outliving-log"
         check, started = self.script("outliving", CLEANUP, log, 2)
         checkout = self.plain(check=check + "; true")[1]
@@ -805,12 +1017,17 @@ class CheckTurnTest(TurnCase):
         self.assertEqual(log.read_text(), "TERM\nexit\n")
 
     def tagged(self, head):
-        return int(subprocess.run([sys.executable, "-B", "-c", TAGGED, head, "am"], capture_output=True, text=True,
-                                  timeout=TIMEOUT).stdout)
+        return int(
+            subprocess.run(
+                [sys.executable, "-B", "-c", TAGGED, head, "am"],
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+            ).stdout
+        )
 
 
 class HostTurnTest(HostCase):
-
     BOT = "agents[bot] <4100+agents[bot]@users.noreply.github.com>"
     SSH = "git@github.com:owner/repo.git"
 
@@ -820,8 +1037,15 @@ class HostTurnTest(HostCase):
         self.record.parent.mkdir()
         (self.ws / ".scratch" / "probe.py").write_text(PROBE)
         self.check = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "lock" / "check"
-        self.probe = shlex.join([sys.executable, "-B", str(self.ws / ".scratch" / "probe.py"), str(self.record),
-                                 str(self.check)])
+        self.probe = shlex.join(
+            [
+                sys.executable,
+                "-B",
+                str(self.ws / ".scratch" / "probe.py"),
+                str(self.record),
+                str(self.check),
+            ]
+        )
         self.git_env = {}
 
     def epc(self, *args, ok=True, env=None):
@@ -831,11 +1055,15 @@ class HostTurnTest(HostCase):
         return self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
 
     def in_turn(self):
-        found, = records(self.record)
+        (found,) = records(self.record)
         self.assertTrue(found["held"])
-        self.assertTrue(found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"])
+        self.assertTrue(
+            found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"]
+        )
 
-    def test_a_landing_in_a_fixture_built_on_the_host_stubs_environment_runs_tests_bin_epc_lock(self):
+    def test_a_landing_in_a_fixture_built_on_the_host_stubs_environment_runs_tests_bin_epc_lock(
+        self,
+    ):
         self.workspace("repo")
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["repo"]["check"] = self.probe
@@ -850,15 +1078,28 @@ class HostTurnTest(HostCase):
         primary, remote = self.ws / "main" / "repo", self.ws / ".remotes" / "repo.git"
         host_git("remote", "set-url", "origin", self.SSH, cwd=primary)
         self.host.git_remote(REPO, remote)
-        entries = [(f"url.{remote}.insteadOf", self.SSH), ("http.proxy", self.host.url),
-                   (f"http.{self.host.url}/.proxy", "")]
-        self.git_env = {"EPICYCLE_GITHUB_GIT": self.host.git_url, "GIT_CONFIG_COUNT": str(len(entries)),
-                        "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+        entries = [
+            (f"url.{remote}.insteadOf", self.SSH),
+            ("http.proxy", self.host.url),
+            (f"http.{self.host.url}/.proxy", ""),
+        ]
+        self.git_env = {
+            "EPICYCLE_GITHUB_GIT": self.host.git_url,
+            "GIT_CONFIG_COUNT": str(len(entries)),
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
         for index, (key, value) in enumerate(entries):
-            self.git_env.update({f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value})
+            self.git_env.update(
+                {f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value}
+            )
         self.feature_issue()
         keys = Path(tempfile.mkdtemp(dir=self.ws / ".scratch"))
-        subprocess.run(["openssl", "genrsa", "-out", str(keys / "app.pem"), "2048"], check=True, capture_output=True)
+        subprocess.run(
+            ["openssl", "genrsa", "-out", str(keys / "app.pem"), "2048"],
+            check=True,
+            capture_output=True,
+        )
         folder = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy(keys / "app.pem", folder / "app.pem")
@@ -870,22 +1111,29 @@ class HostTurnTest(HostCase):
         feature = self.ws / "feat-x" / "repo"
         (feature / "epicycle.json").write_text(json.dumps({"check": self.probe}))
         host_git("add", "epicycle.json", cwd=feature)
-        host_git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: add the check", cwd=feature)
+        host_git(
+            "-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: add the check", cwd=feature
+        )
         self.epc("task", "start", "repo#18.1", "feat/x")
         checkout = self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo"
         (checkout / "work.txt").write_text("work\n")
         host_git("add", "work.txt", cwd=checkout)
-        host_git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add the work", cwd=checkout)
+        host_git(
+            "-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add the work", cwd=checkout
+        )
         out = self.finish().stdout
         self.assertNotIn("epc: running the check", out)
         self.in_turn()
-        self.assertEqual(host_git("log", "-1", "--format=%an <%ae>", "feat/x", cwd=primary), self.BOT)
-        self.assertEqual(host_git("log", "-1", "--format=%cn <%ce>", "feat/x", cwd=primary),
-                         f"{HOST_ENV['GIT_COMMITTER_NAME']} <{HOST_ENV['GIT_COMMITTER_EMAIL']}>")
+        self.assertEqual(
+            host_git("log", "-1", "--format=%an <%ae>", "feat/x", cwd=primary), self.BOT
+        )
+        self.assertEqual(
+            host_git("log", "-1", "--format=%cn <%ce>", "feat/x", cwd=primary),
+            f"{HOST_ENV['GIT_COMMITTER_NAME']} <{HOST_ENV['GIT_COMMITTER_EMAIL']}>",
+        )
 
 
 class ProcessTableTest(unittest.TestCase):
-
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -927,8 +1175,10 @@ class ProcessTableTest(unittest.TestCase):
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
         ps = bin_dir / "ps"
-        ps.write_text(f"#!/bin/sh\necho '5001 {os.getpid()} S Mon Jan  1 00:00:00 2024'\n"
-                      "echo '5002 5001 Z Mon Jan  1 00:00:00 2024'\n")
+        ps.write_text(
+            f"#!/bin/sh\necho '5001 {os.getpid()} S Mon Jan  1 00:00:00 2024'\n"
+            "echo '5002 5001 Z Mon Jan  1 00:00:00 2024'\n"
+        )
         ps.chmod(0o755)
         saved = os.environ["PATH"]
         self.addCleanup(os.environ.__setitem__, "PATH", saved)
@@ -946,7 +1196,6 @@ class ProcessTableTest(unittest.TestCase):
 
 
 class SignalPassingTest(unittest.TestCase):
-
     def test_a_termination_arriving_while_the_first_is_handled_counts_as_the_first(self):
         namespace = {}
         exec(worktree.MAP.split("for signum, handler")[0], namespace)

@@ -13,34 +13,46 @@ MARK = "<!-- m -->"
 class BodyTest(unittest.TestCase):
     def test_put_marked_replaces_the_text_between_the_markers_alone(self):
         text = f"Top.\n{MARK}\nold\n{MARK}\nBottom."
-        self.assertEqual(body.put_marked(text, MARK, "new\nlines"), f"Top.\n{MARK}\nnew\nlines\n{MARK}\nBottom.")
+        self.assertEqual(
+            body.put_marked(text, MARK, "new\nlines"), f"Top.\n{MARK}\nnew\nlines\n{MARK}\nBottom."
+        )
 
     def test_marked_reads_the_text_between_the_markers_and_none_without_them(self):
         self.assertEqual(body.marked(f"a\n{MARK}\nx\ny\n{MARK}\nb", MARK), "x\ny")
         self.assertIsNone(body.marked("a\nb", MARK))
 
     def test_a_body_without_markers_gains_the_marked_text_after_its_opening_text(self):
-        self.assertEqual(body.put_marked("- Epic: #1\n\n## Tasks\n\n- one", MARK, "x"),
-                         f"- Epic: #1\n\n{MARK}\nx\n{MARK}\n\n## Tasks\n\n- one")
+        self.assertEqual(
+            body.put_marked("- Epic: #1\n\n## Tasks\n\n- one", MARK, "x"),
+            f"- Epic: #1\n\n{MARK}\nx\n{MARK}\n\n## Tasks\n\n- one",
+        )
 
     def test_a_body_without_markers_gains_the_marked_text_after_its_first_heading_section(self):
-        self.assertEqual(body.put_marked("\n## A\n\na\n\n## B\nb", MARK, "x"),
-                         f"## A\n\na\n\n{MARK}\nx\n{MARK}\n\n## B\nb")
+        self.assertEqual(
+            body.put_marked("\n## A\n\na\n\n## B\nb", MARK, "x"),
+            f"## A\n\na\n\n{MARK}\nx\n{MARK}\n\n## B\nb",
+        )
 
     def test_a_heading_inside_a_fenced_block_opens_no_section(self):
         text = "## A\n```\n## not\n```\n## B"
-        self.assertEqual(body.put_marked(text, MARK, "x"), f"## A\n```\n## not\n```\n\n{MARK}\nx\n{MARK}\n\n## B")
+        self.assertEqual(
+            body.put_marked(text, MARK, "x"), f"## A\n```\n## not\n```\n\n{MARK}\nx\n{MARK}\n\n## B"
+        )
 
     def test_a_marker_inside_a_fenced_block_is_text(self):
         text = f"```\n{MARK}\n```\n{MARK}\nold\n{MARK}"
         self.assertEqual(body.marked(text, MARK), "old")
-        self.assertEqual(body.put_marked(text, MARK, "new"), f"```\n{MARK}\n```\n{MARK}\nnew\n{MARK}")
+        self.assertEqual(
+            body.put_marked(text, MARK, "new"), f"```\n{MARK}\n```\n{MARK}\nnew\n{MARK}"
+        )
 
     def test_an_empty_body_gains_the_marked_text_alone(self):
         self.assertEqual(body.put_marked("", MARK, "x"), f"{MARK}\nx\n{MARK}")
 
     def test_a_body_keeps_its_crlf_line_ends(self):
-        self.assertEqual(body.put_marked("## A\r\na", MARK, "x"), f"## A\r\na\r\n\r\n{MARK}\r\nx\r\n{MARK}")
+        self.assertEqual(
+            body.put_marked("## A\r\na", MARK, "x"), f"## A\r\na\r\n\r\n{MARK}\r\nx\r\n{MARK}"
+        )
 
     def test_a_body_holding_one_marker_is_refused(self):
         with self.assertRaisesRegex(ValueError, "holds 1"):
@@ -51,54 +63,84 @@ DECISIONS = "## Decisions\n\n"
 
 
 class DecisionTest(unittest.TestCase):
-    def test_a_decisions_later_lines_are_indented_two_spaces_and_its_table_follows_a_blank_line(self):
-        self.assertEqual(body.decision_lines("Budgets", "Each task:\n- a list\n| Task | Header |\n|---|---|\n"),
-                         ["- **Budgets.** Each task:", "  - a list", "", "  | Task | Header |", "  |---|---|"])
+    def test_a_decisions_later_lines_are_indented_two_spaces_and_its_table_follows_a_blank_line(
+        self,
+    ):
+        self.assertEqual(
+            body.decision_lines("Budgets", "Each task:\n- a list\n| Task | Header |\n|---|---|\n"),
+            ["- **Budgets.** Each task:", "  - a list", "", "  | Task | Header |", "  |---|---|"],
+        )
 
     def test_a_table_row_inside_a_fenced_block_takes_no_blank_line(self):
-        self.assertEqual(body.decision_lines("a", "A\n```\nfoo\n| x |\n```"),
-                         ["- **a.** A", "  ```", "  foo", "  | x |", "  ```"])
+        self.assertEqual(
+            body.decision_lines("a", "A\n```\nfoo\n| x |\n```"),
+            ["- **a.** A", "  ```", "  foo", "  | x |", "  ```"],
+        )
 
     def test_a_decisions_indented_lines_keep_their_indent_relative_to_each_other(self):
-        self.assertEqual(body.decision_lines("a", "A\n  - b\n    - c"), ["- **a.** A", "  - b", "    - c"])
+        self.assertEqual(
+            body.decision_lines("a", "A\n  - b\n    - c"), ["- **a.** A", "  - b", "    - c"]
+        )
 
     def test_a_new_decision_replaces_the_empty_section_line(self):
-        self.assertEqual(body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Review\n\nx", "a", "A"),
-                         f"{DECISIONS}- **a.** A\n\n## Review\n\nx")
+        self.assertEqual(
+            body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Review\n\nx", "a", "A"),
+            f"{DECISIONS}- **a.** A\n\n## Review\n\nx",
+        )
 
     def test_a_new_section_goes_ahead_of_a_prs_review(self):
-        self.assertEqual(body.put_decision("## Verification\n\n- ok\n\n## Review\n\n- clean\n", "a", "A"),
-                         f"## Verification\n\n- ok\n\n{DECISIONS}- **a.** A\n\n## Review\n\n- clean\n")
+        self.assertEqual(
+            body.put_decision("## Verification\n\n- ok\n\n## Review\n\n- clean\n", "a", "A"),
+            f"## Verification\n\n- ok\n\n{DECISIONS}- **a.** A\n\n## Review\n\n- clean\n",
+        )
 
     def test_a_decision_after_a_table_follows_a_blank_line(self):
         text = f"{DECISIONS}- **a.** A\n\n  | x |\n  |---|\n"
-        self.assertEqual(body.put_decision(text, "b", "B"), f"{DECISIONS}- **a.** A\n\n  | x |\n  |---|\n\n- **b.** B\n")
+        self.assertEqual(
+            body.put_decision(text, "b", "B"),
+            f"{DECISIONS}- **a.** A\n\n  | x |\n  |---|\n\n- **b.** B\n",
+        )
 
     def test_a_bullet_inside_a_fenced_block_is_no_decision(self):
         text = f"{DECISIONS}- **a.** A\n  ```\n- **b.** fenced\n  ```\n"
-        self.assertEqual(body.put_decision(text, "b", "B"), f"{DECISIONS}- **a.** A\n  ```\n- **b.** fenced\n  ```\n- **b.** B\n")
+        self.assertEqual(
+            body.put_decision(text, "b", "B"),
+            f"{DECISIONS}- **a.** A\n  ```\n- **b.** fenced\n  ```\n- **b.** B\n",
+        )
 
     def test_a_decision_without_a_bold_name_stays_and_a_new_one_follows_it(self):
-        self.assertEqual(body.put_decision(f"{DECISIONS}- Plain rule.\n", "a", "A"), f"{DECISIONS}- Plain rule.\n- **a.** A\n")
+        self.assertEqual(
+            body.put_decision(f"{DECISIONS}- Plain rule.\n", "a", "A"),
+            f"{DECISIONS}- Plain rule.\n- **a.** A\n",
+        )
 
     def test_topic_is_refused_where_the_decisions_hold_no_group(self):
         for text in (f"{DECISIONS}- **a.** A", "Text."):
             with self.subTest(text=text):
-                with self.assertRaisesRegex(ValueError, "the Decisions hold no topic group; drop --topic"):
+                with self.assertRaisesRegex(
+                    ValueError, "the Decisions hold no topic group; drop --topic"
+                ):
                     body.put_decision(text, "b", "B", "Kit")
 
     def test_unindented_text_right_after_a_decision_is_refused_naming_the_line(self):
-        with self.assertRaisesRegex(ValueError, "the Decisions hold the line 'lazy text' right after a Decision; "
-                                                "indent the line two spaces under that Decision"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "the Decisions hold the line 'lazy text' right after a Decision; "
+            "indent the line two spaces under that Decision",
+        ):
             body.put_decision(f"{DECISIONS}- **a.** A\nlazy text\n- **b.** B\n", "a", "X")
 
     def test_prose_after_a_blank_line_stays_and_a_new_decision_goes_ahead_of_it(self):
-        self.assertEqual(body.put_decision(f"{DECISIONS}- **a.** A\n\nProse.\n", "b", "B"),
-                         f"{DECISIONS}- **a.** A\n- **b.** B\n\nProse.\n")
+        self.assertEqual(
+            body.put_decision(f"{DECISIONS}- **a.** A\n\nProse.\n", "b", "B"),
+            f"{DECISIONS}- **a.** A\n- **b.** B\n\nProse.\n",
+        )
 
     def test_a_numbered_decision_is_refused_naming_the_line(self):
-        with self.assertRaisesRegex(ValueError, "the Decisions hold the numbered line '1. \\*\\*a.\\*\\* A'; "
-                                                "make it a - bullet"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "the Decisions hold the numbered line '1. \\*\\*a.\\*\\* A'; make it a - bullet",
+        ):
             body.put_decision(f"{DECISIONS}1. **a.** A\n", "a", "X")
 
     def test_a_topic_matches_its_groups_title_exactly(self):
@@ -106,17 +148,25 @@ class DecisionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no topic group is named kit; the groups: Kit"):
             body.put_decision(text, "b", "B", "kit")
 
-    def test_a_decision_replacing_one_with_a_table_by_text_drops_the_blank_line_before_the_next_decision(self):
-        self.assertEqual(body.put_decision(f"{DECISIONS}- **a.** A\n\n  | x |\n  |---|\n\n- **b.** B\n", "a", "New"),
-                         f"{DECISIONS}- **a.** New\n- **b.** B\n")
+    def test_a_decision_replacing_one_with_a_table_by_text_drops_the_blank_line_before_the_next_decision(
+        self,
+    ):
+        self.assertEqual(
+            body.put_decision(
+                f"{DECISIONS}- **a.** A\n\n  | x |\n  |---|\n\n- **b.** B\n", "a", "New"
+            ),
+            f"{DECISIONS}- **a.** New\n- **b.** B\n",
+        )
 
     def test_an_empty_decision_is_refused(self):
         with self.assertRaisesRegex(ValueError, "the Decision's text is empty"):
             body.put_decision(DECISIONS, "a", "\n \n")
 
     def test_a_body_keeps_its_crlf_line_ends(self):
-        self.assertEqual(body.put_decision("## Decisions\r\n\r\n- **a.** A\r\n", "a", "B"),
-                         "## Decisions\r\n\r\n- **a.** B\r\n")
+        self.assertEqual(
+            body.put_decision("## Decisions\r\n\r\n- **a.** A\r\n", "a", "B"),
+            "## Decisions\r\n\r\n- **a.** B\r\n",
+        )
 
 
 if __name__ == "__main__":
