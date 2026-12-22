@@ -25,12 +25,11 @@ REMOTE = environment.REMOTE.default
 ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
-PRE_COMMIT = "pre-commit"
 LOCK = "lock"
 LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
 LOCK_DESCRIPTION = """Run <command> with its arguments, with no shell, in the current directory,
 with the caller's environment and streams, in the machine's check turn:
-one check at a time per user and machine, across workspaces.
+one turn at a time per user and machine, across workspaces.
 While another turn holds the lock, epc prints `epc: waiting for the check of <holder>`
 and waits without limit.
 A command inside a turn runs at once: a descendant of the holder, or one carrying its EPICYCLE_TURN.
@@ -39,9 +38,9 @@ It exits with the command's status:
 A refusal is one line on stderr and exit status 75, the command unrun.
 The lock is lock/check and lock/holder in EPICYCLE_CACHE,
 else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
-epc hook pre-commit holds a turn where the checkout's epicycle.json has check.commit.
-epc task finish, epc worktree merge, epc worktree check and epc check run their checks,
-or the commit whose hook runs one, in a turn.
+Where the checkout names a check.feature,
+epc task finish and epc worktree merge hold a turn from their build to their push;
+epc worktree check and epc check run their check in one.
 The installed epc serves this command; for an older one, run pipx upgrade epicycle."""
 LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
 
@@ -464,18 +463,6 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
         raise PinFailure(f"{error}; {REPIN}")
 
 
-def check_commit(root: Path | None) -> str | None:
-    """None where root is None or its config holds no check or fails to read;
-    the running kit reports that."""
-    try:
-        data = layout.read_config(root) if root is not None else None
-    except (layout.LayoutError, OSError):
-        data = None
-    check = data.get("check") if data else None
-    command = check.get("commit") if isinstance(check, dict) else check
-    return command if isinstance(command, str) and command.strip() else None
-
-
 def serve_lock(arguments: list[str]) -> int:
     """Returns the refusal status for a call the lock refuses."""
     from . import lock
@@ -519,8 +506,7 @@ def run_guard(command: str | Path, arguments: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The guard fails closed wherever its kit fails to run.
-    A pre-commit check waiting for its turn watches its parent."""
+    """The guard fails closed wherever its kit fails to run."""
     argv = sys.argv[1:] if argv is None else argv
     guarding = False
     try:
@@ -538,10 +524,6 @@ def main(argv: list[str] | None = None) -> int:
         command = tree / COMMAND
         if guarding:
             return run_guard(command, arguments)
-        if arguments[:2] == [HOOK, PRE_COMMIT] and check_commit(layout.checkout_root(Path.cwd())):
-            from . import lock
-
-            return lock.take([str(command), *arguments], watch=True)
         try:
             os.execv(str(command), [str(command), *arguments])
         except OSError as error:

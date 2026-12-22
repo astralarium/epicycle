@@ -900,15 +900,8 @@ class CheckTurnTest(TurnCase):
         self.releases.append(release)
         ws, feature = self.feature()
         job = [sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started), str(release)]
-        self.set_check(feature, {"commit": shlex.join(job)})
-        run = "import sys; from epicycle import check; sys.exit(check.run())"
-        env = dict(self.env, PYTHONPATH=str(ROOT / "lib"))
-        process, out, err = self.start(
-            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", run],
-            cwd=feature,
-            env=env,
-            group=True,
-        )
+        self.set_check(feature, {"feature": shlex.join(job)})
+        process, out, err = self.start(self.epc_argv("check"), cwd=feature, group=True)
         self.until(started.exists, "the job")
         self.addCleanup(self.end, int(started.read_text()))
         os.killpg(process.pid, signal.SIGKILL)

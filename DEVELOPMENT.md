@@ -142,7 +142,6 @@ Its interface holds for every v0.2.x kit and every later launcher:
 - A command in a turn hands the turn to the processes it starts:
   a kit passes its environment to each check it runs and reads no launcher variable.
 - The launcher is `epc` on `PATH`, as the hook shims find it.
-- `epc hook pre-commit` holds the turn for the hook's length; a kit's hook takes no turn.
 - The lock's files live in `lock/` of the cache folder
   (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
   read as an absolute real path).
@@ -161,7 +160,7 @@ Its interface holds for every v0.2.x kit and every later launcher:
   its line stays and the turn lasts until the last process holding the descriptor exits;
   a waiting take then names `lsof`, else `fuser`, on `lock/check`.
 - On a termination or a hangup,
-  `epc` ends the whole process tree of a check or a finish's commit.
+  `epc` ends the whole process tree of a check, a finish or a base merge.
   It reads the tree from `/proc/<pid>/stat` where `/proc` exists,
   else from `ps -A -o pid=,ppid=,stat=,lstart=`,
   and kills what is left at a second signal two seconds or more after the first, or 10 s on.
@@ -177,10 +176,8 @@ Its interface holds for every v0.2.x kit and every later launcher:
 
 The launcher's own, free to change with it:
 files a later launcher adds to `lock/`, locks taken after `lock/check`, the serving order,
-the wording of its lines,
-and the checkouts the hook's turn covers
-(v0.2.0's launcher holds the turn where the checkout's `epicycle.json` holds a `check.commit`).
-v0.2.0's launcher runs one check at a time per user and machine.
+and the wording of its lines.
+v0.2.0's launcher holds one turn at a time per user and machine.
 A launcher older than the lock passes `epc lock` to the pinned kit's `bin/epc`,
 which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
@@ -188,7 +185,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
 | Hook | Refuses |
 | -- | -- |
-| `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
+| `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 

@@ -10,7 +10,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -38,13 +37,8 @@ WAITING_GONE = (
 )
 UNWRITABLE = "epc: cannot write {path}: {error}; allow writes to {folder}"
 UNLOCKABLE = "epc: cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
-PARENT_GONE = (
-    "epc: the caller exited while its command waited for the check turn; the command did not run"
-)
 PASSED = (signal.SIGTERM, signal.SIGHUP)
 ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-# Seconds.
-WATCH_INTERVAL = 0.1
 HOLDER_PID = re.compile(r"\bpid ([0-9]+)$")
 # The lowest descriptor number at which the command inherits the turn,
 # above those scripts redirect by number.
@@ -258,29 +252,6 @@ def restore(saved: dict[signal.Signals, Handler]) -> None:
         signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
 
 
-class Watch:
-    """Ends the process with REFUSED once its parent is gone, until stopped."""
-
-    def __init__(self, parent: int) -> None:
-        self.parent = parent
-        self.held = threading.Event()
-        self.mutex = threading.Lock()
-        threading.Thread(target=self.run, daemon=True).start()
-
-    def run(self) -> None:
-        while not self.held.wait(WATCH_INTERVAL):
-            if os.getppid() != self.parent:
-                with self.mutex:
-                    if not self.held.is_set():
-                        os.write(2, f"{PARENT_GONE}\n".encode())
-                        os._exit(REFUSED)
-                return
-
-    def stop(self) -> None:
-        with self.mutex:
-            self.held.set()
-
-
 class Turn:
     """Passes a termination and a hangup on to the command, holding them until it starts;
     ignores an interrupt."""
@@ -317,9 +288,7 @@ class Turn:
         return 128 - status if status < 0 else status
 
 
-def wait(
-    fd: int, check: str | Path, watch: Watch | None, saved: dict[signal.Signals, Handler]
-) -> None:
+def wait(fd: int, check: str | Path, saved: dict[signal.Signals, Handler]) -> None:
     """Waits with each ending signal at its default,
     since a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)
@@ -327,15 +296,10 @@ def wait(
         fcntl.flock(fd, fcntl.LOCK_EX)
     except OSError as error:
         raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
-    finally:
-        if watch:
-            watch.stop()
 
 
-def take(command: list[str], watch: bool = False) -> int:
-    """Runs command in the machine's check turn; the exit status is REFUSED for a refusal.
-    watch: leave the queue with REFUSED once the parent is gone."""
-    parent = os.getppid()
+def take(command: list[str]) -> int:
+    """Runs command in the machine's check turn; the exit status is REFUSED for a refusal."""
     saved = dispositions()
     folder, check, holder = lock_paths()
     fds = []
@@ -369,7 +333,7 @@ def take(command: list[str], watch: bool = False) -> int:
                     file=sys.stderr,
                     flush=True,
                 )
-                wait(check_fd, check, Watch(parent) if watch else None, saved)
+                wait(check_fd, check, saved)
         line = f"{place}, since {time.strftime('%Y-%m-%d %H:%M:%S')}, pid {os.getpid()}\n"
         turn = Turn(saved)
         try:

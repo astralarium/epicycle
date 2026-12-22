@@ -16,7 +16,6 @@ from pathlib import Path
 from . import config
 from . import launcher
 from . import layout
-from . import lock
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -365,7 +364,7 @@ def run(hook: str = "pre-commit") -> int:
     if cfg.check_commit is None:
         return 0
     status = subprocess.run(
-        cfg.check_commit, shell=True, cwd=root, env=config.project_env(), pass_fds=lock.turn_fds()
+        cfg.check_commit, shell=True, cwd=root, env=config.project_env()
     ).returncode
     if status != 0:
         print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
