@@ -1555,13 +1555,7 @@ class WorkspaceTestCase(KitTest):
         self.host.app(installed=True)
         self.env.update(self.host.app_env())
         for folder in ("ws", "cache"):
-            # Bytecode names the folder it was compiled in, so the copy leaves it out.
-            shutil.copytree(
-                template() / folder,
-                self.dir / folder,
-                symlinks=True,
-                ignore=shutil.ignore_patterns("__pycache__"),
-            )
+            test_epicycle.copy_tree(template() / folder, self.dir / folder)
         self.primary = self.dir / "ws" / "main" / "consumer"
         self.harness(self.primary)
         self.ws = self.primary.parent.parent.resolve()
@@ -1688,16 +1682,9 @@ class WorkspaceTemplateTest(WorkspaceTestCase):
 
     def test_no_file_or_link_of_a_copied_workspace_names_the_templates_path(self) -> None:
         names = {str(template()).encode(), os.path.realpath(template()).encode()}
-        for folder in (self.ws, self.dir / "cache"):
-            for item in folder.rglob("*"):
-                if item.is_symlink():
-                    content = os.fsencode(os.readlink(item))
-                elif item.is_file():
-                    content = item.read_bytes()
-                else:
-                    continue
-                for name in names:
-                    self.assertNotIn(name, content, item)
+        for item, content in test_epicycle.contents(self.ws, self.dir / "cache"):
+            for name in names:
+                self.assertNotIn(name, content, item)
 
 
 class WorkspaceSetupTest(WorkspaceTestCase):
