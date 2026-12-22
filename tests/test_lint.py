@@ -171,9 +171,11 @@ class ToolTest(ValeTest):
         self.assertEqual(md.read_text(), "- item\n")
         self.passes(self.project.lint(str(py), str(md)))
 
-    def test_the_lint_leaves_a_md_tmpl_file_unread(self) -> None:
+    def test_the_lint_reads_a_md_tmpl_file_for_a_models_name_alone(self) -> None:
         path = self.project.write(
-            "skills/plan/templates/feature.md.tmpl", "* <the question>\n", track=True
+            "skills/plan/templates/feature.md.tmpl",
+            "* <the question>. We hold it.\n\n- one of:\n\n  - ends with\n",
+            track=True,
         )
         self.passes(self.project.lint(str(path)))
         self.passes(self.project.lint())
@@ -392,6 +394,42 @@ class ProseTest(ValeTest):
         git("update-ref", "refs/remotes/origin/main", ahead, cwd=self.project.root)
         self.assertIn("a.md:1:", self.project.lint(str(md)).stdout)
         self.passes(self.project.lint(str(md), env={"EPICYCLE_CHECK_BASE": head}))
+
+    def test_the_lint_fails_naming_a_models_name_in_a_skills_prose_a_code_span_and_a_template(
+        self,
+    ) -> None:
+        skill = self.project.write(
+            "skills/a/SKILL.md", "# Title\n\nAsk Opus.\n\nRun `gpt-9`.\n", track=True
+        )
+        template = self.project.write(
+            "skills/a/templates/b.md.tmpl", "# <title>\n\n<a sonnet>\n", track=True
+        )
+        names = ("skills/a/SKILL.md:3:", "skills/a/SKILL.md:5:", "skills/a/templates/b.md.tmpl:3:")
+        self.fails_naming(self.project.lint(str(skill), str(template)), *names)
+        self.fails_naming(self.project.lint(), *names)
+
+    def test_the_lint_passes_a_models_name_outside_the_kits_texts_in_python_and_in_a_fixture(
+        self,
+    ) -> None:
+        self.project.write("notes.md", "Ask Opus.\n", track=True)
+        self.project.write("skills/a/a.py", "# Ask Opus.\nx = 1\n", track=True)
+        self.project.write("tests/fixtures/skills/a.md", "Ask Opus.\n", track=True)
+        self.passes(self.project.lint())
+
+    def test_the_lint_fails_naming_a_model_field_in_an_agent_files_front_matter(self) -> None:
+        path = self.project.write("agents/a.md", "---\nname: a\nmodel: x\n---\n\nText.\n")
+        self.fails_naming(self.project.lint(str(path)), "agents/a.md:3:")
+
+    def test_the_lint_passes_and_prints_a_suggestion_on_a_changed_one_of_before_a_list_and_a_changed_list_item_ending_on_a_preposition(
+        self,
+    ) -> None:
+        md = self.project.write("a.md", "# Title\n\nText.\n")
+        base = self.project.commit("a.md")
+        md.write_text("# Title\n\nPick one of:\n\n- this\n- the name that goes by\n")
+        result = self.project.lint(str(md), env={"EPICYCLE_CHECK_BASE": base})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("a.md:3:", "a.md:6:"):
+            self.assertIn(name, result.stdout)
 
     def test_the_lint_passes_an_error_under_its_inline_marker(self) -> None:
         path = self.project.write(

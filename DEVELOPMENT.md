@@ -53,16 +53,17 @@ copy the block between its markers in `AGENTS.md` or the `verify` skill.
 The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
 a missing tool, or one at another version, fails the check:
 
-| Tool                   | Pin    | Holds                                                                                                                                     |
-| ---------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `ruff`                 | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules |
-| `ty`                   | 1.5.0  | Python's types                                                                                                                            |
-| `mdformat`             | 1.0.0  | Markdown's layout                                                                                                                         |
-| `mdformat-gfm`         | 1.0.0  | mdformat's GitHub tables                                                                                                                  |
-| `mdformat-frontmatter` | 2.3.0  | mdformat keeping front matter as written                                                                                                  |
-| `vale`                 | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; suggestions on wording                       |
+| Tool                   | Pin    | Holds                                                                                                                                                            |
+| ---------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ruff`                 | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules                        |
+| `ty`                   | 1.5.0  | Python's types                                                                                                                                                   |
+| `mdformat`             | 1.0.0  | Markdown's layout                                                                                                                                                |
+| `mdformat-gfm`         | 1.0.0  | mdformat's GitHub tables                                                                                                                                         |
+| `mdformat-frontmatter` | 2.3.0  | mdformat keeping front matter as written                                                                                                                         |
+| `vale`                 | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
 
-Install them once per machine, the Python tools into a venv outside the checkout
+Install them once per machine,
+the Python tools into a venv outside the checkout and any temporary folder
 (mdformat needs Python 3.10 or later), and put that venv's `bin` on `PATH`:
 
 ```sh

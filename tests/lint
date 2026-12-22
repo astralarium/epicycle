@@ -2,8 +2,9 @@
 """Runs ruff, ty, mdformat and Vale on the kit's Python and Markdown, each at its pinned version.
 
 Usage: tests/lint [--fix] [<path>...]
-  Without paths: each tracked Python and Markdown file outside tests/fixtures; the Python files
-  include the scripts without an extension, and a `.md.tmpl` file is no Markdown.
+  Without paths: each tracked Python, Markdown and `.md.tmpl` file outside tests/fixtures; the
+  Python files include the scripts without an extension.
+  Vale alone reads a `.md.tmpl` file, for a model's name.
   A given path under tests/fixtures is skipped.
   Given paths, ruff, mdformat and Vale read those alone.
   ty reads every tracked Python source and each given Python path.
@@ -113,8 +114,8 @@ def tracked() -> list[str]:
     return [str(ROOT / name) for name in run.stdout.split("\0") if name]
 
 
-def sources(paths: list[str]) -> tuple[list[str], list[str]]:
-    """(Python files, Markdown files) among paths, else among the tracked files."""
+def sources(paths: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """(Python files, Markdown files, templates) among paths, else among the tracked files."""
     chosen = [
         p
         for p in map(os.path.abspath, paths or tracked())
@@ -123,6 +124,7 @@ def sources(paths: list[str]) -> tuple[list[str], list[str]]:
     return (
         [p for p in chosen if is_python(p)],
         [p for p in chosen if p.endswith(".md")],
+        [p for p in chosen if p.endswith(".md.tmpl")],
     )
 
 
@@ -252,7 +254,9 @@ def types(files: list[str]) -> list[str]:
     ]
 
 
-def check(python: list[str], markdown: list[str], typed: list[str]) -> tuple[list[str], list[str]]:
+def check(
+    python: list[str], markdown: list[str], templates: list[str], typed: list[str]
+) -> tuple[list[str], list[str]]:
     """(failure lines of ruff, ruff format, ty over typed, mdformat and Vale,
     the suggestion lines to show)."""
     lines = []
@@ -275,8 +279,8 @@ def check(python: list[str], markdown: list[str], typed: list[str]) -> tuple[lis
         if layout.returncode and not NOT_FORMATTED.search(layout.stderr):
             lines += [line for line in layout.stderr.splitlines() if line]
     suggestions = []
-    if python or markdown:
-        errors, suggestions = vale(python + markdown)
+    if python or markdown or templates:
+        errors, suggestions = vale(python + markdown + templates)
         lines += errors
     return lines, shown(suggestions)
 
@@ -291,12 +295,12 @@ def main(argv: list[str]) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return 1
-    python, markdown = sources(paths)
+    python, markdown, templates = sources(paths)
     if do_fix:
         fix(python, markdown)
     # ty reads every source: a changed signature breaks its callers in other files.
     typed = list(dict.fromkeys(sources([])[0] + python))
-    lines, suggestions = check(python, markdown, typed)
+    lines, suggestions = check(python, markdown, templates, typed)
     for line in lines:
         print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
     for line in suggestions:

@@ -1,0 +1,8 @@
+extends: existence
+message: "'%s' ends a list item on a preposition; move it before its noun."
+level: suggestion
+scope: list
+ignorecase: true
+nonword: true
+raw:
+  - '\b(?<!and )(?:about|above|across|after|against|around|as|at|before|behind|below|beside|between|by|during|for|from|in|into|of|off|on|onto|through|to|toward|under|until|upon|with|within|without)(?=[.;,]?\s*$)'
