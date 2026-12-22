@@ -241,6 +241,13 @@ class PlanAddTest(unittest.TestCase):
     def backlog(self, *args, ok=True):
         return self.epc("plan", "add", "--backlog", *args, ok=ok)
 
+    def test_epc_plan_add_refuses_an_empty_before_in_one_line_posting_nothing(self) -> None:
+        self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n")
+        run = self.epc("plan", "add", EPIC, "--before", "", "a.md", ok=False)
+        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+        self.assertIn("--before is empty", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_plan_add_backlog_posts_with_no_epic_line_milestone_or_sub_issue_status_backlog(
         self,
     ) -> None:

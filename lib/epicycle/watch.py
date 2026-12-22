@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN204
 """Waits for a change on the PRs and issues of the code host, printing a line per change."""
 
 from __future__ import annotations
@@ -13,6 +11,10 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import TextIO
+from typing import TypeVar
+from typing import cast
 
 from epicycle import body
 from epicycle import config
@@ -23,6 +25,13 @@ from epicycle import provider
 from epicycle import tracking
 from epicycle import workspace
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Iterable
+    from collections.abc import Sequence
+
+
+T = TypeVar("T")
 START = 30
 CEILING = 300
 # Seconds of no change until the interval reaches CEILING.
@@ -41,11 +50,11 @@ class Failure(Exception):
     """A refusal or host failure; the command exits 1."""
 
 
-def interval(idle):
+def interval(idle: float) -> float:
     return min(CEILING, START + (CEILING - START) * idle / RAMP)
 
 
-def stamp(text):
+def stamp(text: str) -> str:
     """A time without an offset reads as UTC."""
     moment = datetime.datetime.fromisoformat(
         text.strip().replace("Z", "+00:00").replace("z", "+00:00")
@@ -55,7 +64,7 @@ def stamp(text):
     return moment.astimezone(datetime.timezone.utc).strftime(provider.STAMP)
 
 
-def transition(before, after):
+def transition(before: str, after: str) -> str:
     if after in ("merged", "closed"):
         return after
     if before in ("merged", "closed"):
@@ -63,7 +72,7 @@ def transition(before, after):
     return "ready" if after == "open" else "draft"
 
 
-def event_change(event, assignees):
+def event_change(event: provider.Event, assignees: str) -> str | None:
     if event.kind in STATE_EVENTS:
         return STATE_EVENTS[event.kind]
     if event.kind in ("assigned", "unassigned"):
@@ -75,27 +84,27 @@ def event_change(event, assignees):
     return None
 
 
-def is_bot(login):
+def is_bot(login: str | None) -> bool:
     return login is not None and login.lower().endswith("[bot]")
 
 
-def body_at(current, edits, time):
+def body_at(current: str, edits: list[provider.Edit], time: str) -> str:
     """The body at time, from edits (oldest first): the earliest edit's body
     where time precedes every edit; current where there are no edits."""
     before = [edit for edit in edits if edit.time < time]
     return (before[-1] if before else edits[0]).body if edits else current
 
 
-def box_key(text):
+def box_key(text: str) -> str:
     return body.name_of(text) or text
 
 
-def newly_checked(then, now):
+def newly_checked(then: str, now: str) -> list[str]:
     held = {box_key(text) for text in body.boxes(then)[1]}
     return sorted(text for text in body.boxes(now)[1] if box_key(text) not in held)
 
 
-def checkers(edits, upper):
+def checkers(edits: list[provider.Edit], upper: str) -> dict[str, tuple[str, str]]:
     """Box key -> (editor, time) of the last edit before upper that checked it.
     edits are oldest first."""
     out, held = {}, set()
@@ -109,24 +118,24 @@ def checkers(edits, upper):
 
 
 class Listed:
-    def __init__(self, session, repo) -> None:
+    def __init__(self, session: provider.Session, repo: str) -> None:
         self.session, self.repo = session, repo
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> object:
         return getattr(self.session, name)
 
     @functools.cached_property
-    def opened(self):
+    def opened(self) -> dict[int, provider.Details]:
         return {issue.number: issue for issue in self.session.open_issues(self.repo)}
 
-    def open_issues(self, repo):
+    def open_issues(self, repo: str) -> list[provider.Details]:
         return (
             list(self.opened.values())
             if repo.lower() == self.repo.lower()
             else self.session.open_issues(repo)
         )
 
-    def details(self, repo, number):
+    def details(self, repo: str, number: int) -> provider.Details:
         if repo.lower() == self.repo.lower() and number in self.opened:
             return self.opened[number]
         return self.session.details(repo, number)
@@ -135,27 +144,31 @@ class Listed:
 @dataclass
 class Target:
     repo: str  # owner/repo
-    prs: object  # the numbers --pr names; None watches every item
+    prs: set[int] | None  # the numbers --pr names; None watches every item
     # number -> Details at the start;
     # a compared item's state and assignees come from the last lists.
-    start: dict = field(default_factory=dict)
-    advanced: dict = field(
+    start: dict[int, provider.Details] = field(default_factory=dict)
+    advanced: dict[int, str] = field(
         default_factory=dict
     )  # number -> time of the lists its start state came from
-    latest: dict = field(default_factory=dict)  # number -> Details of each open PR, as last read
-    checks: dict = field(default_factory=dict)  # number -> Checks of each open PR, as last read
-    awaiting: set = field(
+    latest: dict[int, provider.Details] = field(
+        default_factory=dict
+    )  # number -> Details of each open PR, as last read
+    checks: dict[int, provider.Checks] = field(
+        default_factory=dict
+    )  # number -> Checks of each open PR, as last read
+    awaiting: set[int] = field(
         default_factory=set
     )  # numbers of PRs whose kept verdict the host judges anew
     # The second after began, where the start read answered later:
     # the first poll reads the start items' events from then on,
     # besides comparing them with their start state.
-    late: str = None
+    late: str | None = None
     # With --pr and the agents' app: the numbers of the feature issues named by the PRs' Closes or
     # Feature lines, read for their Owner line alone.
-    features: set = field(default_factory=set)
+    features: set[int] = field(default_factory=set)
 
-    def scoped(self, details):
+    def scoped(self, details: provider.Details) -> bool:
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
 
 
@@ -169,28 +182,30 @@ class Watch:
     window  the host's time the next lists start from: each change dated before it is examined
     """
 
-    def __init__(self, session, given, cwd=".") -> None:
+    def __init__(self, session: provider.Session, given: str | None, cwd: str | Path = ".") -> None:
         self.session, self.given, self.cwd, self.targets = session, given, cwd, []
-        self.began = self.since = self.window = None
+        self.began: str | None = None
+        self.since: str | None = None
+        self.window: str | None = None
         self.changed = False  # whether the last poll read an item of a target the lists changed
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
         self.feature_issues = {}  # item key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # feature issue key -> its body_edits from since on; per lists
         self.pushers = {}  # (owner/repo lowered, sha) -> login of the commit's author, None where unlinked
 
-    def host_time(self, moment):
+    def host_time(self, moment: str | None) -> str:
         """Refuses an answer without a time."""
         if moment is None:
             raise Failure("the host's answer holds no Date header; check EPICYCLE_GITHUB_API")
         return moment
 
-    def trusted(self, details, login):
+    def trusted(self, details: provider.Details, login: str) -> bool:
         return self.session.trusted(details.repo, login)
 
-    def named(self, details, login, association=""):
+    def named(self, details: provider.Details, login: str, association: str = "") -> str:
         return items.labelled(login, self.session.trust_level(details.repo, login, association))
 
-    def line(self, details, what) -> str:
+    def line(self, details: provider.Details, what: str) -> str:
         kind = "pr (fork)" if details.fork else details.kind
         by = (
             ""
@@ -199,12 +214,12 @@ class Watch:
         )
         return f"{details.reference} {kind} {details.state}{by}: {what}"
 
-    def assigned(self, details) -> str:
+    def assigned(self, details: provider.Details) -> str:
         if not self.trusted(details, details.author):
             return "assignees changed"
         return f"assignees {', '.join(sorted(details.assignees)) or 'none'}"
 
-    def snapshot(self, target) -> None:
+    def snapshot(self, target: Target) -> None:
         session = self.session
         if target.prs is None:
             found = session.open_items(target.repo)
@@ -239,17 +254,19 @@ class Watch:
                     self.targets.append(held[issue.repo.lower()])
                 held[issue.repo.lower()].features.add(issue.number)
 
-    def handoff(self, details, upper):
+    def handoff(self, details: provider.Details, upper: str) -> list[str]:
+        assert self.since is not None  # set by snapshot
         return [
             self.line(details, what)
             for what, writer in self.handed(details, None, self.since, upper)
             if not self.own(writer)
         ]
 
-    def begin(self):
+    def begin(self) -> list[str]:
         """Reads each open PR's start checks after the --since lists.
         --since moves the start back: each item stamped from then on counts the comments, reviews,
         events and boxes dated from then on."""
+        assert self.began is not None  # set by snapshot
         session, lines, self.bases, self.feature_issues, self.histories = (
             self.session,
             [],
@@ -286,7 +303,7 @@ class Watch:
         self.window = upper
         return lines
 
-    def readied(self, details, checks):
+    def readied(self, details: provider.Details, checks: provider.Checks) -> bool:
         """Whether a ready PR holding failed checks turned ready from --since on."""
         if not self.given or details.state != "open" or checks.verdict != "failed":
             return False
@@ -295,17 +312,25 @@ class Watch:
             for event in self.session.events(details.repo, details.number)
         )
 
-    def completed(self, details):
+    def completed(self, details: provider.Details) -> provider.Details:
         if details.kind != "pr":
             return details
         pull = self.session.pull(details.repo, details.number)
         return replace(details, fork=pull.fork, sha=pull.sha, base=pull.base, head=pull.head)
 
-    def examine(self, target, details, upper, events=False, lower=None):
+    def examine(
+        self,
+        target: Target,
+        details: provider.Details,
+        upper: str,
+        events: bool = False,
+        lower: str | None = None,
+    ) -> list[str]:
         """The lines of a stamped item's changes dated before upper.
         An item of the start is compared with its start state, unless events is set;
         any other item is read through its events from since on.
         An `owner <login>` change counts whoever made it."""
+        assert self.began is not None and self.since is not None  # set by snapshot
         before = None if events else target.start.get(details.number)
         history = events or lower is not None
         changes = (
@@ -338,7 +363,9 @@ class Watch:
         )
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
-    def counting(self, details, changes):
+    def counting(
+        self, details: provider.Details, changes: Iterable[tuple[str, str | None, str | None]]
+    ) -> list[str]:
         return [
             what
             for what, writer, time in changes
@@ -346,7 +373,9 @@ class Watch:
             and (not self.peer(details, writer) or self.followed(details, time))
         ]
 
-    def compared(self, details, before, lower, upper):
+    def compared(
+        self, details: provider.Details, before: provider.Details, lower: str, upper: str
+    ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each change of details since its state before,
         with the events read from lower to upper.
         A box's writer is the editor who last checked it."""
@@ -372,10 +401,12 @@ class Watch:
                 ]
         return changes
 
-    def read_through(self, details, lower, upper, boxes):
+    def read_through(
+        self, details: provider.Details, lower: str, upper: str, boxes: bool
+    ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each change dated from lower to upper."""
         opener = self.trusted(details, details.author)
-        changes = (
+        changes: list[tuple[str, str | None, str | None]] = (
             [(f"opened by {self.named(details, details.author)}", details.author, details.created)]
             if opener and lower <= details.created < upper
             else []
@@ -398,7 +429,9 @@ class Watch:
             ]
         return changes
 
-    def handed(self, details, start, lower, upper):
+    def handed(
+        self, details: provider.Details, start: str | None, lower: str, upper: str
+    ) -> list[tuple[str, str | None]]:
         """[(`owner <login>`, writer)] for a core author's feature issue, with the agents' app,
         whose Owner line names the agents' bot at lower or in an edit from lower to upper
         and another login, or none, at upper.
@@ -426,22 +459,23 @@ class Watch:
                 then = named
         return [(f"owner {owner or 'none'}", editor)] if owned and not self.own(owner) else []
 
-    def peer(self, details, writer):
+    def peer(self, details: provider.Details, writer: str | None) -> bool:
         return (
             self.bot is not None
+            and writer is not None
             and is_bot(writer)
             and not self.own(writer)
             and self.trusted(details, writer)
         )
 
-    def followed(self, details, time=None):
+    def followed(self, details: provider.Details, time: str | None = None) -> bool:
         issue = self.feature(details)
         return issue is not None and any(
             self.owned_at(feature, time)
             for feature in [issue, *self.based(issue.repo).get(issue.key, ())]
         )
 
-    def owned_at(self, issue, time):
+    def owned_at(self, issue: provider.Details, time: str | None) -> bool:
         if time is None:
             return self.own(tracking.owner_of(issue.body))
         if issue.key not in self.histories:
@@ -450,7 +484,7 @@ class Watch:
             )
         return self.own(tracking.owner_of(body_at(*self.histories[issue.key], time)))
 
-    def feature(self, details):
+    def feature(self, details: provider.Details) -> provider.Details | None:
         if details.key not in self.feature_issues:
             if details.kind == "issue":
                 feature = (
@@ -464,10 +498,10 @@ class Watch:
             self.feature_issues[details.key] = feature
         return self.feature_issues[details.key]
 
-    def based(self, repo):
+    def based(self, repo: str) -> dict[tuple[str, int], list[provider.Details]]:
         if repo.lower() not in self.bases:
             issues, children = (
-                tracking.Issues(Listed(self.session, repo), [repo]),
+                tracking.Issues(cast("provider.Session", Listed(self.session, repo)), [repo]),
                 collections.defaultdict(list),
             )
             for feature in issues.features():
@@ -484,7 +518,7 @@ class Watch:
             self.bases[repo.lower()] = children
         return self.bases[repo.lower()]
 
-    def made(self, details, lower, upper):
+    def made(self, details: provider.Details, lower: str, upper: str) -> list[tuple[str, str, str]]:
         """[(what, actor, time)] of each event of the item that makes a change,
         dated from lower to upper."""
         changes = [
@@ -492,27 +526,39 @@ class Watch:
             for event in self.session.events(details.repo, details.number)
             if lower <= event.time < upper
         ]
-        return [change for change in changes if change[0]]
+        return [(what, actor, time) for what, actor, time in changes if what]
 
-    def by(self, details, what, writer, time):
+    def by(
+        self, details: provider.Details, what: str, writer: str | None, time: str | None
+    ) -> tuple[str, str | None, str | None]:
         """(what, writer, time); what names writer where writer is a bot
         or outside the core trust level."""
         if writer is None or not is_bot(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
 
-    def writer(self, details, login):
+    def writer(self, details: provider.Details, login: str) -> str:
         opener = not is_bot(login) and login.lower() == details.author.lower()
         return self.named(details, login, details.association if opener else "")
 
     @functools.cached_property
-    def bot(self):
-        return self.session.tokens.bot().lower() if self.session.app() else None
+    def bot(self) -> str | None:
+        return tracking.app_bot(self.session).lower() if self.session.app() else None
 
-    def own(self, writer):
+    def own(self, writer: str | None) -> bool:
         return writer is not None and self.bot is not None and writer.lower() == self.bot
 
-    def settle(self, details, checks, before, upper, lines, lower=None, was=None, readied=False):
+    def settle(
+        self,
+        details: provider.Details,
+        checks: provider.Checks,
+        before: provider.Checks | None,
+        upper: str,
+        lines: list[str],
+        lower: str | None = None,
+        was: provider.Details | None = None,
+        readied: bool = False,
+    ) -> provider.Checks:
         """checks as kept: a finish dated at or after upper stays pending, for the next lists.
         Appends the line of a ready PR's checks that finished since before, or at or after lower,
         or that failed before a draft PR (was) turned ready, or whose PR turned ready since lower
@@ -549,7 +595,7 @@ class Watch:
             lines.append(self.checks_line(details, checks))
         return checks
 
-    def counted(self, details, checks):
+    def counted(self, details: provider.Details, checks: provider.Checks) -> bool:
         if self.bot is None or any(
             target.prs is not None
             and details.number in target.prs
@@ -567,7 +613,7 @@ class Watch:
             details, checks.finished or None
         )
 
-    def checks_line(self, details, checks):
+    def checks_line(self, details: provider.Details, checks: provider.Checks) -> str:
         trusted = self.trusted(details, details.author) and not details.fork
         if checks.verdict == "conflicting":
             return self.line(details, self.conflict(details, trusted))
@@ -581,7 +627,7 @@ class Watch:
             fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
         return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
 
-    def conflict(self, details, named):
+    def conflict(self, details: provider.Details, named: bool) -> str:
         """named: the line gives the commands; a ready PR returns to draft first."""
         text = f"conflicts with {details.base}"
         if not named:
@@ -591,8 +637,9 @@ class Watch:
             return f"{text}; run `epc pr draft {items.fix_item(details, self.cwd)}`, then {merge}"
         return f"{text}; run {merge}"
 
-    def poll(self):
+    def poll(self) -> list[str]:
         """The lines of the changes; updates the targets once every read succeeds."""
+        assert self.window is not None  # set by begin
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
@@ -662,7 +709,13 @@ class Watch:
         return lines
 
 
-def targets_of(prs, repo_option, cwd, err, label="epc watch"):
+def targets_of(
+    prs: Sequence[str],
+    repo_option: str | None,
+    cwd: str | Path,
+    err: TextIO,
+    label: str = "epc watch",
+) -> list[tuple[provider.GitHub, Target]]:
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if prs:
         named = collections.OrderedDict()
@@ -699,6 +752,7 @@ def targets_of(prs, repo_option, cwd, err, label="epc watch"):
                 file=err,
             )
         else:
+            assert repo is not None
             out.append((host, Target(repo, None)))
     return out
 
@@ -707,7 +761,14 @@ class Waiter:
     """Reads through one Watch, waiting out a host failure and reading again;
     a refused token raises."""
 
-    def __init__(self, label, err, sleep, clock, schedule) -> None:
+    def __init__(
+        self,
+        label: str,
+        err: TextIO,
+        sleep: Callable[[float], object],
+        clock: Callable[[], float],
+        schedule: Callable[[float], float],
+    ) -> None:
         self.label, self.err, self.sleep, self.clock, self.schedule = (
             label,
             err,
@@ -715,12 +776,15 @@ class Waiter:
             clock,
             schedule,
         )
-        self.began, self.session, self.watch = clock(), None, None
+        self.began = clock()
+        # open sets both before any read.
+        self.session: provider.Session | None = None
+        self.watch: Watch | None = None
 
     def pause(self) -> None:
         self.sleep(self.schedule(self.clock() - self.began))
 
-    def attempt(self, action, *args):
+    def attempt(self, action: Callable[..., T], *args: object) -> T:
         noted = False
         while True:
             try:
@@ -728,6 +792,7 @@ class Waiter:
             except provider.HostError as error:
                 if error.status == 200 or (
                     error.status is not None
+                    and self.session is not None
                     and self.session.host.refused(error.status, error.headers)
                 ):
                     raise
@@ -736,55 +801,58 @@ class Waiter:
                     noted = True
                 self.pause()
 
-    def open(self, prs, repo_option, since, cwd):
+    def open(
+        self, prs: Sequence[str], repo_option: str | None, since: str | None, cwd: str | Path
+    ) -> list[str]:
         """The lines of the changes since the watch began, once its targets are read."""
         found = targets_of(prs, repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure(
                 "no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>"
             )
-        self.session = provider.session_of(found[0][0], cwd)
-        self.watch = Watch(self.session, since, cwd)
+        session = self.session = provider.session_of(found[0][0], cwd)
+        watch = self.watch = Watch(session, since, cwd)
         for _, target in found:
             try:
-                self.attempt(self.watch.snapshot, target)
+                self.attempt(watch.snapshot, target)
             except provider.HostError as error:
                 if prs or (
-                    error.status in (401, 403)
-                    and self.session.host.refused(error.status, error.headers)
+                    error.status in (401, 403) and session.host.refused(error.status, error.headers)
                 ):
                     raise
                 print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue
-            self.watch.targets.append(target)
-        if not self.watch.targets:
+            watch.targets.append(target)
+        if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
-        self.attempt(self.watch.note_features)
-        return self.attempt(self.watch.begin)
+        self.attempt(watch.note_features)
+        return self.attempt(watch.begin)
 
 
 def main(
-    prs=(),
-    repo_option=None,
-    since=None,
-    cwd=".",
-    out=sys.stdout,
-    err=sys.stderr,
-    sleep=time.sleep,
-    clock=time.monotonic,
-    schedule=interval,
+    prs: Sequence[str] = (),
+    repo_option: str | None = None,
+    since: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+    err: TextIO = sys.stderr,
+    sleep: Callable[[float], object] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    schedule: Callable[[float], float] = interval,
 ) -> int:
     """The exit status: 0 after a change, 1 on another host failure."""
     waiter = Waiter("epc watch", err, sleep, clock, schedule)
     try:
         lines = waiter.open(prs, repo_option, since, cwd)
+        watch = waiter.watch
+        assert watch is not None
         while not lines:
             waiter.pause()
-            lines = waiter.attempt(waiter.watch.poll)
+            lines = waiter.attempt(watch.poll)
     except (Failure, items.Failure, provider.HostError) as error:
         print(f"epc watch: {error}", file=err)
         return 1
     for line in lines:
         print(line, file=out)
-    print(f"since {waiter.watch.window}", file=out)
+    print(f"since {watch.window}", file=out)
     return 0

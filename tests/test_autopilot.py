@@ -584,6 +584,22 @@ class StateTest(PilotCase):
         self.assertEqual((run.status, run.ran()), (None, ["epc sync"]))
         self.assertFalse(checkout.exists())
 
+    def test_epc_autopilot_interrupted_before_the_watch_began_names_the_command_to_run_again(
+        self,
+    ) -> None:
+        def interrupt(*args) -> None:
+            signal.raise_signal(signal.SIGINT)
+
+        for since, rerun in (
+            (None, "epc autopilot"),
+            (at(-30), f"epc autopilot --since {at(-30)}"),
+        ):
+            with self.subTest(since=since), mock.patch.object(watch.Watch, "snapshot", interrupt):
+                run = self.pilot(since=since)
+                self.assertEqual(run.status, 0)
+                self.assertIn(f"`{rerun}`", run.lines[-1])
+                self.assertFalse(run.lines[-1].startswith("since "), run.lines)
+
     def test_epc_autopilot_passes_sigterm_to_the_running_step_and_exits_0(self) -> None:
         self.advance(fetch=False)
         started, stopped = self.ws / "started", self.ws / "stopped"

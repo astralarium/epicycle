@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN201
 """`epc next`: the steps the workspace's state calls for, in order."""
 
 from __future__ import annotations
@@ -8,6 +6,8 @@ import contextlib
 import shlex
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import TextIO
 
 from . import body
 from . import config
@@ -24,6 +24,11 @@ from .branches import has_ref
 from .workspace import Failure
 from .workspace import git
 
+if TYPE_CHECKING:
+    from collections.abc import Container
+    from collections.abc import Generator
+
+
 SYNC, REFRESH, DRAFT, CONTINUE, CONFLICT, CLEAN = range(1, 7)
 READY = "open"
 Unread = worktree.Unread
@@ -39,7 +44,9 @@ class Step:
     judgement  whether the orchestrator takes it
     """
 
-    def __init__(self, number, item, held, args, judgement=False) -> None:
+    def __init__(
+        self, number: int, item: str, held: str, args: list[str], judgement: bool = False
+    ) -> None:
         self.number, self.item, self.held, self.args, self.judgement = (
             number,
             item,
@@ -48,7 +55,7 @@ class Step:
             judgement,
         )
 
-    def command(self):
+    def command(self) -> str:
         return shlex.join(["epc", *self.args])
 
     def line(self) -> str:
@@ -56,7 +63,7 @@ class Step:
 
 
 @contextlib.contextmanager
-def unread(host):
+def unread(host: provider.GitHub) -> Generator[None]:
     try:
         yield
     except provider.HostError as error:
@@ -76,7 +83,16 @@ class Feature:
     tasks      the task worktrees of the feature
     """
 
-    def __init__(self, ws, repo, own, branch, root, session, tasks) -> None:
+    def __init__(
+        self,
+        ws: layout.Workspace,
+        repo: str,
+        own: str,
+        branch: str,
+        root: Path,
+        session: provider.Session,
+        tasks: list[layout.Place],
+    ) -> None:
         self.repo, self.own, self.branch, self.root, self.session, self.tasks = (
             repo,
             own,
@@ -86,13 +102,20 @@ class Feature:
             tasks,
         )
         self.primary = layout.path(ws, repo)
-        self.pull = self.issue = None
+        self.pull: provider.Details | None = None
+        self.issue: provider.Details | None = None
         self.owned = False
 
-    def ready(self):
+    @property
+    def opened_pull(self) -> provider.Details:
+        """pull, for a feature that holds one."""
+        assert self.pull is not None
+        return self.pull
+
+    def ready(self) -> bool:
         return self.pull is not None and self.pull.state == READY
 
-    def merging(self):
+    def merging(self) -> bool:
         return any(place.task == worktree.MERGE_TASK for place in self.tasks)
 
 
@@ -103,7 +126,14 @@ class Epic:
     patches  the open PRs naming the epic that no feature claims
     """
 
-    def __init__(self, session, issue, subs, found, patches) -> None:
+    def __init__(
+        self,
+        session: provider.Session,
+        issue: provider.Details,
+        subs: list[provider.Details],
+        found: dict[tuple[str, int], list[provider.Details]],
+        patches: list[provider.Details],
+    ) -> None:
         self.session, self.issue, self.subs, self.found, self.patches = (
             session,
             issue,
@@ -113,7 +143,7 @@ class Epic:
         )
         self.pulls = epic.ordered(found, subs, patches)
 
-    def contains(self, pull):
+    def contains(self, pull: provider.Details) -> bool:
         return any(held.key == pull.key for held in self.pulls)
 
 
@@ -122,23 +152,23 @@ class Move:
     the branch to name in the command (None for the base),
     its tip and the paths it conflicts in."""
 
-    def __init__(self, name, argument, tip, paths) -> None:
+    def __init__(self, name: str, argument: str | None, tip: str, paths: list[str]) -> None:
         self.name, self.argument, self.tip, self.paths = name, argument, tip, paths
 
 
 class Reading:
     """The host's and the workspace's state, read once."""
 
-    def __init__(self, ws) -> None:
+    def __init__(self, ws: layout.Workspace) -> None:
         self.ws, self.sessions, self.cache = ws, {}, {}
 
-    def session(self, host):
+    def session(self, host: provider.GitHub) -> provider.Session:
         if host.name not in self.sessions:
             with unread(host):
                 self.sessions[host.name] = provider.session_of(host, self.ws.root)
         return self.sessions[host.name]
 
-    def pulls(self, session, repo):
+    def pulls(self, session: provider.Session, repo: str) -> list[provider.Details]:
         """The open PRs of repo by a core author, not from a fork."""
         found = self.cache.setdefault(("pulls", repo.lower()), None)
         if found is None:
@@ -151,10 +181,10 @@ class Reading:
             self.cache[("pulls", repo.lower())] = found
         return found
 
-    def issues(self, session, repo):
+    def issues(self, session: provider.Session, repo: str) -> tracking.Issues:
         return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
 
-    def features(self):
+    def features(self) -> list[Feature]:
         places = list(layout.checkouts(self.ws))
         tasks = {}
         for place in places:
@@ -164,6 +194,8 @@ class Reading:
         for place in places:
             if place.kind != "feature" or place.task is not None:
                 continue
+            # A place of a kind is a checkout of a repo.
+            assert place.repo is not None and place.root is not None
             host, own = tracking.served(self.ws, place.repo)
             primary = layout.path(self.ws, place.repo)
             if host is None or not (primary / ".git").is_dir():
@@ -183,7 +215,7 @@ class Reading:
                 found.append(feature)
         return found
 
-    def load(self, feature) -> None:
+    def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         With the agents' app, a feature issue's Owner line names the bot,
         a patch's PR alone holds it;
@@ -202,9 +234,11 @@ class Reading:
                 feature.owned = feature.pull is not None
             else:
                 held = tracking.owner_of(feature.issue.body)
-                feature.owned = held is not None and held.lower() == session.tokens.bot().lower()
+                feature.owned = (
+                    held is not None and held.lower() == tracking.app_bot(session).lower()
+                )
 
-    def epics(self):
+    def epics(self) -> list[Epic]:
         """Each epic of an open milestone of the workspace's repos, as epc sync reads them."""
         found = []
         for host in provider.PROVIDERS:
@@ -232,7 +266,9 @@ class Reading:
                     found.append(held)
         return found
 
-    def epic_of(self, session, repo, number, repos):
+    def epic_of(
+        self, session: provider.Session, repo: str, number: int, repos: list[str]
+    ) -> Epic | None:
         """The epic's issue, sub-issues and open PRs; None for a PR,
         an issue of an author outside the core trust level or one the host lacks.
         Reads two lists in place of one for each sub-issue:
@@ -263,7 +299,7 @@ class Reading:
         return Epic(session, issue, subs, found, patches)
 
 
-def listed_merges(text):
+def listed_merges(text: str) -> list[str]:
     """The entries of the Merge next list in the lists of an epic's body."""
     out, inside = [], False
     for line in (body.marked(text, epic.MARKER) or "").replace("\r\n", "\n").split("\n"):
@@ -274,7 +310,7 @@ def listed_merges(text):
     return out
 
 
-def refreshes(ws, epics):
+def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
     return [
         Step(
             REFRESH,
@@ -287,11 +323,13 @@ def refreshes(ws, epics):
     ]
 
 
-def epic_of(epics, pull):
+def epic_of(epics: list[Epic], pull: provider.Details) -> Epic | None:
     return next((held for held in epics if held.contains(pull)), None)
 
 
-def ready_ahead(feature, epics, pulls):
+def ready_ahead(
+    feature: Feature, epics: list[Epic], pulls: list[provider.Details]
+) -> list[provider.Details]:
     """The ready PRs of the feature's repo ahead of it in the merge order of its epic:
     for a PR its place in the order, else its feature issue's place among the epic's sub-issues."""
     for held in epics:
@@ -315,7 +353,9 @@ def ready_ahead(feature, epics, pulls):
     return []
 
 
-def moves(ws, feature, ahead, left=()):
+def moves(
+    ws: layout.Workspace, feature: Feature, ahead: list[provider.Details], left: Container[str] = ()
+) -> list[Move]:
     """The moved heads the feature takes,
     its base first then the PRs of ahead whose head the primary holds:
     each head holding commits the feature lacks, with the paths it conflicts in.
@@ -360,10 +400,10 @@ def moves(ws, feature, ahead, left=()):
     ]
 
 
-def next_to_merge(feature, epics):
+def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
     """Whether the feature's draft PR is the first draft of its repo in its epic's merge order,
     or outside any epic."""
-    held = epic_of(epics, feature.pull)
+    held = epic_of(epics, feature.opened_pull)
     if held is None:
         return True
     drafts = [
@@ -371,10 +411,10 @@ def next_to_merge(feature, epics):
         for pull in held.pulls
         if pull.state == "draft" and pull.repo.lower() == feature.own.lower()
     ]
-    return drafts[0].key == feature.pull.key
+    return drafts[0].key == feature.opened_pull.key
 
 
-def takes_clean(feature, epics):
+def takes_clean(feature: Feature, epics: list[Epic]) -> bool:
     """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
     no finish is under way, and it is at its start (no PR, no task branch)
     or its draft PR is next to merge."""
@@ -395,7 +435,9 @@ def takes_clean(feature, epics):
     )
 
 
-def merge_args(ws, feature, argument, clean):
+def merge_args(
+    ws: layout.Workspace, feature: Feature, argument: str | None, clean: bool
+) -> list[str]:
     named = ["--repo", feature.repo] if len(ws.repos) > 1 else []
     return [
         "worktree",
@@ -407,12 +449,12 @@ def merge_args(ws, feature, argument, clean):
     ]
 
 
-def drafts(ws, feature, epics):
+def drafts(ws: layout.Workspace, feature: Feature, epics: list[Epic]) -> list[Step]:
     """The step returning a ready PR to draft, where epc pr ready would refuse it
     or its base conflicts with it."""
     session = feature.session
     with unread(session.host):
-        pull = session.details(feature.own, feature.pull.number)
+        pull = session.details(feature.own, feature.opened_pull.number)
         reasons = list(items.held(session, pull, ws.root)[0])
     base = next(iter(moves(ws, feature, [])), None)
     if base is not None and base.paths:
@@ -423,7 +465,13 @@ def drafts(ws, feature, epics):
     return [Step(DRAFT, pull.reference, held, ["pr", "draft", tracking.fix_item(ws, pull)])]
 
 
-def merges(ws, feature, epics, ahead, left=()):
+def merges(
+    ws: layout.Workspace,
+    feature: Feature,
+    epics: list[Epic],
+    ahead: list[provider.Details],
+    left: Container[str] = (),
+) -> list[Step]:
     """Steps 4 to 6 of a feature whose PR is a draft or which has none."""
     if feature.merging():
         return [
@@ -462,7 +510,7 @@ def merges(ws, feature, epics, ahead, left=()):
     return out
 
 
-def due(ws):
+def due(ws: layout.Workspace) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their numbers.
     Reads the host and origin and writes nothing; a host or an origin left unread raises Failure.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
@@ -475,7 +523,7 @@ def due(ws):
         ) from None
 
 
-def plan(ws):
+def plan(ws: layout.Workspace) -> list[Step]:
     reading = Reading(ws)
     features = reading.features()
     epics = reading.epics()
@@ -522,7 +570,7 @@ def plan(ws):
             found = drafts(ws, feature, epics)
             steps += found
             if found:
-                named.add(feature.pull.head)
+                named.add(feature.opened_pull.head)
     for feature in owned:
         if not feature.ready():
             steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo], named)
@@ -531,7 +579,7 @@ def plan(ws):
     return sorted(steps, key=lambda step: step.number)
 
 
-def main(cwd=None, out=sys.stdout) -> int:
+def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)

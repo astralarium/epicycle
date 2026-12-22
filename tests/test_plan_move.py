@@ -448,6 +448,18 @@ class PlanMoveTest(PlanMoveCase):
         self.assertIn("; run `epc plan move 20 --epic 33` again\n", run.stdout)
         self.assertEqual(self.subs(), [11, 12, 13, 20])
 
+    def test_epc_plan_move_refuses_an_empty_epic_or_before_in_one_line(self) -> None:
+        for args, flag in (
+            (("--epic", ""), "--epic"),
+            (("--epic", "", "--before", "13"), "--epic"),
+            (("--epic", "33", "--before", ""), "--before"),
+        ):
+            with self.subTest(args=args):
+                run = self.epc("plan", "move", "20", *args, ok=False)
+                self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+                self.assertIn(f"{flag} is empty", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_plan_move_refuses_before_with_backlog_a_before_outside_the_epic_and_a_closed_issue(
         self,
     ) -> None:

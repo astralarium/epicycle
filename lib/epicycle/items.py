@@ -1,5 +1,3 @@
-# ty: ignore
-# ruff: noqa: ANN001, ANN002, ANN201, ANN204
 """epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
 
 from __future__ import annotations
@@ -8,12 +6,19 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import TextIO
 
 from epicycle import body
 from epicycle import config
 from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Sequence
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -23,7 +28,7 @@ class Failure(workspace.Failure):
     """A refusal or host failure; the command exits 1."""
 
 
-def default_repo(cwd):
+def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
     """(host, owner/repo) of a bare number: the checkout's origin, else the workspace's one repo."""
     root = layout.checkout_root(Path(cwd))
     if root is not None:
@@ -34,6 +39,7 @@ def default_repo(cwd):
                 f"the origin of {root}, {url or 'unset'}, is on a host epc has no provider for; "
                 "name the item as <owner>/<repo>#<n>"
             )
+        assert repo is not None
         return host, repo
     held = layout.find_workspace(Path(cwd))
     if held is None:
@@ -49,12 +55,15 @@ def default_repo(cwd):
         name, (host, repo) = origins[0]
         if host is None:
             raise Failure(f"the origin of the repo {name} is on a host epc has no provider for")
+        assert repo is not None
         return host, repo
     listed = ", ".join(repo or name for name, (_, repo) in origins) or "none"
     raise Failure(f"the workspace holds several repos, {listed}; pass -R <owner>/<repo>")
 
 
-def resolve(text, repo_option, cwd):
+def resolve(
+    text: str, repo_option: str | None, cwd: str | Path
+) -> tuple[provider.GitHub, str, int]:
     """(host, owner/repo, number) of the item text names."""
     try:
         host, repo, number = provider.parse_name(text)
@@ -71,25 +80,25 @@ def resolve(text, repo_option, cwd):
     return host or provider.PROVIDERS[0], repo, number
 
 
-def fence(text):
+def fence(text: str) -> list[str]:
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     mark = "`" * max(3, longest + 1)
     return [mark, *text.rstrip("\n").split("\n"), mark]
 
 
-def plural(count, noun) -> str:
+def plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def labelled(author, trust) -> str:
+def labelled(author: str, trust: str) -> str:
     return f"{author} ({trust})"
 
 
-def located(part):
+def located(part: provider.Part) -> bool:
     return part.kind == "review comment" and bool(part.note)
 
 
-def heading(part, trust, shown=False) -> str:
+def heading(part: provider.Part, trust: str, shown: bool = False) -> str:
     if part.id:
         note = f" {part.id}" + (f" replying to {part.reply_to}" if part.reply_to else "")
     else:
@@ -98,7 +107,7 @@ def heading(part, trust, shown=False) -> str:
     return f"{part.kind}{note} by {labelled(part.author, trust)} at {part.time}{where}"
 
 
-def threaded(parts):
+def threaded(parts: list[provider.Part]) -> list[provider.Part]:
     """parts with each reply after the last part of its thread,
     where the thread's first comment is among them."""
     firsts = {part.id for part in parts if part.id and not part.reply_to}
@@ -114,7 +123,9 @@ def threaded(parts):
     ]
 
 
-def render(details, parts, trust):
+def render(
+    details: provider.Details, parts: list[provider.Part], trust: Callable[[str, str], str]
+) -> list[str]:
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
     A review comment's file and line, which the head branch's pushers chose,
@@ -163,7 +174,13 @@ def render(details, parts, trust):
     return lines
 
 
-def view(kind, text, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def view(
+    kind: str,
+    text: str,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
     host, repo, number = resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
@@ -190,10 +207,13 @@ class Edit:
     naming reference where given.
     result: what the last call returned past the text."""
 
-    def __init__(self, reference, edit, *args) -> None:
-        self.reference, self.edit, self.args, self.result = reference, edit, args, ()
+    def __init__(
+        self, reference: str | None, edit: Callable[..., str | tuple[Any, ...]], *args: object
+    ) -> None:
+        self.reference, self.edit, self.args = reference, edit, args
+        self.result: Sequence[Any] = ()
 
-    def __call__(self, text):
+    def __call__(self, text: str) -> str:
         try:
             out = self.edit(text, *self.args)
         except ValueError as error:
@@ -203,7 +223,7 @@ class Edit:
         return out
 
 
-def one_line(value, flag, what):
+def one_line(value: str | None, flag: str, what: str) -> str:
     """Refuses an empty value or several lines. what: what flag takes."""
     held = (value or "").strip()
     if not held or "\n" in held:
@@ -211,7 +231,7 @@ def one_line(value, flag, what):
     return held
 
 
-def file_text(path, what):
+def file_text(path: str | Path, what: str) -> str:
     """Refuses an unreadable or blank file. what: what the file holds."""
     try:
         text = Path(path).read_text(encoding="utf-8")
@@ -225,7 +245,9 @@ def file_text(path, what):
     return text
 
 
-def comment_reason(session, item, reason, rerun, out) -> None:
+def comment_reason(
+    session: provider.Session, item: provider.Details, reason: str, rerun: str, out: TextIO
+) -> None:
     """Comments reason on item unless a core author's comment holds it; prints which.
     rerun: the command a host failure tells the user to run."""
     try:
@@ -252,11 +274,11 @@ def comment_reason(session, item, reason, rerun, out) -> None:
     )
 
 
-def assigned(details, login):
+def assigned(details: provider.Details, login: str) -> bool:
     return login.lower() in (held.lower() for held in details.assignees)
 
 
-def item_name(name, flag, usage):
+def item_name(name: str | None, flag: str, usage: str) -> str:
     """Refuses an empty name, several lines, a name holding ** and a name ending in . or :."""
     name = (name or "").strip()
     if not name:
@@ -268,20 +290,20 @@ def item_name(name, flag, usage):
     return name
 
 
-def fix_item(details, cwd):
+def fix_item(details: provider.Details, cwd: str | Path) -> str:
     """The name of details a fix's epc command takes, as tracking.fix_item gives it:
     a bare number in a workspace of one repo whose origin holds it, else <owner>/<repo>#<n>."""
     from epicycle import tracking
 
     root = layout.find_workspace(Path(cwd))
     ws = config.load_workspace(root) if root is not None else None
-    served = [tracking.served(ws, name)[1] or "" for name in ws.repos] if ws else []
-    if len(served) == 1 and served[0].lower() == details.repo.lower():
+    served = [tracking.served(ws, name)[1] for name in ws.repos] if ws else []
+    if ws is not None and len(served) == 1 and served[0].lower() == details.repo.lower():
         return tracking.fix_item(ws, details)
     return details.reference
 
 
-def merge_command(details, cwd):
+def merge_command(details: provider.Details, cwd: str | Path) -> str:
     """The `epc worktree merge` of details' head, with --repo in a workspace of several repos."""
     from epicycle import tracking
 
@@ -292,13 +314,22 @@ def merge_command(details, cwd):
         named = [
             name
             for name in ws.repos
-            if (tracking.served(ws, name)[1] or "").lower() == details.repo.lower()
+            if tracking.served(ws, name)[1].lower() == details.repo.lower()
         ]
         named = ["--repo", named[0]] if named else []
     return "`" + shlex.join(["epc", "worktree", "merge", details.head, *named]) + "`"
 
 
-def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
+def opened(
+    session: provider.Session,
+    kind: str,
+    repo: str,
+    number: int,
+    command: str,
+    cwd: str | Path,
+    on_pr: Callable[[provider.Details], str] | None = None,
+    usage: str | None = None,
+) -> provider.Details:
     """Refuses another kind (a PR names on_pr(details) where given, an issue names usage)
     and an item opened by an author outside the core trust level."""
     details = session.details(repo, number)
@@ -325,7 +356,7 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     return details
 
 
-def decision_holder(session, details):
+def decision_holder(session: provider.Session, details: provider.Details) -> provider.Details:
     """The item whose Decisions hold an answer given on details:
     for a feature's PR, its feature issue, as review finds it;
     for a patch's PR or an issue, itself."""
@@ -345,7 +376,14 @@ def decision_holder(session, details):
         raise Failure(str(error)) from None
 
 
-def write_decision(session, holder, name, text, topic, out) -> None:
+def write_decision(
+    session: provider.Session,
+    holder: provider.Details,
+    name: str,
+    text: str,
+    topic: str | None,
+    out: TextIO,
+) -> None:
     written = session.edit_body(
         holder.repo, holder.number, Edit(holder.reference, body.put_decision, name, text, topic)
     )
@@ -353,16 +391,16 @@ def write_decision(session, holder, name, text, topic, out) -> None:
 
 
 def needs(
-    kind,
-    item,
-    ask=None,
-    done=None,
-    text=None,
-    topic=None,
-    repo_option=None,
-    assign=False,
-    cwd=".",
-    out=sys.stdout,
+    kind: str,
+    item: str,
+    ask: str | None = None,
+    done: str | None = None,
+    text: str | None = None,
+    topic: str | None = None,
+    repo_option: str | None = None,
+    assign: bool = False,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
 ) -> int:
     """Refuses, before any write, an item whose body tracking.owned_body refuses.
     ask: lists text as the item named ask, unchecked, under Needs attention of the PR or issue
@@ -399,9 +437,9 @@ def needs(
         if done is not None
         else None
     )
-    if ask is not None and text is None:
-        raise Failure("the item's text is empty; pass --ask <name> <text>")
     if ask is not None:
+        if text is None:
+            raise Failure("the item's text is empty; pass --ask <name> <text>")
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
     from epicycle import tracking
 
@@ -428,6 +466,7 @@ def needs(
             if probe.result[1] == 0:
                 needed_user(session)
             if text is not None:
+                assert name is not None
                 write_decision(session, decision_holder(session, details), name, text, topic, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
@@ -463,7 +502,7 @@ def needs(
     return 0
 
 
-def needed_user(session):
+def needed_user(session: provider.Session) -> str:
     """The user's login; refuses where the token names none."""
     user = session.user
     if user is None:
@@ -471,7 +510,7 @@ def needed_user(session):
     return user
 
 
-def hand(session, details, out) -> None:
+def hand(session: provider.Session, details: provider.Details, out: TextIO) -> None:
     """Writes nothing where the user is assigned already."""
     user = needed_user(session)
     if assigned(details, user):
@@ -481,12 +520,20 @@ def hand(session, details, out) -> None:
     print(f"{details.reference} assigned {user}", file=out)
 
 
-def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def decide(
+    item: str,
+    name: str,
+    path: str | Path,
+    topic: str | None = None,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
     name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull) -> str:
+    def on_pr(pull: provider.Details) -> str:
         holder = decision_holder(session, pull)
         rest = shlex.join(
             [name, "--file", str(path), *(["--topic", topic] if topic is not None else [])]
@@ -521,7 +568,7 @@ class Sections:
     Refuses a section epc writes, an unknown or repeated section, text before the first section,
     a Decision with no name or a repeated name, and a Closes, Feature or Epic line."""
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: str | Path) -> None:
         from epicycle import epic
         from epicycle import membership
 
@@ -582,7 +629,7 @@ class Sections:
                 "- **<name>.** <text>"
             )
 
-    def __call__(self, text, review=None, topic=None):
+    def __call__(self, text: str, review: list[str] | None = None, topic: str | None = None) -> str:
         """text with these sections, and Needs attention where text lacks one.
         These Decisions replace those of their names; a new one goes in the topic group topic names.
         review, where given, becomes the Review."""
@@ -595,14 +642,14 @@ class Sections:
             text = body.put_decision(text, name, held, topic)
         return text if review is None else body.with_section(text, REVIEW, review)
 
-    def names(self):
+    def names(self) -> list[str]:
         return [
             *(name for name in WRITTEN[:2] if name in self.sections),
             *(f"Decision {name}" for name in self.decisions),
         ]
 
 
-def review_lines(rounds, documented=()):
+def review_lines(rounds: list[dict[str, Any]], documented: Sequence[str] = ()) -> list[str]:
     """The lines of a PR's Review: the feature review's rounds with each ruling and reason,
     then documented, the findings ruled documented, from review.documented."""
     from epicycle import review
@@ -610,11 +657,18 @@ def review_lines(rounds, documented=()):
     return review.round_lines(rounds, item="- ") + list(documented)
 
 
-def review_words(rounds) -> str:
+def review_words(rounds: Sequence[dict[str, Any]]) -> str:
     return f"Review of {plural(len(rounds), 'round')}" if rounds else "no Review"
 
 
-def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def pr_body(
+    item: str,
+    path: str | Path,
+    topic: str | None = None,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
     """Refuses Decisions for a feature's PR; its issue holds them.
     The Review comes from the feature review's record."""
     sections = Sections(path)
@@ -663,7 +717,7 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout) -
     return 0
 
 
-def base_pull(session, pull):
+def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
     """The open PR of the base branch of pull; None for a PR into the default branch."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
         return None
@@ -677,7 +731,7 @@ def base_pull(session, pull):
     )
 
 
-def unopened_base(session, pull) -> str:
+def unopened_base(session: provider.Session, pull: provider.Details) -> str:
     from epicycle import tracking
 
     feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
@@ -689,7 +743,9 @@ def unopened_base(session, pull) -> str:
     return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open the PR of {pull.base}"
 
 
-def held(session, pull, cwd):
+def held(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> tuple[list[str], list[dict[str, Any]], provider.Checks]:
     """(gates, rounds, checks): the gates epc pr ready refuses pull on, each naming its fix,
     the feature review's rounds they read and pull's head checks.
     The gates: review.ready_gates, read in the workspace holding cwd;
@@ -722,7 +778,7 @@ def held(session, pull, cwd):
     return gates, rounds, checks
 
 
-def task_gates(pull, cwd):
+def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
     """One gate for each task worktree of pull's feature standing in the workspace holding cwd,
     naming the finish and the cancel that clear it,
     or for a merge under way the continue and the abort.
@@ -742,6 +798,8 @@ def task_gates(pull, cwd):
     for place in layout.checkouts(ws):
         if place.kind != "task" or place.repo != repo or place.folder != folder:
             continue
+        # A task checkout in a branch folder has its task folder.
+        assert place.task is not None
         task = (
             worktree.MERGE_TASK
             if place.task == worktree.MERGE_TASK
@@ -756,7 +814,9 @@ def task_gates(pull, cwd):
     return out
 
 
-def ready(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def ready(
+    item: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
+) -> int:
     """Marks the PR named item ready.
     Needs: a body passing tracking.owned_body and the gates held names.
     Then a draft or DRAFT_PREFIX title becomes ready;
@@ -809,7 +869,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
             file=out,
         )
         user = session.user
-        line = body.ready_line(base and base.number, approves(details, user))
+        line = body.ready_line(base.number if base else None, approves(details, user))
         lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
         edit = Edit(details.reference, readied, line, lines)
         if session.edit_body(repo, number, edit):
@@ -833,7 +893,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
     return 0
 
 
-def request_review(session, pull, user, cwd, out) -> None:
+def request_review(
+    session: provider.Session, pull: provider.Details, user: str, cwd: str | Path, out: TextIO
+) -> None:
     """Requests user's review of the ready PR pull;
     writes nothing where the request is pending or user opened pull.
     A failed request refuses and names the command to run again."""
@@ -855,7 +917,7 @@ def request_review(session, pull, user, cwd, out) -> None:
     print(f"{pull.reference} requested the review of {user}", file=out)
 
 
-def readied(text, attention, lines):
+def readied(text: str, attention: str, lines: list[str]) -> tuple[str, bool, bool]:
     """(text with Needs attention set to attention and Review to lines, whether Needs attention
     changed, whether Review changed)."""
     marked = body.put_ready(text, attention)
@@ -863,14 +925,14 @@ def readied(text, attention, lines):
     return reviewed, marked != text, reviewed != marked
 
 
-def approves(pull, user):
+def approves(pull: provider.Details, user: str | None) -> bool:
     """Whether user approves pull before its merge:
     another login opened pull, compared without case.
     user is the user's login, None where it went unread."""
     return user is not None and pull.author.lower() != user.lower()
 
 
-def feature_of(session, pull):
+def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
     """The feature issue of pull: the one its Closes or Feature line names,
     else its branch's in its repo;
     None for a patch's PR."""
@@ -881,7 +943,7 @@ def feature_of(session, pull):
     return found or tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
 
 
-def in_review(session, pull) -> None:
+def in_review(session: provider.Session, pull: provider.Details) -> None:
     """Moves the status of pull's feature issue to In review, best effort."""
     try:
         found = feature_of(session, pull)
@@ -891,13 +953,22 @@ def in_review(session, pull) -> None:
         pass
 
 
-def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def reply(
+    item: str,
+    comment: int,
+    text: str | None = None,
+    file: str | Path | None = None,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
     """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
     prints the reply's URL.
     Refuses an id naming no review comment of that PR."""
     if (text is None) == (file is None):
         raise Failure("pass the reply's <text> or --file <file>, not both or neither")
     text = file_text(file, "the reply") if file is not None else text
+    assert text is not None
     if not text.strip():
         raise Failure("the reply's text is empty; pass <text> or --file <file>")
     host, repo, number = resolve(item, repo_option, cwd)
@@ -916,7 +987,9 @@ def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sy
     return 0
 
 
-def draft(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
+def draft(
+    item: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
+) -> int:
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body; a draft PR passes unchanged.
@@ -986,7 +1059,9 @@ def draft(item, repo_option=None, cwd=".", out=sys.stdout) -> int:
     return 0
 
 
-def check_assignees(session, repos, out=sys.stdout):
+def check_assignees(
+    session: provider.Session, repos: list[str], out: TextIO = sys.stdout
+) -> list[str]:
     """Prints each open issue and PR of repos, opened by a core author,
     whose Needs attention holds no unchecked item while the user is assigned, with its fix.
     An item without a list stays unnamed; so does one with an unchecked item and the user
