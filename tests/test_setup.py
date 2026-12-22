@@ -144,13 +144,12 @@ ADMIN_READ = {
 
 
 TMP: Path
-TEMPLATE: Path | None
+TEMPLATE: Path | None = None
 
 
 def setUpModule() -> None:
-    global TMP, TEMPLATE
+    global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-setup-test.")).resolve()
-    TEMPLATE = None
     test_epicycle.setUpModule()
 
 
@@ -161,13 +160,13 @@ def tearDownModule() -> None:
 
 def template() -> Path:
     """The folder holding ws/ and cache/ that each WorkspaceTestCase copies,
-    built at the first call.
+    built at the first call under test_epicycle's temporary folder, and again once that is gone.
     Its workspace root holds no harness: a harness names the lock folder of its cache.
     """
     global TEMPLATE
-    if TEMPLATE is None:
+    if TEMPLATE is None or not TEMPLATE.is_dir():
         builder = KitTest()
-        builder.dir = TMP / "template"
+        builder.dir = test_epicycle.TMP.resolve() / "template"
         builder.dir.mkdir()
         builder.env = test_epicycle.served(
             test_epicycle.REMOTE, test_epicycle.ARCHIVES, builder.dir / "cache"
@@ -1571,7 +1570,14 @@ class WorkspaceTestCase(KitTest):
         data["repos"][name]["remotes"]["origin"] = url
         self.write_config(data)
 
-    def unmanaged(self, name: str, url: str | None = None, **repo: Any) -> Path:
+    def unmanaged(self, *names: str, url: str | None = None, **repo: Any) -> Path:
+        """The last name's checkout; writes the harness once, after the last."""
+        for name in names:
+            path = self.clone_unmanaged(name, url, **repo)
+        self.harness(self.primary)
+        return path
+
+    def clone_unmanaged(self, name: str, url: str | None, **repo: Any) -> Path:
         url = url or f"https://github.com/alice/{name}.git"
         if "github.com" in url:
             self.host.repo(f"alice/{name}", **repo)
@@ -1584,7 +1590,6 @@ class WorkspaceTestCase(KitTest):
         data = self.config()
         data["repos"][name] = {"remotes": {"origin": url}}
         self.write_config(data)
-        self.harness(self.primary)
         return self.ws / "main" / name
 
     def run_setup(
@@ -1746,8 +1751,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_with_a_repo_holding_two_open_adoption_issues_prints_the_status_and_stops_in_one_line_naming_both_exit_1_asking_no_question(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("lib", 6)
         result = self.stopped()
@@ -1800,8 +1804,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_names_every_repo_holding_several_open_adoption_issues_in_its_stop(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         for name, number in (("lib", 5), ("lib", 6), ("web", 3), ("web", 4)):
             self.adoption(name, number)
         result = self.stopped()
@@ -1845,8 +1848,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         )
 
     def test_epc_setup_lists_a_repo_with_its_open_adoption_issues_url(self) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web", 6)
         self.task_branch("lib", "5.1")
@@ -1866,8 +1868,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_with_each_adoption_task_committed_asks_no_question_and_names_the_deliver_skills_step(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         self.task_branch("lib", "5.1")
@@ -2030,8 +2031,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_asks_per_adoptable_repo_whether_to_adopt_it_defaulting_to_adopt(
         self,
     ) -> None:
-        for name in ("lib", "web"):
-            self.unmanaged(name)
+        self.unmanaged("lib", "web")
         self.unmanaged("fork", fork=True)
         asked = [line for line in self.questions(self.setup()) if line.endswith(".adopt")]
         self.assertEqual(
@@ -2058,8 +2058,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_asks_each_adopted_repos_check_and_checkout_setup_defaulting_to_none(
         self,
     ) -> None:
-        for name in ("lib", "web"):
-            self.unmanaged(name)
+        self.unmanaged("lib", "web")
         keys = [
             line.rpartition(". Key: ")[0].rpartition("Default: ")[2]
             + " "
@@ -2169,8 +2168,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_plan_names_each_repos_remaining_adoption_steps_where_one_repos_pr_merged_and_anothers_is_open(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         self.feature_pull("alice/lib", 6, merged=True)
@@ -2424,8 +2422,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_asks_to_adopt_a_repo_without_an_adoption_issue_defaulting_to_adopt_beside_a_repo_whose_adoption_is_under_way(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.feature_pull("alice/lib", 6, draft=True)
         out = self.setup()
@@ -2492,8 +2489,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_plan_refuses_adopt_false_for_a_repo_with_an_open_adoption_issue_naming_end(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         before = snapshot(self.ws)
@@ -2536,8 +2532,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                 self.assertEqual(out.splitlines()[-1], f"Next, {setup.REVIEW_DELIVER}")
 
     def test_epc_setup_plan_names_a_check_commit_held_alone(self) -> None:
-        self.unmanaged("lib")
-        self.unmanaged("web")
+        self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         path = self.task_branch("lib", "5.1")
@@ -2558,8 +2553,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_plan_refuses_in_one_line_naming_the_committed_check_adopt_keys_the_task_branchs_commit_overrides(
         self,
     ) -> None:
-        self.unmanaged("lib")
-        web = self.unmanaged("web")
+        web = self.unmanaged("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         git("branch", "chore/epicycle", cwd=web)
@@ -2636,7 +2630,14 @@ class AdoptTestCase(WorkspaceTestCase):
         run("git", "remote", "set-head", "origin", "main", cwd=self.primary, env=self.env)
         run("git", "branch", "--set-upstream-to", "origin/main", cwd=self.primary, env=self.env)
 
-    def adoptable(self, name: str, default: str = "main") -> Path:
+    def adoptable(self, *names: str, default: str = "main") -> Path:
+        """The last name's checkout; writes the harness once, after the last."""
+        for name in names:
+            path = self.clone_adoptable(name, default)
+        self.harness(self.primary)
+        return path
+
+    def clone_adoptable(self, name: str, default: str) -> Path:
         source = self.dir / "sources" / name
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         (source / "README.md").write_text(f"# {name}\n")
@@ -2654,7 +2655,6 @@ class AdoptTestCase(WorkspaceTestCase):
         data = self.config()
         data["repos"][name] = {"remotes": {"origin": url}}
         self.write_config(data)
-        self.harness(self.primary)
         return self.ws / "main" / name
 
     def apply(
@@ -2772,8 +2772,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_plan_names_the_install_page_for_each_repo_the_apps_installation_leaves_out(
         self,
     ) -> None:
-        for name in ("lib", "web", "api"):
-            self.adoptable(name)
+        self.adoptable("lib", "web", "api")
         self.host.app(installed=["alice/consumer", "alice/api"])
         out = self.setup("--plan", answers=adopting("lib,web,api"))
         lines = out.splitlines()
@@ -2836,8 +2835,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_opens_each_adoption_issue_with_needs_attention_reading_nothing_agents_are_working(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("web,lib"))
         for name in ("lib", "web"):
             with self.subTest(name=name):
@@ -2854,8 +2852,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_opens_an_adoption_issue_in_each_adopted_repo_titled_for_chore_epicycle_holding_needs_attention_and_one_task_line_adopt_the_epicycle_workflow_in_progress_and_naming_no_other_repo(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         result = self.apply(adopting("web,lib"))
         for name, other in (("lib", "web"), ("web", "lib")):
             with self.subTest(name=name):
@@ -2880,8 +2877,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_starts_each_adoption_task_through_epc_task_start_its_line_in_progress(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         result = self.apply(adopting("lib,web"))
         for name in ("lib", "web"):
             with self.subTest(name=name):
@@ -2895,8 +2891,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_adopting_two_repos_whose_issues_are_each_1_adds_the_task_folders_lib_1_1_and_web_1_1(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         self.assertEqual(
             sorted(path.name for path in (self.ws / ".tasks" / "chore-epicycle").iterdir()),
@@ -3062,8 +3057,7 @@ class AdoptTest(AdoptTestCase):
         )
 
     def test_epc_setup_apply_rerun_reuses_each_repos_open_adoption_issue(self) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib"))
         self.apply(adopting("lib,web"))
         self.apply(adopting("lib,web"))
@@ -3074,8 +3068,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_adopting_a_repo_beside_one_whose_adoption_is_under_way_opens_the_new_repos_issue_alone_and_leaves_the_other_as_it_was(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib"))
         before = dict(self.issue())
         writes = len(self.host.writes)
@@ -3138,8 +3131,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_rerun_with_each_adoption_task_committed_changes_nothing_and_closes_with_the_same_step(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         first = self.apply(adopting("lib,web", lib="true"))
         before, writes = snapshot(self.ws), len(self.host.writes)
         result = self.apply(adopting("lib,web", lib="true"))
@@ -3167,9 +3159,8 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_takes_no_step_for_a_repo_the_json_leaves_out_or_whose_adopt_is_false(
         self,
     ) -> None:
-        self.adoptable("lib")
-        web = self.adoptable("web")
-        doc = self.adoptable("doc")
+        doc = self.adoptable("lib", "web", "doc")
+        web = self.ws / "main" / "web"
         self.apply({"repos": {"lib": {"adopt": {}}, "web": {"adopt": False}}})
         self.assertIn("lib#1.1 Adopt the epicycle workflow", self.issue()["body"])
         for name, primary in (("web", web), ("doc", doc)):
@@ -3183,8 +3174,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_takes_no_step_for_a_repo_with_an_open_adoption_issue_the_answers_leave_out(
         self,
     ) -> None:
-        self.adoptable("lib")
-        web = self.adoptable("web")
+        web = self.adoptable("lib", "web")
         self.adoption("web", 1, status="Planned")
         writes = len(self.host.writes)
         result = self.apply(adopting("lib"))
@@ -3211,8 +3201,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_refuses_in_one_line_naming_epc_setup_plan_where_a_repo_the_json_adopts_can_adopt_no_longer(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         self.host.answers["/repos/alice/web"]["fork"] = True
@@ -3228,8 +3217,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_counts_a_repo_whose_default_branch_now_holds_epicycle_json_as_progress(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.adoption("lib")
         self.adoption("web")
         self.host.file("alice/web", "epicycle.json", "{}")
@@ -3244,8 +3232,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_installs_in_every_repos_task_worktree_before_any_repos_check_runs(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         log = self.dir / "check.log"
         installed = " && ".join(
             f"test -f {self.task(name, task)}/CLAUDE.md"
@@ -3256,8 +3243,7 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(log.read_text().splitlines(), ["installed", "installed"])
 
     def test_epc_setup_apply_commits_the_installs_files_on_each_task_branch(self) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         for name, task in (("lib", "1.1"), ("web", "1.1")):
             with self.subTest(name=name):
@@ -3285,8 +3271,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_runs_each_adopted_repos_check_once_in_its_task_worktree_before_the_commit(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         log = self.dir / "check.log"
         check = f'echo "$(pwd -P) $(git status --porcelain)" >>{log}'
         self.apply(adopting("lib,web", lib=check, web=check))
@@ -3450,8 +3435,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setups_no_check_item_is_named_check_and_proposes_the_repos_check_feature_to_raise_once_its_draft_pr_opens(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         result = self.apply(adopting("lib,web", lib="true"))
         item = "Propose web's check.feature, run at each task's finish"
         self.assertEqual((setup.NO_CHECK_NAME, setup.no_check_item("web")), ("check", item))
@@ -3466,8 +3450,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_commits_each_adopted_repos_install_and_check_on_its_task_branch_and_closes_with_the_deliver_skills_step(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         result = self.apply(adopting("lib,web", lib="true", web="true"))
         for name, task in (("lib", "1.1"), ("web", "1.1")):
             with self.subTest(name=name):
@@ -3485,8 +3468,7 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(self.last(result), f"Next, {setup.REVIEW_DELIVER}")
 
     def test_epc_setup_apply_lands_no_task_pushes_no_branch_and_opens_no_pr(self) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         for run_number in (1, 2):
             with self.subTest(run=run_number):
                 result = self.apply(adopting("lib,web", lib="true"))
@@ -3581,8 +3563,7 @@ class AdoptTest(AdoptTestCase):
         )
 
     def test_epc_setup_names_each_adopted_repo_without_its_check(self) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web", lib="true"))
         out = self.setup().splitlines()
         self.assertIn(
@@ -3630,8 +3611,7 @@ class FinishTest(AdoptTestCase):
     WEB = "https://github.com/alice/web/pull/2"
 
     def landed(self, *names: str, checks: bool = True) -> None:
-        for name in names:
-            self.adoptable(name)
+        self.adoptable(*names)
         self.apply(
             adopting(",".join(names), **({name: "true" for name in names} if checks else {}))
         )
@@ -3668,8 +3648,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_takes_no_adoption_step_for_a_repo_whose_task_landed_or_whose_pr_is_open_marks_no_pr_ready_and_reads_no_check(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         self.finish("lib#1.1")
         self.host.refuse("/repos/alice/web/pulls", 500)
@@ -4016,8 +3995,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.pulls("alice/lib")[0]["state"], "open")
 
     def test_epc_setup_end_of_a_repo_whose_pr_is_closed_or_absent_closes_none(self) -> None:
-        for name in ("lib", "web", "app"):
-            self.adoptable(name)
+        self.adoptable("lib", "web", "app")
         self.apply(adopting("lib,web,app"))
         self.finish("lib#1.1")
         self.finish("web#1.1")
@@ -4033,8 +4011,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_of_a_repo_at_its_task_commit_removes_its_worktrees_and_branches_and_names_no_branch_deletion(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         web = self.ws / "main" / "web"
         self.assertNotEqual(git("branch", "--list", "task/*", cwd=web), "")
@@ -4514,8 +4491,7 @@ class RefusedWriteTest(AdoptTestCase):
     def test_epc_setup_end_with_the_issues_edit_refused_prints_one_line_naming_the_rerun(
         self,
     ) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         self.host.refuse("/repos/alice/web/issues/1", 500)
         result = self.end("web", ok=False)
@@ -4563,8 +4539,7 @@ class RefusedWriteTest(AdoptTestCase):
         self.assertEqual(snapshot(self.ws), before)
 
     def landed_pair(self) -> None:
-        self.adoptable("lib")
-        self.adoptable("web")
+        self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         self.finish("lib#1.1")
         self.finish("web#1.1")
