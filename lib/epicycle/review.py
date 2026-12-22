@@ -14,6 +14,7 @@ from pathlib import Path
 from . import body
 from . import check
 from . import config
+from . import conflicts
 from . import epic
 from . import items
 from . import layout
@@ -47,7 +48,6 @@ RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "
 EARLIER = {"senior": "lg", "worker": "md", "blocking": "defect", "advisory": "suggestion", "declined": "disputed",
            "upheld": "stands", "overruled": "refuted", "the user's": "answered"}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
-OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
 # A PR named in a ruling's reason: <owner>/<repo>#<n>, #<n> or a pull URL.
@@ -960,15 +960,13 @@ def ruling_fix(item, number):
 
 
 def clean_merge(primary, commit, parents):
-    """Whether the tree of commit is the one git merge-tree writes for parents, merged cleanly.
-    A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
-    args = ["merge-tree", "--write-tree", *parents]
-    run = subprocess.run(["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env())
-    written = run.stdout.split("\n", 1)[0]
-    if run.returncode not in (0, 1) or not OID.fullmatch(written):
-        said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
-        raise Failure(f"git {' '.join(args)}: {said}")
-    return run.returncode == 0 and written == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
+    """Whether the tree of commit is the one git merges parents to, cleanly.
+    A git error raises Failure (conflicts.merge_tree)."""
+    try:
+        tree, paths = conflicts.merge_tree(primary, *parents)
+    except workspace.Failure as error:
+        raise Failure(str(error)) from None
+    return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
 
 def landed_task(ws, pull, task):

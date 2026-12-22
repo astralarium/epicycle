@@ -191,6 +191,7 @@ RULES = (
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
+    Rule("gh pr ready", ("--undo",), EVERY, "returns a pull request to draft", "run `epc pr draft <n>`"),
     Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the user approves; run {READY}"),
     Rule("gh api", (), EVERY, "approves a pull request", f"the user approves; run {READY}", match=api_approval),
     Rule("gh api", (), EVERY, "merges a pull request", f"the user merges; run {READY}", match=api_merge),

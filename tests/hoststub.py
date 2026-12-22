@@ -599,6 +599,11 @@ sys.exit(answer["status"])
         if pull is not None:
             pull.update({name: value for name, value in fields.items() if name in pull}, updated_at=time)
 
+    def judge(self, repo, number, mergeable):
+        """Sets the PR's mergeable on its own read alone, as the host does:
+        no list entry holds it and updated_at stays."""
+        self.pulls[repo][number]["mergeable"] = mergeable
+
     def record(self, repo, number, body, time, editor):
         """Records editor's body edit at time.
         The first also records the original body, by its author, as GitHub does.
@@ -671,10 +676,11 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
-             sha=None, merge_commit=None, **fields):
+             sha=None, merge_commit=None, mergeable=True, **fields):
         """A PR; its author as a reviewer is refused.
         head_repo names the repo of a fork's head (default: repo).
         A merged PR is closed; merge_commit is its merge_commit_sha.
+        mergeable is the host's answer on the PR's own read: False conflicts, None is not yet judged.
         Its head commit sha (default: one of the PR's own) is committed at creation,
         with no checks and no workflow file."""
         if merged:
@@ -689,7 +695,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
-            "merge_commit_sha": merge_commit,
+            "merge_commit_sha": merge_commit, "mergeable": mergeable,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
                                               "created_at", "updated_at", "author_association")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
@@ -697,6 +703,7 @@ sys.exit(answer["status"])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[requested] = {"users": [], "teams": []}
         self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
+        self.server.deletes[requested] = lambda data: self.unrequest_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
 
     def request_review(self, repo, number, data):
@@ -709,6 +716,14 @@ sys.exit(answer["status"])
         held += [user(login) for login in data.get("reviewers", ()) if user(login) not in held]
         pull["requested_reviewers"] = held
         return 201, pull
+
+    def unrequest_review(self, repo, number, data):
+        """DELETE /repos/<repo>/pulls/<n>/requested_reviewers: drops data's logins."""
+        pull = self.pulls[repo][number]
+        key = f"/repos/{repo}/pulls/{number}/requested_reviewers"
+        self.answers[key]["users"] = pull["requested_reviewers"] = [
+            held for held in self.answers[key]["users"] if held["login"] not in data.get("reviewers", ())]
+        return 200, pull
 
     def reviewers(self, repo, number):
         return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]
@@ -892,6 +907,28 @@ sys.exit(answer["status"])
         self.milestones.setdefault(repo, []).append(
             {"number": number, "title": title, "description": description, "state": state})
 
+    def feature(self, repo, number, branch, pull=None, draft=True, sha=None, owner=None, author="alice"):
+        """An open feature issue titled for branch with task lines,
+        and its PR numbered pull when given: ready unless draft, its Closes line naming the issue."""
+        owned = f"- Owner: `{owner}`\n\n" if owner else ""
+        self.issue(repo, number, author, title=f"`{branch}`: a feature",
+                   body=f"{owned}## Tasks\n\n- [ ] repo#{number}.1 First: Planned\n- [ ] repo#{number}.2 Second: Planned")
+        if pull is not None:
+            self.pull(repo, pull, author, head=branch, draft=draft, sha=sha, body=f"- Closes #{number}\n\n"
+                      "## Needs attention\n\nNothing: ready to merge.")
+
+    def epic(self, repo, number, *subs):
+        """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
+        self.milestone(repo, 1, "01 Kit", f"Epic: {repo}#{number}")
+        self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
+        self.sub_issues(repo, number, *subs)
+
+    def review_record(self, repo, number, sha):
+        """The feature review record of PR number that lets the review gates of epc pr ready pass on sha."""
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}]}
+        self.comment(repo, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                     "2026-01-01T00:00:00Z")
+
     def sub_issues(self, repo, number, *refs):
         self.subs[(repo, number)] = list(refs)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
@@ -1064,11 +1101,26 @@ sys.exit(answer["status"])
              "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
 
-    def review_comment(self, repo, number, author, body, time, path="file.py", line=1):
-        self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line,
-             "author_association": self.associated(repo, author)})
+    def review_comment(self, repo, number, author, body, time, path="file.py", line=1, reply_to=None):
+        """A review comment, returning its id; reply_to: the id of its thread's first comment.
+        POST /repos/<repo>/pulls/<n>/comments/<id>/replies adds a reply in its thread."""
+        self.comment_ids += 1
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time, "path": path,
+                 "line": line, "author_association": self.associated(repo, author),
+                 "html_url": f"https://github.test/{repo}/pull/{number}#discussion_r{self.comment_ids}"}
+        if reply_to:
+            entry["in_reply_to_id"] = reply_to
+        self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(entry)
+        if not reply_to:
+            self.server.posts[f"/repos/{repo}/pulls/{number}/comments/{entry['id']}/replies"] = \
+                lambda data: self.reply_review(repo, number, entry["id"], data)
         self.stamp(repo, number, time)
+        return entry["id"]
+
+    def reply_review(self, repo, number, thread, data):
+        found = self.review_comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z",
+                                    reply_to=thread)
+        return 201, self.answers[f"/repos/{repo}/pulls/{number}/comments"][-1] | {"id": found}
 
     def association(self, repo, login, value):
         """The author_association of the items, comments and reviews login adds to repo

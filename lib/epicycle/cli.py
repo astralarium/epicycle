@@ -46,7 +46,7 @@ Where the agents' app's installation leaves a fork out, epc prints the app's ins
 The user runs --fork; the guard blocks agents."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
-remove merged feature folders and refresh their epics' lists and status, closing or reopening each.
+remove merged feature folders.
 A fork's refused sync prints one note.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
@@ -79,7 +79,11 @@ WORKTREE_MERGE = """Finish a checked merge of <base> in a task folder.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
-A rerun pushes a finished merge that origin lacks."""
+The merge records the base's commit, so it lands after the base's branch goes.
+A held base whose feature merged gives way to that feature's base.
+A rerun pushes a finished merge that origin lacks.
+--clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
+A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
 WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
 recording its head."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
@@ -102,6 +106,7 @@ as one checked commit with `Task: <task>`.
 Finish pushes the commit to origin's branch before the local branch moves,
 then checks the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.
+A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another bot
 or a refused push keeps every branch and the task folder.
@@ -123,30 +128,48 @@ For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
-WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
+NEXT = """Print the steps the workspace's state calls for, one line each:
+`<item or branch>: <what holds>; run `<command>``, in the order of epc sync, epc epic refresh,
+epc pr draft, epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
+It prints nothing where no step is due, and writes nothing.
+A host or an origin left unread refuses."""
+WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
+or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
-run epc sync after a merge, then print `since <time>` for the next watch's --since."""
+and the checks that finish on a ready PR, a draft PR's checks left out;
+name a PR conflicting with its base, where its head holds no check,
+with the epc worktree merge to run;
+then print `since <time>` for the next watch's --since.
+It writes nothing: no epc sync, no checkout."""
+AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
+Polls as epc watch does and plans again after each step and each change on the host or a branch.
+Print `ran <command>: <what held>` for each step it ran,
+the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
+the lines of a step that open with an item or a branch, and the watch's lines.
+Exit 0 once one prints past the first pass, with `since <time>` last.
+One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else).
-Team and community text is fenced."""
+Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text> and a --topic.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; a ready PR returns to draft, assigned to the user.
+and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
---ask and --assign end with the item's epc watch.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
-READY = """Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
-and request the user's review where another opened it; end with its epc watch.
+READY = """Mark the PR ready to merge while its checks run,
+its issue In review, after #<base PR> where its base has an open PR,
+and request the user's review where another opened it.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
-a pending check outside the base's required checks,
+a conflict with its base, as the host reports it,
+a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head that epc worktree check passed on none,
 a head commit with a marked block that differs from the pinned kit's,
@@ -156,6 +179,18 @@ refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.
 {review}
 The user's approval before the merge is the host's review request."""
+DRAFT = """Return the open PR to draft for agents to work on:
+Needs attention ends with `Nothing: agents are working.` and keeps its items,
+the user is unassigned, the user's review request is removed
+and the feature issue's status turns In progress.
+A host refusing drafts gets the draft prefix on the title.
+A draft PR passes unchanged;
+a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
+and print the reply's URL.
+Takes the reply's <text> or --file <file>.
+The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
+A reply to a reply goes to the thread's first comment."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
@@ -203,7 +238,8 @@ drop the feature's local worktrees and branch and close it as not planned.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
 It refuses an open PR."""
-EPIC_REFRESH = """Rewrite the epic's lists (its features with their PRs and its milestones' other open issues)
+EPIC_REFRESH = """Rewrite the epic's lists
+(Merge next, its features with their PRs and its milestones' other open issues)
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
@@ -457,6 +493,8 @@ def parser() -> Root:
     mode.argument("--continue", dest="resume", action="store_true",
                   help="resume after committing the conflict's resolution")
     mode.argument("--abort", action="store_true", help="drop the merge")
+    command.argument("--clean-only", action="store_true",
+                     help="refuse, changing nothing, a base whose merge conflicts with the branch")
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument("base", nargs="?", metavar="<base>",
                      help="the branch to merge; default: the PR's base, else the feature's")
@@ -506,17 +544,23 @@ def parser() -> Root:
     command = add_command(actions, "view", "View a task's context", TASK_VIEW)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    add_command(top, "next", "Name the workspace's due steps", NEXT)
     command = add_command(top, "watch", "Wait for changes on the git host", WATCH)
     command.argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>",
                      help="a PR to watch in place of the workspace's repos")
     repo_option(command, "the repo to watch")
     command.argument("--since", type=since_time, metavar="<time>",
                      help="count changes after this ISO 8601 time; default: the host's time at its first answer")
+    command = add_command(top, "autopilot", "Run the due steps and wait for the orchestrator's turn", AUTOPILOT)
+    command.argument("--since", type=since_time, metavar="<time>",
+                     help="count changes after this ISO 8601 time; default: the host's time at its first answer")
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
     for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
         command = add_command(actions, "view", f"View {noun}",
-                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
+                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else "",
+                                          ids="\nA review comment's heading holds its id, for `epc pr reply`;"
+                                              " a reply follows its thread's first comment." if kind == "PR" else ""))
         command.argument("item", metavar="<item>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
         command = add_command(actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun))
@@ -539,6 +583,15 @@ def parser() -> Root:
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
+    command.argument("item", metavar="<item>", help="the PR")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "reply", "Reply to a review comment", REPLY)
+    command.argument("item", metavar="<item>", help="the PR")
+    command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
+    command.argument("text", nargs="?", metavar="<text>", help="the reply's text")
+    command.argument("--file", metavar="<file>", help="a file with the reply's text")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "draft", "Return a PR to draft", DRAFT)
     command.argument("item", metavar="<item>", help="the PR")
     repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")

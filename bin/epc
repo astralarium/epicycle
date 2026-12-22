@@ -964,8 +964,8 @@ def check(merge):
 
 # The commands that leave each git repository as it is; each other one refuses a git below
 # kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token",
-             "agent env", "check")
+READ_ONLY = ("doctor", "watch", "next", "worktree list", "task view", "pr view", "issue view", "review view",
+             "agent token", "agent env", "check")
 
 
 def main() -> int:
@@ -1006,7 +1006,7 @@ def dispatch(args, label):
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
+            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort, clean_only=args.clean_only)
         if args.command == "worktree" and args.action == "check":
             return worktree.check(args.branch, args.repos)
         if args.command == "worktree" and args.action == "list":
@@ -1034,6 +1034,12 @@ def dispatch(args, label):
             return tasks.unblock(args.task)
         if args.command == "check":
             return check(args.merge)
+        if args.command == "next":
+            from epicycle import steps
+            return steps.main()
+        if args.command == "autopilot":
+            from epicycle import autopilot
+            return autopilot.main(args.since)
         if args.command == "watch":
             from epicycle import watch
             return watch.main(args.prs, args.repo, args.since, Path.cwd())
@@ -1047,6 +1053,10 @@ def dispatch(args, label):
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
+                if args.action == "reply":
+                    return items.reply(args.item, args.comment, args.text, args.file, args.repo)
+                if args.action == "draft":
+                    return items.draft(args.item, args.repo)
                 if args.action == "body":
                     return items.pr_body(args.item, args.file, args.topic, args.repo)
                 return items.view(args.command, args.item, args.repo)

@@ -14,7 +14,6 @@ from epicycle import body
 from epicycle import config
 from epicycle import epic
 from epicycle import items
-from epicycle import launcher
 from epicycle import layout
 from epicycle import provider
 from epicycle import tracking
@@ -128,6 +127,7 @@ class Target:
     advanced: dict = field(default_factory=dict)  # number -> time of the lists its start state came from
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR, as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR, as last read
+    awaiting: set = field(default_factory=set)  # numbers of PRs whose kept verdict the host judges anew
     # The second after began, where the start read answered later:
     # the first poll reads the start items' events from then on, besides comparing them with their start state.
     late: str = None
@@ -143,15 +143,16 @@ class Watch:
     """The watch of targets through one Session.
 
     given   --since, or None
+    cwd     where commands named in lines run
     began   the host's time at its first answer
     since   given, else began: changes are dated from then on
     window  the host's time the next lists start from: each change dated before it is examined
     """
 
-    def __init__(self, session, given):
-        self.session, self.given, self.targets = session, given, []
+    def __init__(self, session, given, cwd="."):
+        self.session, self.given, self.cwd, self.targets = session, given, cwd, []
         self.began = self.since = self.window = None
-        self.merged = False  # whether a printed line names a merge
+        self.changed = False  # whether the last poll read an item of a target the lists changed
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
         self.feature_issues = {}  # item key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # feature issue key -> its body_edits from since on; per lists
@@ -229,8 +230,10 @@ class Watch:
             for details in target.start.values():
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     target.latest[details.number] = details
+                    found = session.checks(target.repo, details)
                     target.checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), None, upper, lines, self.given)
+                        details, found, None, upper, lines, self.given,
+                        readied=self.readied(details, found))
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
@@ -240,11 +243,18 @@ class Watch:
         self.window = upper
         return lines
 
+    def readied(self, details, checks):
+        """Whether a ready PR holding failed checks turned ready from --since on."""
+        if not self.given or details.state != "open" or checks.verdict != "failed":
+            return False
+        return any(event.kind == "ready_for_review" and self.given <= event.time
+                   for event in self.session.events(details.repo, details.number))
+
     def completed(self, details):
         if details.kind != "pr":
             return details
         pull = self.session.pull(details.repo, details.number)
-        return replace(details, fork=pull.fork, sha=pull.sha)
+        return replace(details, fork=pull.fork, sha=pull.sha, base=pull.base, head=pull.head)
 
     def examine(self, target, details, upper, events=False, lower=None):
         """The lines of a stamped item's changes dated before upper.
@@ -264,7 +274,6 @@ class Watch:
                  if part.time < upper and self.trusted(details, part.author)]
         whats = self.counting(details, changes) + [what for what, writer in handed if not self.own(writer)] \
             + self.counting(details, parts)
-        self.merged = self.merged or any(what.partition(" by ")[0] == "merged" for what in whats)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
     def counting(self, details, changes):
@@ -393,13 +402,29 @@ class Watch:
     def own(self, writer):
         return writer is not None and self.bot is not None and writer.lower() == self.bot
 
-    def settle(self, details, checks, before, upper, lines, lower=None):
+    def settle(self, details, checks, before, upper, lines, lower=None, was=None, readied=False):
         """checks as kept: a finish dated at or after upper stays pending, for the next lists.
-        Appends the line of checks that finished since before, or at or after lower."""
+        Appends the line of a ready PR's checks that finished since before, or at or after lower,
+        or that failed before a draft PR (was) turned ready, or whose PR turned ready since lower
+        (readied).
+        A head without runs that the host judged keeps its verdict while the host judges it anew,
+        and prints a line where a later judgement differs from it,
+        none where its date precedes the --since given."""
+        judged = before is not None and not before.runs and not checks.runs and before.head == checks.head
+        if checks.verdict == "pending" and judged and before.verdict in ("conflicting", "passed"):
+            return before
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
-        if ((before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
-                lower is not None and checks.finished >= lower)) and self.counted(details, checks):
+        finished = before is not None and (before.verdict == "pending" or before.head != checks.head)
+        if judged and before.verdict in ("conflicting", "passed"):
+            finished = checks.verdict != before.verdict
+        if judged and self.given and checks.finished < self.given:
+            finished = False
+        turned = readied or (before is not None and was is not None and was.state == "draft"
+                             and checks.verdict == "failed")
+        since = lower is not None and checks.finished >= lower
+        shown = details.state == "open" or checks.verdict == "conflicting"
+        if shown and (finished or turned or since) and self.counted(details, checks):
             lines.append(self.checks_line(details, checks))
         return checks
 
@@ -415,28 +440,46 @@ class Watch:
 
     def checks_line(self, details, checks):
         trusted = self.trusted(details, details.author) and not details.fork
+        if checks.verdict == "conflicting":
+            return self.line(details, self.conflict(details, trusted))
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)
         else:
             counts = collections.Counter(run.result for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
-        return self.line(details, f"checks {checks.verdict} ({jobs})")
+        fix = ""
+        if checks.verdict == "failed" and self.trusted(details, details.author):
+            fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
+        return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
+
+    def conflict(self, details, named):
+        """named: the line gives the commands; a ready PR returns to draft first."""
+        text = f"conflicts with {details.base}"
+        if not named:
+            return text
+        merge = items.merge_command(details, self.cwd)
+        if details.state == "open":
+            return f"{text}; run `epc pr draft {items.fix_item(details, self.cwd)}`, then {merge}"
+        return f"{text}; run {merge}"
 
     def poll(self):
         """The lines of the changes; updates the targets once every read succeeds."""
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
-        lines, kept = [], []
+        lines, kept, changed = [], [], False
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
+            awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
                     if details.number in target.features:
+                        changed = True
                         lines += self.handoff(details, upper)
                     continue
+                changed = True
                 details = self.completed(details)
                 late = target.late if details.number in target.start else None
                 if stamp >= upper:
@@ -448,31 +491,38 @@ class Watch:
                     start[details.number] = replace(start[details.number], state=details.state,
                                                     assignees=details.assignees)
                     advanced[details.number] = upper
-                latest.pop(details.number, None)
+                was = latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
+                awaiting.discard(details.number)
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     latest[details.number] = details
-                    checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), before, upper, lines)
+                    found = session.checks(target.repo, details)
+                    checks[details.number] = self.settle(details, found, before, upper, lines, was=was)
+                    if found.verdict == "pending" and checks[details.number].verdict != "pending":
+                        awaiting.add(details.number)
             for number, details in latest.items():
-                if checks[number].verdict == "pending" and number not in numbers:
+                if number not in numbers and (checks[number].verdict == "pending" or number in awaiting):
                     found = session.checks(target.repo, details)
                     if found.verdict != "pending":
+                        awaiting.discard(number)
                         # A push the lists lag behind leaves the stored head superseded; judge the current one.
                         details = self.completed(details)
                         latest[number] = details
                         if details.sha != found.head:
                             found = session.checks(target.repo, details)
                     checks[number] = self.settle(details, found, checks[number], upper, lines)
-            kept.append((target, start, advanced, latest, checks))
-        for target, start, advanced, latest, checks in kept:
+            kept.append((target, start, advanced, latest, checks, awaiting & latest.keys()))
+        for target, start, advanced, latest, checks, awaiting in kept:
             target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
+            target.awaiting = awaiting
             target.late = None
-        self.window = upper
+        self.window, self.changed = upper, changed
+        heads = {found.head for target in self.targets for found in target.checks.values()}
+        self.pushers = {key: login for key, login in self.pushers.items() if key[1] in heads}
         return lines
 
 
-def targets_of(prs, repo_option, cwd, err):
+def targets_of(prs, repo_option, cwd, err, label="epc watch"):
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if prs:
         named = collections.OrderedDict()
@@ -499,73 +549,72 @@ def targets_of(prs, repo_option, cwd, err):
     for name, url in origins:
         host, repo = provider.provider(url)
         if host is None:
-            print(f"epc watch: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
+            print(f"{label}: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
                   file=err)
         else:
             out.append((host, Target(repo, None)))
     return out
 
 
-def run_sync(cwd):
-    """Refuses a git below config.GIT_FLOOR; does nothing outside a workspace."""
-    if layout.find_workspace(Path(cwd)) is not None:
-        config.require_git()
-        from epicycle import sync
-        sync.sync(cwd)
+class Waiter:
+    """Reads through one Watch, waiting out a host failure and reading again; a refused token raises."""
 
+    def __init__(self, label, err, sleep, clock, schedule):
+        self.label, self.err, self.sleep, self.clock, self.schedule = label, err, sleep, clock, schedule
+        self.began, self.session, self.watch = clock(), None, None
 
-def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
-         clock=time.monotonic, schedule=interval, synced=run_sync):
-    """The exit status: 0 after a change, 1 on another host failure."""
-    began, session = clock(), None
+    def pause(self):
+        self.sleep(self.schedule(self.clock() - self.began))
 
-    def attempt(action, *args):
+    def attempt(self, action, *args):
         noted = False
         while True:
             try:
                 return action(*args)
             except provider.HostError as error:
                 if error.status == 200 or (error.status is not None
-                                           and session.host.refused(error.status, error.headers)):
+                                           and self.session.host.refused(error.status, error.headers)):
                     raise
                 if not noted:
-                    print(f"epc watch: retrying after {error}", file=err)
+                    print(f"{self.label}: retrying after {error}", file=self.err)
                     noted = True
-                sleep(schedule(clock() - began))
+                self.pause()
 
-    try:
-        found = targets_of(prs, repo_option, cwd, err)
+    def open(self, prs, repo_option, since, cwd):
+        """The lines of the changes since the watch began, once its targets are read."""
+        found = targets_of(prs, repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure("no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>")
-        session = provider.session_of(found[0][0], cwd)
-        watch = Watch(session, since)
+        self.session = provider.session_of(found[0][0], cwd)
+        self.watch = Watch(self.session, since, cwd)
         for _, target in found:
             try:
-                attempt(watch.snapshot, target)
+                self.attempt(self.watch.snapshot, target)
             except provider.HostError as error:
-                if prs:
+                if prs or (error.status in (401, 403) and self.session.host.refused(error.status, error.headers)):
                     raise
-                print(f"epc watch: skipped {target.repo}: {error}", file=err)
+                print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue
-            watch.targets.append(target)
-        if not watch.targets:
+            self.watch.targets.append(target)
+        if not self.watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
-        attempt(watch.note_features)
-        lines = attempt(watch.begin)
+        self.attempt(self.watch.note_features)
+        return self.attempt(self.watch.begin)
+
+
+def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
+         clock=time.monotonic, schedule=interval):
+    """The exit status: 0 after a change, 1 on another host failure."""
+    waiter = Waiter("epc watch", err, sleep, clock, schedule)
+    try:
+        lines = waiter.open(prs, repo_option, since, cwd)
         while not lines:
-            sleep(schedule(clock() - began))
-            lines = attempt(watch.poll)
+            waiter.pause()
+            lines = waiter.attempt(waiter.watch.poll)
     except (Failure, items.Failure, provider.HostError) as error:
         print(f"epc watch: {error}", file=err)
         return 1
     for line in lines:
         print(line, file=out)
-    if watch.merged:
-        out.flush()
-        try:
-            synced(cwd)
-        except (workspace.Failure, config.ConfigError, layout.LayoutError, launcher.Failure) as error:
-            print(f"epc sync: {error}", file=err)
-        sys.stdout.flush()
-    print(f"since {watch.window}", file=out)
+    print(f"since {waiter.watch.window}", file=out)
     return 0
