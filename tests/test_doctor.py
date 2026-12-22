@@ -1,8 +1,11 @@
 """epc doctor (bin/epc): one scope, the workspace, from anywhere in it."""
 
+from __future__ import annotations
+
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -10,8 +13,6 @@ from pathlib import Path
 import hoststub
 import test_epicycle
 from test_clone import snapshot
-from test_settings import REPO
-from test_settings import HostCase
 from test_epicycle import ROOT
 from test_epicycle import KitTest
 from test_epicycle import block
@@ -19,27 +20,38 @@ from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import run
 from test_epicycle import with_block
+from test_settings import REPO
+from test_settings import HostCase
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
 
-def setUpModule():
+def setUpModule() -> None:
     test_epicycle.setUpModule()
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
 class DoctorTest(KitTest):
-    def task(self, path, branch="feat/x", task="1.1"):
+    def task(self, path: Path, branch: str = "feat/x", task: str = "1.1") -> Path:
         folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
-        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"task/{branch}/{task}", folder,
-            cwd=path)
+        git(
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            f"task/{branch}/{task}",
+            folder,
+            cwd=path,
+        )
         return folder
 
-    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self):
+    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self) -> None:
         path = self.consumer()
         remote = self.dir / "consumer.git"
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
@@ -50,14 +62,18 @@ class DoctorTest(KitTest):
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
 
-    def test_epc_doctor_names_a_git_below_2_39(self):
+    def test_epc_doctor_names_a_git_below_2_39(self) -> None:
         ws = self.consumer().parent.parent
         self.env = git_reporting(self.dir / "old-git", self.env)
         result = self.epc(ws, "doctor", ok=False)
-        self.assertEqual(result.stderr, "epc doctor: needs git 2.39 or later; found git 2.38.1\n"
-                                        "epc doctor: 1 failed\n")
+        self.assertEqual(
+            result.stderr,
+            "epc doctor: needs git 2.39 or later; found git 2.38.1\nepc doctor: 1 failed\n",
+        )
 
-    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(self):
+    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
+        self,
+    ) -> None:
         path = self.consumer()
         remote = self.dir / "consumer.git"
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
@@ -67,12 +83,17 @@ class DoctorTest(KitTest):
         ws = outside / "cloned"
         shutil.rmtree(ws / "main" / "consumer")
         result = self.epc(ws, "doctor", ok=False)
-        self.assertIn(f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
-                      f"run `epc repo add consumer={remote}`", result.stderr)
+        self.assertIn(
+            f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
+            f"run `epc repo add consumer={remote}`",
+            result.stderr,
+        )
         self.epc(ws, "repo", "add", f"consumer={remote}")
         self.assertEqual(self.epc(ws, "doctor").stderr, "")
 
-    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(self):
+    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
@@ -81,45 +102,78 @@ class DoctorTest(KitTest):
         (ws / "epicycle.json").write_text(json.dumps(config))
         result = self.epc(ws, "doctor", ok=False)
         self.assertNotIn("Traceback", result.stderr)
-        self.assertIn("epc doctor: main/app: the primary checkout of the repo app is missing\n", result.stderr)
-        self.assertIn("epc doctor: main/lib: the primary checkout of the repo lib is missing\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/app: the primary checkout of the repo app is missing\n", result.stderr
+        )
+        self.assertIn(
+            "epc doctor: main/lib: the primary checkout of the repo lib is missing\n", result.stderr
+        )
 
-    def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(self):
+    def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         (ws / ".claude" / "skills" / "skill-one").unlink()
         settings = ws / harness.CLAUDE_SETTINGS
-        settings.write_text(settings.read_text().replace(json.dumps(harness.GUARD), '"epc guard --verbose"'))
+        settings.write_text(
+            settings.read_text().replace(json.dumps(harness.GUARD), '"epc guard --verbose"')
+        )
         result = self.epc(ws, "doctor", ok=False)
-        self.assertIn("epc doctor: the harness's .claude/skills/skill-one is missing", result.stderr)
-        self.assertIn("epc doctor: the harness's .claude/settings.json lacks the guard hook `epc guard`", result.stderr)
+        self.assertIn(
+            "epc doctor: the harness's .claude/skills/skill-one is missing", result.stderr
+        )
+        self.assertIn(
+            "epc doctor: the harness's .claude/settings.json lacks the guard hook `epc guard`",
+            result.stderr,
+        )
         self.assertIn("epc doctor: 2 failed", result.stderr)
 
-    def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self):
+    def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
         config = path.parent.parent / "epicycle.json"
         text = config.read_text()
-        config.write_text(text.replace('"repos": {', '"repos": {"consumer": {"remotes": {"origin": "u"}}, ', 1))
+        config.write_text(
+            text.replace('"repos": {', '"repos": {"consumer": {"remotes": {"origin": "u"}}, ', 1)
+        )
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: the workspace's epicycle.json: repos holds consumer more than once", result.stderr)
+        self.assertIn(
+            "epc doctor: the workspace's epicycle.json: repos holds consumer more than once",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_a_repo_pinned_at_another_version_than_the_workspace(self):
+    def test_epc_doctor_names_a_repo_pinned_at_another_version_than_the_workspace(self) -> None:
         path = self.consumer()
         self.epc(path, "update", "v0.10.0")
         result = self.epc(path.parent.parent, "doctor")
-        self.assertIn("epc doctor: main/consumer pins v0.10.0, and the workspace v0.9.0", result.stdout)
+        self.assertIn(
+            "epc doctor: main/consumer pins v0.10.0, and the workspace v0.9.0", result.stdout
+        )
 
-    def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(self):
+    def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
+        self,
+    ) -> None:
         path = self.consumer()
         for rel in ("odd/place", ".wts/dot"):
             worktree = path.parent.parent / rel
-            git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"feat/{worktree.name}", worktree,
-                cwd=path)
+            git(
+                "-c",
+                "core.hooksPath=/dev/null",
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                f"feat/{worktree.name}",
+                worktree,
+                cwd=path,
+            )
         self.epc(path.parent.parent / "odd" / "place", "update", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
         self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
 
-    def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(self):
+    def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(
+        self,
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         self.epc(task, "update", "v0.10.0")
@@ -127,29 +181,39 @@ class DoctorTest(KitTest):
         self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
         git("worktree", "remove", "--force", task, cwd=path)
         result = self.epc(path.parent.parent, "doctor")
-        self.assertIn("epc doctor: .epicycle/v0.10.0 is a version folder no checkout and not the workspace pins",
-                      result.stdout)
+        self.assertIn(
+            "epc doctor: .epicycle/v0.10.0 is a version folder no checkout and not the workspace pins",
+            result.stdout,
+        )
         self.assertNotIn(".epicycle/v0.9.0", result.stdout)
 
-    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(self):
+    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(
+        self,
+    ) -> None:
         path = self.consumer()
         git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=path)
         git("config", "remote.upstream.gh-resolved", "base", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
         at = f"git -C {path.resolve()} config"
-        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote upstream, and agents work in "
-                      f"origin; make it origin: {at} --unset-all remote.upstream.gh-resolved && "
-                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: gh's default repo is the remote upstream, and agents work in "
+            f"origin; make it origin: {at} --unset-all remote.upstream.gh-resolved && "
+            f"{at} remote.origin.gh-resolved base\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self):
+    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self) -> None:
         path = self.consumer()
         git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: gh's default repo is acme/proj, from remote.origin.gh-resolved, "
-                      f"and agents work in origin; make it origin: git -C {path.resolve()} config "
-                      "remote.origin.gh-resolved base\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: gh's default repo is acme/proj, from remote.origin.gh-resolved, "
+            f"and agents work in origin; make it origin: git -C {path.resolve()} config "
+            "remote.origin.gh-resolved base\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self):
+    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self) -> None:
         path = self.consumer()
         for remote in ("fork", "github"):
             git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
@@ -157,65 +221,98 @@ class DoctorTest(KitTest):
         git("config", "remote.origin.gh-resolved", "base", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
         at = f"git -C {path.resolve()} config"
-        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote github, and agents work in "
-                      f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
-                      f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: gh's default repo is the remote github, and agents work in "
+            f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
+            f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(self):
+    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(
+        self,
+    ) -> None:
         path = self.consumer()
         git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
         git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
         git("config", "remote.origin.gh-resolved", "base", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
         at = f"git -C {path.resolve()} config"
-        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
-                      f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
-                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
+            f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
+            f"{at} remote.origin.gh-resolved base\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
+    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self) -> None:
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn(f"epc doctor: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
-                      "run `epc install`", result.stderr)
+        self.assertIn(
+            f"epc doctor: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
+            "run `epc install`",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(self):
+    def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(
+        self,
+    ) -> None:
         path = self.consumer()
         git("config", "core.hooksPath", ".githooks", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertEqual(result.stderr, "epc doctor: main/consumer: core.hooksPath is .githooks, which turns the shims "
-                                        "aside; run `epc install`\nepc doctor: 1 failed\n")
+        self.assertEqual(
+            result.stderr,
+            "epc doctor: main/consumer: core.hooksPath is .githooks, which turns the shims "
+            "aside; run `epc install`\nepc doctor: 1 failed\n",
+        )
 
-    def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(self):
+    def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(
+        self,
+    ) -> None:
         path = self.consumer()
         (path / ".epicycle" / "skills" / "own-skill").mkdir(parents=True)
         (path / ".epicycle" / "skills" / "own-skill" / "SKILL.md").write_text("# Own skill\n")
         (path / ".claude" / "skills").mkdir(parents=True)
         os.symlink("../../.epicycle/skills/own-skill", path / ".claude" / "skills" / "own-skill")
-        hooks = [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
-                 for command in ("fmt", "epc guard")]
+        hooks = [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+            for command in ("fmt", "epc guard")
+        ]
         (path / harness.CLAUDE_SETTINGS).write_text(json.dumps({"hooks": {"PreToolUse": hooks}}))
         test_epicycle.commit(path, "chore: own skill and settings")
         self.harness(path)
         result = self.epc(path.parent.parent, "doctor")
         self.assertEqual(result.stderr, "")
 
-    def test_epc_doctor_names_nothing_for_workspace_agent_settings_holding_the_guard_hook_beside_a_hook_whose_command_is_epc_guard(self):
+    def test_epc_doctor_names_nothing_for_workspace_agent_settings_holding_the_guard_hook_beside_a_hook_whose_command_is_epc_guard(
+        self,
+    ) -> None:
         ws = self.consumer().parent.parent
         settings = ws / harness.CLAUDE_SETTINGS
         data = json.loads(settings.read_text())
-        data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]})
+        data["hooks"]["PreToolUse"].append(
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]}
+        )
         settings.write_text(json.dumps(data, indent=2) + "\n")
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
         self.assertNotIn("settings.json", result.stdout)
 
-    def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(self):
+    def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(
+        self,
+    ) -> None:
         ws = self.dir / "ws"
-        repos = {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}} for name in ("app", "lib")}
+        repos = {
+            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
+            for name in ("app", "lib")
+        }
         ws.mkdir()
-        (ws / "epicycle.json").write_text(json.dumps(
-            {"repos": repos, "version": "v0.9.0", "commit": test_epicycle.KIT_FIRST}, indent=2) + "\n")
+        (ws / "epicycle.json").write_text(
+            json.dumps(
+                {"repos": repos, "version": "v0.9.0", "commit": test_epicycle.KIT_FIRST}, indent=2
+            )
+            + "\n"
+        )
         app, lib = ws / "main" / "app", ws / "main" / "lib"
         for repo in (app, lib):
             run("git", "init", "-q", "-b", "main", repo, cwd=self.dir)
@@ -229,26 +326,30 @@ class DoctorTest(KitTest):
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
 
-    def test_epc_doctor_names_no_claude_md_of_a_repo_without_epicycle_json(self):
+    def test_epc_doctor_names_no_claude_md_of_a_repo_without_epicycle_json(self) -> None:
         path = self.consumer()
         (path / "epicycle.json").unlink()
         (path / "CLAUDE.md").write_text("# Notes\n")
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
 
-    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self):
+    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
-        named = ("epc doctor: main/consumer: the unmanaged repo consumer lacks its conventions note "
-                 ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n")
+        named = (
+            "epc doctor: main/consumer: the unmanaged repo consumer lacks its conventions note "
+            ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n"
+        )
         self.assertIn(named, self.epc(ws, "doctor", ok=None).stdout)
         (ws / ".notes" / "unmanaged").mkdir(parents=True)
         (ws / ".notes" / "unmanaged" / "consumer.md").write_text("# consumer\n")
         self.assertNotIn("conventions note", self.epc(ws, "doctor", ok=None).stdout)
 
-    def test_epc_doctor_of_an_unmanaged_repo_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(self):
+    def test_epc_doctor_of_an_unmanaged_repo_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
@@ -257,64 +358,87 @@ class DoctorTest(KitTest):
         self.assertIn("\n@.notes/unmanaged/consumer.md\n", (ws / "AGENTS.md").read_text())
         shutil.rmtree(path)
         result = self.epc(ws, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: the primary checkout of the repo consumer is missing", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: the primary checkout of the repo consumer is missing",
+            result.stderr,
+        )
         self.assertNotIn("the harness", result.stdout + result.stderr)
 
-    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self) -> None:
         result = self.epc(self.consumer().parent.parent, "doctor")
         self.assertNotIn("conventions note", result.stdout + result.stderr)
 
-    def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(self):
+    def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(
+        self,
+    ) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").write_text("# Notes\n")
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md\n",
-                      result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_a_repo_without_a_check(self):
+    def test_epc_doctor_names_a_repo_without_a_check(self) -> None:
         path = self.consumer()
         config = json.loads((path / "epicycle.json").read_text())
         del config["check"]
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         result = self.epc(path.parent.parent, "doctor")
-        self.assertIn("epc doctor: main/consumer: consumer holds no check; declare check.commit in its "
-                      "epicycle.json\n",
-                      result.stdout)
+        self.assertIn(
+            "epc doctor: main/consumer: consumer holds no check; declare check.commit in its "
+            "epicycle.json\n",
+            result.stdout,
+        )
 
-    def test_epc_doctor_names_a_repo_without_claude_md(self):
+    def test_epc_doctor_names_a_repo_without_claude_md(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: CLAUDE.md is missing; run `epc install`\n",
-                      result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: CLAUDE.md is missing; run `epc install`\n", result.stderr
+        )
 
-    def test_epc_doctor_names_a_claude_md_that_is_a_directory(self):
+    def test_epc_doctor_names_a_claude_md_that_is_a_directory(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").mkdir()
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: CLAUDE.md is no file; delete CLAUDE.md, then run `epc install`\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: CLAUDE.md is no file; delete CLAUDE.md, then run `epc install`\n",
+            result.stderr,
+        )
 
-    def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self):
+    def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self) -> None:
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").symlink_to("GONE.md")
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: link CLAUDE.md is broken, pointing at GONE.md; delete the link, then run "
-                      "`epc install`\n", result.stderr)
+        self.assertIn(
+            "epc doctor: main/consumer: link CLAUDE.md is broken, pointing at GONE.md; delete the link, then run "
+            "`epc install`\n",
+            result.stderr,
+        )
         self.assertNotIn("CLAUDE.md is missing", result.stderr)
 
-    def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(self):
+    def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
         config["repos"]["consumer"]["check"] = "true"
         (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         result = self.epc(ws, "doctor")
-        self.assertIn("epc doctor: main/consumer: the workspace's entry for consumer holds check, which its "
-                      "epicycle.json holds too; delete it from the entry\n", result.stdout)
+        self.assertIn(
+            "epc doctor: main/consumer: the workspace's entry for consumer holds check, which its "
+            "epicycle.json holds too; delete it from the entry\n",
+            result.stdout,
+        )
 
-    def test_epc_doctor_takes_the_repos_epicycle_json_from_its_default_branch_for_the_workspace_entrys_check(self):
+    def test_epc_doctor_takes_the_repos_epicycle_json_from_its_default_branch_for_the_workspace_entrys_check(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         config = json.loads((ws / "epicycle.json").read_text())
@@ -325,25 +449,37 @@ class DoctorTest(KitTest):
         (path / "epicycle.json").write_text(json.dumps(own, indent=2) + "\n")
         self.assertNotIn("holds checkout", self.epc(ws, "doctor").stdout)
         git("rm", "-q", "--cached", "epicycle.json", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: untrack the config", cwd=path)
+        git(
+            "-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: untrack the config", cwd=path
+        )
         config["repos"]["consumer"]["check"] = "true"
         (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.assertNotIn("delete it from the entry", self.epc(ws, "doctor", ok=None).stdout)
 
-    def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(self):
+    def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(
+        self,
+    ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         shutil.rmtree(ws / ".epicycle")
         before = snapshot(ws)
         result = self.epc(path, "doctor", ok=False)
         folder = (ws / ".epicycle" / "v0.9.0").resolve()
-        self.assertIn(f"epc doctor: the version folder {folder} is missing; run `epc install` at the workspace "
-                      "root\n", result.stderr)
-        self.assertIn(f"epc doctor: main/consumer: the version folder {folder} is missing; run `epc install` in the "
-                      "checkout\n", result.stderr)
+        self.assertIn(
+            f"epc doctor: the version folder {folder} is missing; run `epc install` at the workspace "
+            "root\n",
+            result.stderr,
+        )
+        self.assertIn(
+            f"epc doctor: main/consumer: the version folder {folder} is missing; run `epc install` in the "
+            "checkout\n",
+            result.stderr,
+        )
         self.assertEqual(snapshot(ws), before)
 
-    def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(self):
+    def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(
+        self,
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         agents = (path / "AGENTS.md").read_text()
@@ -356,15 +492,21 @@ class DoctorTest(KitTest):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual((result.stdout, result.stderr), (at_root.stdout, at_root.stderr))
 
-    def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_its_pinned_versions(self):
+    def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_its_pinned_versions(
+        self,
+    ) -> None:
         path = self.consumer()
         task = self.task(path)
         agents = (task / "AGENTS.md").read_text()
-        (task / "AGENTS.md").write_text(with_block(agents, "block-one", "Text of the task's own.\n"))
-        self.assertEqual(block((task / "AGENTS.md").read_text(), "block-one"), "Text of the task's own.\n")
+        (task / "AGENTS.md").write_text(
+            with_block(agents, "block-one", "Text of the task's own.\n")
+        )
+        self.assertEqual(
+            block((task / "AGENTS.md").read_text(), "block-one"), "Text of the task's own.\n"
+        )
         self.epc(task, "doctor")
 
-    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self):
+    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
         plain = self.dir / "plain"
         plain.mkdir()
         kit = self.dir / "kit"
@@ -375,16 +517,19 @@ class DoctorTest(KitTest):
         for cwd in (plain, kit):
             with self.subTest(cwd=cwd.name):
                 result = self.epc(cwd, "doctor", ok=False)
-                self.assertEqual((result.stdout, result.stderr),
-                                 ("", "epc doctor: runs inside a workspace; run `epc convert`\n"))
+                self.assertEqual(
+                    (result.stdout, result.stderr),
+                    ("", "epc doctor: runs inside a workspace; run `epc convert`\n"),
+                )
 
 
 class AppTest(HostCase):
+    NO_APP = (
+        "epc doctor: no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP "
+        "and EPICYCLE_APP_KEY\n"
+    )
 
-    NO_APP = ("epc doctor: no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP "
-              "and EPICYCLE_APP_KEY\n")
-
-    def configure(self):
+    def configure(self) -> Path:
         """The key's path."""
         folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(mode=0o700)
@@ -394,46 +539,70 @@ class AppTest(HostCase):
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
         return key
 
-    def app_lines(self, run):
-        return [line for line in (run.stdout + run.stderr).splitlines()
-                if any(word in line for word in ("agents'", "app's key", "openssl"))]
+    def app_lines(self, run: subprocess.CompletedProcess[str]) -> list[str]:
+        return [
+            line
+            for line in (run.stdout + run.stderr).splitlines()
+            if any(word in line for word in ("agents'", "app's key", "openssl"))
+        ]
 
-    def test_epc_doctor_names_a_workspace_whose_agents_have_no_app_naming_epc_agent_setup_and_exits_0(self):
+    def test_epc_doctor_names_a_workspace_whose_agents_have_no_app_naming_epc_agent_setup_and_exits_0(
+        self,
+    ) -> None:
         run = self.epc(self.ws, "doctor")
         self.assertIn(self.NO_APP, run.stdout)
         self.assertEqual(run.stderr, "")
 
-    def test_epc_doctor_names_a_missing_key_and_fails(self):
+    def test_epc_doctor_names_a_missing_key_and_fails(self) -> None:
         key = self.configure()
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn(f"epc doctor: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
-                      run.stderr)
+        self.assertIn(
+            f"epc doctor: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
+            run.stderr,
+        )
 
-    def test_epc_doctor_names_a_key_wider_than_600_and_a_config_folder_wider_than_700_each_with_its_chmod_and_fails(self):
+    def test_epc_doctor_names_a_key_wider_than_600_and_a_config_folder_wider_than_700_each_with_its_chmod_and_fails(
+        self,
+    ) -> None:
         key = self.configure()
         key.chmod(0o644)
         key.parent.chmod(0o755)
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn(f"epc doctor: the app's key {key} has mode 644, wider than 600; run `chmod 600 {key}`\n", run.stderr)
-        self.assertIn(f"epc doctor: the agents' config folder {key.parent} has mode 755, wider than 700; run "
-                      f"`chmod 700 {key.parent}`\n", run.stderr)
+        self.assertIn(
+            f"epc doctor: the app's key {key} has mode 644, wider than 600; run `chmod 600 {key}`\n",
+            run.stderr,
+        )
+        self.assertIn(
+            f"epc doctor: the agents' config folder {key.parent} has mode 755, wider than 700; run "
+            f"`chmod 700 {key.parent}`\n",
+            run.stderr,
+        )
         self.assertIn("epc doctor: 2 failed\n", run.stderr)
 
-    def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self):
+    def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self) -> None:
         key = self.configure()
         key.write_text("no key\n")
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(f"epc doctor: openssl cannot sign with the app's key {key}: ", run.stderr)
         self.env = dict(self.env, EPICYCLE_APP="1", EPICYCLE_APP_KEY="no key\n")
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn("epc doctor: openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", run.stderr)
+        self.assertIn(
+            "epc doctor: openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", run.stderr
+        )
 
-    def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(self):
+    def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(
+        self,
+    ) -> None:
         tools = self.dir / "tools"
         tools.mkdir()
-        for name, path in (("git", shutil.which("git")), ("python3", sys.executable),
-                           ("dirname", shutil.which("dirname")), ("true", shutil.which("true"))):
+        for name, path in (
+            ("git", shutil.which("git")),
+            ("python3", sys.executable),
+            ("dirname", shutil.which("dirname")),
+            ("true", shutil.which("true")),
+        ):
+            assert path is not None
             (tools / name).symlink_to(path)
         # The tests' epc, which finds its lib through dirname, serves doctor's `epc lock -- true`.
         (tools / "epc").write_text(f'#!/bin/sh\nexec "{test_epicycle.KIT_BIN / "epc"}" "$@"\n')
@@ -442,17 +611,26 @@ class AppTest(HostCase):
         self.assertNotIn("openssl", self.epc(self.ws, "doctor").stdout)
         self.configure()
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn("epc doctor: signing the app's token needs openssl; install openssl on PATH\n", run.stderr)
+        self.assertIn(
+            "epc doctor: signing the app's token needs openssl; install openssl on PATH\n",
+            run.stderr,
+        )
 
-    def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(self):
+    def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(
+        self,
+    ) -> None:
         self.configure()
         self.host.app(installed=["owner/other"])
         run = self.epc(self.ws, "doctor")
-        self.assertEqual(self.app_lines(run), [
-            f"epc doctor: main/consumer: the agents' app agents is not installed on {REPO}; install the app at "
-            "https://github.com/apps/agents/installations/new"])
+        self.assertEqual(
+            self.app_lines(run),
+            [
+                f"epc doctor: main/consumer: the agents' app agents is not installed on {REPO}; install the app at "
+                "https://github.com/apps/agents/installations/new"
+            ],
+        )
 
-    def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self):
+    def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
         run = self.epc(self.ws, "doctor")
@@ -461,21 +639,28 @@ class AppTest(HostCase):
 
 
 class ForkTest(HostCase):
-
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         config = json.loads((self.ws / "epicycle.json").read_text())
-        config["repos"]["consumer"]["remotes"]["upstream"] = "https://github.com/upstream/consumer.git"
+        config["repos"]["consumer"]["remotes"]["upstream"] = (
+            "https://github.com/upstream/consumer.git"
+        )
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
-    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self):
+    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self) -> None:
         fix = "list the repo origin forks as remotes.upstream in the workspace's epicycle.json, or rename that remote"
-        for parent, held in (("other/consumer", "it forks other/consumer"), (None, "it forks none")):
+        for parent, held in (
+            ("other/consumer", "it forks other/consumer"),
+            (None, "it forks none"),
+        ):
             with self.subTest(parent=parent):
                 self.host.repo(REPO, parent=parent)
                 run = self.epc(self.ws, "doctor", ok=False)
-                self.assertIn(f"epc doctor: main/consumer: origin {REPO} is no fork of upstream upstream/consumer, "
-                              f"{held}; {fix}\n", run.stderr)
+                self.assertIn(
+                    f"epc doctor: main/consumer: origin {REPO} is no fork of upstream upstream/consumer, "
+                    f"{held}; {fix}\n",
+                    run.stderr,
+                )
         self.host.repo(REPO, parent="upstream/consumer")
         run = self.epc(self.ws, "doctor")
         self.assertNotIn("no fork", run.stdout + run.stderr)

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Runs Git LFS's post-checkout step where .gitattributes sets filter=lfs and git-lfs exists."""
+
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

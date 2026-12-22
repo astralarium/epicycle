@@ -1,11 +1,14 @@
 """epc task add, edit, block, unblock, start, finish, cancel and view, and worktree remove."""
 
+from __future__ import annotations
+
 import json
 import shlex
 import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from test_review import FINDINGS
 from test_tracking import ENV
@@ -20,97 +23,153 @@ LINES = f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: Planned"
 SECTIONS = "## repo#12.1 First\n\nThe first.\n\n## repo#12.2 Second\n\nThe second.\n"
 BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
-PATCH_FIX = ("where repo#0.1 landed, run `epc plan add <epic> --pr <pr>`; else run "
-             "`epc task start repo#0.1 <branch>`, or `epc plan add <epic> <file>`")
+PATCH_FIX = (
+    "where repo#0.1 landed, run `epc plan add <epic> --pr <pr>`; else run "
+    "`epc task start repo#0.1 <branch>`, or `epc plan add <epic> <file>`"
+)
 
 
 class TaskCase(HostCase):
-    def feature(self, body=BODY):
+    def feature(self, body: str = BODY) -> None:
         self.workspace("repo")
         self.feature_issue(body=body, number=12)
 
-    def refused(self, *args, said):
+    def refused(self, *args: str, said: str) -> None:
         run = self.epc("task", *args, ok=False)
-        self.assertEqual((run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout)
+        self.assertEqual(
+            (run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout
+        )
         self.assertNotIn("Traceback", run.stderr)
 
-    def section(self, name, text):
+    def section(self, name: str, text: str) -> str:
         path = self.ws / name
         path.write_text(text)
         return str(path)
 
-    def unwritten(self):
+    def unwritten(self) -> None:
         self.assertEqual([path for path, _ in self.host.writes if path == ISSUE], [])
 
-    def finish_patch(self, branch, message, *args, ok=True):
-        return self.epc("task", "finish", "repo#0.1", branch, "-m", message, "--file",
-                        self.section("sections.md", PATCH_SECTIONS), *args, ok=ok)
+    def finish_patch(
+        self, branch: str, message: str, *args: str, ok: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        return self.epc(
+            "task",
+            "finish",
+            "repo#0.1",
+            branch,
+            "-m",
+            message,
+            "--file",
+            self.section("sections.md", PATCH_SECTIONS),
+            *args,
+            ok=ok,
+        )
 
 
 class TaskAddTest(TaskCase):
-    def test_epc_task_add_12_title_fix_x_writes_the_planned_line_after_the_last_task_line_and_prints_repo_12_3(self):
+    def test_epc_task_add_12_title_fix_x_writes_the_planned_line_after_the_last_task_line_and_prints_repo_12_3(
+        self,
+    ) -> None:
         self.feature()
         run = self.epc("task", "add", "12", "--title", "Fix x")
         self.assertEqual(run.stdout, "repo#12.3\n")
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned"))
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+        )
 
     def test_epc_task_add_after_repo_12_1_places_the_line_and_the_section_after_repo_12_1s_numbered_after_the_last_task(
-            self):
+        self,
+    ) -> None:
         noted = BODY.replace(f"{COMMIT}\n", f"{COMMIT}\n  - a note on the first\n")
         self.feature(noted)
         path = self.section("fix.md", "Fix the x.\n")
-        run = self.epc("task", "add", "12", "--after", "repo#12.1", "--title", "Fix x", "--file", path)
+        run = self.epc(
+            "task", "add", "12", "--after", "repo#12.1", "--title", "Fix x", "--file", path
+        )
         self.assertEqual(run.stdout, "repo#12.3\n")
-        self.assertEqual(self.body(ISSUE), noted.replace(
-            "first\n", "first\n- [ ] repo#12.3 Fix x: Planned\n").replace(
-            "The first.\n", "The first.\n\n## repo#12.3 Fix x\n\nFix the x.\n"))
+        self.assertEqual(
+            self.body(ISSUE),
+            noted.replace("first\n", "first\n- [ ] repo#12.3 Fix x: Planned\n").replace(
+                "The first.\n", "The first.\n\n## repo#12.3 Fix x\n\nFix the x.\n"
+            ),
+        )
 
-    def test_epc_task_add_file_writes_the_section_repo_12_3_fix_x_holding_the_files_text(self):
+    def test_epc_task_add_file_writes_the_section_repo_12_3_fix_x_holding_the_files_text(
+        self,
+    ) -> None:
         self.feature(BODY + "\n## Notes\n\nA note.\n")
         path = self.section("fix.md", "\nFix the x:\n\n- in a.\n\n```\n# a comment\n```\n\n")
         self.epc("task", "add", "feat/x", "--title", "Fix x", "--file", path)
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
-                         + "\n## repo#12.3 Fix x\n\nFix the x:\n\n- in a.\n\n```\n# a comment\n```\n"
-                         + "\n## Notes\n\nA note.\n")
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+            + "\n## repo#12.3 Fix x\n\nFix the x:\n\n- in a.\n\n```\n# a comment\n```\n"
+            + "\n## Notes\n\nA note.\n",
+        )
 
-    def test_epc_task_add_to_a_body_without_tasks_keeps_its_final_line_end(self):
+    def test_epc_task_add_to_a_body_without_tasks_keeps_its_final_line_end(self) -> None:
         self.feature("- Epic: #33\n")
         self.epc("task", "add", "12", "--title", "Fix x")
-        self.assertEqual(self.body(ISSUE), "- Epic: #33\n\n## Tasks\n\n- [ ] repo#12.1 Fix x: Planned\n")
+        self.assertEqual(
+            self.body(ISSUE), "- Epic: #33\n\n## Tasks\n\n- [ ] repo#12.1 Fix x: Planned\n"
+        )
 
-    def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self):
+    def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self) -> None:
         self.feature()
         self.epc("task", "add", "12", "--title", "Fix x")
-        self.refused("add", "12", "--title", "Fix x",
-                     said="owner/repo#12 lists the open task repo#12.3 Fix x; run "
-                          "`epc task edit repo#12.3 --file <section>`, or pass another title")
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned"))
+        self.refused(
+            "add",
+            "12",
+            "--title",
+            "Fix x",
+            said="owner/repo#12 lists the open task repo#12.3 Fix x; run "
+            "`epc task edit repo#12.3 --file <section>`, or pass another title",
+        )
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+        )
 
-    def test_epc_task_add_takes_a_title_an_open_task_of_another_repo_holds(self):
+    def test_epc_task_add_takes_a_title_an_open_task_of_another_repo_holds(self) -> None:
         lines = LINES + "\n- [ ] lib#12.1 Fix x: Planned"
         self.feature(BODY.replace(LINES, lines))
         self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.3\n")
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, lines + "\n- [ ] repo#12.3 Fix x: Planned"))
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, lines + "\n- [ ] repo#12.3 Fix x: Planned")
+        )
 
-    def test_the_task_commands_refuse_an_origin_on_a_host_epc_has_no_provider_for(self):
+    def test_the_task_commands_refuse_an_origin_on_a_host_epc_has_no_provider_for(self) -> None:
         self.feature()
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["repo"]["remotes"]["origin"] = "https://git.example.invalid/owner/repo.git"
         (self.ws / "epicycle.json").write_text(json.dumps(data))
-        said = ("the origin of repo is on a host epc has no provider for; epc task takes a repo whose origin is on a "
-                "host epc supports: GitHub")
-        for args in (("add", "12", "--title", "Fix x"), ("add", "feat/x", "--title", "Fix x"),
-                     ("block", "repo#12.2", "30")):
+        said = (
+            "the origin of repo is on a host epc has no provider for; epc task takes a repo whose origin is on a "
+            "host epc supports: GitHub"
+        )
+        for args in (
+            ("add", "12", "--title", "Fix x"),
+            ("add", "feat/x", "--title", "Fix x"),
+            ("block", "repo#12.2", "30"),
+        ):
             with self.subTest(args=args):
                 self.refused(*args, said=said)
 
-    def test_epc_task_add_refuses_an_after_task_the_issue_lacks_naming_its_tasks(self):
+    def test_epc_task_add_refuses_an_after_task_the_issue_lacks_naming_its_tasks(self) -> None:
         self.feature()
-        self.refused("add", "12", "--after", "repo#12.9", "--title", "Fix x",
-                     said="owner/repo#12 lists no task repo#12.9; its tasks: repo#12.1, repo#12.2; pass one of its tasks")
+        self.refused(
+            "add",
+            "12",
+            "--after",
+            "repo#12.9",
+            "--title",
+            "Fix x",
+            said="owner/repo#12 lists no task repo#12.9; its tasks: repo#12.1, repo#12.2; pass one of its tasks",
+        )
         self.unwritten()
 
-    def test_epc_task_add_refuses_a_file_holding_a_or_heading_an_empty_title_and_a_title_of_two_lines(self):
+    def test_epc_task_add_refuses_a_file_holding_a_or_heading_an_empty_title_and_a_title_of_two_lines(
+        self,
+    ) -> None:
         self.feature()
         for text in ("# Fix\n\nThe x.\n", "The x.\n\n## More\n"):
             with self.subTest(text=text):
@@ -122,87 +181,163 @@ class TaskAddTest(TaskCase):
                 self.assertIn("### or lower", run.stderr)
         for title in ("", " ", "Fix\nx"):
             with self.subTest(title=title):
-                self.refused("add", "12", "--title", title, said=f"--title takes the task's title, one line: {title!r}")
+                self.refused(
+                    "add",
+                    "12",
+                    "--title",
+                    title,
+                    said=f"--title takes the task's title, one line: {title!r}",
+                )
         self.unwritten()
 
-    def test_epc_task_add_refuses_a_pr_a_closed_issue_and_an_issue_whose_title_names_no_branch(self):
+    def test_epc_task_add_refuses_a_pr_a_closed_issue_and_an_issue_whose_title_names_no_branch(
+        self,
+    ) -> None:
         self.feature()
         self.host.pull(REPO, 13, "alice", head="feat/x", body="- Closes #12")
         self.host.issue(REPO, 14, "alice", title="`feat/y`: a feature", state="closed")
         self.host.issue(REPO, 15, "alice", title="A plain issue")
         self.host.pull(REPO, 16, "alice", head="feat/z")
-        for item, said in (("13", "owner/repo#13 is a PR; run `epc task add 12`"),
-                           ("16", "owner/repo#16 is a PR; name its feature issue, or run `epc task add feat/z`"),
-                           ("owner/repo#16", "owner/repo#16 is a PR; name its feature issue"),
-                           ("14", "owner/repo#14 is closed; a task takes an open feature issue: reopen owner/repo#14"),
-                           ("15", 'the title of owner/repo#15 names no branch; title it "`<type>/<slug>`: <summary>"')):
+        for item, said in (
+            ("13", "owner/repo#13 is a PR; run `epc task add 12`"),
+            ("16", "owner/repo#16 is a PR; name its feature issue, or run `epc task add feat/z`"),
+            ("owner/repo#16", "owner/repo#16 is a PR; name its feature issue"),
+            (
+                "14",
+                "owner/repo#14 is closed; a task takes an open feature issue: reopen owner/repo#14",
+            ),
+            (
+                "15",
+                'the title of owner/repo#15 names no branch; title it "`<type>/<slug>`: <summary>"',
+            ),
+        ):
             with self.subTest(item=item):
                 self.refused("add", item, "--title", "Fix x", said=said)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_task_add_numbers_a_new_task_after_a_cancelled_one(self):
+    def test_epc_task_add_numbers_a_new_task_after_a_cancelled_one(self) -> None:
         lines = LINES + "\n- ~~repo#12.3 Third~~: Cancelled: the second covers it"
         self.feature(BODY.replace(LINES, lines))
         self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.4\n")
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, lines + "\n- [ ] repo#12.4 Fix x: Planned"))
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, lines + "\n- [ ] repo#12.4 Fix x: Planned")
+        )
 
 
 class TaskEditTest(TaskCase):
-    def test_epc_task_edit_repo_12_3_title_fix_y_rewrites_its_line_and_heading_and_file_its_sections_text(self):
-        self.feature(BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned") + "\n## repo#12.3 Fix x\n\nOld.\n")
+    def test_epc_task_edit_repo_12_3_title_fix_y_rewrites_its_line_and_heading_and_file_its_sections_text(
+        self,
+    ) -> None:
+        self.feature(
+            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+            + "\n## repo#12.3 Fix x\n\nOld.\n"
+        )
         run = self.epc("task", "edit", "repo#12.3", "--title", "Fix y")
         self.assertEqual(run.stdout, "owner/repo#12 task repo#12.3: edited\n")
-        self.assertEqual(self.body(ISSUE),
-                         BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
-                         + "\n## repo#12.3 Fix y\n\nOld.\n")
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            + "\n## repo#12.3 Fix y\n\nOld.\n",
+        )
         self.epc("task", "edit", "repo#12.3", "--file", self.section("new.md", "New.\n\nMore.\n"))
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
-                         + "\n## repo#12.3 Fix y\n\nNew.\n\nMore.\n")
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            + "\n## repo#12.3 Fix y\n\nNew.\n\nMore.\n",
+        )
 
-    def test_epc_task_edit_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(self):
+    def test_epc_task_edit_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(
+        self,
+    ) -> None:
         started = "- [ ] repo#12.2 Second: In progress (`task/feat/x/repo-12.2`)"
         self.feature(BODY.replace("- [ ] repo#12.2 Second: Planned", started))
-        self.epc("task", "edit", "repo#12.2", "--file", self.section("new.md", "The second, rescoped.\n"))
-        self.assertEqual(self.body(ISSUE), BODY.replace("- [ ] repo#12.2 Second: Planned", started)
-                         .replace("The second.", "The second, rescoped."))
+        self.epc(
+            "task", "edit", "repo#12.2", "--file", self.section("new.md", "The second, rescoped.\n")
+        )
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace("- [ ] repo#12.2 Second: Planned", started).replace(
+                "The second.", "The second, rescoped."
+            ),
+        )
 
-    def test_epc_task_edit_refuses_a_checked_task_and_a_cancelled_one(self):
+    def test_epc_task_edit_refuses_a_checked_task_and_a_cancelled_one(self) -> None:
         self.feature(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered"))
-        self.refused("edit", "repo#12.1", "--title", "Other",
-                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
-                          "`epc task add 12 --title <title>`")
-        self.refused("edit", "repo#12.3", "--title", "Other",
-                     said="repo#12.3 is Cancelled: covered; nothing to edit: for its work, run "
-                          "`epc task add 12 --title <title>`")
+        self.refused(
+            "edit",
+            "repo#12.1",
+            "--title",
+            "Other",
+            said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
+            "`epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "edit",
+            "repo#12.3",
+            "--title",
+            "Other",
+            said="repo#12.3 is Cancelled: covered; nothing to edit: for its work, run "
+            "`epc task add 12 --title <title>`",
+        )
         self.unwritten()
 
-    def test_epc_task_edit_reads_a_checked_or_struck_line_without_a_status_by_its_rank(self):
-        self.feature(BODY.replace(LINES, LINES + "\n- [x] repo#12.3 Third\n- ~~repo#12.4 Fourth~~:"))
-        self.refused("edit", "repo#12.3", "--title", "Other",
-                     said="repo#12.3 is checked; a landed task stays: for more work, run `epc task add 12 --title <title>`")
-        self.refused("edit", "repo#12.4", "--title", "Other",
-                     said="repo#12.4 is cancelled; nothing to edit: for its work, run `epc task add 12 --title <title>`")
+    def test_epc_task_edit_reads_a_checked_or_struck_line_without_a_status_by_its_rank(
+        self,
+    ) -> None:
+        self.feature(
+            BODY.replace(LINES, LINES + "\n- [x] repo#12.3 Third\n- ~~repo#12.4 Fourth~~:")
+        )
+        self.refused(
+            "edit",
+            "repo#12.3",
+            "--title",
+            "Other",
+            said="repo#12.3 is checked; a landed task stays: for more work, run `epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "edit",
+            "repo#12.4",
+            "--title",
+            "Other",
+            said="repo#12.4 is cancelled; nothing to edit: for its work, run `epc task add 12 --title <title>`",
+        )
         self.unwritten()
 
-    def test_epc_task_edit_in_a_workspace_of_several_repos_names_the_issue_by_its_owner_and_repo(self):
+    def test_epc_task_edit_in_a_workspace_of_several_repos_names_the_issue_by_its_owner_and_repo(
+        self,
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
-        self.refused("edit", "repo#12.1", "--title", "Other",
-                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
-                          "`epc task add owner/repo#12 --title <title>`")
+        self.refused(
+            "edit",
+            "repo#12.1",
+            "--title",
+            "Other",
+            said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
+            "`epc task add owner/repo#12 --title <title>`",
+        )
 
-    def test_epc_task_edit_file_keeps_the_heading_and_title_renders_a_line_without_a_status_planned(self):
+    def test_epc_task_edit_file_keeps_the_heading_and_title_renders_a_line_without_a_status_planned(
+        self,
+    ) -> None:
         lines = LINES + "\n- [ ] repo#12.3 Fix x"
         self.feature(BODY.replace(LINES, lines) + "\n## repo#12.3 Fix the x\n\nOld.\n")
         self.epc("task", "edit", "repo#12.3", "--file", self.section("new.md", "New.\n"))
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, lines) + "\n## repo#12.3 Fix the x\n\nNew.\n")
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, lines) + "\n## repo#12.3 Fix the x\n\nNew.\n"
+        )
         self.epc("task", "edit", "repo#12.3", "--title", "Fix y")
-        self.assertEqual(self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
-                         + "\n## repo#12.3 Fix y\n\nNew.\n")
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            + "\n## repo#12.3 Fix y\n\nNew.\n",
+        )
 
 
 class TaskBlockTest(TaskCase):
-    def test_epc_task_block_repo_12_2_30_sets_its_status_blocked_by_30_and_epc_sync_leaves_it(self):
+    def test_epc_task_block_repo_12_2_30_sets_its_status_blocked_by_30_and_epc_sync_leaves_it(
+        self,
+    ) -> None:
         self.feature()
         self.epc("worktree", "add", "feat/x")
         self.epc("task", "start", "repo#12.2")
@@ -213,52 +348,85 @@ class TaskBlockTest(TaskCase):
         self.epc("sync")
         self.assertEqual(self.body(ISSUE), blocked)
 
-    def test_epc_task_block_repo_12_2_31_of_a_task_blocked_by_30_sets_blocked_by_31(self):
+    def test_epc_task_block_repo_12_2_31_of_a_task_blocked_by_30_sets_blocked_by_31(self) -> None:
         self.feature(BODY.replace("Second: Planned", "Second: Blocked by #30"))
         self.epc("task", "block", "repo#12.2", "31")
-        self.assertEqual(self.body(ISSUE), BODY.replace("Second: Planned", "Second: Blocked by #31"))
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace("Second: Planned", "Second: Blocked by #31")
+        )
 
     def test_epc_task_block_refuses_a_checked_task_naming_its_commit_a_cancelled_task_and_a_patchs_task_naming_epc_plan_add(
-            self):
+        self,
+    ) -> None:
         self.feature(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered"))
-        self.refused("block", "repo#12.1", "30",
-                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
-                          "`epc task add 12 --title <title>`")
-        self.refused("block", "repo#12.3", "30",
-                     said="repo#12.3 is Cancelled: covered; nothing to block: for its work, run "
-                          "`epc task add 12 --title <title>`")
-        self.refused("block", "repo#0.1", "30", said=f"repo#0.1 is a patch's task, which has no line; {PATCH_FIX}")
+        self.refused(
+            "block",
+            "repo#12.1",
+            "30",
+            said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
+            "`epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "block",
+            "repo#12.3",
+            "30",
+            said="repo#12.3 is Cancelled: covered; nothing to block: for its work, run "
+            "`epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "block",
+            "repo#0.1",
+            "30",
+            said=f"repo#0.1 is a patch's task, which has no line; {PATCH_FIX}",
+        )
         self.unwritten()
 
-    def test_epc_task_block_refuses_the_tasks_own_feature_issue(self):
+    def test_epc_task_block_refuses_the_tasks_own_feature_issue(self) -> None:
         self.feature()
         for item in ("12", "owner/repo#12"):
             with self.subTest(item=item):
-                self.refused("block", "repo#12.2", item,
-                             said=f"{item} is owner/repo#12, the feature issue of repo#12.2; "
-                                  "name the issue that blocks repo#12.2")
+                self.refused(
+                    "block",
+                    "repo#12.2",
+                    item,
+                    said=f"{item} is owner/repo#12, the feature issue of repo#12.2; "
+                    "name the issue that blocks repo#12.2",
+                )
         self.unwritten()
 
-    def test_epc_task_block_names_an_item_of_another_repo_by_its_owner_and_repo(self):
+    def test_epc_task_block_names_an_item_of_another_repo_by_its_owner_and_repo(self) -> None:
         self.feature()
         self.epc("task", "block", "repo#12.2", "owner/lib#4")
-        self.assertEqual(self.body(ISSUE), BODY.replace("Second: Planned", "Second: Blocked by owner/lib#4"))
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace("Second: Planned", "Second: Blocked by owner/lib#4")
+        )
 
 
 class TaskUnblockTest(TaskCase):
-    def test_epc_task_unblock_sets_in_progress_where_the_workspace_holds_the_task_branch_else_planned(self):
+    def test_epc_task_unblock_sets_in_progress_where_the_workspace_holds_the_task_branch_else_planned(
+        self,
+    ) -> None:
         self.feature(BODY.replace("Second: Planned", "Second: Blocked by #30"))
-        self.assertEqual(self.epc("task", "unblock", "repo#12.2").stdout, "owner/repo#12 task repo#12.2: Planned\n")
+        self.assertEqual(
+            self.epc("task", "unblock", "repo#12.2").stdout,
+            "owner/repo#12 task repo#12.2: Planned\n",
+        )
         self.assertEqual(self.body(ISSUE), BODY)
         self.epc("task", "block", "repo#12.2", "30")
         git("branch", "task/feat/x/repo-12.2", cwd=self.ws / "main" / "repo")
         self.epc("task", "unblock", "repo#12.2")
-        self.assertEqual(self.body(ISSUE),
-                         BODY.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+        )
 
-    def test_epc_task_unblock_refuses_a_task_that_is_not_blocked(self):
+    def test_epc_task_unblock_refuses_a_task_that_is_not_blocked(self) -> None:
         self.feature()
-        self.refused("unblock", "repo#12.2", said="repo#12.2 reads Planned, no Blocked by; nothing to unblock")
+        self.refused(
+            "unblock",
+            "repo#12.2",
+            said="repo#12.2 reads Planned, no Blocked by; nothing to unblock",
+        )
         self.unwritten()
 
 
@@ -267,109 +435,175 @@ DOWN = {"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"}
 
 
 class TaskStartCase(TaskCase):
-    def started(self, body=BODY):
+    def started(self, body: str = BODY) -> Path:
         self.feature(body)
         self.epc("worktree", "add", "feat/x")
         return self.ws / "feat-x" / "repo"
 
-    def checkout(self, task="repo#12.2", branch="feat/x"):
+    def checkout(self, task: str = "repo#12.2", branch: str = "feat/x") -> Path:
         return self.ws / ".tasks" / branch.replace("/", "-") / task.replace("#", "-") / "repo"
 
-    def no_task(self):
+    def no_task(self) -> None:
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertNotIn("task/", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
 
 
 class TaskStartTest(TaskStartCase):
-    def test_epc_task_start_repo_12_2_adds_the_worktree_of_task_feat_x_repo_12_2_and_moves_its_line_in_progress(self):
+    def test_epc_task_start_repo_12_2_adds_the_worktree_of_task_feat_x_repo_12_2_and_moves_its_line_in_progress(
+        self,
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), git("rev-parse", "HEAD", cwd=feature))
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
+        self.assertEqual(
+            git("rev-parse", "HEAD", cwd=self.checkout()), git("rev-parse", "HEAD", cwd=feature)
+        )
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_start_repo_12_2_feat_x_starts_a_task_while_its_feature_issue_goes_unread_warning(self):
+    def test_epc_task_start_repo_12_2_feat_x_starts_a_task_while_its_feature_issue_goes_unread_warning(
+        self,
+    ) -> None:
         self.started()
         run = self.epc("task", "start", "repo#12.2", "feat/x", env=DOWN)
         self.assertIn("epc: owner/repo#12 went unread: ", run.stdout)
-        self.assertIn("; repo#12.2 goes on feat/x unchecked: run `epc task start repo#12.2 feat/x` again once the host answers\n", run.stdout)
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertIn(
+            "; repo#12.2 goes on feat/x unchecked: run `epc task start repo#12.2 feat/x` again once the host answers\n",
+            run.stdout,
+        )
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
         self.assertEqual(self.body(ISSUE), BODY)
 
     def test_epc_task_start_repo_12_2_refuses_while_its_feature_issue_goes_unread_naming_epc_task_start_repo_12_2_feature_branch(
-            self):
+        self,
+    ) -> None:
         self.started()
         run = self.epc("task", "start", "repo#12.2", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
-        self.assertRegex(run.stderr, r"^epc task start: owner/repo#12 went unread: .*; run `epc task start repo#12\.2` again once the host answers, "
-                                     r"or run `epc task start repo#12\.2 <feature branch>`\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task start: owner/repo#12 went unread: .*; run `epc task start repo#12\.2` again once the host answers, "
+            r"or run `epc task start repo#12\.2 <feature branch>`\n$",
+        )
         self.no_task()
 
-    def test_epc_task_start_repo_12_2_feat_y_refuses_where_issue_12s_title_names_feat_x_naming_feat_x(self):
+    def test_epc_task_start_repo_12_2_feat_y_refuses_where_issue_12s_title_names_feat_x_naming_feat_x(
+        self,
+    ) -> None:
         self.started()
-        self.refused("start", "repo#12.2", "feat/y",
-                     said="owner/repo#12, the issue of repo#12.2, names the branch feat/x in its title; pass feat/x or "
-                          "no branch")
+        self.refused(
+            "start",
+            "repo#12.2",
+            "feat/y",
+            said="owner/repo#12, the issue of repo#12.2, names the branch feat/x in its title; pass feat/x or "
+            "no branch",
+        )
         self.no_task()
 
-    def test_epc_task_start_refuses_a_task_without_a_line_naming_epc_task_add_adding_no_worktree(self):
+    def test_epc_task_start_refuses_a_task_without_a_line_naming_epc_task_add_adding_no_worktree(
+        self,
+    ) -> None:
         self.started()
-        self.refused("start", "repo#12.3",
-                     said="owner/repo#12 lists no task repo#12.3; its tasks: repo#12.1, repo#12.2; run "
-                          "`epc task add 12 --title <title>`")
+        self.refused(
+            "start",
+            "repo#12.3",
+            said="owner/repo#12 lists no task repo#12.3; its tasks: repo#12.1, repo#12.2; run "
+            "`epc task add 12 --title <title>`",
+        )
         self.no_task()
 
     def test_epc_task_start_refuses_a_checked_task_naming_its_commit_a_cancelled_task_and_a_blocked_task_naming_epc_task_unblock(
-            self):
-        self.started(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
-                                                 "- [ ] repo#12.4 Fourth: Blocked by #30"))
-        self.refused("start", "repo#12.1",
-                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
-                          "`epc task add 12 --title <title>`")
-        self.refused("start", "repo#12.3",
-                     said="repo#12.3 is Cancelled: covered; nothing to start: for its work, run "
-                          "`epc task add 12 --title <title>`")
-        self.refused("start", "repo#12.4", said="repo#12.4 is Blocked by #30; once it clears, run `epc task unblock repo#12.4`")
+        self,
+    ) -> None:
+        self.started(
+            BODY.replace(
+                LINES,
+                LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
+                "- [ ] repo#12.4 Fourth: Blocked by #30",
+            )
+        )
+        self.refused(
+            "start",
+            "repo#12.1",
+            said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more work, run "
+            "`epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "start",
+            "repo#12.3",
+            said="repo#12.3 is Cancelled: covered; nothing to start: for its work, run "
+            "`epc task add 12 --title <title>`",
+        )
+        self.refused(
+            "start",
+            "repo#12.4",
+            said="repo#12.4 is Blocked by #30; once it clears, run `epc task unblock repo#12.4`",
+        )
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_refuses_a_task_of_a_closed_feature_issue(self):
+    def test_epc_task_start_refuses_a_task_of_a_closed_feature_issue(self) -> None:
         self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, state="closed")
-        self.refused("start", "repo#12.2",
-                     said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12",
+        )
         self.no_task()
 
-    def test_epc_task_start_refuses_a_missing_feature_worktree_naming_epc_worktree_add_12(self):
+    def test_epc_task_start_refuses_a_missing_feature_worktree_naming_epc_worktree_add_12(
+        self,
+    ) -> None:
         self.feature()
-        self.refused("start", "repo#12.2",
-                     said=f"feat/x of repo has no feature worktree at {self.ws / 'feat-x' / 'repo'}; run "
-                          "`epc worktree add 12`")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said=f"feat/x of repo has no feature worktree at {self.ws / 'feat-x' / 'repo'}; run "
+            "`epc worktree add 12`",
+        )
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_refuses_a_detached_feature_worktree_and_one_off_its_branch(self):
+    def test_epc_task_start_refuses_a_detached_feature_worktree_and_one_off_its_branch(
+        self,
+    ) -> None:
         feature = self.started()
         git("switch", "-q", "--detach", cwd=feature)
-        self.refused("start", "repo#12.2",
-                     said=f"the feature worktree {feature} is detached; the user runs "
-                          f"`git -C {feature} switch feat/x`")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said=f"the feature worktree {feature} is detached; the user runs "
+            f"`git -C {feature} switch feat/x`",
+        )
         git("switch", "-q", "-c", "feat/other", cwd=feature)
-        self.refused("start", "repo#12.2",
-                     said=f"{feature} has feat/other checked out in place of feat/x; the user runs "
-                          f"`git -C {feature} switch feat/x`")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said=f"{feature} has feat/other checked out in place of feat/x; the user runs "
+            f"`git -C {feature} switch feat/x`",
+        )
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_cuts_the_task_from_the_branch_head_where_the_feature_worktree_holds_uncommitted_changes(self):
+    def test_epc_task_start_cuts_the_task_from_the_branch_head_where_the_feature_worktree_holds_uncommitted_changes(
+        self,
+    ) -> None:
         feature = self.started()
         (feature / "loose.txt").write_text("loose\n")
         self.epc("task", "start", "repo#12.2")
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), git("rev-parse", "feat/x", cwd=feature))
+        self.assertEqual(
+            git("rev-parse", "HEAD", cwd=self.checkout()), git("rev-parse", "feat/x", cwd=feature)
+        )
         self.assertFalse((self.checkout() / "loose.txt").exists())
         self.assertTrue((feature / "loose.txt").exists())
 
-    def test_epc_task_start_of_a_started_task_writes_its_line_and_adds_no_second_worktree(self):
+    def test_epc_task_start_of_a_started_task_writes_its_line_and_adds_no_second_worktree(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
@@ -380,7 +614,8 @@ class TaskStartTest(TaskStartCase):
         self.assertEqual(listed.count("branch refs/heads/task/feat/x/repo-12.2"), 1)
 
     def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back_a_registered_task_worktree_whose_folder_was_deleted_included(
-            self):
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -391,9 +626,13 @@ class TaskStartTest(TaskStartCase):
         shutil.rmtree(self.ws / ".tasks")
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
 
-    def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(self):
+    def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(
+        self,
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
         self.epc("worktree", "add", "feat/x", "--repo", "repo")
@@ -402,37 +641,57 @@ class TaskStartTest(TaskStartCase):
         self.assertTrue((peer / ".git").exists())
         shutil.rmtree(self.ws / ".tasks")
         self.epc("task", "start", "repo#12.2")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
-        self.assertEqual(git("rev-parse", "HEAD", cwd=peer), git("rev-parse", "HEAD", cwd=self.ws / "feat-x" / "lib"))
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
+        self.assertEqual(
+            git("rev-parse", "HEAD", cwd=peer),
+            git("rev-parse", "HEAD", cwd=self.ws / "feat-x" / "lib"),
+        )
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "lib")
         self.assertEqual(listed.count(f"worktree {peer.resolve()}"), 1)
 
-    def test_epc_task_start_of_a_patch_branch_holding_a_feature_issue_names_its_open_tasks_and_epc_task_add(self):
+    def test_epc_task_start_of_a_patch_branch_holding_a_feature_issue_names_its_open_tasks_and_epc_task_add(
+        self,
+    ) -> None:
         self.started(BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Third: Blocked by #30"))
-        self.refused("start", "repo#0.1", "feat/x",
-                     said="feat/x has the feature issue owner/repo#12; start one of its open tasks, repo#12.2, or add "
-                          "one: run `epc task add 12 --title <title>`")
+        self.refused(
+            "start",
+            "repo#0.1",
+            "feat/x",
+            said="feat/x has the feature issue owner/repo#12; start one of its open tasks, repo#12.2, or add "
+            "one: run `epc task add 12 --title <title>`",
+        )
         self.no_task()
 
-    def test_epc_task_start_repo_0_1_fix_y_starts_a_patchs_task(self):
+    def test_epc_task_start_repo_0_1_fix_y_starts_a_patchs_task(self) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout("repo#0.1", "fix/y")), "task/fix/y/repo-0.1")
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout("repo#0.1", "fix/y")),
+            "task/fix/y/repo-0.1",
+        )
         self.assertEqual([path for path, _ in self.host.writes], [])
 
     def test_epc_task_start_repo_0_1_refuses_where_no_task_folder_of_repo_0_1_exists_naming_epc_task_start_repo_0_1_branch(
-            self):
+        self,
+    ) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
-        self.refused("start", "repo#0.1", said="no task folder holds repo#0.1; run "
-                                               "`epc task start repo#0.1 <branch>`")
+        self.refused(
+            "start",
+            "repo#0.1",
+            said="no task folder holds repo#0.1; run `epc task start repo#0.1 <branch>`",
+        )
         self.no_task()
 
-    def test_epc_worktree_add_task_and_epc_worktree_squash_are_unknown_to_epc(self):
+    def test_epc_worktree_add_task_and_epc_worktree_squash_are_unknown_to_epc(self) -> None:
         self.workspace("repo")
-        unknown = {("worktree", "add", "--task", "repo#12.2", "feat/x"): "unrecognized arguments: --task",
-                   ("worktree", "squash", "repo#12.2", "-m", "x"): "invalid choice: 'squash'"}
+        unknown = {
+            ("worktree", "add", "--task", "repo#12.2", "feat/x"): "unrecognized arguments: --task",
+            ("worktree", "squash", "repo#12.2", "-m", "x"): "invalid choice: 'squash'",
+        }
         for args, said in unknown.items():
             with self.subTest(args=args):
                 run = self.epc(*args, ok=False)
@@ -442,43 +701,52 @@ class TaskStartTest(TaskStartCase):
 
 
 OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
-ELSEWHERE = ("repo#12.2 is In progress (`task/feat/x/repo-12.2`) and this workspace lacks its task branch; leave the task, "
-             "or at the user's word run `epc task start repo#12.2 --take` from the head of feat/x")
-OWNED_ELSEWHERE = ("feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
-                   "the user's word run `epc worktree add feat/x --take`")
+ELSEWHERE = (
+    "repo#12.2 is In progress (`task/feat/x/repo-12.2`) and this workspace lacks its task branch; leave the task, "
+    "or at the user's word run `epc task start repo#12.2 --take` from the head of feat/x"
+)
+OWNED_ELSEWHERE = (
+    "feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
+    "the user's word run `epc worktree add feat/x --take`"
+)
 
 
 class TaskTakeTest(TaskStartCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.host.app(installed=True)
 
-    def start(self, *args, ok=True, app=True):
+    def start(
+        self, *args: str, ok: bool = True, app: bool = True
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc("task", "start", *args, ok=ok, env=self.host.app_env() if app else None)
 
-    def held(self, body):
+    def held(self, body: str) -> Path:
         feature = self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
         return feature
 
     def test_epc_task_start_refuses_a_feature_whose_owner_line_names_another_bot_naming_epc_worktree_add_branch_take_adding_no_worktree(
-            self):
+        self,
+    ) -> None:
         self.held(OWNED)
         run = self.start("repo#12.2", ok=False)
-        self.assertEqual((run.returncode, run.stderr),
-                         (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.no_task()
         self.assertEqual(self.body(ISSUE), OWNED)
 
     def test_epc_task_start_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone(
-            self):
+        self,
+    ) -> None:
         self.started()
         self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.assertEqual(self.body(ISSUE), OWNED)
 
-    def test_epc_task_start_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(self):
+    def test_epc_task_start_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(
+        self,
+    ) -> None:
         self.started()
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
@@ -488,72 +756,111 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.assertIn(f"epc: checkout.setup exited 3 in {self.checkout()}: exit 3; ", run.stdout)
 
-    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(
+        self,
+    ) -> None:
         self.held(OWNED)
         run = self.epc("task", "add", "12", "--title", "Fix x", ok=False, env=self.host.app_env())
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task add: {OWNED_ELSEWHERE}\n"))
         self.unwritten()
 
-    def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self):
+    def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self) -> None:
         self.held(OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
         run = self.start("repo#12.2", "--take", ok=False)
-        self.assertEqual((run.returncode, run.stderr),
-                         (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.no_task()
 
-    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(self):
+    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(
+        self,
+    ) -> None:
         owned = OWNED.replace("other[bot]", "Agents[bot]")
         self.held(owned)
         self.start("repo#12.2")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
-        self.assertEqual(self.body(ISSUE), owned.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
+        self.assertEqual(
+            self.body(ISSUE),
+            owned.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+        )
 
-    def test_epc_task_start_without_an_app_starts_a_task_whose_features_owner_line_names_a_bot(self):
+    def test_epc_task_start_without_an_app_starts_a_task_whose_features_owner_line_names_a_bot(
+        self,
+    ) -> None:
         self.held(OWNED)
         self.start("repo#12.2", app=False)
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
-        self.assertEqual(self.body(ISSUE), OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
+        self.assertEqual(
+            self.body(ISSUE),
+            OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+        )
 
-    def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self):
+    def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self) -> None:
         self.held(BODY)
         run = self.start("repo#12.1", "--take", ok=False)
-        self.assertEqual((run.returncode, run.stderr),
-                         (1, f"epc task start: repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more "
-                             "work, run `epc task add 12 --title <title>`\n"))
+        self.assertEqual(
+            (run.returncode, run.stderr),
+            (
+                1,
+                f"epc task start: repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more "
+                "work, run `epc task add 12 --title <title>`\n",
+            ),
+        )
         self.no_task()
 
-    def test_epc_task_start_refuses_a_task_in_progress_whose_task_branch_the_workspace_lacks_naming_take(self):
+    def test_epc_task_start_refuses_a_task_in_progress_whose_task_branch_the_workspace_lacks_naming_take(
+        self,
+    ) -> None:
         self.held(STARTED)
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {ELSEWHERE}\n"))
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_without_an_app_starts_a_task_in_progress_whose_task_branch_the_workspace_lacks(self):
+    def test_epc_task_start_without_an_app_starts_a_task_in_progress_whose_task_branch_the_workspace_lacks(
+        self,
+    ) -> None:
         self.held(STARTED)
         self.start("repo#12.2", app=False)
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_start_warns_where_the_agents_bot_goes_unread_and_starts_the_task(self):
+    def test_epc_task_start_warns_where_the_agents_bot_goes_unread_and_starts_the_task(
+        self,
+    ) -> None:
         self.held(OWNED)
         del self.host.answers["/app"]
         run = self.start("repo#12.2")
-        self.assertRegex(run.stdout, r"(?m)^epc: the agents' bot went unread: .*; repo#12\.2 goes on feat/x, its "
-                                     r"Owner line unchecked$")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertRegex(
+            run.stdout,
+            r"(?m)^epc: the agents' bot went unread: .*; repo#12\.2 goes on feat/x, its "
+            r"Owner line unchecked$",
+        )
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
 
-    def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(self):
+    def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(
+        self,
+    ) -> None:
         body = BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
         feature = self.held(body)
         head = self.commit(feature, "feat: earlier work")
         self.start("repo#12.2", "--take")
-        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), body)
         self.unwritten()
 
-    def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(self):
+    def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(
+        self,
+    ) -> None:
         self.held(BODY)
         self.start("repo#12.2")
         head = self.commit(self.checkout(), "wip")
@@ -562,77 +869,108 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def taken(self, off_branch):
+    def taken(self, off_branch: bool) -> tuple[str, str]:
         """Returns (its task branch's start, its head)."""
-        feature = self.held(BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)"))
+        feature = self.held(
+            BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
+        )
         start = git("rev-parse", "feat/x", cwd=feature)
-        reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature) if off_branch \
+        reviewed = (
+            git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature)
+            if off_branch
             else "ab" * 20
-        rounds = [{"ranges": [{"repo": REPO, "from": start, "to": reviewed}],
-                   "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}]}]
-        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
-                                             " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
-                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
-                                             "F1)\n\n```\nClaim: x breaks.\n```\n", "2026-01-01T00:00:00Z")
+        )
+        rounds = [
+            {
+                "ranges": [{"repo": REPO, "from": start, "to": reviewed}],
+                "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}],
+            }
+        ]
+        self.host.comment(
+            REPO,
+            12,
+            "alice",
+            f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
+            " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
+            f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
+            "F1)\n\n```\nClaim: x breaks.\n```\n",
+            "2026-01-01T00:00:00Z",
+        )
         self.start("repo#12.2", "--take")
         return start, self.commit(self.checkout(), "wip")
 
     def test_epc_task_view_of_a_task_taken_after_a_recorded_round_gives_a_range_starting_at_the_task_branchs_start(
-            self):
+        self,
+    ) -> None:
         start, head = self.taken(off_branch=False)
         run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
         self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
 
     def test_epc_task_view_of_a_task_whose_recorded_head_lies_off_its_branch_gives_a_range_starting_at_the_task_branchs_start(
-            self):
+        self,
+    ) -> None:
         start, head = self.taken(off_branch=True)
         run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
         self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
 
+
 class TaskFinishTest(TaskStartCase):
     def test_epc_task_finish_repo_12_2_m_feat_x_lands_one_commit_with_its_task_trailer_checks_its_line_and_removes_the_task_folder(
-            self):
+        self,
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
         landed = git("rev-parse", "HEAD", cwd=feature)[:12]
-        self.assertEqual(self.body(ISSUE), BODY.replace("- [ ] repo#12.2 Second: Planned",
-                                                        f"- [x] repo#12.2 Second: {landed}"))
+        self.assertEqual(
+            self.body(ISSUE),
+            BODY.replace("- [ ] repo#12.2 Second: Planned", f"- [x] repo#12.2 Second: {landed}"),
+        )
         self.assertFalse((self.ws / ".tasks").exists())
 
-    def committed_task(self):
+    def committed_task(self) -> Path:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         return feature
 
-    def test_epc_task_finish_refuses_a_feature_whose_pr_is_ready_naming_epc_pr_draft_of_the_pr_and_changes_nothing(self):
+    def test_epc_task_finish_refuses_a_feature_whose_pr_is_ready_naming_epc_pr_draft_of_the_pr_and_changes_nothing(
+        self,
+    ) -> None:
         feature = self.committed_task()
         self.host.pull(REPO, 40, "alice", head="feat/x")
-        head, remote = git("rev-parse", "HEAD", cwd=feature), git("ls-remote", "origin", cwd=feature)
+        head, remote = (
+            git("rev-parse", "HEAD", cwd=feature),
+            git("ls-remote", "origin", cwd=feature),
+        )
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertEqual(run.stderr, "epc task finish: owner/repo#40 is ready; run `epc pr draft 40`, then "
-                                     "`epc task finish repo#12.2 feat/x -m <message>` again\n")
+        self.assertEqual(
+            run.stderr,
+            "epc task finish: owner/repo#40 is ready; run `epc pr draft 40`, then "
+            "`epc task finish repo#12.2 feat/x -m <message>` again\n",
+        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
         self.assertEqual(git("ls-remote", "origin", cwd=feature), remote)
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertIn("[ ] repo#12.2", self.body(ISSUE))
 
-    def test_epc_task_finish_on_a_feature_whose_pr_is_a_draft_finishes_as_before(self):
+    def test_epc_task_finish_on_a_feature_whose_pr_is_a_draft_finishes_as_before(self) -> None:
         feature = self.committed_task()
         self.host.pull(REPO, 40, "alice", head="feat/x", draft=True)
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
-    def test_epc_task_finish_on_a_feature_without_a_pr_finishes_as_before(self):
+    def test_epc_task_finish_on_a_feature_without_a_pr_finishes_as_before(self) -> None:
         feature = self.committed_task()
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
-    def test_epc_task_finish_of_a_finished_task_redoes_its_steps_on_a_feature_whose_pr_is_ready(self):
+    def test_epc_task_finish_of_a_finished_task_redoes_its_steps_on_a_feature_whose_pr_is_ready(
+        self,
+    ) -> None:
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
@@ -640,88 +978,169 @@ class TaskFinishTest(TaskStartCase):
         self.assertIn("landed", self.epc("task", "finish", "repo#12.2").stdout)
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
-    def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(self):
+    def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(
+        self,
+    ) -> None:
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
 
-    def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(self):
-        self.started(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
-                                                 "- [ ] repo#12.4 Fourth: Blocked by #30"))
-        self.refused("finish", "repo#12.4", "feat/x", "-m", "feat: x",
-                     said="repo#12.4 is Blocked by #30; once it clears, run `epc task unblock repo#12.4`")
-        self.refused("finish", "repo#12.3", "feat/x", "-m", "feat: x",
-                     said="repo#12.3 is Cancelled: covered; nothing to finish: for its work, run "
-                          "`epc task add 12 --title <title>`")
+    def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
+        self,
+    ) -> None:
+        self.started(
+            BODY.replace(
+                LINES,
+                LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
+                "- [ ] repo#12.4 Fourth: Blocked by #30",
+            )
+        )
+        self.refused(
+            "finish",
+            "repo#12.4",
+            "feat/x",
+            "-m",
+            "feat: x",
+            said="repo#12.4 is Blocked by #30; once it clears, run `epc task unblock repo#12.4`",
+        )
+        self.refused(
+            "finish",
+            "repo#12.3",
+            "feat/x",
+            "-m",
+            "feat: x",
+            said="repo#12.3 is Cancelled: covered; nothing to finish: for its work, run "
+            "`epc task add 12 --title <title>`",
+        )
         self.unwritten()
 
-    def test_epc_task_finish_refuses_a_message_holding_a_task_trailer_naming_the_message_without_it(self):
+    def test_epc_task_finish_refuses_a_message_holding_a_task_trailer_naming_the_message_without_it(
+        self,
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         head, writes = git("rev-parse", "HEAD", cwd=feature), len(self.host.writes)
-        self.refused("finish", "repo#12.2", "-m", "feat: x\n\nTask: repo#12.2",
-                     said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
-                          "`epc task finish repo#12.2 -m 'feat: x'`")
-        self.refused("finish", "repo#12.2", "feat/x", "-m", "feat: x\n\nWhy.\n\nTask: repo#12.2\nRefs: #9",
-                     said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
-                          "`epc task finish repo#12.2 feat/x -m <the message without it>`")
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "-m",
+            "feat: x\n\nTask: repo#12.2",
+            said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+            "`epc task finish repo#12.2 -m 'feat: x'`",
+        )
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "feat/x",
+            "-m",
+            "feat: x\n\nWhy.\n\nTask: repo#12.2\nRefs: #9",
+            said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+            "`epc task finish repo#12.2 feat/x -m <the message without it>`",
+        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertEqual(self.host.writes[writes:], [])
 
-    def test_epc_task_finish_refuses_a_task_of_a_closed_feature_issue_landing_nothing(self):
+    def test_epc_task_finish_refuses_a_task_of_a_closed_feature_issue_landing_nothing(self) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         head = git("rev-parse", "HEAD", cwd=feature)
-        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=STARTED, state="closed")
-        self.refused("finish", "repo#12.2", "-m", "feat: x",
-                     said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12")
+        self.host.issue(
+            REPO, 12, "alice", title="`feat/x`: a feature", body=STARTED, state="closed"
+        )
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "-m",
+            "feat: x",
+            said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12",
+        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
         self.assertTrue(self.checkout().exists())
 
-    def test_epc_task_finish_refuses_a_branch_other_than_the_one_its_issues_title_names_landing_nothing(self):
+    def test_epc_task_finish_refuses_a_branch_other_than_the_one_its_issues_title_names_landing_nothing(
+        self,
+    ) -> None:
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         head = git("rev-parse", "HEAD", cwd=feature)
         self.host.issue(REPO, 12, "alice", title="`feat/y`: a feature", body=STARTED)
-        self.refused("finish", "repo#12.2", "feat/x", "-m", "feat: x",
-                     said="owner/repo#12, the issue of repo#12.2, names the branch feat/y in its title; pass feat/y "
-                          "or no branch")
-        self.refused("finish", "repo#12.2", "-m", "feat: x",
-                     said="no task folder holds repo#12.2 on feat/y; run `epc task start repo#12.2`")
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "feat/x",
+            "-m",
+            "feat: x",
+            said="owner/repo#12, the issue of repo#12.2, names the branch feat/y in its title; pass feat/y "
+            "or no branch",
+        )
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "-m",
+            "feat: x",
+            said="no task folder holds repo#12.2 on feat/y; run `epc task start repo#12.2`",
+        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
 
-    def test_epc_task_finish_of_a_numbered_task_without_its_folder_names_epc_task_start(self):
+    def test_epc_task_finish_of_a_numbered_task_without_its_folder_names_epc_task_start(
+        self,
+    ) -> None:
         self.started()
-        self.refused("finish", "repo#12.2", "-m", "feat: x",
-                     said="no task folder holds repo#12.2 on feat/x; run `epc task start repo#12.2`")
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "-m",
+            "feat: x",
+            said="no task folder holds repo#12.2 on feat/x; run `epc task start repo#12.2`",
+        )
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False, env=DOWN)
-        self.assertEqual((run.returncode, run.stderr),
-                         (1, "epc task finish: no task folder holds repo#12.2; run `epc task start repo#12.2`\n"))
+        self.assertEqual(
+            (run.returncode, run.stderr),
+            (
+                1,
+                "epc task finish: no task folder holds repo#12.2; run `epc task start repo#12.2`\n",
+            ),
+        )
 
-    def test_epc_task_finish_repo_0_1_fix_y_without_its_folder_names_epc_task_start_repo_0_1_fix_y(self):
+    def test_epc_task_finish_repo_0_1_fix_y_without_its_folder_names_epc_task_start_repo_0_1_fix_y(
+        self,
+    ) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: x",
-                     said="no task folder holds repo#0.1 on fix/y; run `epc task start 'repo#0.1' fix/y`")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: x",
+            said="no task folder holds repo#0.1 on fix/y; run `epc task start 'repo#0.1' fix/y`",
+        )
 
-    def test_epc_task_finish_repo_0_1_refuses_where_two_task_folders_hold_repo_0_1_naming_their_branches(self):
+    def test_epc_task_finish_repo_0_1_refuses_where_two_task_folders_hold_repo_0_1_naming_their_branches(
+        self,
+    ) -> None:
         self.workspace("repo")
         for branch in ("fix/y", "fix/z"):
             self.epc("worktree", "add", branch)
             self.epc("task", "start", "repo#0.1", branch)
-        self.refused("finish", "repo#0.1", "-m", "fix: x",
-                     said="task folders of repo#0.1 sit on the branches fix/y, fix/z; run "
-                          "`epc task finish repo#0.1 <branch> -m <message> --file <sections>`")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "-m",
+            "fix: x",
+            said="task folders of repo#0.1 sit on the branches fix/y, fix/z; run "
+            "`epc task finish repo#0.1 <branch> -m <message> --file <sections>`",
+        )
 
 
 class PatchFeatureTest(TaskStartCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.feature()
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -732,223 +1151,401 @@ class PatchFeatureTest(TaskStartCase):
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 
     def test_epc_task_finish_of_a_patchs_task_with_file_and_epic_opens_its_pr_holding_the_epic_line_delivers_and_verification(
-            self):
-        path = self.section("sections.md", PATCH_SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n")
-        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", path, "--epic", "33")
+        self,
+    ) -> None:
+        path = self.section(
+            "sections.md", PATCH_SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n"
+        )
+        self.epc(
+            "task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", path, "--epic", "33"
+        )
         pull = self.host.pulls[REPO][max(self.host.pulls[REPO])]
         self.assertEqual((pull["title"], pull["head"]["ref"]), ("fix: y", "fix/y"))
         self.assertEqual(pull["milestone"]["title"], "01 Kit")
         self.assertNotIn(f"#{pull['number']}", self.body(f"/repos/{REPO}/issues/33"))
-        self.assertEqual(pull["body"], "- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.\n\n"
-                                       "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
-                                       "## Decisions\n\n- **Scope.** The parser alone.")
+        self.assertEqual(
+            pull["body"],
+            "- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.\n\n"
+            "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+            "## Decisions\n\n- **Scope.** The parser alone.",
+        )
 
-    def test_epc_task_finish_of_a_patch_with_an_epic_no_open_milestone_names_refuses_landing_nothing(self):
+    def test_epc_task_finish_of_a_patch_with_an_epic_no_open_milestone_names_refuses_landing_nothing(
+        self,
+    ) -> None:
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
         path = self.section("sections.md", PATCH_SECTIONS)
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", path, "--epic", "34",
-                     said="--epic 34 names no epic: no open milestone of owner/repo holds the line Epic: owner/repo#34; "
-                          "pass the epic an open milestone names, or drop --epic")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y",
+            "--file",
+            path,
+            "--epic",
+            "34",
+            said="--epic 34 names no epic: no open milestone of owner/repo holds the line Epic: owner/repo#34; "
+            "pass the epic an open milestone names, or drop --epic",
+        )
         self.assertEqual(git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo"), head)
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
 
-    def test_epc_task_finish_of_a_patch_in_a_public_repo_refuses_a_private_repos_epic_landing_nothing(self):
+    def test_epc_task_finish_of_a_patch_in_a_public_repo_refuses_a_private_repos_epic_landing_nothing(
+        self,
+    ) -> None:
         self.host.repo("owner/lib", private=True)
         self.host.milestone(REPO, 2, "02 Lib", "Epic: owner/lib#40")
         self.host.issue("owner/lib", 40, "alice", title="A private epic")
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
         path = self.section("sections.md", PATCH_SECTIONS)
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", path, "--epic", "owner/lib#40",
-                     said="--epic owner/lib#40 is a private repo's epic and owner/repo is public; drop --epic")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y",
+            "--file",
+            path,
+            "--epic",
+            "owner/lib#40",
+            said="--epic owner/lib#40 is a private repo's epic and owner/repo is public; drop --epic",
+        )
         self.assertEqual(git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo"), head)
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
 
-    def test_epc_task_finish_of_a_patch_refuses_while_its_epics_go_unread_naming_the_rerun_with_its_epic(self):
+    def test_epc_task_finish_of_a_patch_refuses_while_its_epics_go_unread_naming_the_rerun_with_its_epic(
+        self,
+    ) -> None:
         self.host.deny(f"/repos/{REPO}/milestones", 500)
         path = self.section("sections.md", PATCH_SECTIONS)
-        run = self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", path, "--epic", "33", ok=False)
+        run = self.epc(
+            "task",
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y",
+            "--file",
+            path,
+            "--epic",
+            "33",
+            ok=False,
+        )
         self.assertEqual(run.returncode, 1)
-        self.assertRegex(run.stderr, r"^epc task finish: the epics of owner/repo went unread: .*; nothing landed: run "
-                                     r"`epc task finish repo#0\.1 fix/y -m <message> --file <sections> --epic 33` again once "
-                                     r"the host answers\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task finish: the epics of owner/repo went unread: .*; nothing landed: run "
+            r"`epc task finish repo#0\.1 fix/y -m <message> --file <sections> --epic 33` again once "
+            r"the host answers\n$",
+        )
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
 
     def test_epc_task_finish_of_a_patch_refuses_a_task_trailer_naming_the_message_without_it_with_its_file_and_epic(
-            self):
+        self,
+    ) -> None:
         path = self.section("sections.md", PATCH_SECTIONS)
         lead = "the message holds the trailer `Task: repo#0.1`, which epc adds; run "
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: repo#0.1", "--file", path, "--epic", "33",
-                     said=lead + f"`epc task finish repo#0.1 fix/y -m 'fix: y' --file {path} --epic 33`")
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: repo#0.1",
-                     said=lead + "`epc task finish repo#0.1 fix/y -m 'fix: y' --file <sections>`")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y\n\nTask: repo#0.1",
+            "--file",
+            path,
+            "--epic",
+            "33",
+            said=lead + f"`epc task finish repo#0.1 fix/y -m 'fix: y' --file {path} --epic 33`",
+        )
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y\n\nTask: repo#0.1",
+            said=lead + "`epc task finish repo#0.1 fix/y -m 'fix: y' --file <sections>`",
+        )
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
 
-    def test_epc_task_finish_quotes_a_branch_shaped_like_a_placeholder_so_the_fix_it_prints_runs(self):
+    def test_epc_task_finish_quotes_a_branch_shaped_like_a_placeholder_so_the_fix_it_prints_runs(
+        self,
+    ) -> None:
         git("branch", "<b>", "main", cwd=self.ws / "main" / "repo")
         self.epc("worktree", "add", "<b>")
         self.epc("task", "start", "repo#0.1", "<b>")
         self.commit(self.checkout("repo#0.1", "<b>"), "wip")
         path = self.section("sections.md", PATCH_SECTIONS)
         fix = f"epc task finish repo#0.1 '<b>' -m 'fix: b' --file {shlex.quote(path)} --epic 33"
-        self.refused("finish", "repo#0.1", "<b>", "-m", "fix: b\n\nTask: repo#0.1", "--file", path, "--epic", "33",
-                     said="the message holds the trailer `Task: repo#0.1`, which epc adds; run `" + fix + "`")
-        run = subprocess.run(["sh", "-c", f'epc() {{ "$EPC_PYTHON" -B "$EPC_BIN" "$@"; }}; {fix}'], cwd=self.ws,
-                             env={**ENV, **self.host.env(), "EPC_PYTHON": sys.executable,
-                                  "EPC_BIN": str(ROOT / "bin" / "epc")},
-                             capture_output=True, text=True, timeout=120)
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "<b>",
+            "-m",
+            "fix: b\n\nTask: repo#0.1",
+            "--file",
+            path,
+            "--epic",
+            "33",
+            said="the message holds the trailer `Task: repo#0.1`, which epc adds; run `"
+            + fix
+            + "`",
+        )
+        run = subprocess.run(
+            ["sh", "-c", f'epc() {{ "$EPC_PYTHON" -B "$EPC_BIN" "$@"; }}; {fix}'],
+            cwd=self.ws,
+            env={
+                **ENV,
+                **self.host.env(),
+                "EPC_PYTHON": sys.executable,
+                "EPC_BIN": str(ROOT / "bin" / "epc"),
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         pull = self.host.pulls[REPO][max(self.host.pulls[REPO])]
         self.assertEqual(pull["head"]["ref"], "<b>")
 
-    def test_epc_task_finish_of_a_patchs_first_landing_without_file_refuses_before_it_lands(self):
+    def test_epc_task_finish_of_a_patchs_first_landing_without_file_refuses_before_it_lands(
+        self,
+    ) -> None:
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y",
-                     said="the landing of repo#0.1 opens the PR of fix/y; run `epc task finish repo#0.1 "
-                          "fix/y -m <message> --file <sections> [--epic <n>]`")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y",
+            said="the landing of repo#0.1 opens the PR of fix/y; run `epc task finish repo#0.1 "
+            "fix/y -m <message> --file <sections> [--epic <n>]`",
+        )
         self.assertEqual(git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo"), head)
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
 
-    def test_epc_task_finish_refuses_file_and_epic_on_a_features_task_and_on_a_patch_whose_pr_is_open(self):
+    def test_epc_task_finish_refuses_file_and_epic_on_a_features_task_and_on_a_patch_whose_pr_is_open(
+        self,
+    ) -> None:
         path = self.section("sections.md", PATCH_SECTIONS)
-        self.refused("finish", "repo#12.2", "-m", "feat: x", "--file", path,
-                     said="--file and --epic write a patch's PR; repo#12.2 lands on a feature, whose PR takes its "
-                          "sections; run `epc pr body <n> --file <sections>`")
+        self.refused(
+            "finish",
+            "repo#12.2",
+            "-m",
+            "feat: x",
+            "--file",
+            path,
+            said="--file and --epic write a patch's PR; repo#12.2 lands on a feature, whose PR takes its "
+            "sections; run `epc pr body <n> --file <sections>`",
+        )
         self.host.pull(REPO, 40, "alice", head="fix/y", draft=True)
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
-        self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y", "--epic", "33",
-                     said="fix/y has the PR owner/repo#40, so the landing opens no PR; drop --file and --epic, then "
-                          "run `epc pr body 40 --file <sections>`")
+        self.refused(
+            "finish",
+            "repo#0.1",
+            "fix/y",
+            "-m",
+            "fix: y",
+            "--epic",
+            "33",
+            said="fix/y has the PR owner/repo#40, so the landing opens no PR; drop --file and --epic, then "
+            "run `epc pr body 40 --file <sections>`",
+        )
         self.assertEqual(git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo"), head)
 
-    def test_epc_task_add_on_a_patch_without_a_pr_names_epc_task_finish_then_epc_plan_add_pr(self):
+    def test_epc_task_add_on_a_patch_without_a_pr_names_epc_task_finish_then_epc_plan_add_pr(
+        self,
+    ) -> None:
         lead = "fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; "
-        self.refused("add", "fix/y", "--title", "Fix z",
-                     said=lead + "run `epc task finish repo#0.1 fix/y -m <message> --file <sections>`, "
-                                 "then `epc plan add <epic> --pr <pr>`")
+        self.refused(
+            "add",
+            "fix/y",
+            "--title",
+            "Fix z",
+            said=lead + "run `epc task finish repo#0.1 fix/y -m <message> --file <sections>`, "
+            "then `epc plan add <epic> --pr <pr>`",
+        )
         self.finish_patch("fix/y", "fix: y")
         pull = max(self.host.pulls[REPO])
-        self.refused("add", "fix/y", "--title", "Fix z",
-                     said=lead + f"run `epc plan add <epic> --pr {pull}`")
-        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
+        self.refused(
+            "add", "fix/y", "--title", "Fix z", said=lead + f"run `epc plan add <epic> --pr {pull}`"
+        )
+        self.host.pulls[REPO][pull]["head"]["sha"] = git(
+            "rev-parse", "fix/y", cwd=self.ws / "main" / "repo"
+        )
         self.epc("plan", "add", "33", "--pr", str(pull))
         issue = max(self.host.issues[REPO])
-        self.assertEqual(self.epc("task", "add", "fix/y", "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+        self.assertEqual(
+            self.epc("task", "add", "fix/y", "--title", "Fix z").stdout, f"repo#{issue}.2\n"
+        )
 
-    def test_the_fix_for_a_held_patch_whose_pr_is_open_names_epc_task_finish_without_file(self):
+    def test_the_fix_for_a_held_patch_whose_pr_is_open_names_epc_task_finish_without_file(
+        self,
+    ) -> None:
         self.host.pull(REPO, 40, "alice", head="fix/y", draft=True)
-        self.refused("add", "fix/y", "--title", "Fix z",
-                     said="fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; run "
-                          "`epc task finish repo#0.1 fix/y -m <message>`, then "
-                          "`epc plan add <epic> --pr 40`")
+        self.refused(
+            "add",
+            "fix/y",
+            "--title",
+            "Fix z",
+            said="fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; run "
+            "`epc task finish repo#0.1 fix/y -m <message>`, then "
+            "`epc plan add <epic> --pr 40`",
+        )
 
-    def test_epc_task_edit_and_block_of_repo_0_1_name_the_branch_of_its_task_folder_then_of_its_landing(self):
-        said = ("repo#0.1 is a patch's task, which has no line; run `epc task finish repo#0.1 fix/y "
-                "-m <message> --file <sections>`, then `epc plan add <epic> --pr <pr>`")
+    def test_epc_task_edit_and_block_of_repo_0_1_name_the_branch_of_its_task_folder_then_of_its_landing(
+        self,
+    ) -> None:
+        said = (
+            "repo#0.1 is a patch's task, which has no line; run `epc task finish repo#0.1 fix/y "
+            "-m <message> --file <sections>`, then `epc plan add <epic> --pr <pr>`"
+        )
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
         self.assertEqual(self.host.writes, [])
         self.finish_patch("fix/y", "fix: y")
-        said = ("repo#0.1 is a patch's task, which has no line; run "
-                f"`epc plan add <epic> --pr {max(self.host.pulls[REPO])}`")
+        said = (
+            "repo#0.1 is a patch's task, which has no line; run "
+            f"`epc plan add <epic> --pr {max(self.host.pulls[REPO])}`"
+        )
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
 
-    def converted(self, branch="fix/y"):
+    def converted(self, branch: str = "fix/y") -> tuple[int, int]:
         """Returns (the PR, the issue)."""
         self.finish_patch(branch, "fix: y")
         pull = max(self.host.pulls[REPO])
-        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", branch, cwd=self.ws / "main" / "repo")
+        self.host.pulls[REPO][pull]["head"]["sha"] = git(
+            "rev-parse", branch, cwd=self.ws / "main" / "repo"
+        )
         self.epc("plan", "add", "33", "--pr", str(pull))
         return pull, max(self.host.issues[REPO])
 
-    def test_epc_task_edit_and_block_of_repo_0_1_after_epc_plan_add_pr_name_the_features_task_and_epc_task_add(self):
+    def test_epc_task_edit_and_block_of_repo_0_1_after_epc_plan_add_pr_name_the_features_task_and_epc_task_add(
+        self,
+    ) -> None:
         issue = self.converted()[1]
-        said = (f"repo#0.1 of fix/y is repo#{issue}.1 of owner/repo#{issue}, landed; for more work, run "
-                f"`epc task add {issue} --title <title>`")
+        said = (
+            f"repo#0.1 of fix/y is repo#{issue}.1 of owner/repo#{issue}, landed; for more work, run "
+            f"`epc task add {issue} --title <title>`"
+        )
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
-        self.assertEqual(self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+        self.assertEqual(
+            self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n"
+        )
 
-    def test_epc_task_edit_and_block_of_repo_0_1_after_two_conversions_name_each_features_task_and_epc_task_add(self):
+    def test_epc_task_edit_and_block_of_repo_0_1_after_two_conversions_name_each_features_task_and_epc_task_add(
+        self,
+    ) -> None:
         first = self.converted()[1]
         self.epc("worktree", "add", "fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
         self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
         second = self.converted("fix/w")[1]
-        said = (f"repo#0.1 landed on the features fix/w as repo#{second}.1 of owner/repo#{second}, fix/y as "
-                f"repo#{first}.1 of owner/repo#{first}; for more work, run `epc task add {second} --title <title>`, or "
-                f"`epc task add {first} --title <title>`")
+        said = (
+            f"repo#0.1 landed on the features fix/w as repo#{second}.1 of owner/repo#{second}, fix/y as "
+            f"repo#{first}.1 of owner/repo#{first}; for more work, run `epc task add {second} --title <title>`, or "
+            f"`epc task add {first} --title <title>`"
+        )
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
         for issue in (first, second):
-            self.assertEqual(self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+            self.assertEqual(
+                self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n"
+            )
 
-    def test_epc_task_edit_of_repo_0_1_beside_a_converted_branch_names_the_open_pr_of_the_new_patch(self):
+    def test_epc_task_edit_of_repo_0_1_beside_a_converted_branch_names_the_open_pr_of_the_new_patch(
+        self,
+    ) -> None:
         self.converted()
         self.epc("worktree", "add", "fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
         self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
         self.finish_patch("fix/w", "fix: w")
         pull = max(self.host.pulls[REPO])
-        said = ("repo#0.1 is a patch's task, which has no line; run "
-                f"`epc plan add <epic> --pr {pull}`")
+        said = (
+            f"repo#0.1 is a patch's task, which has no line; run `epc plan add <epic> --pr {pull}`"
+        )
         self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
         self.refused("block", "repo#0.1", "30", said=said)
-        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", "fix/w", cwd=self.ws / "main" / "repo")
+        self.host.pulls[REPO][pull]["head"]["sha"] = git(
+            "rev-parse", "fix/w", cwd=self.ws / "main" / "repo"
+        )
         self.epc("plan", "add", "33", "--pr", str(pull))
 
-    def test_epc_task_add_on_a_patch_whose_task_never_started_names_epc_task_start_or_epc_plan_add_file(self):
+    def test_epc_task_add_on_a_patch_whose_task_never_started_names_epc_task_start_or_epc_plan_add_file(
+        self,
+    ) -> None:
         self.epc("worktree", "add", "fix/z")
-        self.refused("add", "fix/z", "--title", "Fix z",
-                     said="fix/z has no feature issue in owner/repo: a patch's one task is repo#0.1; run "
-                          "`epc task start repo#0.1 fix/z`, or `epc plan add <epic> <file>`")
+        self.refused(
+            "add",
+            "fix/z",
+            "--title",
+            "Fix z",
+            said="fix/z has no feature issue in owner/repo: a patch's one task is repo#0.1; run "
+            "`epc task start repo#0.1 fix/z`, or `epc plan add <epic> <file>`",
+        )
         self.epc("task", "start", "repo#0.1", "fix/z")
 
 
-CANCELLED = BODY.replace("- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3")
+CANCELLED = BODY.replace(
+    "- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3"
+)
 
 
 class TaskCancelTest(TaskStartCase):
-    def cancelled(self):
+    def cancelled(self) -> Path:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         return self.checkout()
 
-    def cancel(self, *args, ok=True, env=None):
+    def cancel(
+        self, *args: str, ok: bool = True, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return self.epc("task", "cancel", *args, ok=ok, env=env)
 
-    def kept(self):
+    def kept(self) -> None:
         self.assertTrue((self.checkout() / ".git").exists())
-        self.assertIn("task/feat/x/repo-12.2", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
+        self.assertIn(
+            "task/feat/x/repo-12.2",
+            git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"),
+        )
 
     def test_epc_task_cancel_repo_12_2_reason_covered_by_repo_12_3_removes_its_worktree_and_branch_and_writes_its_struck_line(
-            self):
+        self,
+    ) -> None:
         self.cancelled()
         run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.no_task()
         self.assertEqual(self.body(ISSUE), CANCELLED)
         self.assertIn("- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3\n", self.body(ISSUE))
-        self.assertTrue(run.stdout.endswith("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"),
-                        run.stdout)
+        self.assertTrue(
+            run.stdout.endswith("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"),
+            run.stdout,
+        )
 
-    def test_epc_task_cancel_keeps_the_tasks_section(self):
+    def test_epc_task_cancel_keeps_the_tasks_section(self) -> None:
         self.cancelled()
         self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.assertIn("## repo#12.2 Second\n\nThe second.\n", self.body(ISSUE))
 
-    def test_epc_task_cancel_of_a_planned_task_writes_its_line_alone(self):
+    def test_epc_task_cancel_of_a_planned_task_writes_its_line_alone(self) -> None:
         self.started()
         run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.assertEqual(self.body(ISSUE), CANCELLED)
-        self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n")
+        self.assertEqual(
+            run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"
+        )
         self.assertEqual(sorted({path for path, _ in self.host.writes}), [ISSUE])
         self.assertTrue((self.ws / "feat-x" / "repo" / ".git").exists())
 
     def test_epc_task_cancel_discards_the_task_branchs_uncommitted_work_and_unlanded_commits_printing_the_branchs_head(
-            self):
+        self,
+    ) -> None:
         checkout = self.cancelled()
         head = git("rev-parse", "HEAD", cwd=checkout)
         (checkout / "draft.txt").write_text("draft\n")
@@ -957,38 +1554,56 @@ class TaskCancelTest(TaskStartCase):
         self.no_task()
         self.assertEqual(git("cat-file", "-t", head, cwd=self.ws / "main" / "repo"), "commit")
 
-    def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(self):
+    def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(
+        self,
+    ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body=BODY, number=12)
         self.epc("worktree", "add", "feat/x", "--repo", "repo")
         self.epc("task", "start", "repo#12.2")
         peer = self.checkout().parent / "lib"
         (peer / "draft.txt").write_text("draft\n")
-        self.refused("cancel", "repo#12.2", "--reason", "x",
-                     said=f"the peer {peer} holds uncommitted changes; the user discards the changes")
+        self.refused(
+            "cancel",
+            "repo#12.2",
+            "--reason",
+            "x",
+            said=f"the peer {peer} holds uncommitted changes; the user discards the changes",
+        )
         self.kept()
         self.assertTrue((peer / "draft.txt").exists())
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_cancel_refuses_where_the_feature_issue_goes_unread_removing_nothing(self):
+    def test_epc_task_cancel_refuses_where_the_feature_issue_goes_unread_removing_nothing(
+        self,
+    ) -> None:
         self.cancelled()
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
-        self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; run `epc task cancel repo#12\.2 --reason x` again once the host answers\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task cancel: owner/repo#12 went unread: .*; run `epc task cancel repo#12\.2 --reason x` again once the host answers\n$",
+        )
         self.kept()
 
-    def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(self):
+    def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(
+        self,
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
         self.host.app(installed=True)
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
-        self.assertEqual((run.returncode, run.stderr), (1, f"epc task cancel: {OWNED_ELSEWHERE}\n"), run.stdout)
+        self.assertEqual(
+            (run.returncode, run.stderr), (1, f"epc task cancel: {OWNED_ELSEWHERE}\n"), run.stdout
+        )
         self.assertNotIn("dropping", run.stdout)
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
-    def test_epc_task_cancel_whose_agents_app_the_host_lacks_refuses_ending_then_rerun_and_the_cancel(self):
+    def test_epc_task_cancel_whose_agents_app_the_host_lacks_refuses_ending_then_rerun_and_the_cancel(
+        self,
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -996,14 +1611,18 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host has no agents' app .*; "
-                                     r"then run `epc task cancel repo#12\.2 --reason x` again\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task cancel: the agents' bot went unread: the host has no agents' app .*; "
+            r"then run `epc task cancel repo#12\.2 --reason x` again\n$",
+        )
         self.assertNotIn("dropping", run.stdout)
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
     def test_epc_task_cancel_whose_agents_bot_read_fails_at_the_host_refuses_ending_rerun_and_the_cancel_once_the_host_answers(
-            self):
+        self,
+    ) -> None:
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1011,14 +1630,18 @@ class TaskCancelTest(TaskStartCase):
         self.host.deny("/app", 502, "bad gateway")
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host gave no app: 502 .*; "
-                                     r"run `epc task cancel repo#12\.2 --reason x` again once the host answers\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task cancel: the agents' bot went unread: the host gave no app: 502 .*; "
+            r"run `epc task cancel repo#12\.2 --reason x` again once the host answers\n$",
+        )
         self.assertNotIn("dropping", run.stdout)
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
     def test_epc_task_cancel_of_a_struck_line_whose_agents_bot_goes_unread_refuses_keeping_the_tasks_worktree_and_branch(
-            self):
+        self,
+    ) -> None:
         self.cancelled()
         owned = CANCELLED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -1026,31 +1649,48 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: .*; then run "
-                                     r"`epc task cancel repo#12\.2 --reason x` again\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task cancel: the agents' bot went unread: .*; then run "
+            r"`epc task cancel repo#12\.2 --reason x` again\n$",
+        )
         self.assertNotIn("dropping", run.stdout)
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
-    def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self):
+    def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self) -> None:
         self.started(CANCELLED)
         run = self.cancel("repo#12.2", "--reason", "another")
-        self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n")
+        self.assertEqual(
+            run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n"
+        )
         self.unwritten()
 
-    def test_epc_task_cancel_refuses_a_checked_task_naming_its_commit_and_an_empty_reason(self):
+    def test_epc_task_cancel_refuses_a_checked_task_naming_its_commit_and_an_empty_reason(
+        self,
+    ) -> None:
         self.cancelled()
-        self.refused("cancel", "repo#12.1", "--reason", "x",
-                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: to undo the task, run "
-                          f"`git revert {COMMIT}` in a task of its own")
+        self.refused(
+            "cancel",
+            "repo#12.1",
+            "--reason",
+            "x",
+            said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: to undo the task, run "
+            f"`git revert {COMMIT}` in a task of its own",
+        )
         for reason in ("", " ", "two\nlines"):
             with self.subTest(reason=reason):
-                self.refused("cancel", "repo#12.2", "--reason", reason,
-                             said=f"--reason takes why the task ends, one line: {reason!r}")
+                self.refused(
+                    "cancel",
+                    "repo#12.2",
+                    "--reason",
+                    reason,
+                    said=f"--reason takes why the task ends, one line: {reason!r}",
+                )
         self.kept()
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def patch(self, state):
+    def patch(self, state: str | None) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         feature = self.ws / "fix-y" / "repo"
@@ -1058,55 +1698,92 @@ class TaskCancelTest(TaskStartCase):
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
         if state is not None:
-            self.host.pull(REPO, 40, "alice", head="fix/y", sha=git("rev-parse", "HEAD", cwd=feature), state=state,
-                           title="fix: y")
+            self.host.pull(
+                REPO,
+                40,
+                "alice",
+                head="fix/y",
+                sha=git("rev-parse", "HEAD", cwd=feature),
+                state=state,
+                title="fix: y",
+            )
 
     def test_epc_task_cancel_repo_0_1_fix_y_reason_x_removes_its_worktree_and_branch_and_comments_x_on_its_pr_closed_unmerged(
-            self):
+        self,
+    ) -> None:
         self.patch("closed")
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
         self.assertFalse((self.ws / "fix-y").exists())
         self.assertFalse((self.ws / ".tasks").exists())
-        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main")
-        self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]], ["x"])
+        self.assertEqual(
+            git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main"
+        )
+        self.assertEqual(
+            [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
+            ["x"],
+        )
         self.assertIn("owner/repo#40: commented x\n", run.stdout)
         self.assertIn("epc: dropping fix/y of repo at ", run.stdout)
 
-    def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_outside_the_core_trust_level_wrote_it(self):
+    def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_outside_the_core_trust_level_wrote_it(
+        self,
+    ) -> None:
         self.patch("closed")
         self.host.permission(REPO, "mallory", "read")
         self.host.comment(REPO, 40, "mallory", "x", "2026-01-01T00:00:00Z")
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
         self.assertIn("owner/repo#40: commented x\n", run.stdout)
-        self.assertEqual([(comment["user"]["login"], comment["body"])
-                          for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
-                         [("mallory", "x"), ("alice", "x")])
+        self.assertEqual(
+            [
+                (comment["user"]["login"], comment["body"])
+                for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]
+            ],
+            [("mallory", "x"), ("alice", "x")],
+        )
 
-    def test_epc_task_cancel_repo_0_1_fix_y_refuses_a_patch_whose_pr_is_open_naming_epc_plan_add_epic_pr_pr(self):
+    def test_epc_task_cancel_repo_0_1_fix_y_refuses_a_patch_whose_pr_is_open_naming_epc_plan_add_epic_pr_pr(
+        self,
+    ) -> None:
         self.patch("open")
-        self.refused("cancel", "repo#0.1", "fix/y", "--reason", "x",
-                     said="owner/repo#40, the PR of fix/y, is open; to re-plan the patch, run "
-                          "`epc plan add <epic> --pr 40`")
+        self.refused(
+            "cancel",
+            "repo#0.1",
+            "fix/y",
+            "--reason",
+            "x",
+            said="owner/repo#40, the PR of fix/y, is open; to re-plan the patch, run "
+            "`epc plan add <epic> --pr 40`",
+        )
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
 
-    def test_epc_task_cancel_repo_0_1_fix_y_of_a_patch_without_a_pr_removes_its_task_folder_alone(self):
+    def test_epc_task_cancel_repo_0_1_fix_y_of_a_patch_without_a_pr_removes_its_task_folder_alone(
+        self,
+    ) -> None:
         self.patch(None)
         self.cancel("repo#0.1", "--reason", "x")
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
-        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "fix/y\nmain")
+        self.assertEqual(
+            git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "fix/y\nmain"
+        )
 
-    def test_epc_task_cancel_of_a_struck_line_removes_its_task_folder_and_branch_writing_nothing(self):
+    def test_epc_task_cancel_of_a_struck_line_removes_its_task_folder_and_branch_writing_nothing(
+        self,
+    ) -> None:
         self.cancelled()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=CANCELLED)
         writes = len(self.host.writes)
         run = self.cancel("repo#12.2", "--reason", "another")
         self.no_task()
-        self.assertIn("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n", run.stdout)
+        self.assertIn(
+            "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n", run.stdout
+        )
         self.assertEqual(self.host.writes[writes:], [])
 
-    def test_epc_task_cancel_prints_the_head_of_a_detached_task_worktree_off_its_branch(self):
+    def test_epc_task_cancel_prints_the_head_of_a_detached_task_worktree_off_its_branch(
+        self,
+    ) -> None:
         checkout = self.cancelled()
         git("switch", "-q", "--detach", cwd=checkout)
         head = self.commit(checkout, "detached", name="detached.txt")
@@ -1114,22 +1791,40 @@ class TaskCancelTest(TaskStartCase):
         self.assertIn(f"epc: dropping the HEAD of {checkout} at {head}\n", run.stdout)
         self.no_task()
 
-    def test_epc_task_cancel_repo_0_1_refuses_a_patch_whose_pr_merged_naming_epc_worktree_remove_fix_y(self):
+    def test_epc_task_cancel_repo_0_1_refuses_a_patch_whose_pr_merged_naming_epc_worktree_remove_fix_y(
+        self,
+    ) -> None:
         self.patch("closed")
-        self.host.pull(REPO, 40, "alice", head="fix/y", merged=True, title="fix: y",
-                       sha=git("rev-parse", "HEAD", cwd=self.ws / "fix-y" / "repo"))
-        self.refused("cancel", "repo#0.1", "fix/y", "--reason", "x",
-                     said="owner/repo#40, the PR of fix/y, merged; a landed task stays: run "
-                          "`epc worktree remove fix/y`")
+        self.host.pull(
+            REPO,
+            40,
+            "alice",
+            head="fix/y",
+            merged=True,
+            title="fix: y",
+            sha=git("rev-parse", "HEAD", cwd=self.ws / "fix-y" / "repo"),
+        )
+        self.refused(
+            "cancel",
+            "repo#0.1",
+            "fix/y",
+            "--reason",
+            "x",
+            said="owner/repo#40, the PR of fix/y, merged; a landed task stays: run "
+            "`epc worktree remove fix/y`",
+        )
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
 
     def test_epc_task_cancel_repo_0_1_failing_partway_names_its_branch_in_the_rerun_which_comments_the_reason_once(
-            self):
+        self,
+    ) -> None:
         self.patch("closed")
         flag = self.ws / "teardown-fails"
         flag.write_text("")
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["repo"]["checkout"] = {"teardown": f'case "$PWD" in */.tasks/*) ;; *) test ! -e {flag} ;; esac'}
+        data["repos"]["repo"]["checkout"] = {
+            "teardown": f'case "$PWD" in */.tasks/*) ;; *) test ! -e {flag} ;; esac'
+        }
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         run = self.cancel("repo#0.1", "--reason", "x", ok=False)
         self.assertIn("then run `epc task cancel repo#0.1 fix/y --reason x` again", run.stderr)
@@ -1139,18 +1834,28 @@ class TaskCancelTest(TaskStartCase):
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
         self.assertIn("owner/repo#40: holds the comment x\n", run.stdout)
         self.assertFalse((self.ws / "fix-y").exists())
-        self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]], ["x"])
+        self.assertEqual(
+            [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
+            ["x"],
+        )
 
-    def test_epc_task_cancel_repo_0_1_refuses_where_its_prs_comments_go_unread_removing_nothing(self):
+    def test_epc_task_cancel_repo_0_1_refuses_where_its_prs_comments_go_unread_removing_nothing(
+        self,
+    ) -> None:
         self.patch("closed")
         self.host.deny(f"/repos/{REPO}/issues/40/comments", 500)
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x", ok=False)
-        self.assertRegex(run.stderr, r"^epc task cancel: the comments of owner/repo#40 went unread: 500 .*; "
-                                     r"run `epc task cancel repo#0\.1 fix/y --reason x` again\n$")
+        self.assertRegex(
+            run.stderr,
+            r"^epc task cancel: the comments of owner/repo#40 went unread: 500 .*; "
+            r"run `epc task cancel repo#0\.1 fix/y --reason x` again\n$",
+        )
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
 
-    def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2(self):
+    def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.epc("worktree", "remove", "repo#12.2")
@@ -1161,88 +1866,168 @@ EPIC = "## Decisions\n\n- **Epic rule.** The epic decides.\n"
 
 
 class TaskViewTest(TaskStartCase):
-    def view(self, *args):
+    def view(self, *args: str) -> list[str]:
         return self.epc("task", "view", *args).stdout.splitlines()
 
-    def file(self, name, text):
+    def file(self, name: str, text: str) -> str:
         path = self.ws / name
         path.write_text(text)
         return str(path)
 
-    def head(self, ref):
+    def head(self, ref: str) -> str:
         return git("rev-parse", ref, cwd=self.ws / "main" / "repo")[:12]
 
-    def epic(self, author="alice"):
+    def epic(self, author: str = "alice") -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
 
-    def test_epc_task_view_repo_12_2_prints_its_line_its_section_its_worktree_its_branch_and_its_review_range(self):
+    def test_epc_task_view_repo_12_2_prints_its_line_its_section_its_worktree_its_branch_and_its_review_range(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         writes = len(self.host.writes)
         lines = self.view("repo#12.2")
-        self.assertEqual(lines[:8], [
-            "- [ ] repo#12.2 Second: In progress (`task/feat/x/repo-12.2`)", "feature: owner/repo#12, feat/x",
-            "base: main", f"worktree: {self.checkout()}", "branch: task/feat/x/repo-12.2",
-            f"range: {self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}", "", "## repo#12.2 Second"])
+        self.assertEqual(
+            lines[:8],
+            [
+                "- [ ] repo#12.2 Second: In progress (`task/feat/x/repo-12.2`)",
+                "feature: owner/repo#12, feat/x",
+                "base: main",
+                f"worktree: {self.checkout()}",
+                "branch: task/feat/x/repo-12.2",
+                f"range: {self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}",
+                "",
+                "## repo#12.2 Second",
+            ],
+        )
         self.assertEqual(lines[9:12], ["The second.", "", "task review: 0 rounds recorded"])
         self.assertEqual(len(self.host.writes), writes)
 
-    def test_epc_task_view_prints_the_features_and_the_epics_decisions(self):
+    def test_epc_task_view_prints_the_features_and_the_epics_decisions(self) -> None:
         self.workspace("repo")
         self.epic()
-        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit")
+        self.host.issue(
+            REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
+        )
         lines = self.view("repo#12.2")
-        self.assertEqual(lines[-6:], ["", "Decisions of owner/repo#12:", "- **one.** A Decision.",
-                                      "", "Decisions of owner/repo#33:", "- **Epic rule.** The epic decides."])
+        self.assertEqual(
+            lines[-6:],
+            [
+                "",
+                "Decisions of owner/repo#12:",
+                "- **one.** A Decision.",
+                "",
+                "Decisions of owner/repo#33:",
+                "- **Epic rule.** The epic decides.",
+            ],
+        )
 
-    def test_epc_task_view_prints_the_base_features_issue_where_the_base_line_names_a_feature(self):
+    def test_epc_task_view_prints_the_base_features_issue_where_the_base_line_names_a_feature(
+        self,
+    ) -> None:
         self.feature("- Base: #17\n\n" + BODY)
-        self.feature_issue(body="## Tasks\n\n- [ ] repo#17.1 First: Planned", number=17, branch="feat/w")
+        self.feature_issue(
+            body="## Tasks\n\n- [ ] repo#17.1 First: Planned", number=17, branch="feat/w"
+        )
         self.assertEqual(self.view("repo#12.2")[2], "base: feat/w, owner/repo#17")
 
-    def test_epc_task_view_prints_the_rulings_of_the_tasks_recorded_rounds(self):
+    def test_epc_task_view_prints_the_rulings_of_the_tasks_recorded_rounds(self) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
-        self.epc("review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 disputed: no\n"))
+        self.epc(
+            "review",
+            "record",
+            "repo#12.2",
+            "--round",
+            "1",
+            "--file",
+            self.file("r", "F1 fixed\nF2 disputed: no\n"),
+        )
         reviewed = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkout(), "fix: x", name="fix.txt")
         lines = self.view("repo#12.2")
         self.assertIn(f"range: {reviewed}..{self.head('task/feat/x/repo-12.2')}", lines)
         at = lines.index("task review: 1 round recorded")
-        self.assertEqual(lines[at + 1:at + 8], [
-            f"round 1 ({self.head('feat/x')}..{reviewed}):", "  F1 defect lib/x.py:3: fixed", "    Claim: x breaks.",
-            "    Evidence: a test.", "  F2 suggestion lib/y.py:1: disputed: no", "    Claim: a name.",
-            "    Evidence: the line."])
+        self.assertEqual(
+            lines[at + 1 : at + 8],
+            [
+                f"round 1 ({self.head('feat/x')}..{reviewed}):",
+                "  F1 defect lib/x.py:3: fixed",
+                "    Claim: x breaks.",
+                "    Evidence: a test.",
+                "  F2 suggestion lib/y.py:1: disputed: no",
+                "    Claim: a name.",
+                "    Evidence: the line.",
+            ],
+        )
 
-    def recorded(self, task, claim, at, head, sheet):
-        rounds = [{"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
-                   "findings": [{"kind": "defect", "size": "md", "own": 1, "at": at}]}]
-        data = {"tasks": {task: {"rounds": rounds}}} if sheet else {"review": task, "rounds": rounds}
-        title = f"### Task reviews\n\n#### Task review of {task}" if sheet else f"### Task review of {task}"
-        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n{title}\n\nRound 1, "
-                                             f"`{self.head('feat/x')}..{head}`:\n\n**F1 defect** {at} (md's F1)"
-                                             f"\n\n```\n{claim}\n```\n", "2026-01-01T00:00:00Z")
+    def recorded(self, task: str, claim: str, at: str, head: str, sheet: bool) -> None:
+        rounds = [
+            {
+                "ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
+                "findings": [{"kind": "defect", "size": "md", "own": 1, "at": at}],
+            }
+        ]
+        data = (
+            {"tasks": {task: {"rounds": rounds}}} if sheet else {"review": task, "rounds": rounds}
+        )
+        title = (
+            f"### Task reviews\n\n#### Task review of {task}"
+            if sheet
+            else f"### Task review of {task}"
+        )
+        self.host.comment(
+            REPO,
+            12,
+            "alice",
+            f"<!-- epc-review {json.dumps(data)} -->\n{title}\n\nRound 1, "
+            f"`{self.head('feat/x')}..{head}`:\n\n**F1 defect** {at} (md's F1)"
+            f"\n\n```\n{claim}\n```\n",
+            "2026-01-01T00:00:00Z",
+        )
 
-    def test_epc_task_view_of_a_task_whose_record_was_written_with_the_earlier_words_prints_defect_and_refuted(self):
+    def test_epc_task_view_of_a_task_whose_record_was_written_with_the_earlier_words_prints_defect_and_refuted(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         head = self.commit(self.checkout(), "wip")
-        found = [{"kind": "blocking", "tier": "senior", "own": 1, "at": "lib/x.py:3", "ruling": "overruled",
-                  "reason": "moot"}]
-        rounds = [{"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}], "findings": found}]
+        found = [
+            {
+                "kind": "blocking",
+                "tier": "senior",
+                "own": 1,
+                "at": "lib/x.py:3",
+                "ruling": "overruled",
+                "reason": "moot",
+            }
+        ]
+        rounds = [
+            {"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}], "findings": found}
+        ]
         data = {"review": "repo#12.2", "rounds": rounds}
-        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n\n"
-                          f"Round 1, `{self.head('feat/x')}..{head}`:\n\n**F1 blocking** lib/x.py:3 (senior's F1): "
-                          "overruled: moot\n\n```\nClaim: own.\n```\n", "2026-01-01T00:00:00Z")
+        self.host.comment(
+            REPO,
+            12,
+            "alice",
+            f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n\n"
+            f"Round 1, `{self.head('feat/x')}..{head}`:\n\n**F1 blocking** lib/x.py:3 (senior's F1): "
+            "overruled: moot\n\n```\nClaim: own.\n```\n",
+            "2026-01-01T00:00:00Z",
+        )
         lines = self.view("repo#12.2")
         at = lines.index("task review: 1 round recorded")
-        self.assertEqual(lines[at + 2:at + 4], ["  F1 defect lib/x.py:3: refuted: moot", "    Claim: own."])
+        self.assertEqual(
+            lines[at + 2 : at + 4], ["  F1 defect lib/x.py:3: refuted: moot", "    Claim: own."]
+        )
 
-    def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(self):
+    def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         head = self.commit(self.checkout(), "wip")
@@ -1250,13 +2035,20 @@ class TaskViewTest(TaskStartCase):
         self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
         lines = self.view("repo#12.2")
         at = lines.index("task review: 1 round recorded")
-        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{head[:12]}):",
-                                                "  F1 defect lib/x.py:3", "    Claim: own."])
+        self.assertEqual(
+            lines[at + 1 : at + 4],
+            [
+                f"round 1 ({self.head('feat/x')}..{head[:12]}):",
+                "  F1 defect lib/x.py:3",
+                "    Claim: own.",
+            ],
+        )
         self.assertIn(f"range: {head[:12]}..{head[:12]}", lines)
         self.assertNotIn("    Claim: other.", lines)
 
     def test_epc_task_view_prints_the_last_rounds_findings_of_its_own_task_from_a_record_comment_holding_several_tasks(
-            self):
+        self,
+    ) -> None:
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -1265,98 +2057,181 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(len(self.host.answers[f"/repos/{REPO}/issues/12/comments"]), 1)
         lines = self.view("repo#12.2")
         at = lines.index("task review: 1 round recorded")
-        self.assertEqual(lines[at + 1:at + 8], [
-            f"round 1 ({self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}):", "  F1 defect lib/x.py:3",
-            "    Claim: x breaks.", "    Evidence: a test.", "  F2 suggestion lib/y.py:1", "    Claim: a name.",
-            "    Evidence: the line."])
+        self.assertEqual(
+            lines[at + 1 : at + 8],
+            [
+                f"round 1 ({self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}):",
+                "  F1 defect lib/x.py:3",
+                "    Claim: x breaks.",
+                "    Evidence: a test.",
+                "  F2 suggestion lib/y.py:1",
+                "    Claim: a name.",
+                "    Evidence: the line.",
+            ],
+        )
         self.assertNotIn("    Claim: other.", lines)
         lines = self.view("repo#12.1")
         at = lines.index("task review: 1 round recorded")
-        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{self.head('feat/x')}):",
-                                                "  F1 defect lib/w.py:1", "    Claim: other."])
+        self.assertEqual(
+            lines[at + 1 : at + 4],
+            [
+                f"round 1 ({self.head('feat/x')}..{self.head('feat/x')}):",
+                "  F1 defect lib/w.py:1",
+                "    Claim: other.",
+            ],
+        )
         self.assertNotIn("    Claim: x breaks.", lines)
 
-    def test_epc_task_view_leaves_out_the_text_of_an_author_outside_the_core_trust_level(self):
+    def test_epc_task_view_leaves_out_the_text_of_an_author_outside_the_core_trust_level(
+        self,
+    ) -> None:
         self.workspace("repo")
         self.epic(author="mallory")
-        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit")
-        forged = {"review": "repo#12.2", "rounds": [{"ranges": [], "findings": [{"kind": "defect", "at": "forged"}]}]}
-        self.host.comment(REPO, 12, "mallory", f"<!-- epc-review {json.dumps(forged)} -->\n", "2026-01-01T00:00:00Z")
+        self.host.issue(
+            REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
+        )
+        forged = {
+            "review": "repo#12.2",
+            "rounds": [{"ranges": [], "findings": [{"kind": "defect", "at": "forged"}]}],
+        }
+        self.host.comment(
+            REPO,
+            12,
+            "mallory",
+            f"<!-- epc-review {json.dumps(forged)} -->\n",
+            "2026-01-01T00:00:00Z",
+        )
         run = self.epc("task", "view", "repo#12.2")
         self.assertIn("task review: 0 rounds recorded", run.stdout.splitlines())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; name an issue "
-                      "you or a writer opened as the epic", run.stdout.splitlines())
+        self.assertIn(
+            "owner/repo#33 issue open mallory: opened by an author outside the core trust level; name an issue "
+            "you or a writer opened as the epic",
+            run.stdout.splitlines(),
+        )
         self.assertNotIn("Epic rule", run.stdout)
         self.assertNotIn("forged", run.stdout)
 
-    def test_epc_task_view_of_a_checked_task_prints_its_commit(self):
+    def test_epc_task_view_of_a_checked_task_prints_its_commit(self) -> None:
         self.feature()
         lines = self.view("repo#12.1")
-        self.assertEqual(lines[:4], [f"- [x] repo#12.1 First: {COMMIT}", "feature: owner/repo#12, feat/x", "base: main",
-                                     f"commit: {COMMIT}"])
+        self.assertEqual(
+            lines[:4],
+            [
+                f"- [x] repo#12.1 First: {COMMIT}",
+                "feature: owner/repo#12, feat/x",
+                "base: main",
+                f"commit: {COMMIT}",
+            ],
+        )
         self.assertFalse(any(line.startswith("worktree: ") for line in lines))
 
-    def test_epc_task_view_of_an_unchecked_task_without_a_worktree_names_epc_task_start(self):
+    def test_epc_task_view_of_an_unchecked_task_without_a_worktree_names_epc_task_start(
+        self,
+    ) -> None:
         self.feature()
         lines = self.view("repo#12.2")
         self.assertEqual(lines[3:5], ["worktree: none; run `epc task start repo#12.2`", ""])
 
-    def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(self):
+    def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(
+        self,
+    ) -> None:
         self.feature(BODY.replace("repo#12.2 Second: Planned", "repo#12.2 Second: Blocked by #30"))
-        self.assertEqual(self.view("repo#12.2")[3], "worktree: none; once it clears, run `epc task unblock repo#12.2`")
+        self.assertEqual(
+            self.view("repo#12.2")[3],
+            "worktree: none; once it clears, run `epc task unblock repo#12.2`",
+        )
 
-    def test_epc_task_view_of_a_checked_task_whose_line_holds_no_commit_prints_commit_none_recorded(self):
+    def test_epc_task_view_of_a_checked_task_whose_line_holds_no_commit_prints_commit_none_recorded(
+        self,
+    ) -> None:
         self.feature(BODY.replace(f"First: {COMMIT}", "First"))
-        self.assertEqual(self.view("repo#12.1")[:4], ["- [x] repo#12.1 First", "feature: owner/repo#12, feat/x",
-                                                      "base: main", "commit: none recorded"])
+        self.assertEqual(
+            self.view("repo#12.1")[:4],
+            [
+                "- [x] repo#12.1 First",
+                "feature: owner/repo#12, feat/x",
+                "base: main",
+                "commit: none recorded",
+            ],
+        )
 
-    def test_epc_task_view_reads_a_closed_feature_issue(self):
+    def test_epc_task_view_reads_a_closed_feature_issue(self) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, state="closed")
-        self.assertEqual(self.view("repo#12.1")[:4], [f"- [x] repo#12.1 First: {COMMIT}",
-                                                      "feature: owner/repo#12, feat/x", "base: main", f"commit: {COMMIT}"])
+        self.assertEqual(
+            self.view("repo#12.1")[:4],
+            [
+                f"- [x] repo#12.1 First: {COMMIT}",
+                "feature: owner/repo#12, feat/x",
+                "base: main",
+                f"commit: {COMMIT}",
+            ],
+        )
 
-    def test_epc_task_view_refuses_a_task_its_feature_issue_lists_not_naming_epc_task_add_by_a_bare_number(self):
+    def test_epc_task_view_refuses_a_task_its_feature_issue_lists_not_naming_epc_task_add_by_a_bare_number(
+        self,
+    ) -> None:
         self.feature()
-        self.refused("view", "repo#12.5",
-                     said="owner/repo#12 lists no task repo#12.5; its tasks: repo#12.1, repo#12.2; run "
-                          "`epc task add 12 --title <title>`")
+        self.refused(
+            "view",
+            "repo#12.5",
+            said="owner/repo#12 lists no task repo#12.5; its tasks: repo#12.1, repo#12.2; run "
+            "`epc task add 12 --title <title>`",
+        )
 
-    def patch(self):
+    def patch(self) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 
-    def test_epc_task_view_repo_0_1_fix_y_prints_its_worktree_branch_and_review_range(self):
+    def test_epc_task_view_repo_0_1_fix_y_prints_its_worktree_branch_and_review_range(self) -> None:
         self.patch()
-        self.assertEqual(self.view("repo#0.1", "fix/y"), [
-            "repo#0.1 of fix/y", "pr: none", f"worktree: {self.checkout('repo#0.1', 'fix/y')}",
-            "branch: task/fix/y/repo-0.1", f"range: {self.head('fix/y')}..{self.head('task/fix/y/repo-0.1')}"])
+        self.assertEqual(
+            self.view("repo#0.1", "fix/y"),
+            [
+                "repo#0.1 of fix/y",
+                "pr: none",
+                f"worktree: {self.checkout('repo#0.1', 'fix/y')}",
+                "branch: task/fix/y/repo-0.1",
+                f"range: {self.head('fix/y')}..{self.head('task/fix/y/repo-0.1')}",
+            ],
+        )
         self.assertEqual(self.view("repo#0.1")[0], "repo#0.1 of fix/y")
 
-    def test_epc_task_view_of_a_landed_patch_says_it_landed_naming_epc_plan_add_pr(self):
+    def test_epc_task_view_of_a_landed_patch_says_it_landed_naming_epc_plan_add_pr(self) -> None:
         self.patch()
         self.finish_patch("fix/y", "fix: y")
         pull = max(self.host.pulls[REPO])
-        self.assertEqual(self.view("repo#0.1", "fix/y")[2],
-                         "worktree: none; repo#0.1 landed; run "
-                         f"`epc plan add <epic> --pr {pull}`")
+        self.assertEqual(
+            self.view("repo#0.1", "fix/y")[2],
+            f"worktree: none; repo#0.1 landed; run `epc plan add <epic> --pr {pull}`",
+        )
 
-    def test_epc_task_view_repo_0_2_fix_y_refuses_naming_the_patchs_one_task(self):
+    def test_epc_task_view_repo_0_2_fix_y_refuses_naming_the_patchs_one_task(self) -> None:
         self.patch()
-        self.refused("view", "repo#0.2", "fix/y",
-                     said="fix/y has no feature issue in owner/repo, so its one task is repo#0.1; run "
-                          "`epc task finish repo#0.1 fix/y -m <message> --file <sections>`, then "
-                          "`epc plan add <epic> --pr <pr>`")
+        self.refused(
+            "view",
+            "repo#0.2",
+            "fix/y",
+            said="fix/y has no feature issue in owner/repo, so its one task is repo#0.1; run "
+            "`epc task finish repo#0.1 fix/y -m <message> --file <sections>`, then "
+            "`epc plan add <epic> --pr <pr>`",
+        )
 
-    def test_epc_task_view_repo_0_1_fix_y_prints_the_decisions_of_the_epic_its_prs_epic_line_names(self):
+    def test_epc_task_view_repo_0_1_fix_y_prints_the_decisions_of_the_epic_its_prs_epic_line_names(
+        self,
+    ) -> None:
         self.patch()
         self.epic()
-        self.host.pull(REPO, 40, "alice", head="fix/y", draft=True, body="- Epic: #33\n\n## Needs attention\n")
+        self.host.pull(
+            REPO, 40, "alice", head="fix/y", draft=True, body="- Epic: #33\n\n## Needs attention\n"
+        )
         lines = self.view("repo#0.1", "fix/y")
         self.assertEqual(lines[1], "pr: owner/repo#40")
-        self.assertEqual(lines[-3:], ["", "Decisions of owner/repo#33:", "- **Epic rule.** The epic decides."])
+        self.assertEqual(
+            lines[-3:], ["", "Decisions of owner/repo#33:", "- **Epic rule.** The epic decides."]
+        )
 
 
 if __name__ == "__main__":

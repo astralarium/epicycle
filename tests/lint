@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Runs ruff, ty, mdformat and Vale on the kit's Python and Markdown, each at its pinned version.
+
+Usage: tests/lint [--fix] [<path>...]
+  Another option or a folder is refused with the usage line and exit 2.
+  A path no file holds is skipped.
+  Without paths: each tracked Python, Markdown and `.md.tmpl` file outside tests/fixtures; the
+  Python files include the scripts without an extension.
+  Vale alone reads a `.md.tmpl` file, for a model's name.
+  A given path under tests/fixtures is skipped.
+  Given paths, ruff, mdformat and Vale read those alone.
+  ty reads every tracked Python source and each given Python path.
+  --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
+  A Vale error fails.
+  A Vale suggestion prints where its line changed since the base, and never fails.
+  Where a Python file is read, `vale sync` installs Vale's Python grammar,
+  which needs the network the first time.
+
+Environment: KIT_LINT=skip skips the lint and says so; the tools come from PATH, and a missing one
+or one at another version than its pin fails.
+EPICYCLE_CHECK_BASE is the base of the suggestions; unset, the merge base of HEAD and origin/main.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PINS = {
+    "ruff": "0.17.7",
+    "ty": "1.5.0",
+    "mdformat": "1.0.0",
+    "mdformat-gfm": "1.0.0",
+    "mdformat-frontmatter": "2.3.0",
+    "vale": "3.32.0",
+}
+USAGE = "usage: tests/lint [--fix] [<path>...]"
+INSTALL = "<lint venv>/bin/pip install " + " ".join(
+    f"{name}=={version}" for name, version in PINS.items() if name != "vale"
+)
+VALE_INSTALL = f"npm install -g @vale-cli/vale@{PINS['vale']}"
+SETUP = "DEVELOPMENT.md, Setup"
+NOT_FORMATTED = re.compile(
+    r'^Error: File\s+"(.*?)"\s+is\s+not\s+formatted', re.MULTILINE | re.DOTALL
+)
+UNFORMATTED = re.compile(r"^(.+?):\d+:\d+: unformatted:", re.MULTILINE)
+
+
+def read_versions() -> dict[str, str | None]:
+    """{pin name: installed version, or None}."""
+    found: dict[str, str | None] = {name: None for name in PINS}
+    for name in ("ruff", "ty"):
+        tool = shutil.which(name)
+        if tool:
+            run = subprocess.run([tool, "--version"], capture_output=True, text=True)
+            match = re.match(rf"{name} (\S+)", run.stdout)
+            found[name] = match.group(1) if match else None
+    mdformat = shutil.which("mdformat")
+    if mdformat:
+        run = subprocess.run([mdformat, "--version"], capture_output=True, text=True)
+        match = re.match(r"mdformat (\S+)", run.stdout)
+        found["mdformat"] = match.group(1) if match else None
+        for name in ("mdformat-gfm", "mdformat-frontmatter"):
+            match = re.search(rf"{name.replace('-', '[-_]')} (\S+?)[,)]", run.stdout)
+            found[name] = match.group(1) if match else None
+    vale = shutil.which("vale")
+    if vale:
+        run = subprocess.run([vale, "--version"], capture_output=True, text=True)
+        match = re.match(r"vale version (\S+)", run.stdout)
+        found["vale"] = match.group(1) if match else None
+    return found
+
+
+def tool_problem() -> str | None:
+    """One line naming each missing tool and each version off its pin, and the install commands."""
+    found = read_versions()
+    problems = [
+        f"{name} is missing" if found[name] is None else f"{name} is {found[name]}, not {pin}"
+        for name, pin in PINS.items()
+        if found[name] != pin
+    ]
+    if not problems:
+        return None
+    off = [name for name, pin in PINS.items() if found[name] != pin]
+    commands = [INSTALL] if any(name != "vale" for name in off) else []
+    commands += [VALE_INSTALL] if "vale" in off else []
+    run = "run " + ", then ".join(f"`{c}`" for c in commands)
+    return f"tests/lint: {'; '.join(problems)}; {run} ({SETUP})"
+
+
+def is_fixture(path: str) -> bool:
+    parts = Path(path).parts
+    return any(a == "tests" and b == "fixtures" for a, b in zip(parts, parts[1:]))
+
+
+def is_python(name: str) -> bool:
+    path = Path(name)
+    if path.suffix == ".py":
+        return True
+    if path.suffix or not path.is_file():
+        return False
+    try:
+        with open(path, "rb") as f:
+            first = f.readline(200)
+    except OSError:
+        return False
+    return first.startswith(b"#!") and b"python" in first
+
+
+def tracked() -> list[str]:
+    run = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    return [str(ROOT / name) for name in run.stdout.split("\0") if name]
+
+
+def sources(paths: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """(Python files, Markdown files, templates) among paths, else among the tracked files."""
+    chosen = [
+        p
+        for p in map(os.path.abspath, paths or tracked())
+        if not is_fixture(p) and Path(p).is_file()
+    ]
+    return (
+        [p for p in chosen if is_python(p)],
+        [p for p in chosen if p.endswith(".md")],
+        [p for p in chosen if p.endswith(".md.tmpl")],
+    )
+
+
+def run_tool(
+    command: list[str], files: list[str], env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """A nonzero exit that prints nothing gets a line on stderr naming the command."""
+    run = subprocess.run(command + files, cwd=ROOT, env=env, capture_output=True, text=True)
+    if run.returncode and not (run.stdout + run.stderr).strip():
+        failed = f"`{' '.join(command)}` exited {run.returncode} and printed nothing"
+        run.stderr = f"tests/lint: {failed}\n"
+    return run
+
+
+def runtime_errors(stderr: str) -> list[str] | None:
+    """A `path:line: text` line per error object in stderr; None where it holds anything else."""
+    decoder = json.JSONDecoder()
+    lines = []
+    rest = stderr.strip()
+    while rest:
+        try:
+            error, end = decoder.raw_decode(rest)
+            text = " ".join(error["Text"].split())
+            lines.append(f"{error['Path']}:{error['Line']}: {text}")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+        rest = rest[end:].lstrip()
+    return lines
+
+
+def vale(files: list[str], grammar: bool) -> tuple[list[str], list[tuple[str, int, str]]]:
+    """(error lines, suggestions as (path from ROOT, line, message line)) of Vale over files.
+    grammar installs the Python grammar first."""
+    # VALE_CONFIG_PATH replaces .vale.ini, even under --no-global.
+    env = {name: value for name, value in os.environ.items() if name != "VALE_CONFIG_PATH"}
+    if grammar:
+        synced = run_tool(["vale", "--no-global", "sync", "--if-needed"], [], env)
+        if synced.returncode:
+            failed = "tests/lint: installing Vale's Python grammar failed"
+            return [f"{failed}; run `vale --no-global sync`"], []
+    # .vale.ini names the scripts by their paths from ROOT.
+    root = os.path.realpath(ROOT)
+    names = [os.path.relpath(os.path.realpath(f), root) for f in files]
+    run = run_tool(["vale", "--no-global", "--output", "JSON"], names, env)
+    try:
+        report = json.loads(run.stdout or "{}")
+    except ValueError:
+        report = None
+    # Exit 1 is Vale's error alerts, which its report holds.
+    failed = run.returncode and not (run.returncode == 1 and run.stdout)
+    # A file Vale cannot read leaves the report of the others on stdout.
+    errors = runtime_errors(run.stderr) if failed else []
+    if report is None or errors is None or (failed and not errors):
+        return (run.stderr + run.stdout).splitlines(), []
+    suggestions = []
+    for path, alerts in sorted(report.items()):
+        for alert in sorted(alerts, key=lambda a: (a["Line"], a["Span"])):
+            line = f"{path}:{alert['Line']}: {alert['Message']} [{alert['Check']}]"
+            if alert["Severity"] == "error":
+                errors.append(line)
+            else:
+                suggestions.append((path, alert["Line"], f"suggestion: {line}"))
+    return errors, suggestions
+
+
+def git_output(*args: str) -> str | None:
+    run = subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args], cwd=ROOT, capture_output=True, text=True
+    )
+    return run.stdout if run.returncode == 0 else None
+
+
+def changed_lines() -> dict[str, set[int] | None]:
+    """{path from ROOT: the lines changed since the base, or None for each line of a new file}."""
+    base = os.environ.get("EPICYCLE_CHECK_BASE")
+    if not base:
+        base = (git_output("merge-base", "HEAD", "origin/main") or "").strip()
+    if not base:
+        return {}
+    diff = git_output(
+        "diff", "--unified=0", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base, "--"
+    )
+    if diff is None:
+        return {}
+    changed: dict[str, set[int]] = {}
+    path = None
+    for line in diff.split("\n"):
+        if line.startswith("+++ "):
+            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
+        hunk = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+        if hunk and path:
+            first, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            changed.setdefault(path, set()).update(range(first, first + count))
+    untracked = git_output("ls-files", "-z", "--others", "--exclude-standard") or ""
+    return {**changed, **{name: None for name in untracked.split("\0") if name}}
+
+
+def shown(suggestions: list[tuple[str, int, str]]) -> list[str]:
+    """The lines of the suggestions on a line changed since the base."""
+    if not suggestions:
+        return []
+    changed = changed_lines()
+    lines = []
+    for path, line, text in suggestions:
+        numbers = changed.get(path, set())
+        if numbers is None or line in numbers:
+            lines.append(text)
+    return lines
+
+
+def fix(python: list[str], markdown: list[str]) -> None:
+    if python:
+        run_tool(["ruff", "check", "--fix", "--no-cache", "--quiet"], python)
+        run_tool(["ruff", "format", "--no-cache", "--quiet"], python)
+    if markdown:
+        run_tool(["mdformat"], markdown)
+
+
+def types(files: list[str]) -> list[str]:
+    """The finding lines of ty over files."""
+    if not files:
+        return []
+    # ty merges a user config into ty.toml, from TY_CONFIG_FILE or XDG_CONFIG_HOME.
+    env = {name: value for name, value in os.environ.items() if name != "TY_CONFIG_FILE"}
+    found = run_tool(["ty", "check"], files, {**env, "XDG_CONFIG_HOME": os.devnull})
+    if not found.returncode:
+        return []
+    output = (found.stdout + found.stderr).splitlines()
+    return [line for line in output if line and not line.startswith("Found ")] or [
+        "tests/lint: ty failed"
+    ]
+
+
+def check(
+    python: list[str], markdown: list[str], templates: list[str], typed: list[str]
+) -> tuple[list[str], list[str]]:
+    """(failure lines of ruff, ruff format, ty over typed, mdformat and Vale,
+    the suggestion lines to show)."""
+    lines = []
+    if python:
+        found = run_tool(
+            ["ruff", "check", "--no-cache", "--quiet", "--output-format", "concise"], python
+        )
+        lines += [line for line in found.stdout.splitlines() + found.stderr.splitlines() if line]
+        layout = run_tool(
+            ["ruff", "format", "--check", "--no-cache", "--quiet", "--output-format", "concise"],
+            python,
+        )
+        lines += [f"{p}: ruff format would rewrite it" for p in UNFORMATTED.findall(layout.stdout)]
+        if layout.returncode and not UNFORMATTED.search(layout.stdout):
+            lines += [line for line in layout.stderr.splitlines() if line]
+    lines += types(typed)
+    if markdown:
+        layout = run_tool(["mdformat", "--check"], markdown)
+        lines += [f"{p}: mdformat would rewrite it" for p in NOT_FORMATTED.findall(layout.stderr)]
+        if layout.returncode and not NOT_FORMATTED.search(layout.stderr):
+            lines += [line for line in layout.stderr.splitlines() if line]
+    suggestions = []
+    if python or markdown or templates:
+        errors, suggestions = vale(python + markdown + templates, grammar=bool(python))
+        lines += errors
+    return lines, shown(suggestions)
+
+
+def main(argv: list[str]) -> int:
+    do_fix = argv[:1] == ["--fix"]
+    paths = argv[1:] if do_fix else argv
+    # A link to a folder is a file of the repo.
+    if any(p.startswith("-") or (os.path.isdir(p) and not os.path.islink(p)) for p in paths):
+        print(USAGE, file=sys.stderr)
+        return 2
+    if os.environ.get("KIT_LINT") == "skip":
+        print("tests/lint: skipped, KIT_LINT=skip")
+        return 0
+    problem = tool_problem()
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    python, markdown, templates = sources(paths)
+    if do_fix:
+        fix(python, markdown)
+    # ty reads every source: a changed signature breaks its callers in other files.
+    typed = list(dict.fromkeys(sources([])[0] + python))
+    lines, suggestions = check(python, markdown, templates, typed)
+    for line in lines:
+        print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
+    for line in suggestions:
+        print(line)
+    return 1 if lines else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

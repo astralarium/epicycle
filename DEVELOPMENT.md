@@ -8,7 +8,7 @@ Commands and config fields: bare `epc` and `epc -h`.
 
 The kit runs on git 2.39 or later and Python 3.9 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
-`./check` needs `openssl` too.
+`./check` needs `openssl` too, and the lint's tools below.
 Git 2.39 is the oldest the kit tests, Debian 12's; `git merge-tree --write-tree` needs 2.38.
 The floor rises only for a git feature the kit needs, with the reason stated here.
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
@@ -50,10 +50,38 @@ a `pyproject.toml` change needs the editable install again.
 After editing a block in `blocks/`,
 copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
+The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
+a missing tool, or one at another version, fails the check:
+
+| Tool | Pin | Holds |
+| -- | -- | -- |
+| `ruff` | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules |
+| `ty` | 1.5.0 | Python's types |
+| `mdformat` | 1.0.0 | Markdown's layout |
+| `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
+| `mdformat-frontmatter` | 2.3.0 | mdformat keeping front matter as written |
+| `vale` | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
+
+Install them once per machine,
+the Python tools into a venv outside the checkout and any temporary folder
+(mdformat needs Python 3.10 or later), and put that venv's `bin` on `PATH`:
+
+```sh
+python3 -m venv <lint venv>
+<lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0
+npm install -g @vale-cli/vale@3.32.0
+```
+
+In each clone, have `git blame` pass over the commits that reformat the tree:
+
+```sh
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Layout
 
 | Path | Holds |
-|---|---|
+| -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
 | `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `hooks/` | git hooks |
@@ -86,7 +114,7 @@ An adopted repo holds the items below.
 and, in a task worktree, a missing config:
 
 | Item | Where |
-|---|---|
+| -- | -- |
 | Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
@@ -159,7 +187,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 ## Git hooks and agent guard
 
 | Hook | Refuses |
-|---|---|
+| -- | -- |
 | `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
@@ -187,7 +215,7 @@ and of every fork the one below.
 and one naming the settings its token cannot read; the lines leave its result unchanged.
 
 | Setting | Why |
-|---|---|
+| -- | -- |
 | Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
 | Auto-merge off | the user merges each PR |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
@@ -223,8 +251,20 @@ It creates or updates the repo's rulesets `default branch rules`,
 
 `./check` is the check every commit runs; `./check --full`,
 the check before a merge, adds the package tests.
-CI runs `./check --full` on each pull request and each push to `main`, on Python 3.9,
-the latest 3.x and Debian 12 with its git 2.39 (`.github/workflows/check.yml`).
+CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
+a lint job runs `tests/lint` with the pinned tools,
+and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.
+Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
+The 3.9 job holds what ruff and ty pass:
+a library call newer than 3.9, and a union evaluated at run time.
+
+`tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
+ty reads every Python source either way.
+`tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
+`KIT_LINT=skip` skips the lint and the tests that run its tools.
+A Vale suggestion prints on a line changed since the base and never fails.
+The first run in each checkout that reads a Python file downloads Vale's Python grammar
+(`vale sync`), which needs the network.
 Fixture marker pairs stay empty;
 `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
 The check per change kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
@@ -243,11 +283,6 @@ its `epc` runs the working tree's `bin/epc`.
 
 `tests/test-distribution` builds a fixture consumer workspace
 and asserts that each checkout runs the hooks of the kit version it pins.
-
-`tests/source_form.py <path>...` checks Markdown and Python files:
-Markdown lines within 100 columns, one import per name, one-line module docstrings under `lib/`.
-`tests/source_form.py --same-code <rev> <path>...` checks that a file's code,
-docstrings aside, matches its code at `<rev>`.
 
 The package tests in `tests/test_bootstrap.py` need `build`,
 `setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;

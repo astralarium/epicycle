@@ -7,6 +7,8 @@ history and tags since the previous release)
 Environment: git with a tagger identity.
 """
 
+from __future__ import annotations
+
 import argparse
 import re
 import subprocess
@@ -25,14 +27,14 @@ class Refusal(Exception):
     """The release stops here; the message says why."""
 
 
-def git(*args):
+def git(*args: str) -> str:
     run = subprocess.run(["git", *args], capture_output=True, text=True)
     if run.returncode != 0:
         raise Refusal(f"git {' '.join(args)}: {run.stderr.strip()}")
     return run.stdout
 
 
-def changes(revisions):
+def changes(revisions: str) -> tuple[str, int]:
     """(tag message, bump) of the non-merge commits in revisions.
     A footer commit-msg refuses is a Refusal."""
     seen, bump = [], PATCH
@@ -52,39 +54,48 @@ def changes(revisions):
     return ("\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING), bump
 
 
-def next_version(previous, bump):
+def next_version(previous: tuple[int, ...], bump: int) -> tuple[int, ...]:
     """A major bump raises the minor while the major is 0."""
     if bump == MAJOR and previous[MAJOR] == 0:
         bump = MINOR
     return previous[:bump] + (previous[bump] + 1,) + (0,) * (PATCH - bump)
 
 
-def tag_name(version):
+def tag_name(version: tuple[int, ...]) -> str:
     return "v" + ".".join(map(str, version))
 
 
-def previous_release():
-    """(version, commit) of the highest release tag, or (None, None)."""
+def previous_release() -> tuple[tuple[int, ...], str | None]:
+    """(version, commit) of the highest release tag, or ((), None)."""
     releases = []
-    refs = git("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags")
+    refs = git(
+        "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags"
+    )
     for line in refs.splitlines():
         name, sha, peeled = (line.split(" ") + [""])[:3]
         match = TAG.fullmatch(name)
         if match:
             releases.append((tuple(int(part) for part in match.groups()), peeled or sha))
-    return max(releases, default=(None, None))
+    return max(releases, default=((), None))
 
 
-def release(major):
+def release(major: bool) -> str:
     """Annotates the tag with the footers since the previous tag."""
     target = git("rev-parse", "--verify", "HEAD^{commit}").strip()
     version, previous = previous_release()
     if previous == target:
         raise Refusal(f"HEAD is still {tag_name(version)} ({target[:12]}); nothing to release")
-    if previous and subprocess.run(["git", "merge-base", "--is-ancestor", previous, target],
-                                   capture_output=True).returncode != 0:
-        raise Refusal(f"HEAD ({target[:12]}) lacks {tag_name(version)} ({previous[:12]}); "
-                      "release a main that holds the previous release")
+    if (
+        previous
+        and subprocess.run(
+            ["git", "merge-base", "--is-ancestor", previous, target], capture_output=True
+        ).returncode
+        != 0
+    ):
+        raise Refusal(
+            f"HEAD ({target[:12]}) lacks {tag_name(version)} ({previous[:12]}); "
+            "release a main that holds the previous release"
+        )
     if previous:
         text, bump = changes(f"{previous}..{target}")
         version = (version[MAJOR] + 1, 0, 0) if major else next_version(version, bump)
@@ -95,10 +106,15 @@ def release(major):
     return tag
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python3 -m epicycle.release",
-                                     description="Tags HEAD as the kit's next release.")
-    parser.add_argument("--major", action="store_true", help="tag the next major whatever the commits (v1.0.0 from 0.x)")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m epicycle.release", description="Tags HEAD as the kit's next release."
+    )
+    parser.add_argument(
+        "--major",
+        action="store_true",
+        help="tag the next major whatever the commits (v1.0.0 from 0.x)",
+    )
     args = parser.parse_args(argv)
     try:
         print(release(args.major))

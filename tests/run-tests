@@ -5,6 +5,8 @@ Usage: tests/run-tests [--durations <n>] [module | module.Class]...   (no argume
 
 Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores)."""
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
@@ -16,7 +18,11 @@ import tempfile
 import time
 import unittest
 from collections import OrderedDict
+from collections.abc import Iterator
 from pathlib import Path
+from types import FrameType
+from typing import IO
+from typing import NoReturn
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
@@ -37,38 +43,45 @@ class Interrupted(Exception):
 
 
 class Job:
-    def __init__(self, module, names):
+    def __init__(self, module: str, names: list[str]) -> None:
         self.module = module
         self.names = names
-        self.process = None
-        self.output = None
+        self.process: subprocess.Popen[bytes]
+        self.file: IO[bytes]
+        self.output = ""
         self.started = 0.0
         self.seconds = 0.0
         self.ran = 0
         self.skipped = 0
         self.ok = False
-        self.durations = []
+        self.durations: list[tuple[float, str, str]] = []
         self.profile = False
 
-    def expected(self):
+    def expected(self) -> int:
         return 1 if self.names == [self.module] else len(self.names)
 
-    def command(self):
-        return [sys.executable, "-B", "-m", "unittest", *(["--durations", "0"] if self.profile else []),
-                *self.names]
+    def command(self) -> list[str]:
+        return [
+            sys.executable,
+            "-B",
+            "-m",
+            "unittest",
+            *(["--durations", "0"] if self.profile else []),
+            *self.names,
+        ]
 
-    def rerun(self):
+    def rerun(self) -> str:
         command = [sys.executable, "-B", "-m", "unittest", *self.names]
         return f"(cd {shlex.quote(str(HERE))} && {shlex.join(command)})"
 
 
-def durations_refusal(version):
+def durations_refusal(version: tuple[int, ...] | tuple[int, int, int, str, int]) -> str | None:
     if tuple(version[:2]) < (3, 12):
         return "run-tests: --durations needs Python 3.12 or later"
     return None
 
 
-def parse_durations(text):
+def parse_durations(text: str) -> list[tuple[float, str, str]]:
     block = DURATIONS.search(text)
     found = []
     for line in block.group(1).splitlines() if block else ():
@@ -78,13 +91,13 @@ def parse_durations(text):
     return found
 
 
-def usable_cores():
+def usable_cores() -> int:
     if hasattr(os, "sched_getaffinity"):
         return len(os.sched_getaffinity(0))
     return os.cpu_count() or 1
 
 
-def job_count():
+def job_count() -> int:
     value = os.environ.get("KIT_TEST_JOBS", "")
     if not value:
         return usable_cores()
@@ -93,7 +106,7 @@ def job_count():
     return int(value)
 
 
-def tests_in(suite):
+def tests_in(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
     for test in suite:
         if isinstance(test, unittest.TestSuite):
             yield from tests_in(test)
@@ -101,13 +114,17 @@ def tests_in(suite):
             yield test
 
 
-def has_class_fixture(cls):
-    return any(getattr(cls, name).__func__ is not getattr(unittest.TestCase, name).__func__
-               for name in ("setUpClass", "tearDownClass"))
+def has_class_fixture(cls: type[unittest.TestCase]) -> bool:
+    return any(
+        getattr(cls, name).__func__ is not getattr(unittest.TestCase, name).__func__
+        for name in ("setUpClass", "tearDownClass")
+    )
 
 
-def discover(selected):
-    suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
+def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
+    suite = unittest.defaultTestLoader.discover(
+        str(HERE), pattern="test_*.py", top_level_dir=str(HERE)
+    )
     classes = OrderedDict()
     for test in tests_in(suite):
         cls = type(test)
@@ -129,26 +146,33 @@ def discover(selected):
         elif has_class_fixture(cls):
             jobs.append(Job(module, ids))
         else:
-            jobs.extend(Job(module, ids[i:i + JOB_SIZE]) for i in range(0, len(ids), JOB_SIZE))
+            jobs.extend(Job(module, ids[i : i + JOB_SIZE]) for i in range(0, len(ids), JOB_SIZE))
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
-def start(job, env):
+def start(job: Job, env: dict[str, str]) -> None:
     env = {k: v for k, v in env.items() if k not in ("EPICYCLE_CACHE", lock.MARKER)}
     env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
-    job.output = tempfile.TemporaryFile()
+    job.file = tempfile.TemporaryFile()
     job.started = time.monotonic()
-    job.process = subprocess.Popen(job.command(), cwd=HERE, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=job.output, stderr=subprocess.STDOUT, start_new_session=True,
-                                   pass_fds=lock.turn_fds(),
-                                   preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
+    job.process = subprocess.Popen(
+        job.command(),
+        cwd=HERE,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=job.file,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        pass_fds=lock.turn_fds(),
+        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS),
+    )
 
 
-def finish(job):
+def finish(job: Job) -> None:
     job.seconds = time.monotonic() - job.started
-    job.output.seek(0)
-    text = job.output.read().decode(errors="replace")
-    job.output.close()
+    job.file.seek(0)
+    text = job.file.read().decode(errors="replace")
+    job.file.close()
     job.output = text
     found = RAN.findall(text)
     job.ran = int(found[-1]) if found else 0
@@ -158,7 +182,7 @@ def finish(job):
     job.ok = job.process.returncode == 0 and job.ran == job.expected()
 
 
-def stop(running):
+def stop(running: list[Job]) -> None:
     for job in running:
         try:
             os.killpg(job.process.pid, signal.SIGKILL)
@@ -168,11 +192,14 @@ def stop(running):
         job.process.wait()
 
 
-def report(module, jobs, width):
+def report(module: str, jobs: list[Job], width: int) -> None:
     tests = sum(len(j.names) for j in jobs)
     failed = [j for j in jobs if not j.ok]
-    print(f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
-          f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s", flush=True)
+    print(
+        f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
+        f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s",
+        flush=True,
+    )
     for job in failed:
         print(job.output.rstrip("\n"))
         if job.ran != job.expected():
@@ -180,7 +207,7 @@ def report(module, jobs, width):
         print(f"rerun: {job.rerun()}", flush=True)
 
 
-def run(modules, slots, env):
+def run(modules: list[tuple[str, list[Job]]], slots: int, env: dict[str, str]) -> bool:
     width = max(len(m) for m, _ in modules)
     pending = [job for _, jobs in modules for job in jobs]
     left = {module: len(jobs) for module, jobs in modules}
@@ -209,17 +236,17 @@ def run(modules, slots, env):
     return all(j.ok for _, jobs in modules for j in jobs)
 
 
-def interrupt(signum, frame):
+def interrupt(signum: int, frame: FrameType | None) -> NoReturn:
     raise Interrupted()
 
 
-def print_slowest(modules, count):
+def print_slowest(modules: list[tuple[str, list[Job]]], count: int) -> None:
     tests = sorted((t for _, jobs in modules for j in jobs for t in j.durations), reverse=True)
     for seconds, module, name in tests[:count] if count else tests:
         print(f"{seconds:8.3f} s  {module}  {name}")
 
 
-def main(args):
+def main(args: list[str]) -> int:
     count = None
     if "--durations" in args:
         at = args.index("--durations")
@@ -228,7 +255,7 @@ def main(args):
             print(USAGE, file=sys.stderr)
             return 2
         count = int(value)
-        args = args[:at] + args[at + 2:]
+        args = args[:at] + args[at + 2 :]
         refusal = durations_refusal(sys.version_info)
         if refusal:
             print(refusal, file=sys.stderr)
@@ -244,8 +271,14 @@ def main(args):
         if not modules:
             print("run-tests: no tests discovered", file=sys.stderr)
             return 1
-        folders = {name: os.path.join(root, folder) for name, folder in
-                   (("TMPDIR", "tmp"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"))}
+        folders = {
+            name: os.path.join(root, folder)
+            for name, folder in (
+                ("TMPDIR", "tmp"),
+                ("XDG_CONFIG_HOME", "config"),
+                ("XDG_CACHE_HOME", "cache"),
+            )
+        }
         for folder in folders.values():
             os.mkdir(folder)
         env = dict(os.environ, **folders)
@@ -266,7 +299,9 @@ def main(args):
         passed = False
     if count is not None:
         print_slowest(modules, count)
-    print(f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
+    print(
+        f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}"
+    )
     return 0 if passed else 1
 
 

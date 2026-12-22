@@ -1,9 +1,12 @@
 """`epc sync`: updates a workspace's checkouts and reports what differs on the host."""
 
+from __future__ import annotations
+
 import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import agent
@@ -24,14 +27,17 @@ from .workspace import git
 ORIGIN_TIMEOUT = 60
 
 
-def unused_versions(ws):
+def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
     Pins come from ws, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
         return [], []
-    roots = {found.root for found in layout.checkouts(ws)}
+    roots = set()
+    for found in layout.checkouts(ws):
+        assert found.root is not None
+        roots.add(found.root)
     roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
     pins, unread = {ws.version}, []
     for root in sorted(roots):
@@ -40,19 +46,29 @@ def unused_versions(ws):
         except layout.LayoutError as error:
             unread.append(str(error))
         pins.add(launcher.read_pin(root)[0])
-    return [entry for entry in sorted(folder.iterdir())
-            if entry.is_dir() and not entry.name.startswith(".") and entry.name not in pins], unread
+    return [
+        entry
+        for entry in sorted(folder.iterdir())
+        if entry.is_dir() and not entry.name.startswith(".") and entry.name not in pins
+    ], unread
 
 
-def repair(primary, places):
-    run = subprocess.run(["git", "worktree", "repair", *map(str, places)], cwd=primary, capture_output=True,
-                         text=True, env=config.project_env())
+def repair(primary: Path, places: list[Path]) -> list[str]:
+    run = subprocess.run(
+        ["git", "worktree", "repair", *map(str, places)],
+        cwd=primary,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     for line in (run.stdout + run.stderr).strip().splitlines():
         print(f"epc: git worktree repair in {primary}: {line}")
-    return [] if run.returncode == 0 else [f"git worktree repair exited {run.returncode} in {primary}"]
+    return (
+        [] if run.returncode == 0 else [f"git worktree repair exited {run.returncode} in {primary}"]
+    )
 
 
-def fetch_primary(primary):
+def fetch_primary(primary: Path) -> list[str]:
     """The failures of fetching origin into primary; empty where it fetched."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -61,8 +77,9 @@ def fetch_primary(primary):
     return []
 
 
-def forward_primary(primary, repo, todo):
-    """Fast-forwards primary where todo names its repo; the failures, todo's stuck one or git's refusal."""
+def forward_primary(primary: Path, repo: str, todo: Work) -> list[str]:
+    """Fast-forwards primary where todo names its repo; the failures,
+    todo's stuck one or git's refusal."""
     if repo in todo.stuck:
         return [todo.stuck[repo]]
     if repo not in todo.forward:
@@ -76,7 +93,9 @@ def forward_primary(primary, repo, todo):
     return []
 
 
-def sync_fork(ws, repo, primary, sessions):
+def sync_fork(
+    ws: layout.Workspace, repo: str, primary: Path, sessions: dict[str, provider.Session]
+) -> list[str]:
     """Fetches upstream, then asks the host serving origin to sync the fork's default branch.
     A refused or failed sync prints one note.
     sessions: host name -> Session, filled as hosts are asked."""
@@ -92,49 +111,69 @@ def sync_fork(ws, repo, primary, sessions):
     host, fork = provider.provider(config.origin(entry))
     if host is None:
         return failed
+    assert fork is not None
     branch, fix = None, f"sync the fork on its page on {host.name}"
     try:
         if host.name not in sessions:
             sessions[host.name] = provider.session_of(host)
         branch = sessions[host.name].default_branch(fork)
         if not branch:
-            print(f"epc: kept the fork {fork} unsynced with upstream: the host names no default branch for the fork; {fix}")
+            print(
+                f"epc: kept the fork {fork} unsynced with upstream: the host names no default branch for the fork; {fix}"
+            )
             return failed
         sessions[host.name].sync_fork(fork, branch)
     except provider.HostError as error:
         # The note names a refused write; the exit status stays sync's.
         if str(error) in agent.REFUSED:
             agent.REFUSED.remove(str(error))
-        print(f"epc: the host left {branch or 'the default branch'} of the fork {fork} unsynced with upstream: "
-              f"{agent.answer(error)}; {fix}")
+        print(
+            f"epc: the host left {branch or 'the default branch'} of the fork {fork} unsynced with upstream: "
+            f"{agent.answer(error)}; {fix}"
+        )
     return failed
 
 
-def unstarted(primary, repo, branch):
+def unstarted(primary: Path, repo: str, branch: str) -> str | None:
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
-    if worktree.has_ref(primary, f"refs/heads/{branch}") and git("rev-parse", f"refs/heads/{branch}",
-                                                                   cwd=primary) == start:
+    if (
+        worktree.has_ref(primary, f"refs/heads/{branch}")
+        and git("rev-parse", f"refs/heads/{branch}", cwd=primary) == start
+    ):
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
     if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
-        return f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; run `git push -u origin " \
-               f"{branch}`, or run `epc worktree remove {branch}`"
+        return (
+            f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; run `git push -u origin "
+            f"{branch}`, or run `epc worktree remove {branch}`"
+        )
     return None
 
 
-def no_one_branch(folder):
+def no_one_branch(folder: str) -> str:
     return f"no one branch of its worktrees takes the folder {folder}"
 
 
-def feature_folders(ws, listed):
+def feature_folders(
+    ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]
+) -> dict[str, tuple[str | None, str | None]]:
     """Returns {branch folder: (feature branch, None) or (None, why it stays)}.
     listed: repo -> the Listed of its worktrees."""
     branches, others = {}, {}
     for place in layout.checkouts(ws):
-        if place.kind != "feature" or place.folder is None or place.task is not None or place.repo not in listed:
+        if (
+            place.kind != "feature"
+            or place.folder is None
+            or place.task is not None
+            or place.repo not in listed
+        ):
             continue
-        entry = next((item for item in listed[place.repo] if item.path == str(place.root.resolve())), None)
+        root = place.root
+        assert root is not None
+        entry = next(
+            (item for item in listed[place.repo] if item.path == str(root.resolve())), None
+        )
         if entry and entry.branch:
             branch = entry.branch
             try:
@@ -142,7 +181,9 @@ def feature_folders(ws, listed):
             except layout.LayoutError:
                 held = None
             if held != place.folder:
-                others.setdefault(place.folder, []).append(f"{place.root} holds {branch}, of another folder")
+                others.setdefault(place.folder, []).append(
+                    f"{place.root} holds {branch}, of another folder"
+                )
                 continue
         else:
             branch = worktree.folder_branch(layout.path(ws, place.repo), place.folder)
@@ -159,13 +200,17 @@ def feature_folders(ws, listed):
     return out
 
 
-def task_names(ws, folder, branch, listed):
+def task_names(
+    ws: layout.Workspace, folder: str, branch: str, listed: dict[str, list[worktree.Listed]]
+) -> list[str]:
     names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
     return sorted(worktree.folder_task(name) or name for name in names)
 
 
-def folder_removals(ws, branch, listed):
+def folder_removals(
+    ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
+) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
     """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
     Raises Failure with every reason a worktree stays."""
     refusals, tasks, features = [], [], []
@@ -180,7 +225,9 @@ def folder_removals(ws, branch, listed):
                 tasks.append(found)
     for repo in listed:
         try:
-            found = worktree.removal(ws, repo, branch, None, listed[repo], fetch=False, remote_base=True)
+            found = worktree.removal(
+                ws, repo, branch, None, listed[repo], fetch=False, remote_base=True
+            )
         except Failure as error:
             refusals.append(str(error))
             continue
@@ -196,7 +243,7 @@ def folder_removals(ws, branch, listed):
     return tasks, features
 
 
-def remove_folder(ws, branch, todo):
+def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
     A folder todo keeps stays, reported."""
     folder = ws.root / layout.branch_folder(branch)
@@ -224,25 +271,31 @@ class Work:
     kept       feature branch -> why its folder stays
     unread     repo -> why origin went unread
     listed     repo -> the Listed of its worktrees
-    folders    branch folder -> (feature branch, None), or (None, why it stays); as feature_folders gives
+    folders    branch folder -> (feature branch, None),
+    or (None, why it stays); as feature_folders gives
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
         self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
 
-    def remove(self):
+    def remove(self) -> list[str]:
         """The branches of the folders that stand to be removed."""
         return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
 
 
-def ls_remote(primary, refs):
+def ls_remote(primary: Path, refs: list[str]) -> str:
     """git ls-remote's stdout: no prompt, and a Failure past ORIGIN_TIMEOUT seconds."""
     args = ["ls-remote", "origin", *refs]
     try:
-        run = subprocess.run(["git", *config.bare_args(primary), *args], cwd=primary, capture_output=True,
-                             text=True, env={**config.project_env(), "GIT_TERMINAL_PROMPT": "0"},
-                             timeout=ORIGIN_TIMEOUT)
+        run = subprocess.run(
+            ["git", *config.bare_args(primary), *args],
+            cwd=primary,
+            capture_output=True,
+            text=True,
+            env={**config.project_env(), "GIT_TERMINAL_PROMPT": "0"},
+            timeout=ORIGIN_TIMEOUT,
+        )
     except subprocess.TimeoutExpired:
         raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
     if run.returncode != 0:
@@ -250,7 +303,7 @@ def ls_remote(primary, refs):
     return run.stdout.strip()
 
 
-def origin_tips(primary, branches):
+def origin_tips(primary: Path, branches: list[str]) -> dict[str, str]:
     """branch -> origin's tip of each branch it holds, by git ls-remote."""
     refs = [f"refs/heads/{branch}" for branch in branches]
     out = {}
@@ -260,7 +313,13 @@ def origin_tips(primary, branches):
     return out
 
 
-def fetch_reasons(ws, repo, primary, branches, heads):
+def fetch_reasons(
+    ws: layout.Workspace,
+    repo: str,
+    primary: Path,
+    branches: list[str],
+    heads: Iterable[tuple[str, str]],
+) -> list[str]:
     """Why a fetch into primary is due: each origin's branch among origin's default branch,
     the bases of the repo's local features and heads that holds a commit the primary lacks."""
     wanted = {hooks.default_branch("origin", cwd=primary)}
@@ -268,19 +327,29 @@ def fetch_reasons(ws, repo, primary, branches, heads):
         wanted.add(worktree.branch_config(primary, branch, worktree.BASE_KEY))
     wanted |= {branch for named, branch in heads if named == repo}
     tips = origin_tips(primary, sorted(name for name in wanted if name))
-    return [f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
-            for branch, commit in tips.items() if not worktree.has_ref(primary, f"{commit}^{{commit}}")]
+    return [
+        f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
+        for branch, commit in tips.items()
+        if not worktree.has_ref(primary, f"{commit}^{{commit}}")
+    ]
 
 
-def forwarding(primary):
+def forwarding(primary: Path) -> tuple[str | None, str | None]:
     """(the upstream and what keeps primary from it), one of them None:
     the upstream's name where primary can fast-forward to a commit beyond its HEAD, else why not.
     (None, None) where primary holds its upstream's tip already or is ahead of it."""
-    run = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], cwd=primary,
-                         capture_output=True, text=True, env=config.project_env())
+    run = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+        cwd=primary,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     if run.returncode != 0:
-        return None, (f"the primary checkout {primary} tracks no branch; run "
-                      f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`")
+        return None, (
+            f"the primary checkout {primary} tracks no branch; run "
+            f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`"
+        )
     upstream = run.stdout.strip()
     head, tip = git("rev-parse", "HEAD", cwd=primary), git("rev-parse", "@{upstream}", cwd=primary)
     if head == tip:
@@ -289,23 +358,35 @@ def forwarding(primary):
         return upstream, None
     if worktree.is_ancestor(primary, tip, head):
         return None, None
-    return None, f"cannot fast-forward {primary} to {upstream}: the branch holds commits its upstream lacks"
+    return (
+        None,
+        f"cannot fast-forward {primary} to {upstream}: the branch holds commits its upstream lacks",
+    )
 
 
-def work(ws, heads=(), fetching=True):
+def work(
+    ws: layout.Workspace, heads: Iterable[tuple[str, str]] = (), fetching: bool = True
+) -> Work:
     """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
-    heads: (repo, branch) pairs whose origin tips count beside the default branch and the features' bases.
+    heads: (repo, branch) pairs whose origin tips count beside the default branch
+    and the features' bases.
     A primary without an origin or whose origin goes unread (Work.unread) has no fetch due;
     fetching False skips the read of origin.
     A removal is judged on the refs the primaries hold."""
     found = Work()
-    primaries = {repo: layout.path(ws, repo) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
+    primaries = {
+        repo: layout.path(ws, repo)
+        for repo in ws.repos
+        if (layout.path(ws, repo) / ".git").is_dir()
+    }
     found.listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     found.folders = feature_folders(ws, found.listed)
     held = [branch for branch, _ in found.folders.values() if branch is not None]
     for repo, primary in primaries.items():
         if fetching and worktree.has_origin(primary):
-            branches = [branch for branch in held if worktree.has_ref(primary, f"refs/heads/{branch}")]
+            branches = [
+                branch for branch in held if worktree.has_ref(primary, f"refs/heads/{branch}")
+            ]
             try:
                 reasons = fetch_reasons(ws, repo, primary, branches, heads)
             except Failure as error:
@@ -326,11 +407,12 @@ def work(ws, heads=(), fetching=True):
     return found
 
 
-def move_peers(ws, folder):
+def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
     failed = []
     for place in layout.checkouts(ws):
         if place.kind != "peer" or place.task is not None or place.folder != folder:
             continue
+        assert place.root is not None and place.repo is not None
         primary = layout.path(ws, place.repo)
         if not worktree.has_origin(primary):
             continue
@@ -349,14 +431,16 @@ def move_peers(ws, folder):
     return failed
 
 
-def clone_missing(ws):
+def clone_missing(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
         if (primary / ".git").exists():
             continue
         if primary.exists() or primary.is_symlink():
-            failed.append(f"{primary} exists and holds no checkout of {repo}; move it aside, then run `epc sync` again")
+            failed.append(
+                f"{primary} exists and holds no checkout of {repo}; move it aside, then run `epc sync` again"
+            )
             continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -374,7 +458,7 @@ def clone_missing(ws):
     return failed
 
 
-def write_harness(ws):
+def write_harness(ws: layout.Workspace) -> list[str]:
     try:
         harness.kit_tree(ws)
     except harness.Failure as error:
@@ -387,14 +471,18 @@ def write_harness(ws):
     return []
 
 
-def block_failures(ws, primaries):
+def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
     from . import check
+
     failed = []
     for repo, primary in primaries.items():
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
-        fix = "copy the block's text from blocks/ between its markers" if own \
+        fix = (
+            "copy the block's text from blocks/ between its markers"
+            if own
             else f"run `epc install` in a task worktree of {repo}"
+        )
         try:
             problems = check.verification(primary, kit)
         except config.ConfigError as error:
@@ -404,10 +492,12 @@ def block_failures(ws, primaries):
     return failed
 
 
-def match_remotes(ws, repo, primary):
+def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     listed, failed = ws.repos[repo]["remotes"], []
-    held = {name: git("remote", "get-url", name, cwd=primary)
-            for name in git("remote", cwd=primary).splitlines()}
+    held = {
+        name: git("remote", "get-url", name, cwd=primary)
+        for name in git("remote", cwd=primary).splitlines()
+    }
     for name, url in listed.items():
         if name not in held:
             git("remote", "add", name, url, cwd=primary)
@@ -417,22 +507,28 @@ def match_remotes(ws, repo, primary):
             except Failure as error:
                 failed.append(str(error))
         elif held[name] != url:
-            print(f"epc: the remote {name} of {primary} names {held[name]}, and the workspace's {layout.CONFIG} "
-                  f"{url}; kept both: set the one you mean")
+            print(
+                f"epc: the remote {name} of {primary} names {held[name]}, and the workspace's {layout.CONFIG} "
+                f"{url}; kept both: set the one you mean"
+            )
     for name in held:
         if name not in listed:
-            print(f"epc: the remote {name} of {primary} is missing from the workspace's {layout.CONFIG}; kept the remote")
+            print(
+                f"epc: the remote {name} of {primary} is missing from the workspace's {layout.CONFIG}; kept the remote"
+            )
     return failed
 
 
-def unlisted_checkouts(ws):
+def unlisted_checkouts(ws: layout.Workspace) -> None:
     for folder in layout.subfolders(ws.root / layout.PRIMARY):
         if folder.name not in ws.repos and (folder / ".git").exists():
-            print(f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept the checkout: list it under "
-                  "repos, or move it out")
+            print(
+                f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept the checkout: list it under "
+                "repos, or move it out"
+            )
 
 
-def host_steps(ws, features):
+def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch.
     `epc:` lines report local work."""
     failed = []
@@ -452,14 +548,18 @@ def host_steps(ws, features):
     return failed
 
 
-def sync(cwd=None):
+def sync(cwd: str | Path | None = None) -> int:
     """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
     ws = config.load_workspace(root)
     failed = clone_missing(ws)
-    primaries = {repo: layout.path(ws, repo) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
+    primaries = {
+        repo: layout.path(ws, repo)
+        for repo in ws.repos
+        if (layout.path(ws, repo) / ".git").is_dir()
+    }
     unlisted_checkouts(ws)
     for repo, primary in primaries.items():
         failed += repair(primary, layout.linked_places(ws, repo))
@@ -477,8 +577,11 @@ def sync(cwd=None):
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders
-    features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
-                if branch is not None}
+    features = {
+        branch: task_names(ws, folder, branch, listed)
+        for folder, (branch, _) in folders.items()
+        if branch is not None
+    }
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
     left = set()
     for folder, (branch, why) in folders.items():

@@ -1,5 +1,7 @@
 """The repo's hook shims, and the rules of the push and Git LFS hooks."""
 
+from __future__ import annotations
+
 import os
 import re
 import shutil
@@ -9,6 +11,10 @@ import tempfile
 from pathlib import Path
 
 from . import config
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
 # Hooks Git LFS installs; the shims replace them and pass through to git-lfs.
@@ -23,20 +29,33 @@ exec epc hook {name} "$@"
 ZERO = re.compile(r"0+")
 
 
-def is_ancestor(old, new):
-    return subprocess.run(["git", "merge-base", "--is-ancestor", old, new],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+def is_ancestor(old: str, new: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", old, new],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
 
 
 LFS_ATTRIBUTE = r"^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)"
 
 
-def lfs_on(root):
-    return subprocess.run(["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
-                          cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+def lfs_on(root: str | Path) -> bool:
+    return (
+        subprocess.run(
+            ["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
 
 
-def symref_target(output):
+def symref_target(output: str) -> str | None:
     for line in output.splitlines():
         match = re.fullmatch(r"ref: refs/heads/(\S+)\s+HEAD", line.strip())
         if match:
@@ -44,28 +63,43 @@ def symref_target(output):
     return None
 
 
-def default_branch(remote, url=None, cwd=None):
+def default_branch(
+    remote: str, url: str | None = None, cwd: str | Path | None = None
+) -> str | None:
     """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD;
     None when neither names one.
     A cwd runs git there, the hooks' git variables aside."""
     env = config.project_env() if cwd is not None else None
-    local = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
-                           cwd=cwd, env=env, capture_output=True, text=True)
+    local = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
     prefix = f"refs/remotes/{remote}/"
     if local.returncode == 0 and local.stdout.strip().startswith(prefix):
-        return local.stdout.strip()[len(prefix):]
-    asked = subprocess.run(["git", "ls-remote", "--symref", url or remote, "HEAD"],
-                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        return local.stdout.strip()[len(prefix) :]
+    asked = subprocess.run(
+        ["git", "ls-remote", "--symref", url or remote, "HEAD"],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     return symref_target(asked.stdout) if asked.returncode == 0 else None
 
 
-def push_refusals(remote, refs, default):
+def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> list[str]:
     """A reason per refused line of pre-push's stdin.
     Every ref under refs/heads/task/ is refused: task branches stay local.
     default returns the remote's default branch; called only for a push naming a branch.
     An unreadable default branch leaves none protected: the first push to an empty remote passes."""
     lines = [line for line in refs.splitlines() if line.split()]
-    branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
+    branches = any(
+        len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
+    )
     protected = default() if branches else None
     out = []
     for line in lines:
@@ -75,11 +109,15 @@ def push_refusals(remote, refs, default):
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
         if protected is not None and remote_ref == f"refs/heads/{protected}":
-            out.append(f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
-                       f"the user's override is `git push --no-verify`")
+            out.append(
+                f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
+                f"the user's override is `git push --no-verify`"
+            )
         elif remote_ref.startswith("refs/heads/task/"):
-            out.append(f"refusing {remote_ref} on {remote}: task branches stay local; run "
-                       "`epc task finish`")
+            out.append(
+                f"refusing {remote_ref} on {remote}: task branches stay local; run "
+                "`epc task finish`"
+            )
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
@@ -87,7 +125,7 @@ def push_refusals(remote, refs, default):
     return out
 
 
-def load(hook):
+def load(hook: str) -> Path:
     try:
         root = config.checkout_root()
         config.load(root)
@@ -96,7 +134,7 @@ def load(hook):
         raise config.ConfigError(f"{hook}: {error}")
 
 
-def pre_push(args, refs):
+def pre_push(args: list[str], refs: str) -> int:
     hook = "pre-push"
     try:
         root = load(hook)
@@ -113,15 +151,17 @@ def pre_push(args, refs):
     if not lfs_on(root):
         return 0
     if not shutil.which("git-lfs"):
-        print(f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
-              file=sys.stderr)
+        print(
+            f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
+            file=sys.stderr,
+        )
         return 1
     if refs and not refs.endswith("\n"):
         refs += "\n"
     return subprocess.run(["git", "lfs", "pre-push", *args], input=refs, text=True).returncode
 
 
-def lfs_pass_through(hook, args):
+def lfs_pass_through(hook: str, args: list[str]) -> int:
     """Reads no config field, so an unknown field in epicycle.json still passes through."""
     try:
         root = config.checkout_root()
@@ -133,58 +173,75 @@ def lfs_pass_through(hook, args):
     return subprocess.run(["git", "lfs", hook, *args]).returncode
 
 
-def shim(name):
+def shim(name: str) -> str:
     """The text is a frozen interface: every kit version writes and checks the same bytes."""
     return SHIM.format(name=name, install=INSTALL)
 
 
-def is_lfs_hook(name, text):
-    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
-    return (name in LFS_HOOKS and bool(lines) and lines[-1] == f'git lfs {name} "$@"'
-            and all(line.startswith("command -v git-lfs ") for line in lines[:-1]))
+def is_lfs_hook(name: str, text: str) -> bool:
+    lines = [
+        line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")
+    ]
+    return (
+        name in LFS_HOOKS
+        and bool(lines)
+        and lines[-1] == f'git lfs {name} "$@"'
+        and all(line.startswith("command -v git-lfs ") for line in lines[:-1])
+    )
 
 
-def git_output(root, *args):
+def git_output(root: str | Path, *args: str) -> str | None:
     """stdout, None where git fails."""
-    run = subprocess.run(["git", *config.bare_args(root), *args], cwd=root, capture_output=True, text=True,
-                         env=config.project_env())
+    run = subprocess.run(
+        ["git", *config.bare_args(root), *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
     return run.stdout.strip() if run.returncode == 0 else None
 
 
-def hooks_dir(root):
+def hooks_dir(root: str | Path) -> Path:
     common = git_output(root, "rev-parse", "--git-common-dir")
     if not common:
         raise config.ConfigError(f"{root} is no git checkout")
     return (Path(root) / common).resolve() / "hooks"
 
 
-def read_text(path):
+def read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def is_shim(path, name):
+def is_shim(path: Path, name: str) -> bool:
     return read_text(path) == shim(name) and os.access(path, os.X_OK)
 
 
-def own_hook(root):
+def own_hook(root: str | Path) -> Path | None:
     folder = hooks_dir(root)
     for name in NAMES:
         path = folder / name
         text = read_text(path) if path.is_file() else None
-        if (path.exists() or path.is_symlink()) and text != shim(name) and not is_lfs_hook(name, text or ""):
+        if (
+            (path.exists() or path.is_symlink())
+            and text != shim(name)
+            and not is_lfs_hook(name, text or "")
+        ):
             return path
     return None
 
 
-def write_shims(root):
+def write_shims(root: str | Path) -> None:
     """Unsets the repo's core.hooksPath, printing its value, and replaces Git LFS's own hook files.
     A hook file of other content stops the call before any change."""
     own = own_hook(root)
     if own:
-        raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside, then write the shims again")
+        raise config.ConfigError(
+            f"{own} is a hook of the repo's own; move it aside, then write the shims again"
+        )
     folder = hooks_dir(root)
     held = git_output(root, "config", "--local", "--get", "core.hooksPath")
     if held is not None:
@@ -209,7 +266,7 @@ def write_shims(root):
             raise
 
 
-def shim_problems(root):
+def shim_problems(root: str | Path) -> list[str]:
     try:
         folder = hooks_dir(root)
     except config.ConfigError as error:

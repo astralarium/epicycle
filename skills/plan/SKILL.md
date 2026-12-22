@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Plan scope as Decisions, tasks, features or an epic in issues: size it, research it, brief the planner, bring the plan's decisions to the user, post the issues and run their review. Use when scope arrives that no open issue plans, or to research a question.
+description: "Plan scope as Decisions, tasks, features or an epic in issues: size it, research it, brief the planner, bring the plan's decisions to the user, post the issues and run their review. Use when scope arrives that no open issue plans, or to research a question."
 ---
 
 # Plan
@@ -57,10 +57,11 @@ each title's form and a feature's fields.
 
 ## Issues
 
-- The epic issue, from `templates/epic.md`, sits in one repo.
+- The epic issue, from `templates/epic.md.tmpl`, sits in one repo.
   Each repo the epic changes holds its milestone,
   whose description holds `Epic: <owner>/<repo>#<n>`.
-- A feature issue, from `templates/feature.md`, is its plan, written before work starts.
+
+- A feature issue, from `templates/feature.md.tmpl`, is its plan, written before work starts.
   It is titled "`<branch>`: summary" and gives its Base:
   a feature of its repo, else its repo's base branch.
   Its `Epic:` line reads `#<n>`, or `<owner>/<repo>#<n>` for an epic in another repo.
@@ -72,21 +73,30 @@ each title's form and a feature's fields.
   such as a formatter's output or a rename its tests confirm.
   A task that waits for nothing omits its Waits for line.
   A Spec line is omitted where `AGENTS.md` names no spec.
+
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
-  `<branch> (#<n>): <what this one builds on or would redo>.
-  Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
+
+  ```
+  <branch> (#<n>): <what this one builds on or would redo>.
+  Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.
+  ```
+
   A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
   A wait for a whole feature is its PR ready: a ready PR counts as merged for the work after it.
   Its merge is the point only where the work needs the merged commit itself,
   as a release cut from the default branch or work that reads the feature from another repo does,
   and the entry says why.
   A feature nothing bears on holds `No open feature.`
+
 - A feature is one repo: one branch, one issue, one PR.
   Work across repos is an epic of single-repo features;
   a branch name may serve in several repos, each its own feature.
+
 - Issue types Epic and Feature where the host offers them;
   else the epic's title opens with `Epic <nn>:`.
-- An open question is an issue in the milestone, from `templates/question.md`.
+
+- An open question is an issue in the milestone, from `templates/question.md.tmpl`.
+
 - A decision lives in the narrowest issue it governs.
   It holds its outcome, reason, evidence and alternatives.
   Alternatives is a sublist.
@@ -104,8 +114,9 @@ each title's form and a feature's fields.
    `epc plan cancel <n> --reason <text>` ends one, closed as not planned.
    The epic's prose naming the feature stays yours to edit.
 
-Once `epc plan add` posts the features, replace each ``
-`<branch>` task <k> `` with the sibling's task id through `epc task edit <task> --file <section>`.
+Once `epc plan add` posts the features,
+replace each `` `<branch>` task <k> `` with the sibling's task id
+through `epc task edit <task> --file <section>`.
 A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`,
 `<n>` the named feature's PR, else its feature issue while it has no PR.
 

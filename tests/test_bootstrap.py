@@ -1,10 +1,13 @@
 """The installed epc command (packaging/epicycle_bootstrap.py) and its package."""
 
+from __future__ import annotations
+
 import importlib.metadata
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -13,6 +16,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
+from typing import Any
 
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
@@ -26,29 +30,40 @@ STUB = FIXTURES / "bootstrap" / "epc"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # Kit modules the package ships under lib/: the launcher's, which read the config leniently.
-LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/environment.py", "epicycle/launcher.py", "epicycle/layout.py",
-                    "epicycle/lock.py")
+LAUNCHER_MODULES = (
+    "epicycle/__init__.py",
+    "epicycle/environment.py",
+    "epicycle/launcher.py",
+    "epicycle/layout.py",
+    "epicycle/lock.py",
+)
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
 
 # The remedy the launcher names for an unrunnable workspace pin.
-REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
+REPIN = (
+    "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
+)
 
 # Build output that .gitignore ignores; a local build or editable install leaves it.
 BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
 
 
-def copy_package_files(root, source):
+def copy_package_files(root: Path, source: Path) -> None:
     for name in PACKAGE_FILES:
         if (root / name).is_dir():
-            shutil.copytree(root / name, source / name, symlinks=True,
-                            ignore=shutil.ignore_patterns(*BUILD_OUTPUT))
+            shutil.copytree(
+                root / name,
+                source / name,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(*BUILD_OUTPUT),
+            )
         else:
             shutil.copy2(root / name, source / name)
 
 
-def missing_build_tools():
+def missing_build_tools() -> list[str]:
     """The build tools this Python lacks, as `name>=version`."""
     missing = []
     for name, major in BUILD_TOOLS.items():
@@ -61,12 +76,22 @@ def missing_build_tools():
     return missing
 
 
-def build_tools_path():
-    return os.pathsep.join(dict.fromkeys(str(importlib.metadata.distribution(name).locate_file(""))
-                                         for name in ("setuptools", "setuptools-scm")))
+def build_tools_path() -> str:
+    return os.pathsep.join(
+        dict.fromkeys(
+            str(importlib.metadata.distribution(name).locate_file(""))
+            for name in ("setuptools", "setuptools-scm")
+        )
+    )
 
 
-def setUpModule():
+TMP: Path
+REMOTE: Path
+ARCHIVES: Path
+COMMITS: dict[str, str]
+
+
+def setUpModule() -> None:
     global TMP, REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-bootstrap-test."))
     kit = TMP / "kit"
@@ -83,24 +108,33 @@ def setUpModule():
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
         commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
-        git("archive", "--format=tar.gz", f"--prefix=epicycle-{commit}/", "-o",
-            ARCHIVES / f"{commit}.tar.gz", commit, cwd=kit)
+        git(
+            "archive",
+            "--format=tar.gz",
+            f"--prefix=epicycle-{commit}/",
+            "-o",
+            ARCHIVES / f"{commit}.tar.gz",
+            commit,
+            cwd=kit,
+        )
     REMOTE = TMP / "remote.git"
     run("git", "clone", "-q", "--bare", kit, REMOTE, cwd=TMP)
 
 
-def tearDownModule():
+def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def checkout(path, *, pin=None, kit=None):
+def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None = None) -> Path:
     """pin (version, commit) writes its epicycle.json;
     kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
     """
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
     if pin:
-        (path / "epicycle.json").write_text(json.dumps({"version": pin[0], "commit": pin[1], "check": "true"}))
+        (path / "epicycle.json").write_text(
+            json.dumps({"version": pin[0], "commit": pin[1], "check": "true"})
+        )
     if kit:
         (path / "bin").mkdir()
         (path / "lib").mkdir()
@@ -114,62 +148,103 @@ def checkout(path, *, pin=None, kit=None):
     return path
 
 
-def workspace(root, version, commit=None, **primary):
+def workspace(root: Path, version: str, commit: str | None = None, **primary: Any) -> Path:
     """A one-repo workspace at root pinned at version, holding primary's checkout() options."""
     pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
-    (root / "epicycle.json").write_text(json.dumps(
-        {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}))
+    (root / "epicycle.json").write_text(
+        json.dumps(
+            {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}
+        )
+    )
     checkout(root / "main" / "app", **primary)
-    git("worktree", "add", "-q", "-b", "feat/data", root / "feat-data" / "app", cwd=root / "main" / "app")
-    git("worktree", "add", "-q", "-b", "task/feat/data/1.1", root / ".tasks" / "feat-data" / "1.1" / "app",
-        "feat/data", cwd=root / "main" / "app")
+    git(
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "feat/data",
+        root / "feat-data" / "app",
+        cwd=root / "main" / "app",
+    )
+    git(
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "task/feat/data/1.1",
+        root / ".tasks" / "feat-data" / "1.1" / "app",
+        "feat/data",
+        cwd=root / "main" / "app",
+    )
     return root
 
 
 class BootstrapTest(unittest.TestCase):
-
-    def setUp(self):
+    def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(REMOTE),
-                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz", PYTHONPATH=str(ROOT / "lib"))
+        self.env = dict(
+            ENV,
+            EPICYCLE_CACHE=str(self.dir / "cache"),
+            EPICYCLE_REMOTE=str(REMOTE),
+            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            PYTHONPATH=str(ROOT / "lib"),
+        )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def offline(self):
-        self.env.update(EPICYCLE_REMOTE=str(self.dir / "absent.git"), EPICYCLE_CACHE=str(self.dir / "empty-cache"),
-                        EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
+    def offline(self) -> None:
+        self.env.update(
+            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+            EPICYCLE_CACHE=str(self.dir / "empty-cache"),
+            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
+        )
 
-    def run_epc(self, *args, cwd):
+    def run_epc(self, *args: object, cwd: str | Path) -> subprocess.CompletedProcess[str]:
         return run(sys.executable, "-B", BOOTSTRAP, *args, cwd=cwd, env=self.env, check=False)
 
-    def epc(self, *args, cwd):
+    def epc(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def refused(self, *args, cwd):
+    def refused(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
-    def versions(self, ws):
-        return sorted(p.name for p in (ws / ".epicycle").iterdir()) if (ws / ".epicycle").exists() else []
+    def versions(self, ws: Path) -> list[str]:
+        return (
+            sorted(p.name for p in (ws / ".epicycle").iterdir())
+            if (ws / ".epicycle").exists()
+            else []
+        )
 
-    def test_the_epc_command_in_a_subfolder_of_a_task_worktree_runs_the_version_the_workspace_pins(self):
+    def test_the_epc_command_in_a_subfolder_of_a_task_worktree_runs_the_version_the_workspace_pins(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.9.0"])
-        self.assertEqual(self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"), "v0.9.0 doctor -v\n")
+        self.assertEqual(
+            self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"),
+            "v0.9.0 doctor -v\n",
+        )
         for where in (ws, ws / "main" / "app" / "src", ws / "feat-data" / "app", ws / ".tasks"):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("worktree", "list", cwd=where), "v0.9.0 worktree list\n")
 
-    def test_epc_guard_h_outside_a_workspace_with_an_empty_cache_runs_the_newest_releases_help(self):
+    def test_epc_guard_h_outside_a_workspace_with_an_empty_cache_runs_the_newest_releases_help(
+        self,
+    ) -> None:
         for option in ("-h", "--help"):
             with self.subTest(option=option):
-                self.assertEqual(self.epc("guard", option, cwd=self.outside), f"v0.10.0 guard {option}\n")
+                self.assertEqual(
+                    self.epc("guard", option, cwd=self.outside), f"v0.10.0 guard {option}\n"
+                )
 
-    def test_the_epc_command_fetches_a_pinned_version_missing_from_the_workspace_into_its_version_folder_and_runs_it_again_without_the_network(self):
+    def test_the_epc_command_fetches_a_pinned_version_missing_from_the_workspace_into_its_version_folder_and_runs_it_again_without_the_network(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(self.versions(ws), [])
         self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
@@ -178,14 +253,19 @@ class BootstrapTest(unittest.TestCase):
         self.offline()
         self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
 
-    def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(self):
+    def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.10.0"])
         stderr = self.refused("doctor", cwd=ws / "main" / "app")
-        self.assertEqual(stderr, f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
-                                 f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n")
+        self.assertEqual(
+            stderr,
+            f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
+            f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n",
+        )
         self.assertEqual(self.versions(ws), [])
 
-    def test_a_fetch_that_fails_midway_leaves_no_version_folder(self):
+    def test_a_fetch_that_fails_midway_leaves_no_version_folder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         commit = COMMITS["v0.9.0"]
         served = self.dir / "served"
@@ -193,45 +273,69 @@ class BootstrapTest(unittest.TestCase):
         whole = (ARCHIVES / f"{commit}.tar.gz").read_bytes()
         (served / f"{commit}.tar.gz").write_bytes(whole[:-30])
         self.env["EPICYCLE_ARCHIVE"] = f"file://{served}/{{commit}}.tar.gz"
-        self.assertRegex(self.refused("doctor", cwd=ws / "main" / "app"), rf"^epc: archive of {commit[:12]} is unreadable")
+        self.assertRegex(
+            self.refused("doctor", cwd=ws / "main" / "app"),
+            rf"^epc: archive of {commit[:12]} is unreadable",
+        )
         self.assertEqual(self.versions(ws), [])
         self.assertFalse((self.dir / "cache" / f"{commit}.tar.gz").exists())
         (served / f"{commit}.tar.gz").write_bytes(whole)
         self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
 
-    def test_epc_hook_in_a_checkout_pinned_at_another_version_than_the_workspace_runs_the_checkouts_version(self):
+    def test_epc_hook_in_a_checkout_pinned_at_another_version_than_the_workspace_runs_the_checkouts_version(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.10.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
-        for where in (ws / "main" / "app", ws / "feat-data" / "app" / "src", ws / ".tasks" / "feat-data" / "1.1" / "app"):
+        for where in (
+            ws / "main" / "app",
+            ws / "feat-data" / "app" / "src",
+            ws / ".tasks" / "feat-data" / "1.1" / "app",
+        ):
             with self.subTest(where=str(where.relative_to(ws))):
-                self.assertEqual(self.epc("hook", "pre-commit", cwd=where), "v0.9.0 hook pre-commit\n")
+                self.assertEqual(
+                    self.epc("hook", "pre-commit", cwd=where), "v0.9.0 hook pre-commit\n"
+                )
         self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.10.0 doctor\n")
         self.assertEqual(self.versions(ws), ["v0.10.0", "v0.9.0"])
 
-    def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(self):
+    def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(
+        self,
+    ) -> None:
         for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
             with self.subTest(shape):
                 data = json.loads((ws / "epicycle.json").read_text())
                 (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-                (worktree / "epicycle.json").write_text(json.dumps(
-                    {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}))
-                self.assertEqual(self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n")
+                (worktree / "epicycle.json").write_text(
+                    json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
+                )
+                self.assertEqual(
+                    self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
+                )
                 self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
 
-    def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(self):
+    def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(
+        self,
+    ) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
         self.offline()
-        self.assertEqual(self.refused("hook", "pre-commit", cwd=project / "src"),
-                         "epc: runs inside a workspace; run `epc convert`\n")
+        self.assertEqual(
+            self.refused("hook", "pre-commit", cwd=project / "src"),
+            "epc: runs inside a workspace; run `epc convert`\n",
+        )
 
-    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_epc_convert_worktrees(self):
+    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_epc_convert_worktrees(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
         beside = self.dir / "beside"
         git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app")
         self.offline()
-        self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
-                         f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n")
+        self.assertEqual(
+            self.refused("hook", "pre-commit", cwd=beside),
+            f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n",
+        )
 
-    def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
+    def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         data = json.loads((ws / "epicycle.json").read_text())
         data["future"] = True
@@ -239,46 +343,77 @@ class BootstrapTest(unittest.TestCase):
         (ws / "epicycle.json").write_text(json.dumps(data))
         for command in (("hook", "pre-commit"), ("doctor",)):
             with self.subTest(command=command[0]):
-                self.assertEqual(self.epc(*command, cwd=ws / "feat-data" / "app" / "src"), f"v0.9.0 {' '.join(command)}\n")
+                self.assertEqual(
+                    self.epc(*command, cwd=ws / "feat-data" / "app" / "src"),
+                    f"v0.9.0 {' '.join(command)}\n",
+                )
 
-    def test_the_epc_command_refuses_a_workspace_pin_of_a_commit_without_a_version(self):
+    def test_the_epc_command_refuses_a_workspace_pin_of_a_commit_without_a_version(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         data = json.loads((ws / "epicycle.json").read_text())
         del data["version"]
         data["commit"] = COMMITS["v0.9.0"]
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.assertEqual(self.refused("doctor", cwd=ws), f"epc: {ws / 'epicycle.json'} pins a commit and no version; {REPIN}\n")
+        self.assertEqual(
+            self.refused("doctor", cwd=ws),
+            f"epc: {ws / 'epicycle.json'} pins a commit and no version; {REPIN}\n",
+        )
 
-    def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(self):
+    def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertEqual(self.epc("hook", "pre-commit", cwd=ws / "feat-data" / "app" / "src"), "v0.9.0 hook pre-commit\n")
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=ws / "feat-data" / "app" / "src"),
+            "v0.9.0 hook pre-commit\n",
+        )
 
-    def test_the_epc_command_in_a_workspace_pinned_to_main_runs_the_primary_checkouts_working_tree_for_every_command_convert_included(self):
+    def test_the_epc_command_in_a_workspace_pinned_to_main_runs_the_primary_checkouts_working_tree_for_every_command_convert_included(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "main", kit="working tree")
         task = ws / ".tasks" / "feat-data" / "1.1" / "app"
         (task / "epicycle.json").unlink()
         (task / "lib" / "release").write_text("task tree\n")
         self.offline()
-        self.assertEqual(self.epc("hook", "pre-commit", cwd=task / "src"), "working tree hook pre-commit\n")
-        for command in (("doctor",), ("convert", "."), ("clone", "url"), ("hook", "pre-commit"), ("install",)):
-            for where in (ws, ws / "main" / "app" / "src", ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"):
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=task / "src"), "working tree hook pre-commit\n"
+        )
+        for command in (
+            ("doctor",),
+            ("convert", "."),
+            ("clone", "url"),
+            ("hook", "pre-commit"),
+            ("install",),
+        ):
+            for where in (
+                ws,
+                ws / "main" / "app" / "src",
+                ws / ".tasks" / "feat-data" / "1.1" / "app" / "src",
+            ):
                 with self.subTest(command=command[0], where=str(where.relative_to(ws))):
-                    self.assertEqual(self.epc(*command, cwd=where), f"working tree {' '.join(command)}\n")
+                    self.assertEqual(
+                        self.epc(*command, cwd=where), f"working tree {' '.join(command)}\n"
+                    )
         self.assertEqual(self.versions(ws), [])
 
-    def test_epc_hook_in_a_checkout_of_the_kit_runs_that_checkouts_working_tree(self):
+    def test_epc_hook_in_a_checkout_of_the_kit_runs_that_checkouts_working_tree(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", kit="kit main")
         feature = ws / "feat-data" / "app"
         (feature / "lib" / "release").write_text("kit feature\n")
-        self.assertEqual(self.epc("hook", "pre-commit", cwd=feature / "src"), "kit feature hook pre-commit\n")
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=feature / "src"), "kit feature hook pre-commit\n"
+        )
         self.assertEqual(self.epc("doctor", cwd=feature / "src"), "v0.9.0 doctor\n")
         own = checkout(self.dir / "kit", kit="kit outside")
         self.offline()
         for command in (("hook", "commit-msg"), ("doctor",), ("convert", ".")):
             with self.subTest(outside_a_workspace=command[0]):
-                self.assertEqual(self.epc(*command, cwd=own / "src"), f"kit outside {' '.join(command)}\n")
+                self.assertEqual(
+                    self.epc(*command, cwd=own / "src"), f"kit outside {' '.join(command)}\n"
+                )
 
-    def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self):
+    def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
         for where in (self.outside, project / "src"):
             with self.subTest(where=where.name):
@@ -288,59 +423,75 @@ class BootstrapTest(unittest.TestCase):
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
-    def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self):
+    def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         for where in (ws / ".tasks" / "feat-data" / "1.1" / "app" / "src", self.outside):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("where", "..", cwd=where), f"{where.parent}\n")
 
-    def test_the_epc_command_runs_init_clone_and_convert_from_the_newest_release_inside_a_workspace_too(self):
+    def test_the_epc_command_runs_init_clone_and_convert_from_the_newest_release_inside_a_workspace_too(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(self.epc("init", cwd=ws), "v0.10.0 init\n")
         self.assertEqual(self.epc("clone", "url", cwd=ws / "main" / "app"), "v0.10.0 clone url\n")
         self.assertEqual(self.epc("convert", cwd=ws), "v0.10.0 convert\n")
         self.assertEqual(self.versions(ws), [])
 
-    def test_epc_setup_runs_the_newest_release_inside_a_workspace_pinned_to_an_older_one(self):
+    def test_epc_setup_runs_the_newest_release_inside_a_workspace_pinned_to_an_older_one(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         for where in (ws, ws / ".tasks" / "feat-data" / "1.1" / "app"):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("setup", "--plan", cwd=where), "v0.10.0 setup --plan\n")
         self.assertEqual(self.versions(ws), [])
 
-    def test_the_epc_command_with_kit_runs_that_releases_command_inside_a_workspace_too(self):
+    def test_the_epc_command_with_kit_runs_that_releases_command_inside_a_workspace_too(
+        self,
+    ) -> None:
         ws = workspace(self.dir / "ws", "v0.10.0")
-        self.assertEqual(self.epc("--kit", "0.9.0", "doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
+        self.assertEqual(
+            self.epc("--kit", "0.9.0", "doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n"
+        )
         self.assertEqual(self.epc("--kit=v0.10.0", "doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
-    def test_the_epc_command_caches_a_download_only_once_it_reads_as_the_commits_archive(self):
+    def test_the_epc_command_caches_a_download_only_once_it_reads_as_the_commits_archive(
+        self,
+    ) -> None:
         newest = COMMITS["v0.10.0"]
         served = self.dir / "served"
         served.mkdir()
         self.env["EPICYCLE_ARCHIVE"] = f"file://{served}/{{commit}}.tar.gz"
         cached = self.dir / "cache" / f"{newest}.tar.gz"
-        for name, content in (("a web page", b"<html>portal</html>"),
-                              ("another commit's archive", (ARCHIVES / f"{COMMITS['v0.9.0']}.tar.gz").read_bytes())):
+        for name, content in (
+            ("a web page", b"<html>portal</html>"),
+            ("another commit's archive", (ARCHIVES / f"{COMMITS['v0.9.0']}.tar.gz").read_bytes()),
+        ):
             with self.subTest(served=name):
                 (served / f"{newest}.tar.gz").write_bytes(content)
-                self.assertRegex(self.refused("doctor", cwd=self.outside), r"^epc: archive (of|for) ")
+                self.assertRegex(
+                    self.refused("doctor", cwd=self.outside), r"^epc: archive (of|for) "
+                )
                 self.assertFalse(cached.exists())
                 self.assertFalse((self.dir / "cache" / newest).exists())
         shutil.copy(ARCHIVES / f"{newest}.tar.gz", served)
         self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
         self.assertTrue(cached.is_file())
 
-    def test_a_download_the_connection_cuts_off_midway_fails_in_one_line_naming_its_url(self):
+    def test_a_download_the_connection_cuts_off_midway_fails_in_one_line_naming_its_url(
+        self,
+    ) -> None:
         whole = (ARCHIVES / f"{COMMITS['v0.10.0']}.tar.gz").read_bytes()
 
         class Cut(BaseHTTPRequestHandler):
-            def do_GET(self):
+            def do_GET(self) -> None:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(whole)))
                 self.end_headers()
-                self.wfile.write(whole[:len(whole) // 2])
+                self.wfile.write(whole[: len(whole) // 2])
 
-            def log_message(self, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         server = HTTPServer(("127.0.0.1", 0), Cut)
@@ -350,11 +501,13 @@ class BootstrapTest(unittest.TestCase):
         served = f"http://127.0.0.1:{server.server_port}"
         self.env["EPICYCLE_ARCHIVE"] = f"{served}/{{commit}}.tar.gz"
         url = f"{served}/{COMMITS['v0.10.0']}.tar.gz"
-        self.assertRegex(self.refused("doctor", cwd=self.outside),
-                         rf"\Aepc: cannot download {re.escape(url)}: IncompleteRead\([^\n]*\n\Z")
+        self.assertRegex(
+            self.refused("doctor", cwd=self.outside),
+            rf"\Aepc: cannot download {re.escape(url)}: IncompleteRead\([^\n]*\n\Z",
+        )
         self.assertFalse((self.dir / "cache" / COMMITS["v0.10.0"]).exists())
 
-    def test_the_epc_command_downloads_again_over_a_cached_archive_that_fails_to_read(self):
+    def test_the_epc_command_downloads_again_over_a_cached_archive_that_fails_to_read(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         commit = COMMITS["v0.9.0"]
         cached = self.dir / "cache" / f"{commit}.tar.gz"
@@ -363,28 +516,34 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
         self.assertEqual(cached.read_bytes(), (ARCHIVES / f"{commit}.tar.gz").read_bytes())
 
-    def test_the_epc_command_refuses_a_workspace_pin_that_names_no_release(self):
+    def test_the_epc_command_refuses_a_workspace_pin_that_names_no_release(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9")
-        self.assertEqual(self.refused("doctor", cwd=ws), f"epc: 'v0.9' is no release version (vMAJOR.MINOR.PATCH); {REPIN}\n")
+        self.assertEqual(
+            self.refused("doctor", cwd=ws),
+            f"epc: 'v0.9' is no release version (vMAJOR.MINOR.PATCH); {REPIN}\n",
+        )
 
-    def test_the_epc_command_names_a_kit_it_cannot_run_without_a_traceback(self):
+    def test_the_epc_command_names_a_kit_it_cannot_run_without_a_traceback(self) -> None:
         ws = workspace(self.dir / "ws", "main", kit="working tree")
         (ws / "main" / "app" / "bin" / "epc").chmod(0o644)
-        self.assertEqual(self.refused("doctor", cwd=ws),
-                         f"epc: cannot run {ws / 'main' / 'app' / 'bin' / 'epc'}: Permission denied\n")
+        self.assertEqual(
+            self.refused("doctor", cwd=ws),
+            f"epc: cannot run {ws / 'main' / 'app' / 'bin' / 'epc'}: Permission denied\n",
+        )
 
 
 class PackageSourceTest(unittest.TestCase):
-
-    def test_the_launcher_modules_import_no_kit_module_besides_layout_and_environment(self):
+    def test_the_launcher_modules_import_no_kit_module_besides_layout_and_environment(self) -> None:
         for module in LAUNCHER_MODULES:
-            imported = re.findall(r"^from \.(\w*) import (.+)$", (ROOT / "lib" / module).read_text(), re.M)
+            imported = re.findall(
+                r"^from \.(\w*) import (.+)$", (ROOT / "lib" / module).read_text(), re.M
+            )
             names = {name.strip() for package, names in imported for name in names.split(",")}
             with self.subTest(module=module):
                 self.assertLessEqual(names, {"layout", "environment"})
                 self.assertNotIn("import epicycle", (ROOT / "lib" / module).read_text())
 
-    def test_the_package_tests_build_from_a_source_holding_no_ignored_build_output(self):
+    def test_the_package_tests_build_from_a_source_holding_no_ignored_build_output(self) -> None:
         base = Path(tempfile.mkdtemp(dir=TMP))
         root, source = base / "root", base / "source"
         for name in PACKAGE_FILES:
@@ -394,16 +553,27 @@ class PackageSourceTest(unittest.TestCase):
             else:
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("")
-        leftovers = ("packaging/epicycle_bootstrap.egg-info/PKG-INFO", "packaging/__pycache__/module.pyc",
-                     "packaging/build/lib/module.py", "packaging/dist/package.whl")
+        leftovers = (
+            "packaging/epicycle_bootstrap.egg-info/PKG-INFO",
+            "packaging/__pycache__/module.pyc",
+            "packaging/build/lib/module.py",
+            "packaging/dist/package.whl",
+        )
         for leftover in leftovers:
             (root / leftover).parent.mkdir(parents=True, exist_ok=True)
             (root / leftover).write_text("")
         source.mkdir()
         copy_package_files(root, source)
         copied = sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file())
-        self.assertEqual(copied, sorted([*(n for n in PACKAGE_FILES if not (ROOT / n).is_dir()),
-                                         *(f"{n}/module.py" for n in PACKAGE_FILES if (ROOT / n).is_dir())]))
+        self.assertEqual(
+            copied,
+            sorted(
+                [
+                    *(n for n in PACKAGE_FILES if not (ROOT / n).is_dir()),
+                    *(f"{n}/module.py" for n in PACKAGE_FILES if (ROOT / n).is_dir()),
+                ]
+            ),
+        )
 
 
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
@@ -413,12 +583,14 @@ class PackageTest(unittest.TestCase):
     VERSION = "1.2.3"
 
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         missing = missing_build_tools()
         if missing:
-            raise AssertionError("the package tests build with python -m build --no-isolation, which needs "
-                                 f"the build tools in this Python ({sys.executable}): {', '.join(missing)}; "
-                                 "set up a build venv as DEVELOPMENT.md (Tests) says")
+            raise AssertionError(
+                "the package tests build with python -m build --no-isolation, which needs "
+                f"the build tools in this Python ({sys.executable}): {', '.join(missing)}; "
+                "set up a build venv as DEVELOPMENT.md (Tests) says"
+            )
         cls.dir = Path(tempfile.mkdtemp(dir=TMP))
         cls.tag = f"v{cls.VERSION}"
         cls.source = cls.dir / "source"
@@ -434,26 +606,43 @@ class PackageTest(unittest.TestCase):
         cls.dists = cls.source / "dist"
         cls.venvs = 0
 
-    def venv(self, *requirements):
+    def venv(self, *requirements: str) -> Path:
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
-        run(path / "bin" / "python", "-m", "pip", "install", "-q", "--disable-pip-version-check",
-            "--no-index", "--find-links", self.dists, *requirements, cwd=self.dir)
+        run(
+            path / "bin" / "python",
+            "-m",
+            "pip",
+            "install",
+            "-q",
+            "--disable-pip-version-check",
+            "--no-index",
+            "--find-links",
+            self.dists,
+            *requirements,
+            cwd=self.dir,
+        )
         return path
 
-    def installed(self, venv, name):
-        return run(venv / "bin" / "python", "-c", f"import importlib.metadata as m; print(m.version({name!r}))",
-                   cwd=self.dir).stdout.strip()
+    def installed(self, venv: Path, name: str) -> str:
+        return run(
+            venv / "bin" / "python",
+            "-c",
+            f"import importlib.metadata as m; print(m.version({name!r}))",
+            cwd=self.dir,
+        ).stdout.strip()
 
-    def test_the_package_builds_with_python_m_build_and_installs_into_a_fresh_virtual_environment(self):
+    def test_the_package_builds_with_python_m_build_and_installs_into_a_fresh_virtual_environment(
+        self,
+    ) -> None:
         venv = self.venv("epicycle")
         self.assertEqual(self.installed(venv, "epicycle"), self.VERSION)
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
 
-    def editable(self):
+    def editable(self) -> tuple[Path, Path]:
         type(self).venvs += 1
         source, venv = self.dir / f"checkout-{self.venvs}", self.dir / f"venv-{self.venvs}"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -461,86 +650,162 @@ class PackageTest(unittest.TestCase):
         git("add", "-A", cwd=source)
         git("commit", "-qm", "feat: package", cwd=source)
         run(sys.executable, "-m", "venv", venv, cwd=self.dir)
-        run(venv / "bin" / "python", "-m", "pip", "install", "-q", "--disable-pip-version-check",
-            "--no-build-isolation", "--no-index", "--no-deps", "-e", source,
-            cwd=self.dir, env=dict(ENV, PYTHONPATH=build_tools_path()))
+        run(
+            venv / "bin" / "python",
+            "-m",
+            "pip",
+            "install",
+            "-q",
+            "--disable-pip-version-check",
+            "--no-build-isolation",
+            "--no-index",
+            "--no-deps",
+            "-e",
+            source,
+            cwd=self.dir,
+            env=dict(ENV, PYTHONPATH=build_tools_path()),
+        )
         return source, venv
 
-    def epc_module(self, venv, module):
-        python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!"):]
-        found = run(python, "-c", f"import {module} as m; print(m.__file__)", cwd=self.dir, env=ENV).stdout
+    def epc_module(self, venv: Path, module: str) -> Path:
+        python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!") :]
+        found = run(
+            python, "-c", f"import {module} as m; print(m.__file__)", cwd=self.dir, env=ENV
+        ).stdout
         return Path(found.strip()).resolve()
 
-    def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(self):
+    def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(
+        self,
+    ) -> None:
         source, venv = self.editable()
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "checkout epc lock ', 1))
-        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: checkout epc lock "))
+        launcher.write_text(
+            launcher.read_text().replace(
+                'LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "checkout epc lock ', 1
+            )
+        )
+        self.assertTrue(
+            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
+                "usage: checkout epc lock "
+            )
+        )
         ws = workspace(self.dir / "editable", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
 
-    def test_an_edit_to_the_checkouts_launcher_shows_at_the_next_epc_with_no_reinstall(self):
+    def test_an_edit_to_the_checkouts_launcher_shows_at_the_next_epc_with_no_reinstall(
+        self,
+    ) -> None:
         source, venv = self.editable()
-        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: epc lock "))
+        self.assertTrue(
+            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
+                "usage: epc lock "
+            )
+        )
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1))
-        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: edited epc lock "))
+        launcher.write_text(
+            launcher.read_text().replace(
+                'LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1
+            )
+        )
+        self.assertTrue(
+            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
+                "usage: edited epc lock "
+            )
+        )
 
-    def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self):
+    def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self) -> None:
         source, venv = self.editable()
         lock = source / "lib" / "epicycle" / "lock.py"
-        lock.write_text(lock.read_text().replace('MARKER = environment.TURN.name', 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1))
+        lock.write_text(
+            lock.read_text().replace(
+                "MARKER = environment.TURN.name", 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1
+            )
+        )
         cache = self.dir / "editable-cache"
-        result = run(venv / "bin" / "epc", "lock", "--", sys.executable, "-c",
-                     "import os; print(os.environ['EPICYCLE_CHECKOUT_TURN'])",
-                     cwd=self.dir, env=dict(ENV, EPICYCLE_CACHE=str(cache)))
+        result = run(
+            venv / "bin" / "epc",
+            "lock",
+            "--",
+            sys.executable,
+            "-c",
+            "import os; print(os.environ['EPICYCLE_CHECKOUT_TURN'])",
+            cwd=self.dir,
+            env=dict(ENV, EPICYCLE_CACHE=str(cache)),
+        )
         pid, _, check = result.stdout.strip().partition(":")
         self.assertTrue(pid.isdigit(), result.stdout)
         self.assertEqual(check, str(cache.resolve() / "lock" / "check"))
         self.assertTrue((cache / "lock" / "check").is_file())
 
-    def test_the_package_ships_epicycle_lock_py_and_the_installed_epc_imports_it(self):
+    def test_the_package_ships_epicycle_lock_py_and_the_installed_epc_imports_it(self) -> None:
         venv = self.venv("epicycle")
         found = self.epc_module(venv, "epicycle.lock")
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "lock.py"))
 
-    def test_the_package_ships_epicycle_environment_py_and_the_installed_epc_imports_it(self):
+    def test_the_package_ships_epicycle_environment_py_and_the_installed_epc_imports_it(
+        self,
+    ) -> None:
         venv = self.venv("epicycle")
         found = self.epc_module(venv, "epicycle.environment")
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
 
-    def test_the_package_installs_epc_and_no_epicycle_command(self):
+    def test_the_package_installs_epc_and_no_epicycle_command(self) -> None:
         venv = self.venv("epicycle")
         self.assertFalse((venv / "bin" / "epicycle").exists())
-        env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(REMOTE),
-                   EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz")
+        env = dict(
+            ENV,
+            EPICYCLE_CACHE=str(self.dir / "cache"),
+            EPICYCLE_REMOTE=str(REMOTE),
+            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+        )
         outside = self.dir / "epc-outside"
         outside.mkdir()
         ws = workspace(self.dir / "epc", "v0.9.0")
-        for cwd, expected in ((ws / "feat-data" / "app", "v0.9.0 doctor -v\n"), (outside, "v0.10.0 doctor -v\n")):
+        for cwd, expected in (
+            (ws / "feat-data" / "app", "v0.9.0 doctor -v\n"),
+            (outside, "v0.10.0 doctor -v\n"),
+        ):
             with self.subTest(cwd=cwd.name):
-                self.assertEqual(run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected)
+                self.assertEqual(
+                    run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected
+                )
 
-    def test_the_package_builds_at_the_version_of_its_release_tag(self):
+    def test_the_package_builds_at_the_version_of_its_release_tag(self) -> None:
         self.assertEqual(len(self.builds), 1, self.builds)
         built = sorted(p.name for p in self.dists.iterdir())
-        self.assertEqual(built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"])
+        self.assertEqual(
+            built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"]
+        )
 
-    def test_the_release_workflow_publishes_the_build_from_the_pypi_environment_alone(self):
+    def test_the_release_workflow_publishes_the_build_from_the_pypi_environment_alone(self) -> None:
         workflow = WORKFLOW.read_text()
         self.assertEqual(re.findall(r"environment: (\S+)", workflow), ["pypi"])
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
         self.assertEqual(re.findall(r"--outdir (\S+)", workflow), ["dist"])
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
 
-    def test_the_sdist_holds_the_package_files_alone(self):
+    def test_the_sdist_holds_the_package_files_alone(self) -> None:
         with tarfile.open(self.dists / f"epicycle-{self.VERSION}.tar.gz") as sdist:
-            held = sorted(m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name)
-        self.assertEqual(held, sorted(["LICENSE", "PKG-INFO", "README.md", *(f"lib/{m}" for m in LAUNCHER_MODULES),
-                                       "packaging/epicycle_bootstrap.py", "pyproject.toml", "setup.cfg"]))
+            held = sorted(
+                m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name
+            )
+        self.assertEqual(
+            held,
+            sorted(
+                [
+                    "LICENSE",
+                    "PKG-INFO",
+                    "README.md",
+                    *(f"lib/{m}" for m in LAUNCHER_MODULES),
+                    "packaging/epicycle_bootstrap.py",
+                    "pyproject.toml",
+                    "setup.cfg",
+                ]
+            ),
+        )
 
 
 if __name__ == "__main__":

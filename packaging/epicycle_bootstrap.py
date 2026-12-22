@@ -7,6 +7,8 @@ Version choice and fetching: `lib/epicycle/launcher.py`, shipped as `epicycle.la
 Environment: `epc -h` lists each variable.
 """
 
+from __future__ import annotations
+
 import sys
 
 from epicycle.launcher import main

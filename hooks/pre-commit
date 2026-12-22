@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Runs epicycle.json's check.commit alone, from the checkout root (lib/epicycle/check.py)."""
+
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

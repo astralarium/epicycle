@@ -10,6 +10,7 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check` on every commit; `./check --full` before a merge.
+  `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 <!-- epicycle:conventions -->
 
@@ -24,6 +25,8 @@ Models: "List commands with `epc`; print usage with `epc <command> -h`." for an 
 "decisions with reasons, evidence, and alternatives" for a list.
 Keep a clause, a parenthetical or the words after a colon only where the reader needs the fact.
 Be clear and direct; avoid convoluted language.
+Give each list item one condition and a plain verb.
+Repeat the noun where "it" or "one" leaves the reader guessing.
 Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
 Deliverables describe the current state; history lives in git.
 That covers names, comments and output labels too: name things for what they are now,
@@ -59,12 +62,13 @@ Never address the reviewer: no edit justifications, no debugging history.
 ### Notes
 
 | Kind | Home | Ends when |
-|---|---|---|
+| -- | -- | -- |
 | Record: decisions with reasons, evidence, and alternatives | epic and feature issues, PR bodies, commits, and docs | never |
 | Standing note: work status, pointers to records, next steps | one local file per epic, rewritten in place | its content reaches the record |
 | Private reference: names kept out of repos | local notes | the names are no longer needed |
 | Conventions note: unmanaged repo commit, PR and merge rules | `<ws>/.notes/unmanaged/<repo>.md` | the repo adopts the kit or leaves the workspace |
 | Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad | the session ends; research and plans end when a summary reaches the record |
+| Agent memory: the user's preferences, and rules not yet in the repo | the harness's memory | the repo holds the rule |
 
 Write to the record where it has a home, else to the standing note.
 A note points to the record and never restates it.
@@ -177,6 +181,7 @@ Take a feature over only when the user asks.
 The user picks each epic's lead.
 The lead plans the epic and keeps its text and standing note,
 as the deliver skill's Ownership sets out.
+
 <!-- epicycle:conventions -->
 
 ## Names
@@ -203,7 +208,6 @@ and role rules go in the agent files.
 Rules that tooling enforces stay out of the conventions block.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
-Each import statement imports one name.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
 A test fails only when behaviour breaks.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.
@@ -212,11 +216,10 @@ Unit tests call functions of `lib/epicycle`;
 end-to-end tests run `bin/epc`, a hook or git
 where the exit status, output, hooks, environment or git are the behaviour.
 Tests go through `epc`'s commands and each module's public functions.
-A test reads kit prose in three cases:
+A test reads kit prose in two cases:
 a program parses the prose (a marked block, an agent's front matter, a template);
 the test checks the prose against the program
-(each `epc` command and option a skill names, the role table's sizes);
-a script holds one standing rule, that no kit prose names a model.
+(each `epc` command and option a skill names, the role table's sizes).
 A review reads every other sentence of kit prose.
 A test builds a throwaway repository from `tests/fixtures/` where the test needs a repository.
 

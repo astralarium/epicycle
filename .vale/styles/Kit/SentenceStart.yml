@@ -1,0 +1,5 @@
+extends: script
+message: "'%s' starts a sentence mid-line; start it on a new line."
+level: error
+scope: raw
+script: ../../Kit/sentence_start.tengo

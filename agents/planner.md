@@ -42,11 +42,16 @@ A plan holds, in order:
    else its repo's base branch, so independent features run in parallel.
    - Where a feature builds on two unmerged lines, stack one line on the other,
      so one branch holds both, and say so in the stacked line's `Depends on`.
+
    - Each feature holds the Decision `Depends on`:
      one entry for each open feature that bears on it, in any repo of the epic,
      its Base or not, reading
-     `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
-     Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
+
+     ```
+     <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
+     Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.
+     ```
+
      A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
      A wait for a whole feature is its PR ready: a ready PR counts as merged for the work after it.
      Its merge is the point only where the work needs the merged commit itself,
@@ -55,12 +60,15 @@ A plan holds, in order:
      An entry gives some tasks a point of their own where they differ: `<task> waits for <point>`.
      `<k>` numbers the named feature's tasks; `Judged through` holds its last task.
      A feature nothing bears on holds `No open feature.`
+
    - Judge dependence by what the work builds on and what a change there would make it redo:
      a shared file alone is no dependence, and a change in a separate file can be one.
+
    - A task that builds on another's work, in its feature or another,
      lists that task in its Waits for; each task's Waits for holds
      the named tasks of each point its feature's `Depends on` sets for it.
      A task waiting for nothing omits its Waits for line.
+
    - Another orchestrator's `epc task edit` shows in no state the host holds:
      weigh that when you pick a point in a feature another orchestrator owns.
 4. Open questions: the user's decisions alone, each with a recommendation.

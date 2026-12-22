@@ -1,4 +1,3 @@
-
 ## Contract
 
 Load the driver's tools (Tools) before the first action.

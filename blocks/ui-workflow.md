@@ -1,4 +1,3 @@
-
 ## Contract
 
 The main agent builds or sets up and launches the app, owns files and the session, and reports.

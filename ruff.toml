@@ -1,0 +1,47 @@
+line-length = 100
+target-version = "py39"
+extend-exclude = ["tests/fixtures"]
+extend-include = [
+    "bin/check-commit-message",
+    "bin/epc",
+    "hooks/post-checkout",
+    "hooks/post-commit",
+    "hooks/post-merge",
+    "hooks/pre-commit",
+    "hooks/pre-push",
+    "tests/lint",
+    "tests/run-tests",
+]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "W", "I", "FA102", "ANN0", "ANN2", "ANN401", "TID251"]
+
+[lint.flake8-annotations]
+allow-star-arg-any = true
+
+[lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "read and write the environment through lib/epicycle/environment.py"
+"os.environb".msg = "read and write the environment through lib/epicycle/environment.py"
+"os.getenv".msg = "read and write the environment through lib/epicycle/environment.py"
+"os.getenvb".msg = "read and write the environment through lib/epicycle/environment.py"
+"os.putenv".msg = "read and write the environment through lib/epicycle/environment.py"
+"os.unsetenv".msg = "read and write the environment through lib/epicycle/environment.py"
+
+[lint.per-file-ignores]
+"lib/epicycle/environment.py" = ["TID251"]
+"tests/*" = ["TID251"]
+
+[lint.pycodestyle]
+max-doc-length = 100
+
+[lint.isort]
+force-single-line = true
+known-first-party = ["epicycle"]
+known-local-folder = ["test_*", "hoststub"]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "local-folder",
+    "first-party",
+]
