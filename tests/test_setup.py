@@ -2759,6 +2759,20 @@ class AdoptTest(AdoptTestCase):
         self.assertIn(["setup", "--apply"], commands)
         self.assertEqual([c for c in commands if c[:1] in (["install"], ["doctor"])], [])
 
+    def test_epc_setup_in_a_workspace_pinning_main_starts_an_install_and_a_doctor_process(
+        self,
+    ) -> None:
+        kit = self.clone_adoptable("kit", "main")
+        shutil.copytree(self.ws / ".epicycle" / "v0.9.0", kit, dirs_exist_ok=True)
+        commit(kit, "feat: hold the kit")
+        run("git", "push", "-q", "origin", "main", cwd=kit, env=self.env)
+        data = self.config()
+        del data["commit"]
+        self.write_config(dict(data, version="main"))
+        commands = [argv[1:] for argv in self.traced_apply()]
+        for command in ("doctor", "install"):
+            self.assertIn([command], commands)
+
     def test_epc_setup_in_a_workspace_pinning_another_release_runs_that_releases_install_and_doctor(
         self,
     ) -> None:
@@ -3055,6 +3069,18 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(
             self.subject("task/chore/epicycle/lib-5.1", self.ws / "main" / "lib"), setup.INSTALLED
         )
+
+    def test_epc_setup_apply_stops_before_the_commit_where_its_install_fails(self) -> None:
+        lib = self.adoptable("lib")
+        (lib / "CLAUDE.md").write_bytes(b"\xff")
+        commit(lib, "docs: add a CLAUDE.md that is not UTF-8")
+        run("git", "push", "-q", "origin", "main", cwd=lib, env=self.env)
+        head = git("rev-parse", "main", cwd=lib)
+        result = self.apply(adopting("lib"), ok=False)
+        self.assertEqual(self.ran(result)[-1], "run: epc install")
+        for value in ("CLAUDE.md", "`epc install` exited 1", setup.AGAIN):
+            self.assertIn(value, result.stderr)
+        self.assertEqual(git("rev-parse", "task/chore/epicycle/lib-1.1", cwd=lib), head)
 
     def test_epc_setup_apply_rerun_reuses_each_repos_open_adoption_issue(self) -> None:
         self.adoptable("lib", "web")

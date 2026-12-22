@@ -150,11 +150,11 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
-def compile_bytecode(prefix: str) -> None:
-    """Writes into prefix the bytecode of lib/, the tests and the modules the tests import.
+def compile_bytecode(env: dict[str, str]) -> None:
+    """Writes the bytecode of lib/, the tests and the modules the tests import,
+    into the PYTHONPYCACHEPREFIX of env.
     A failing compile leaves its module without bytecode."""
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
-    env["PYTHONPYCACHEPREFIX"] = prefix
+    env = {k: v for k, v in env.items() if k != "PYTHONDONTWRITEBYTECODE"}
     for command in (
         ["compileall", "-q", str(HERE.parent / "lib")],
         ["unittest", "discover", "-k", "loads each test module and runs none"],
@@ -301,7 +301,7 @@ def main(args: list[str]) -> int:
             os.mkdir(folder)
         env = dict(os.environ, **folders)
         env["PYTHONPYCACHEPREFIX"] = os.path.join(root, "pycache")
-        compile_bytecode(env["PYTHONPYCACHEPREFIX"])
+        compile_bytecode(env)
         for _, jobs in modules:
             for job in jobs:
                 job.profile = count is not None

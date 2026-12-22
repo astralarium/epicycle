@@ -863,6 +863,13 @@ class Doctor:
         )
 
 
+def runs_here(held: layout.Workspace, tree: Path) -> bool:
+    """Whether this process stands in for the kit at tree, which held pins.
+    A pin of main spawns its kit: setup's epc sync can move that kit past the modules loaded here.
+    """
+    return held.version != layout.MAIN and launcher.same_kit(tree, KIT)
+
+
 def called(label: str, command: Callable[[], int]) -> int:
     """The exit status of an epc command run in this process,
     its errors printed as the command's own process prints them."""
@@ -891,7 +898,7 @@ def run_doctor(held: layout.Workspace) -> Doctor:
         tree = launcher.pinned_tree(held)
     except launcher.Failure as error:
         return Doctor([str(error)], [])
-    if launcher.same_kit(tree, KIT):
+    if runs_here(held, tree):
         status, stdout, stderr = doctor_here(held.root)
     else:
         env = environment.copy(without=(launcher.INSTALLER,))
@@ -1725,9 +1732,9 @@ def run_epc(args: list[str], cwd: str | Path, rerun: str) -> int:
 
 
 def install_worktree(held: layout.Workspace, path: Path, rerun: str) -> None:
-    """epc install in path: in this process where the workspace pins this kit."""
+    """epc install in path, in this process where runs_here is true."""
     try:
-        here = launcher.same_kit(launcher.pinned_tree(held), KIT)
+        here = runs_here(held, launcher.pinned_tree(held))
     except launcher.Failure:
         here = False
     if not here:
