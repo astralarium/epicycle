@@ -152,7 +152,9 @@ class ShimTest(unittest.TestCase):
         return ws
 
     def pin(self, checkout: Path, version: str) -> None:
-        (checkout / "epicycle.json").write_text(json.dumps({"version": version, "check": CHECK}))
+        (checkout / "epicycle.json").write_text(
+            json.dumps({"version": version, "check": {"commit": CHECK}})
+        )
 
     def version_folder(self, ws: Path, version: str) -> None:
         folder = ws / ".epicycle" / version

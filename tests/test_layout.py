@@ -457,14 +457,12 @@ class LayoutTest(unittest.TestCase):
         )
         ws.repos["app"]["check"] = "make workspace-check"
         own = config.checkout_commands(ws, "app", layout.path(ws, "app"))
-        self.assertEqual(own.check_commit, "make app-check")
+        self.assertEqual(own.check_feature, "make app-check")
         entry = config.checkout_commands(ws, "lib", layout.path(ws, "lib"))
         self.assertEqual(
-            (entry.check_commit, entry.check_merge), ("make lib-check", "make lib-check")
+            (entry.check_feature, entry.check_pr), ("make lib-check", "make lib-check")
         )
-        self.assertIsNone(
-            config.checkout_commands(ws, "docs", layout.path(ws, "docs")).check_commit
-        )
+        self.assertFalse(config.checkout_commands(ws, "docs", layout.path(ws, "docs")).holds_check)
 
     def test_a_workspace_config_with_an_unknown_field_or_an_unknown_check_or_checkout_key_is_refused_naming_it(
         self,
@@ -484,11 +482,11 @@ class LayoutTest(unittest.TestCase):
                     repos={
                         "lib": {
                             "remotes": {"origin": "u"},
-                            "check": {"commit": "true", "lint": "x"},
+                            "check": {"feature": "true", "lint": "x"},
                         }
                     },
                 ),
-                "unknown field 'repos.lib.check.lint'; check holds commit, merge",
+                "unknown field 'repos.lib.check.lint'; a workspace entry's check holds feature, pr",
             ),
             (
                 dict(
@@ -497,8 +495,20 @@ class LayoutTest(unittest.TestCase):
                 "unknown field 'repos.lib.checkout.clean'; checkout holds setup, teardown, prune",
             ),
             (
-                dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {"merge": "x"}}}),
-                "repos.lib.check.commit is required",
+                dict(
+                    FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {"feature": ""}}}
+                ),
+                "repos.lib.check.feature must be a non-empty string",
+            ),
+            (
+                dict(
+                    FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {"commit": "x"}}}
+                ),
+                "unknown field 'repos.lib.check.commit'; a workspace entry's check holds feature, pr",
+            ),
+            (
+                dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {}}}),
+                "repos.lib.check holds no command; name feature or pr",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u", "upstream": ""}}}),

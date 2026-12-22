@@ -130,11 +130,12 @@ BUILT_IN_MODELS = {
 # The shell commands, run from the checkout root.
 CHECK = Field(
     "check",
-    "a command run from the root, or the keys below; with neither, commits warn",
+    "a command, read as check.feature, or the keys below",
     OPTIONAL,
     (
-        Field("commit", "run on every commit"),
-        Field("merge", "run before a merge; default: commit", OPTIONAL),
+        Field("commit", "run on every commit", OPTIONAL),
+        Field("feature", "run before a task's work or a base's merge joins a feature", OPTIONAL),
+        Field("pr", "run before a PR is ready; default: feature", OPTIONAL),
     ),
     command=True,
 )
@@ -149,6 +150,15 @@ CHECKOUT = Field(
     ),
 )
 COMMAND_FIELDS = (CHECK, CHECKOUT)
+# A workspace entry's `check` serves a repo without `epicycle.json`, whose pre-commit hook runs
+# nothing: it takes no `commit`.
+ENTRY_CHECK = Field(
+    CHECK.name,
+    "as a checkout's, for a repo without `epicycle.json`",
+    OPTIONAL,
+    tuple(field for field in CHECK.fields if field.name != "commit"),
+    command=True,
+)
 
 # A checkout's `epicycle.json`.
 VERSION = Field("version", "the pinned release; install writes it", PINNED)
@@ -170,13 +180,7 @@ REMOTES = Field(
 )
 REPO_FIELDS = (
     REMOTES,
-    Field(
-        CHECK.name,
-        "as a checkout's, for a repo without `epicycle.json`",
-        OPTIONAL,
-        CHECK.fields,
-        command=True,
-    ),
+    ENTRY_CHECK,
     Field(
         CHECKOUT.name,
         "as a checkout's, for a repo without `epicycle.json`",
@@ -244,9 +248,11 @@ def field_problems(label: str, value: object, required: bool) -> list[str]:
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
-def group_problems(data: dict[str, Any], prefix: str = "") -> list[str]:
+def group_problems(
+    data: dict[str, Any], prefix: str = "", groups: tuple[Field, ...] = COMMAND_FIELDS
+) -> list[str]:
     out = []
-    for group in COMMAND_FIELDS:
+    for group in groups:
         value = data.get(group.name)
         if value is None or isinstance(value, dict) or (group.command and non_empty(value)):
             continue
@@ -254,13 +260,17 @@ def group_problems(data: dict[str, Any], prefix: str = "") -> list[str]:
         out.append(
             f"{prefix}{group.name} must be {command}an object holding {holding(group.fields)}"
         )
-    for group in COMMAND_FIELDS:
+    for group in groups:
         value = data.get(group.name)
         if not isinstance(value, dict):
             continue
         known = field_names(group.fields)
+        if group.name == CHECK.name and all(held is None for held in value.values()):
+            named = " or ".join(known)
+            out.append(f"{prefix}{group.name} holds no command; name {named}, or remove it")
+        holder = f"a workspace entry's {group.name}" if group is ENTRY_CHECK else group.name
         out += [
-            f"unknown field '{prefix}{group.name}.{k}'; {group.name} holds {', '.join(known)}"
+            f"unknown field '{prefix}{group.name}.{k}'; {holder} holds {', '.join(known)}"
             for k in value
             if k not in known
         ]
@@ -287,7 +297,12 @@ def no_check(repo: str, root: str | Path) -> str:
     home = (
         f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
     )
-    return f"{repo} holds no check; declare check.commit in {home}"
+    return f"{repo} holds no check; declare check.feature in {home}"
+
+
+def lacks_check(repo: str, kind: str) -> str:
+    """The line for repo's checkout holding a check, and no check.<kind>."""
+    return f"{repo} names no check.{kind}"
 
 
 # Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
@@ -300,17 +315,23 @@ def warn_no_check(prefix: str, repo: str, root: Path) -> None:
 
 
 class Config:
-    """A checkout's commands; check_commit and check_merge are None if it holds no check."""
+    """A checkout's commands, each check None where the checkout names none of its kind.
+    check_pr defaults to check_feature."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
         check = data.get("check") or {}
-        check = {"commit": check} if isinstance(check, str) else check
+        check = {"feature": check} if isinstance(check, str) else check
         self.check_commit = check.get("commit")
-        self.check_merge = check.get("merge") or self.check_commit
+        self.check_feature = check.get("feature")
+        self.check_pr = check.get("pr") or self.check_feature
         self.checkout = dict(data.get("checkout") or {})
+
+    @property
+    def holds_check(self) -> bool:
+        return any((self.check_commit, self.check_feature, self.check_pr))
 
 
 class Pairs(dict[str, object]):
@@ -424,7 +445,7 @@ def repo_problems(name: str, entry: object) -> list[str]:
             out += field_problems(
                 f"repos.{name}.{REMOTES.name}.{remote}", remotes.get(remote), True
             )
-    return out + group_problems(entry, f"repos.{name}.")
+    return out + group_problems(entry, f"repos.{name}.", (ENTRY_CHECK, CHECKOUT))
 
 
 def shared_problems(repos: dict[str, Any]) -> list[str]:

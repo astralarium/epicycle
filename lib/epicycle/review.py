@@ -1566,7 +1566,7 @@ def ready_gates(
     """(gates, rounds): the unmet gates of epc pr ready on pull, each naming its fix,
     and the feature review's rounds they read.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate); check.merge passed on the head;
+    marked blocks as the kit holds them (block_gate); check.pr passed on the head;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed."""
     root = layout.find_workspace(Path(cwd))
@@ -1600,7 +1600,7 @@ def ready_gates(
     named = shlex.quote(pull.head)
     if pushable:
         held.append(
-            f"check.merge passed on {short(checked)}, the head of {pull.head} here, not the PR's "
+            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not the PR's "
             f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`"
         )
     elif behind:
@@ -1632,9 +1632,7 @@ def ready_gates(
             if checked
             else f"on no head of {pull.head}"
         )
-        held.append(
-            f"check.merge passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`"
-        )
+        held.append(f"check.pr passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`")
     rounds = feature_rounds(session, pull)
     if not rounds:
         return held + [

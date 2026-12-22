@@ -26,7 +26,7 @@ then names the session's restart.
 In the workspace it opens each adopted repo's issue, commits its task,
 then prints the action items and the next step.
 A rerun resumes.
-It stops with one line at a failing checkout setup or check commit,
+It stops with one line at a failing checkout setup, check or commit,
 or at origin's chore/epicycle from a past adoption.
 It refuses empty stdin and stale answers, naming --plan.
 Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
@@ -86,7 +86,7 @@ A held base whose feature merged gives way to that feature's base.
 A rerun pushes a finished merge that origin lacks.
 --clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
-WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
+WORKTREE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
 recording its head."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A patch's `<repo>#0.1` takes its <branch>.
@@ -267,10 +267,11 @@ the harness's built-in table with the workspace's models overrides.
 An entry is a name the harness takes at launch, an alias for Claude Code.
 Codex loads the table once its harness runs `epc agent env`.
 A models field that breaks its schema warns on stderr and leaves the built-in table."""
-CHECK = """Run check.commit of the checkout holding the current directory,
+CHECK = """Run check.feature, or with --pr check.pr, of the checkout holding the current directory,
 from its root, in the machine's check turn: of its own epicycle.json,
 else of the workspace's entry for its repo.
-A failing check or a refusal by the lock exits 1; a checkout with no check warns.
+A failing check or a refusal by the lock exits 1; a checkout with no check warns,
+and one lacking the check asked for names it and exits 0.
 Check refuses outside a git checkout, and in one outside a workspace with no epicycle.json."""
 HOOK = """Run the kit's git hook; the hook shims call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
@@ -612,7 +613,7 @@ def parser() -> Root:
         help="the repo to merge in; default: the current directory's repo",
     )
     command = add_command(
-        actions, "check", "Run the merge check and record its head", WORKTREE_CHECK
+        actions, "check", "Run check.pr and record the head it passed on", WORKTREE_CHECK
     )
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument(
@@ -828,10 +829,8 @@ def parser() -> Root:
         "the repo to take the token for",
     )
     add_command(actions, "env", "Print the agent session's environment", AGENT_ENV)
-    command = add_command(top, "check", "Run the checkout's check in the check turn", CHECK)
-    command.argument(
-        "--merge", action="store_true", help="run check.merge in place of check.commit"
-    )
+    command = add_command(top, "check", "Run check.feature or check.pr in the check turn", CHECK)
+    command.argument("--pr", action="store_true", help="run check.pr in place of check.feature")
     add_command(
         top,
         "lock",

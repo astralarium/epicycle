@@ -363,7 +363,6 @@ def run(hook: str = "pre-commit") -> int:
         print(f"{hook}: {error}", file=sys.stderr)
         return 1
     if cfg.check_commit is None:
-        config.warn_no_check(hook, root.name, root)
         return 0
     status = subprocess.run(
         cfg.check_commit, shell=True, cwd=root, env=config.project_env(), pass_fds=lock.turn_fds()

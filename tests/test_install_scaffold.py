@@ -146,7 +146,7 @@ class InstallScaffoldTest(unittest.TestCase):
         self,
     ) -> None:
         checkout = self.task(
-            check={"commit": "make check", "merge": "make full"}, checkout={"setup": "true"}
+            check={"feature": "make check", "pr": "make full"}, checkout={"setup": "true"}
         )
         result = self.epc("install", cwd=checkout)
         self.assertNotIn("warning", result.stderr)
@@ -155,7 +155,7 @@ class InstallScaffoldTest(unittest.TestCase):
             {
                 "version": "v0.1.0",
                 "commit": COMMIT,
-                "check": {"commit": "make check", "merge": "make full"},
+                "check": {"feature": "make check", "pr": "make full"},
                 "checkout": {"setup": "true"},
             },
         )
@@ -170,7 +170,7 @@ class InstallScaffoldTest(unittest.TestCase):
             {"version": "v0.1.0", "commit": COMMIT},
         )
         self.assertIn(
-            "epc: warning: plain holds no check; declare check.commit in its epicycle.json\n",
+            "epc: warning: plain holds no check; declare check.feature in its epicycle.json\n",
             result.stderr,
         )
 

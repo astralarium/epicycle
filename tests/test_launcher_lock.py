@@ -421,26 +421,19 @@ class LauncherLockTest(unittest.TestCase):
     def test_epc_hook_pre_commit_in_a_checkout_holding_a_check_commit_runs_the_kits_hook_inside_a_turn(
         self,
     ) -> None:
-        forms = {
-            "check as a command": lambda command: {"check": command},
-            "check.commit": lambda command: {"check": {"commit": command}},
-        }
-        for n, (form, config) in enumerate(forms.items()):
-            with self.subTest(form=form):
-                record = self.dir / f"record-{n}"
-                app = self.repo(f"app{n}", config(shlex.join(self.probe(record))))
-                self.pids.unlink(missing_ok=True)
-                result = self.commit(app)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                (found,) = self.records(record)
-                (launcher,) = self.launcher_pid()
-                self.assertTrue(found["held"])
-                self.assertEqual(found["marker"], f"{launcher}:{os.path.realpath(self.check)}")
-                self.assertRegex(
-                    found["holder"],
-                    r"^main in %s, since .+, pid %d\n$" % (re.escape(str(self.ws)), launcher),
-                )
-                self.assertFreeTurn()
+        record = self.dir / "record"
+        app = self.repo("app", self.checked(record))
+        result = self.commit(app)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (found,) = self.records(record)
+        (launcher,) = self.launcher_pid()
+        self.assertTrue(found["held"])
+        self.assertEqual(found["marker"], f"{launcher}:{os.path.realpath(self.check)}")
+        self.assertRegex(
+            found["holder"],
+            r"^main in %s, since .+, pid %d\n$" % (re.escape(str(self.ws)), launcher),
+        )
+        self.assertFreeTurn()
 
     def test_a_commit_in_a_checkout_holding_a_check_commit_waits_while_another_turn_is_held_printing_the_waiting_line(
         self,
@@ -497,8 +490,7 @@ class LauncherLockTest(unittest.TestCase):
         self.hold()
         result = self.commit(plain)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(WAITING, result.stderr)
-        self.assertIn("holds no check", result.stderr)
+        self.assertEqual(result.stderr, "")
 
     def test_epc_hook_pre_commit_in_a_checkout_whose_epicycle_json_fails_to_read_takes_no_lock_and_the_kits_hook_reports_the_config(
         self,

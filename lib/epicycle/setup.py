@@ -99,6 +99,10 @@ ISSUE_TYPE = "Feature"
 INSTALLED = "chore: adopt the epicycle workflow"
 CHECKED = "chore: set the repo's check"
 SETUP_FAILED = '{name}\'s checkout setup failed: `{command}` exited {code}. Fix the error or continue with "skip_setup": true'
+CHECK_FAILED = (
+    "{name}: `epc check` failed; its output is above. Fix what it names, a failure of the check "
+    "by a commit in the task worktree {path}, then run {again}; or drop check from repos.{name}.adopt"
+)
 HOOK_FAILED = (
     "{name}: the commit's hook failed in the check or a block; its output is above. Fix the failure in "
     "the task worktree {path} and commit, then run {again}; or drop check from repos.{name}.adopt"
@@ -124,7 +128,7 @@ ELSEWHERE = (
     "{issue}, then run `epc setup` again"
 )
 NO_CHECK_NAME = "check"
-NO_CHECK_ITEM = "Propose {name}'s check.commit, used to verify each commit"
+NO_CHECK_ITEM = "Propose {name}'s check.feature, run at each task's finish"
 
 # A repo's progress in the adoption, in a workspace; None before its task branch.
 BRANCH = "branch"  # its task branch, before the install's commit
@@ -209,7 +213,7 @@ DOCTOR = {
     "admin": re.compile(
         r"admin access reads these settings"
     ),  # unread_lines: settings unread for want of admin access
-    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without a check
     # workspace_doctor: an unmanaged repo's missing conventions note, the deliver skill's to write
     "no note": re.compile(r"lacks its conventions note "),
     "not installed": re.compile(r"the agents' app \S+ is not installed on "),  # agent.not_installed
@@ -399,23 +403,27 @@ def read_answers(mode: str) -> Answers:
     return answers_of(text)
 
 
-def commands_of(data: dict[str, Any]) -> tuple[str | None, str | None, dict[str, str]] | None:
-    """(check.commit, check.merge, checkout) of a parsed epicycle.json;
+def commands_of(
+    data: dict[str, Any],
+) -> tuple[str | None, str | None, str | None, dict[str, str]] | None:
+    """(check.commit, check.feature, check.pr, checkout) of a parsed epicycle.json;
     None where it breaks the schema."""
     try:
         held = config.Config(data)
     except config.ConfigError:
         return None
-    return held.check_commit, held.check_merge, held.checkout
+    return held.check_commit, held.check_feature, held.check_pr, held.checkout
 
 
 def adopt_commands(adopt: dict[str, Any]) -> tuple[str | None, str | None]:
-    """(check, checkout setup) of an adopt object; None for each it lacks."""
+    """(check, checkout setup) of an adopt object, the check its check.feature, else its
+    check.commit, else its check.pr; None for each it lacks."""
     try:
         held = config.Config(adopt)
     except config.ConfigError:
         return None, None
-    return held.check_commit, held.checkout.get("setup")
+    check = held.check_feature or held.check_commit or held.check_pr
+    return check, held.checkout.get("setup")
 
 
 class Host:
@@ -1159,10 +1167,10 @@ def questions(state: State, repos: list[Repo]) -> list[tuple[str, str, str]]:
             continue
         out.append(
             (
-                f"{repo.name}'s check: a command run from its root on every commit; propose one from its CI, "
-                "scripts and docs",
+                f"{repo.name}'s check: a command run from its root at each task's finish; propose one from "
+                "its CI, scripts and docs",
                 "none",
-                f"repos.{repo.name}.adopt.check.commit",
+                f"repos.{repo.name}.adopt.check.feature",
             )
         )
         out.append(
@@ -1863,11 +1871,13 @@ def config_at(repo: Repo, ref: str) -> dict[str, Any]:
 
 
 def committed(repo: Repo) -> tuple[str | None, str | None]:
-    """(check, checkout setup) of the epicycle.json on repo's task branch;
+    """(check, checkout setup) of the epicycle.json on repo's task branch, as adopt_commands names
+    the check;
     None for each it lacks."""
     data = config_at(repo, f"refs/heads/{repo.task_branch}")
     check, checkout = data.get("check"), data.get("checkout")
-    check = check.get("commit") if isinstance(check, dict) else check
+    if isinstance(check, dict):
+        check = check.get("feature") or check.get("commit") or check.get("pr")
     setup = checkout.get("setup") if isinstance(checkout, dict) else None
     return (check if isinstance(check, str) else None), (setup if isinstance(setup, str) else None)
 
@@ -1905,8 +1915,8 @@ def merged(data: dict[str, Any], adopt: dict[str, Any]) -> dict[str, Any]:
 
 def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
     """Merges repo's adopt object into the epicycle.json of its task worktree,
-    runs the checkout setup there, unless skipped, and commits the file,
-    its pre-commit hook running the check; a failure restores the file and stops."""
+    runs the checkout setup there, unless skipped, and the check.feature the object names,
+    then commits the file; a failure restores the file and stops."""
     adopt = answers.adopting(repo.name)
     if not adopt or checked(repo):
         return
@@ -1919,6 +1929,11 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
     if code:
         workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(SETUP_FAILED.format(name=repo.name, command=setup, code=code))
+    if config.Config(adopt).check_feature and run_step(
+        [*epc_argv(), "check"], path, rerun, "epc check", refuse=False
+    ):
+        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        raise Stopped(CHECK_FAILED.format(name=repo.name, path=path, again=AGAIN))
     if commit(path, CHECKED, rerun, layout.CONFIG, refuse=False):
         workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(HOOK_FAILED.format(name=repo.name, path=path, again=AGAIN))

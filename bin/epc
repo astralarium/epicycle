@@ -1006,7 +1006,7 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             problems.append(missing)
             continue
         with contextlib.suppress(Failure):
-            if kit_config.checkout_commands(workspace, repo, primary).check_commit is None:
+            if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
         notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
         if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
@@ -1133,8 +1133,8 @@ def doctor(fix: bool = False, yes: bool = False) -> int:
     )
 
 
-def check(merge: bool) -> int:
-    """Runs in the machine's check turn; warns where the checkout holds no check."""
+def check(pr: bool) -> int:
+    """Runs check.feature, or check.pr, in the machine's check turn, else says which is lacking."""
     found = layout.find_workspace(Path.cwd())
     if found is None:
         root, repo = layout.checkout_root(Path.cwd()), None
@@ -1164,9 +1164,13 @@ def check(merge: bool) -> int:
         )
     except Failure as error:
         raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
-    command = commands.check_merge if merge else commands.check_commit
+    command = commands.check_pr if pr else commands.check_feature
     if command is None:
-        kit_config.warn_no_check("epc check", repo or root.name, root)
+        name = repo or root.name
+        if commands.holds_check:
+            print(f"epc check: {kit_config.lacks_check(name, 'pr' if pr else 'feature')}")
+        else:
+            kit_config.warn_no_check("epc check", name, root)
         return 0
     worktree.check_in_turn(command, root)
     return 0
@@ -1264,7 +1268,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                 return tasks.view(args.task, args.branch)
             return tasks.unblock(args.task)
         if args.command == "check":
-            return check(args.merge)
+            return check(args.pr)
         if args.command == "next":
             from epicycle import steps
 
