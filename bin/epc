@@ -35,8 +35,10 @@ if __name__ == "__main__" and (
 
 # The launcher serves epc lock.
 if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
+    from epicycle import lock
+
     print("epc lock: the installed epc serves this command; run `epc lock`", file=sys.stderr)
-    sys.exit(75)
+    sys.exit(lock.REFUSED)
 
 # guard and hook run on every agent command and git hook: each loads only its own modules.
 if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
@@ -184,7 +186,7 @@ def refused_writes(label: str, status: int) -> int:
 
 def dispatch(args: argparse.Namespace, label: str) -> int:
     try:
-        if label not in READ_ONLY:
+        if label not in READ_ONLY or args.command == "doctor" and args.fix:
             kit_config.require_git()
         if args.command == "setup":
             from epicycle import setup
@@ -323,7 +325,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import doctor
 
             if args.fix:
-                return doctor.fix_settings(Path.cwd(), args.yes)
+                return doctor.fix(Path.cwd(), args.yes)
             alone = environment.INSTALLER.read() == "1"  # a handed-off doctor
             return doctor.report(*doctor.doctor(Path.cwd(), checkout_alone=alone))
         if args.command == "sync":

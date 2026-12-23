@@ -4759,6 +4759,97 @@ class SyncTest(WorktreeTestCase):
                 for place in places:
                     self.assertEqual(git("rev-parse", "--show-toplevel", cwd=place), str(place))
 
+    def test_epc_doctor_fix_repairs_a_moved_workspaces_worktrees_and_keeps_uncommitted_files(
+        self,
+    ) -> None:
+        ws = self.moved()
+        draft = ws / "feat/x" / "app" / "draft.txt"
+        draft.write_text("draft\n")
+        self.epc("doctor", "--fix", cwd=ws)
+        for place in (ws / "feat/x" / "app", ws / ".tasks" / "feat/x" / "app-1.1" / "app"):
+            self.assertIn(str(place), self.listed(ws / "main" / "app"))
+            self.assertEqual(git("rev-parse", "--show-toplevel", cwd=place), str(place))
+        self.assertEqual(draft.read_text(), "draft\n")
+
+    def test_epc_sync_refuses_a_stale_record_of_another_repos_worktree_until_it_is_deleted(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        add = ("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach")
+        for case, folder in (("inside", ws / "scratch"), ("outside", self.outside / "scratch")):
+            with self.subTest(case=case):
+                # The record's name differs from its folder's.
+                first = self.outside / case / "scratch"
+                git(*add, first, cwd=ws / "main" / "lib")
+                git(*add, folder, cwd=ws / "main" / "lib")
+                record = self.admin_of(folder)
+                shutil.rmtree(folder)
+                git("worktree", "remove", first, cwd=ws / "main" / "lib")
+                git(*add, folder, cwd=ws / "main" / "app")
+                held = (folder / ".git").read_text()
+                stderr = self.sync(ok=False).stderr
+                repair = f"`git -C {ws / 'main' / 'lib'} worktree repair <its new folder>`"
+                for named in (folder, ws / "main" / "app", record, repair):
+                    self.assertIn(str(named), stderr)
+                self.assertEqual((folder / ".git").read_text(), held)
+                shutil.rmtree(record)
+                self.sync()
+                git("worktree", "remove", folder, cwd=ws / "main" / "app")
+
+    def test_epc_sync_and_doctor_name_both_workspaces_holding_a_worktree_folder_and_change_neither(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        primary = ws / "main" / "app"
+        places = [ws / "feat/x" / "app", ws / ".tasks" / "feat/x" / "app-1.1" / "app"]
+        copy = self.outside / "copy"
+        shutil.copytree(ws, copy, symlinks=True)
+        shutil.rmtree(copy / "feat/x" / "app")
+        self.push_commit("lib")
+        git("fetch", "-q", "origin", cwd=ws / "main" / "lib")
+        peer = ws / "feat/x" / "lib"
+        held = git("rev-parse", "HEAD", cwd=peer)
+        links = [(place / ".git").read_text() for place in places]
+        records = git("worktree", "list", "--porcelain", cwd=primary)
+        copied = copy / "main" / "app"
+        kept = git("worktree", "list", "--porcelain", cwd=copied)
+        for command in (("doctor",), ("doctor", "--fix"), ("sync",)):
+            with self.subTest(command=command):
+                result = self.epc(*command, cwd=copy, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                for named in (copied, primary, "`epc clone <url> --dir <folder>`"):
+                    self.assertIn(str(named), result.stderr)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=peer), held)
+                self.assertEqual(git("status", "--porcelain", cwd=peer), "")
+                self.assertEqual([(place / ".git").read_text() for place in places], links)
+                self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
+                self.assertEqual(git("worktree", "list", "--porcelain", cwd=copied), kept)
+
+    def test_epc_doctor_fix_names_a_record_whose_folder_is_gone_keeps_it_and_exits_1(
+        self,
+    ) -> None:
+        primary, recorded, moved = self.moved_by_hand()
+        records = git("worktree", "list", "--porcelain", cwd=primary)
+        result = self.epc("doctor", "--fix", cwd=primary.parents[1], check=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        line = next(line for line in result.stderr.splitlines() if str(recorded) in line)
+        self.assertIn(f"git -C {primary} worktree repair", line)
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
+        self.assertEqual((moved / "draft.txt").read_text(), "draft\n")
+
+    def test_epc_doctor_fix_fetches_nothing_and_keeps_a_merged_features_folder(self) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        feature = self.merged_feature()
+        git("fetch", "-q", "origin", cwd=primary)
+        self.push_commit("app")
+        refs = git("for-each-ref", cwd=primary)
+        self.epc("doctor", "--fix", cwd=ws)
+        self.assertTrue(feature.is_dir())
+        self.assertEqual(git("for-each-ref", cwd=primary), refs)
+
     def test_epc_doctor_in_a_moved_workspace_names_epc_sync(self) -> None:
         ws = self.moved()
         stderr = self.epc("doctor", cwd=ws, check=False).stderr

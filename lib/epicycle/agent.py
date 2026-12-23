@@ -122,10 +122,6 @@ class ModelsProblem(config.ConfigError):
     """The workspace's models field breaks its schema."""
 
 
-def in_session() -> bool:
-    return bool(environment.AGENT.read().strip())
-
-
 @dataclass(frozen=True)
 class App:
     id: int
@@ -558,7 +554,10 @@ class Tokens:
                     else None
                 )
                 raise provider.HostError(
-                    f"{cause}, {READS}" if cause and in_session() else self.host.no_token(), 200
+                    f"{cause}, {READS}"
+                    if cause and environment.agent_session()
+                    else self.host.no_token(),
+                    200,
                 )
         return self.user
 
@@ -569,7 +568,7 @@ class Tokens:
 
     def token(self, repo: str | None, write: bool) -> str:
         if self.app is None:
-            if write and in_session():
+            if write and environment.agent_session():
                 raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
             return self.user_token()
         if repo is None:
