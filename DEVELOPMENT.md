@@ -337,10 +337,30 @@ PATH="<build venv>/bin:$PATH" ./check --full
 
 ## Releases
 
-Before the first run,
-set the GitHub environment `pypi` to deploy from the branch `main`
-(Settings, Environments, `pypi`, Deployment branches and tags):
-the release workflow publishes from a run on `main`.
+Before the first run, the repo's owner makes these settings on GitHub:
+
+1. Settings, Environments, `release`: deploy from the branch `main` only,
+   with yourself as required reviewer.
+   Turn off "Prevent self-review" and "Allow administrators to bypass configured protection rules".
+
+2. In an organization's repo, first the organization's Settings, Repository, Deploy keys: enabled.
+   Settings, Deploy keys: one key with write access, the repo's only deploy key.
+   Its private half goes only in the secret `RELEASE_KEY` of the environment `release`:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C release -f <file>
+   gh repo deploy-key add <file>.pub --allow-write --title release
+   gh secret set RELEASE_KEY --env release < <file>
+   rm <file> <file>.pub
+   ```
+
+3. Settings, Environments, `pypi`: deploy from the branch `main` only.
+   Turn off "Allow administrators to bypass configured protection rules".
+   On PyPI, the project's trusted publisher names this repo, the workflow `release.yml`
+   and the environment `pypi`: without the environment, any branch could publish.
+
+4. Settings, Rules, Rulesets: a tag ruleset on `v*`, its enforcement status Active,
+   that restricts creations, updates and deletions, with deploy keys as its one bypass.
 
 Before each release, check the GitHub previews the kit uses:
 a preview that reached general availability leaves this list; a changed one is fixed first.
@@ -360,7 +380,8 @@ gh workflow run release            # add -f major=true for the next major (v1.0.
 ```
 
 It runs `./check --full` on `main` through the check workflow,
-tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag,
+waits for the approval the environment `release` asks,
+tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
 and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
 and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
 The commits since the previous tag pick the bump;

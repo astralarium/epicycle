@@ -1015,9 +1015,19 @@ class PackageTest(unittest.TestCase):
             built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"]
         )
 
-    def test_the_release_workflow_publishes_the_build_from_the_pypi_environment_alone(self) -> None:
+    def test_the_release_workflow_tags_from_the_release_environment_and_publishes_from_pypi(
+        self,
+    ) -> None:
         workflow = WORKFLOW.read_text()
-        self.assertEqual(re.findall(r"environment: (\S+)", workflow), ["pypi"])
+        jobs = re.split(r"^  (\w+):$", workflow.partition("\njobs:\n")[2], flags=re.M)[1:]
+        self.assertEqual(
+            {
+                job: found
+                for job, text in zip(jobs[::2], jobs[1::2])
+                if (found := re.findall(r"^    environment: (\S+)", text, re.M))
+            },
+            {"tag": ["release"], "publish": ["pypi"]},
+        )
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
         self.assertEqual(re.findall(r"--outdir (\S+)", workflow), ["dist"])
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
