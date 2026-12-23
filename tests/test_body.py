@@ -13,6 +13,52 @@ MARK = "<!-- m -->"
 
 
 class BodyTest(unittest.TestCase):
+    def test_a_replaced_passage_keeps_every_other_line_and_the_bodys_line_endings(self) -> None:
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                text = newline.join(["Top. ", "a", "b", "", "End.", ""])
+                self.assertEqual(
+                    body.replaced(text, "a\nb", "c\nd"),
+                    newline.join(["Top. ", "c", "d", "", "End.", ""]),
+                )
+
+    def test_a_passage_the_body_lacks_or_holds_twice_raises(self) -> None:
+        for text, old, new in (
+            ("a\nb", "c", "d"),
+            ("a\nb", "c", ""),
+            ("x\nx", "x", "y"),
+            ("- a\n- a\n- a", "- a\n- a", "- a"),
+            ("- a\n- c", "- a\n- b", "- a"),
+            ("Status: blocked\nNotes: done", "Status: open", "done"),
+        ):
+            with self.subTest(text=text, old=old):
+                with self.assertRaises(ValueError):
+                    body.replaced(text, old, new)
+
+    def test_an_insertion_made_twice_leaves_one_copy(self) -> None:
+        for new in ("- a\n- b", "- b\n- a"):
+            with self.subTest(new=new):
+                once = body.replaced("- a\nEnd.", "- a", new)
+                self.assertEqual(once, f"{new}\nEnd.")
+                self.assertEqual(body.replaced(once, "- a", new), once)
+
+    def test_a_shortened_passage_is_replaced(self) -> None:
+        self.assertEqual(body.replaced("One. Two.\nEnd.", "One. Two.", "One."), "One.\nEnd.")
+
+    def test_whole_lines_dropped_leave_no_stray_blank_line(self) -> None:
+        for text, old, left in (
+            ("- a\n- b\n- c", "- b", "- a\n- c"),
+            ("- a\n- b\n- c", "- b\n", "- a\n- c"),
+            ("- a\n- b\n\nNext.", "- b", "- a\n\nNext."),
+            ("Top.\n\n## A\n\na\n\n## B", "## A\n\na", "Top.\n\n## B"),
+            ("Top.\n\n## A\n\na\n\n## B", "## A\n\na\n", "Top.\n\n## B"),
+            ("## A\n\na\n\n## B", "## A\n\na", "## B"),
+            ("Top.\n\n## A\n", "## A", "Top.\n"),
+            ("One two three.", " two", "One three."),
+        ):
+            with self.subTest(text=text, old=old):
+                self.assertEqual(body.replaced(text, old, ""), left)
+
     def test_put_marked_replaces_the_text_between_the_markers_alone(self) -> None:
         text = f"Top.\n{MARK}\nold\n{MARK}\nBottom."
         self.assertEqual(
