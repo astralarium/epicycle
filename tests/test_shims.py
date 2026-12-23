@@ -296,12 +296,12 @@ class ShimTest(unittest.TestCase):
             ],
         )
 
-    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_epc_convert_worktrees(
+    def test_a_linked_worktree_outside_the_workspace_commits_and_pushes_under_its_repos_hooks(
         self,
     ) -> None:
-        self.refuses_naming_epc_convert_worktrees()
+        self.runs_the_hooks_outside_the_workspace()
 
-    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_epc_convert_worktrees_under_the_reftable_ref_format(
+    def test_a_linked_worktree_outside_the_workspace_runs_the_hooks_under_the_reftable_ref_format(
         self,
     ) -> None:
         made = self.git(
@@ -310,31 +310,46 @@ class ShimTest(unittest.TestCase):
         if made.returncode != 0:
             self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
         self.env = dict(self.env, GIT_DEFAULT_REF_FORMAT="reftable")
-        self.refuses_naming_epc_convert_worktrees()
+        self.runs_the_hooks_outside_the_workspace()
         admin = self.dir / "ws" / "main" / "app" / ".git" / "worktrees" / "beside"
         self.assertEqual((admin / "HEAD").read_text().strip(), "ref: refs/heads/.invalid")
 
-    def refuses_naming_epc_convert_worktrees(self) -> None:
+    def runs_the_hooks_outside_the_workspace(self) -> None:
         ws = self.workspace(pin="v1.0.0")
-        self.write_shims(ws / "main" / "app")
-        beside = self.dir / "beside"
-        refusal = f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n"
-        added = self.git(
-            "worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app", check=False
+        main, beside = ws / "main" / "app", self.dir / "beside"
+        remote = self.dir / "remote.git"
+        self.git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
+        self.git("remote", "add", "origin", str(remote), cwd=main)
+        self.git("push", "-q", "origin", "main", cwd=main)
+        self.write_shims(main)
+        self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=main)
+        self.logged()
+        self.commit(beside)
+        self.assertEqual(
+            self.logged(),
+            [
+                f"v1.0.0 pre-commit {beside}",
+                f"check {beside}",
+                f"v1.0.0 commit-msg {beside}",
+                f"v1.0.0 post-commit {beside}",
+            ],
         )
-        self.assertEqual(added.stderr, refusal)
-        self.assertEqual(self.commit(beside, ok=False).stderr, refusal)
-        result = run(
-            sys.executable,
-            "-B",
-            ROOT / "bin" / "epc",
-            "hook",
-            "pre-commit",
-            cwd=beside,
-            env=self.env,
-            check=False,
-        )
-        self.assertEqual(result.stderr, f"epc hook: {refusal.removeprefix('epc: ')}")
+        refused = self.git("commit", "-q", "--allow-empty", "-m", "bad", cwd=beside, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("header must be", refused.stderr)
+        pushed = self.git("push", "origin", "HEAD:main", cwd=beside, check=False)
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("pre-push: refusing an update of main on origin", pushed.stderr)
+
+    def test_a_linked_worktree_outside_the_workspace_holding_no_epicycle_json_runs_no_check(
+        self,
+    ) -> None:
+        ws = self.workspace(pin=None)
+        main, beside = ws / "main" / "app", self.dir / "beside"
+        self.write_shims(main)
+        self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=main)
+        self.logged()
+        self.git("commit", "-q", "--allow-empty", "-m", "bad", cwd=beside)
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self) -> None:

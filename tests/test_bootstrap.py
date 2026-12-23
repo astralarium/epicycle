@@ -357,17 +357,67 @@ class BootstrapTest(unittest.TestCase):
             "epc: runs inside a workspace; run `epc convert`\n",
         )
 
-    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_epc_convert_worktrees(
+    def test_epc_hook_in_a_linked_worktree_outside_the_workspace_runs_the_version_it_pins_else_the_workspaces(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        ws = workspace(self.dir / "ws", "v0.10.0")
         beside = self.dir / "beside"
         git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app")
-        self.offline()
         self.assertEqual(
-            self.refused("hook", "pre-commit", cwd=beside),
-            f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n",
+            self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.10.0 hook pre-commit\n"
         )
+        (beside / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        )
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.9.0 hook pre-commit\n"
+        )
+
+    def test_epc_hook_in_a_moved_worktree_refuses_until_git_worktree_repair(self) -> None:
+        ws = workspace(self.dir / "ws", "v0.10.0")
+        moved = self.dir / "moved"
+        git("worktree", "add", "-q", "-b", "fix/b", self.dir / "real", cwd=ws / "main" / "app")
+        (self.dir / "real").rename(moved)
+        self.assertIn("`git worktree repair`", self.refused("hook", "pre-commit", cwd=moved))
+        git("worktree", "repair", cwd=moved)
+        self.assertEqual(self.epc("hook", "pre-commit", cwd=moved), "v0.10.0 hook pre-commit\n")
+
+    def test_a_copied_or_forged_git_file_takes_no_workspace(self) -> None:
+        ws = workspace(self.dir / "ws", "main", kit="kit primary")
+        app = ws / "main" / "app"
+        real = self.dir / "real"
+        git("worktree", "add", "-q", "-b", "fix/b", real, cwd=app)
+        admin = app / ".git" / "worktrees" / "real"
+
+        def stranger(name: str) -> Path:
+            return checkout(self.dir / name, kit="stranger")
+
+        def own_git(name: str) -> Path:
+            folder = stranger(name)
+            shutil.rmtree(folder / ".git")
+            return folder
+
+        copied = own_git("copied")
+        shutil.copy(real / ".git", copied / ".git")
+        linked = own_git("linked")
+        (linked / ".git").symlink_to(real / ".git")
+        records = own_git("records")
+        (records / ".git").symlink_to(admin)
+        # An admin folder of its own, whose commondir is the primary's and which names itself.
+        forged = own_git("forged")
+        (forged / ".git").write_text("gitdir: admin\n")
+        inline = stranger("inline")
+        for record, dotgit in ((forged / "admin", forged / ".git"), (inline / ".git", None)):
+            record.mkdir(exist_ok=True)
+            (record / "commondir").write_text(f"{app / '.git'}\n")
+            (record / "gitdir").write_text(f"{dotgit or record}\n")
+        self.offline()
+        for folder in (copied, linked, records, forged, inline):
+            with self.subTest(folder.name):
+                self.assertEqual(
+                    self.refused("hook", "pre-commit", cwd=folder),
+                    "epc: runs inside a workspace; run `epc convert`\n",
+                )
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -444,7 +494,18 @@ class BootstrapTest(unittest.TestCase):
             config = json.loads((ws / "epicycle.json").read_text())
             config["repos"] = {"tool": config["repos"]["app"], **config["repos"]}
             (ws / "epicycle.json").write_text(json.dumps(config))
+        for name, ws, repo in (
+            ("main-kit", on_main, "app"),
+            ("main-tool", on_main, "tool"),
+            ("release-kit", released, "app"),
+        ):
+            git("worktree", "add", "-q", "-b", name, self.dir / name, cwd=ws / "main" / repo)
+            (self.dir / name / "lib" / "release").write_text(f"{name}\n")
         for folder, command, tree in (
+            (self.dir / "main-kit", "hook", "main-kit"),
+            (self.dir / "main-kit", "doctor", "v0.10.0"),
+            (self.dir / "main-tool", "hook", "kit primary"),
+            (self.dir / "release-kit", "hook", "v0.9.0"),
             (on_main / "main" / "app", "hook", "kit primary"),
             (on_main / "feat/data" / "app", "hook", "kit feature"),
             (on_main / "feat/data" / "app", "doctor", "kit primary"),

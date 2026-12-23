@@ -66,6 +66,7 @@ REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
 CONVERT = "runs inside a workspace; run `epc convert`"
+REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
 class Failure(Exception):
@@ -447,38 +448,57 @@ def checked_out_branch(checkout: str | Path) -> str | None:
     return (run.stdout.strip() or None) if run.returncode == 0 else None
 
 
-def outside_refusal(checkout: Path | None) -> str:
-    """The `epc hook` refusal outside a workspace: `epc convert --worktrees <ws>`
-    for a linked worktree whose primary sits in a workspace, else `epc convert`."""
-    held = layout.stray_workspace(checkout) if checkout else None
-    return f"runs inside a workspace; run `epc convert --worktrees {held}`" if held else CONVERT
+def hook_place(directory: str | Path) -> layout.Place | None:
+    """The workspace and checkout a git hook in directory serves; None where no workspace does.
+    A linked worktree outside every workspace takes the one holding its repo's primary checkout,
+    where git records the worktree at this folder; a copied or forged .git file takes none.
+    Refuses in a moved worktree.
+    As for git, a folder put at the recorded path with the worktree's .git file is the worktree."""
+    root = layout.find_workspace(directory)
+    if root is not None:
+        return layout.place(layout.read_workspace(root), directory)
+    checkout = layout.checkout_root(directory)
+    root = layout.stray_workspace(checkout) if checkout else None
+    if checkout is None or root is None:
+        return None
+    gitdir = layout.gitdir_of(checkout)
+    assert gitdir is not None
+    admin = gitdir.resolve()
+    recorded = layout.recorded_path(admin)
+    if admin.parent != layout.common_dir(admin) / "worktrees" or recorded is None:
+        return None
+    try:
+        if not os.path.samefile(recorded, checkout):
+            return None
+    except FileNotFoundError:
+        raise Failure(REPAIR) from None
+    except OSError:
+        return None
+    workspace = layout.read_workspace(root)
+    return layout.Place(workspace, checkout, layout.repo_of(workspace, admin))
 
 
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
     A checkout's own tree runs only a hook of the kit's repo in a workspace that pins main."""
     directory = Path(directory).resolve()
-    checkout = layout.checkout_root(directory)
-    root = layout.find_workspace(directory)
+    found = hook_place(directory) if command == HOOK else None
+    if command == HOOK and found is None:
+        raise Failure(CONVERT)
+    root = found.workspace.root if found else layout.find_workspace(directory)
     if root is None:
-        if command == HOOK:
-            raise Failure(outside_refusal(checkout))
         return cached_release(releases=releases)
     workspace = layout.read_workspace(root)
     if workspace.commit is not None and not workspace.version:
         raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
         primary = kit_primary(workspace)
-        if command == HOOK:
-            found = layout.place(workspace, directory)
-            if found.repo == primary.name and found.root and is_own_kit(found.root):
-                return found.root
-        return primary
+        own = found.root if found and found.repo == primary.name else None
+        return own if own and is_own_kit(own) else primary
     if command in NEWEST:
         return cached_release(releases=releases)
-    if command == HOOK:
-        checkout = layout.place(workspace, directory).root
-        pinned = read_pin(checkout) if checkout else (None, None)
+    if found and found.root:
+        pinned = read_pin(found.root)
         if pinned[0]:
             return workspace_release(workspace, *pinned, releases)
     if not workspace.version:
