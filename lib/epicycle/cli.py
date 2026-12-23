@@ -243,7 +243,7 @@ It refuses while a feature outside its epic has a Base naming it, naming that fe
 its Base then the default branch.
 It refuses an open PR."""
 EPIC_REFRESH = """Rewrite the epic's lists
-(Merge next, its features with their PRs and its milestones' other open issues)
+(Open PRs, its features with their PRs and its milestones' other open issues)
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:

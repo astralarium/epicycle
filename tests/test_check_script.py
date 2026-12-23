@@ -79,7 +79,7 @@ class CheckScriptTest(unittest.TestCase):
         file.write_text(text)
 
     def repo(self, *committed: str) -> None:
-        """A repository whose first commit holds the committed paths alone."""
+        """A repository whose first commit holds only the committed paths."""
         self.git("init", "-q")
         for path in committed:
             self.write(path)

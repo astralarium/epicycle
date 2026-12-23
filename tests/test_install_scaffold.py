@@ -116,31 +116,22 @@ class InstallScaffoldTest(unittest.TestCase):
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
 
-    def test_epc_install_in_a_primary_checkout_without_epicycle_json_refuses_naming_a_task_worktree(
+    def test_epc_install_outside_a_task_worktree_of_a_repo_without_epicycle_json_names_one(
         self,
     ) -> None:
         self.task(check="true")
         primary = self.ws / "main" / "plain"
-        result = self.epc("install", cwd=primary, ok=False)
-        self.assertEqual(
-            result.stderr,
-            "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
-            "then `epc install` in the task worktree\n",
-        )
-        self.assertFalse((primary / "epicycle.json").exists())
-
-    def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(
-        self,
-    ) -> None:
-        self.task(check="true")
         feature = self.ws / "feat-x" / "plain"
-        result = self.epc("install", cwd=feature, ok=False)
-        self.assertEqual(
-            result.stderr,
+        refusal = (
             "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
-            "then `epc install` in the task worktree\n",
+            "then `epc install` in the task worktree\n"
         )
-        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+        with self.subTest("the primary checkout"):
+            self.assertEqual(self.epc("install", cwd=primary, ok=False).stderr, refusal)
+            self.assertFalse((primary / "epicycle.json").exists())
+        with self.subTest("a feature worktree"):
+            self.assertEqual(self.epc("install", cwd=feature, ok=False).stderr, refusal)
+            self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(
         self,
@@ -174,28 +165,26 @@ class InstallScaffoldTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_install_adds_the_agents_md_import_to_an_existing_claude_md_and_keeps_its_text(
+    def test_epc_install_adds_the_agents_md_import_once_and_a_second_run_changes_no_file(
         self,
     ) -> None:
         text = "# Claude\n\nProject notes.\n"
         checkout = self.task(files={"CLAUDE.md": text}, check="true")
         result = self.epc("install", cwd=checkout)
-        self.assertIn("epc: added @AGENTS.md to CLAUDE.md\n", result.stdout)
-        self.assertEqual((checkout / "CLAUDE.md").read_text(), f"{text}\n@AGENTS.md\n")
+        with self.subTest("the import follows the text"):
+            self.assertIn("epc: added @AGENTS.md to CLAUDE.md\n", result.stdout)
+            self.assertEqual((checkout / "CLAUDE.md").read_text(), f"{text}\n@AGENTS.md\n")
+        before = tree(self.ws)
+        result = self.epc("install", cwd=checkout)
+        with self.subTest("a second run changes no file"):
+            self.assertEqual(tree(self.ws), before)
+            self.assertEqual(result.stdout, f"epc: installed v0.1.0 ({COMMIT[:12]})\n")
 
     def test_epc_install_keeps_a_claude_md_importing_agents_md(self) -> None:
         text = "# Claude\n\n@AGENTS.md\n"
         checkout = self.task(files={"CLAUDE.md": text}, check="true")
         self.assertNotIn("CLAUDE.md", self.epc("install", cwd=checkout).stdout)
         self.assertEqual((checkout / "CLAUDE.md").read_text(), text)
-
-    def test_a_second_epc_install_changes_no_file(self) -> None:
-        checkout = self.task(files={"CLAUDE.md": "# Claude\n"}, check="true")
-        self.epc("install", cwd=checkout)
-        before = tree(self.ws)
-        result = self.epc("install", cwd=checkout)
-        self.assertEqual(tree(self.ws), before)
-        self.assertEqual(result.stdout, f"epc: installed v0.1.0 ({COMMIT[:12]})\n")
 
 
 if __name__ == "__main__":

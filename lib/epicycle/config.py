@@ -64,7 +64,7 @@ def require_git() -> None:
 
 def bare_args(cwd: str | Path) -> list[str]:
     """["--git-dir=<cwd>"] where cwd is a bare repo, which git reads
-    under safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""
+    under safe.bareRepository=explicit only through --git-dir; [] for any other folder."""
     folder = Path(cwd)
     if (
         (folder / "HEAD").is_file()

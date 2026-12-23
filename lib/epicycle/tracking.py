@@ -24,7 +24,6 @@ from .workspace import Failure
 from .workspace import git
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Mapping
@@ -306,8 +305,8 @@ def feature_issue(
             )
             raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
         fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
-        # epc task add takes no --repo:
-        # a qualified item's branch is a fix of `epc worktree add` alone.
+        # A qualified item's fix needs --repo,
+        # which `epc worktree add` takes and `epc task add` does not.
         fixable = not found.fork and (bare or command == "worktree add")
         raise Failure(
             f"{found.reference} is a PR; name its feature issue"
@@ -577,41 +576,23 @@ def land(
 
 
 def merged_base(
-    issues: Issues,
-    repo: str,
-    primary: Path | None,
-    branch: str,
-    issue: provider.Details | None,
-    seen: frozenset[tuple[str, int]] = frozenset(),
+    issues: Issues, repo: str, branch: str, issue: provider.Details | None
 ) -> tuple[provider.Details, provider.Details] | None:
-    """Returns (the newest merged PR by which base gives way, its feature issue), else None.
-    Returns None while a core author's PR of branch is open.
-    A PR made before the kit wrote the line counts for an issue open or named by a Base line:
-    a PR on a base whose issue closed keeps its base.
-    seen: keys of the issues whose chains are being read."""
+    """Returns (the newest merged PR of branch naming its feature issue, that issue), else None.
+    issue is branch's feature issue, or None to read the one each PR names.
+    Returns None while a core author's PR of branch is open."""
     session = issues.session
     pulls = session.head_pulls(repo, branch)
     if any(map(session.trusted_open, pulls)):
         return None
-    default = default_of(issues, repo, primary)
     for pull in reversed(pulls):
         if pull.state != "merged":
             continue
         named = membership.feature_named(pull)
-        if named is not None and named[0].lower() != repo.lower():
+        if named is None:
             continue
         found = issue if issue is not None else named_feature(session, named, branch)
-        if found is None:
-            continue
-
-        def chain() -> tuple[()] | Iterator[str]:
-            return () if found.key in seen else base_chain(issues, found, primary, repo, seen)
-
-        if (named is not None and membership.key(named) == found.key) or (
-            named is None
-            and pull.created >= found.created
-            and (pull.base == default or pull.base in chain())
-        ):
+        if found is not None and membership.key(named) == found.key:
             return pull, found
     return None
 
@@ -743,7 +724,7 @@ def owned_after(failed: Iterable[str]) -> None:
 
 def owned_body(session: provider.Session, item: provider.Details) -> str | None:
     """Returns None unless, with the agents' app, another bot owns the body of item:
-    a feature issue whose Owner line names it, or a PR whose Closes or Feature line
+    a feature issue whose Owner line names it, or a PR whose Closes line
     by a core author names one."""
     if not session.app():
         return None
@@ -798,13 +779,12 @@ def base_chain(
     issue: provider.Details | None,
     primary: Path | None,
     repo: str,
-    seen: Collection[tuple[str, int]] = frozenset(),
     branch: str | None = None,
 ) -> Iterator[str]:
     """Each base is the one its Base line names, else the one the branch holds in primary,
     else the default branch (default_of);
     then, while a base's feature merged, that feature's base."""
-    seen, current = set(seen) | ({issue.key} if issue else set()), issue
+    seen, current = {issue.key} if issue else set(), issue
     while True:
         named = base_named(issues, current) if current else None
         if named is None:
@@ -819,7 +799,7 @@ def base_chain(
                 return
             named = held, issues.feature(held, repo)
         yield named[0]
-        merged = merged_base(issues, repo, primary, *named, frozenset(seen))
+        merged = merged_base(issues, repo, *named)
         if merged is None or merged[1].key in seen:
             return
         seen.add(merged[1].key)
@@ -1171,9 +1151,7 @@ def base_ref(primary: Path, repo: str, branch: str) -> str:
     raise Failure(f"the base {branch} names no branch of {repo}, local or of origin")
 
 
-def settled_base(
-    issues: Issues, repo: str, primary: Path | None, branch: str, cache: dict[tuple[str, str], str]
-) -> str:
+def settled_base(issues: Issues, repo: str, branch: str, cache: dict[tuple[str, str], str]) -> str:
     """Returns the base of a PR into branch: branch itself,
     or, where branch gives way, the base of the PR that merged it.
     cache: (repo, branch) -> answer."""
@@ -1181,7 +1159,7 @@ def settled_base(
     if key not in cache:
         current = branch
         while True:
-            found = merged_base(issues, repo, primary, current, issues.feature(current, repo))
+            found = merged_base(issues, repo, current, issues.feature(current, repo))
             if found is None or found[0].base in seen:
                 break
             current = found[0].base
@@ -1190,14 +1168,12 @@ def settled_base(
     return cache[key]
 
 
-def check_bases(issues: Issues, checkouts: dict[str, Path]) -> list[str]:
+def check_bases(issues: Issues) -> list[str]:
     """Names each open PR whose base gives way, with its settled base; returns the failures.
-    checkouts: lowercase owner/repo -> primary; a repo without one reads from the host only.
     A PR from a fork or by an author outside the core trust level shows its number, kind,
     state and author only."""
     session, failed, cache = issues.session, [], {}
     for repo in issues.repos:
-        primary = checkouts.get(repo.lower())
         try:
             pulls = session.open_pulls(repo)
         except provider.HostError as error:
@@ -1205,7 +1181,7 @@ def check_bases(issues: Issues, checkouts: dict[str, Path]) -> list[str]:
             continue
         for pull in pulls:
             try:
-                base = settled_base(issues, repo, primary, pull.base, cache)
+                base = settled_base(issues, repo, pull.base, cache)
             except (provider.HostError, Failure) as error:
                 failed.append(
                     f"{pull.reference}: its base went unread: {error}; run `epc sync` again"
@@ -1325,8 +1301,7 @@ def check_features(
                 failed += check_patch_branch(issues, ws, repo, branch, repo_tasks, local)
             else:
                 failed += check_feature(issues, issue, ws, repo, branch, repo_tasks, local)
-    checkouts = {served(ws, repo)[1].lower(): primary for repo, primary in primaries.items()}
-    failed += check_bases(issues, checkouts) + check_open(issues)
+    failed += check_bases(issues) + check_open(issues)
     # Each step that reads the issues refuses two for one branch; the failure shows once.
     return list(dict.fromkeys(failed))
 

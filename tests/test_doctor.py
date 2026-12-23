@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hoststub
 import test_epicycle
@@ -17,7 +18,6 @@ from test_epicycle import ROOT
 from test_epicycle import KitTest
 from test_epicycle import block
 from test_epicycle import git
-from test_epicycle import git_reporting
 from test_epicycle import run
 from test_epicycle import with_block
 from test_settings import REPO
@@ -25,6 +25,7 @@ from test_settings import HostCase
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
+from epicycle import workspace  # noqa: E402
 
 
 def setUpModule() -> None:
@@ -61,15 +62,6 @@ class DoctorTest(KitTest):
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
-
-    def test_epc_doctor_names_a_git_below_2_39(self) -> None:
-        ws = self.consumer().parent.parent
-        self.env = git_reporting(self.dir / "old-git", self.env)
-        result = self.epc(ws, "doctor", ok=False)
-        self.assertEqual(
-            result.stderr,
-            "epc doctor: needs git 2.39 or later; found git 2.38.1\nepc doctor: 1 failed\n",
-        )
 
     def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
         self,
@@ -198,48 +190,6 @@ class DoctorTest(KitTest):
         self.assertIn(
             "epc doctor: main/consumer: gh's default repo is the remote upstream, and agents work in "
             f"origin; make it origin: {at} --unset-all remote.upstream.gh-resolved && "
-            f"{at} remote.origin.gh-resolved base\n",
-            result.stderr,
-        )
-
-    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self) -> None:
-        path = self.consumer()
-        git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
-        result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn(
-            "epc doctor: main/consumer: gh's default repo is acme/proj, from remote.origin.gh-resolved, "
-            f"and agents work in origin; make it origin: git -C {path.resolve()} config "
-            "remote.origin.gh-resolved base\n",
-            result.stderr,
-        )
-
-    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self) -> None:
-        path = self.consumer()
-        for remote in ("fork", "github"):
-            git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
-            git("config", f"remote.{remote}.gh-resolved", "base", cwd=path)
-        git("config", "remote.origin.gh-resolved", "base", cwd=path)
-        result = self.epc(path.parent.parent, "doctor", ok=False)
-        at = f"git -C {path.resolve()} config"
-        self.assertIn(
-            "epc doctor: main/consumer: gh's default repo is the remote github, and agents work in "
-            f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
-            f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n",
-            result.stderr,
-        )
-
-    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(
-        self,
-    ) -> None:
-        path = self.consumer()
-        git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
-        git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
-        git("config", "remote.origin.gh-resolved", "base", cwd=path)
-        result = self.epc(path.parent.parent, "doctor", ok=False)
-        at = f"git -C {path.resolve()} config"
-        self.assertIn(
-            "epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
-            f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
             f"{at} remote.origin.gh-resolved base\n",
             result.stderr,
         )
@@ -667,6 +617,52 @@ class ForkTest(HostCase):
         self.host.repo(REPO, parent="upstream/consumer")
         run = self.epc(self.ws, "doctor")
         self.assertNotIn("no fork", run.stdout + run.stderr)
+
+
+class GhDefaultProblemTest(KitTest):
+    def checkout(self, *remotes: str) -> Path:
+        """A repository holding origin and remotes."""
+        path = self.dir / "repo"
+        git("init", "-q", path, cwd=self.dir)
+        for remote in ("origin", *remotes):
+            git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
+        return path
+
+    def problem(self, path: Path) -> str | None:
+        with mock.patch.dict(os.environ, test_epicycle.ENV):
+            return workspace.gh_default_problem(path)
+
+    def test_origins_gh_resolved_naming_another_repo_is_named_with_its_fix(self) -> None:
+        path = self.checkout()
+        git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
+        self.assertEqual(
+            self.problem(path),
+            "gh's default repo is acme/proj, from remote.origin.gh-resolved, and agents work in "
+            f"origin; make it origin: git -C {path} config remote.origin.gh-resolved base",
+        )
+
+    def test_the_remote_gh_picks_among_several_holding_gh_resolved_is_named(self) -> None:
+        path = self.checkout("fork", "github")
+        for remote in ("fork", "github", "origin"):
+            git("config", f"remote.{remote}.gh-resolved", "base", cwd=path)
+        at = f"git -C {path} config"
+        self.assertEqual(
+            self.problem(path),
+            "gh's default repo is the remote github, and agents work in origin; make it origin: "
+            f"{at} --unset-all remote.github.gh-resolved && {at} --unset-all "
+            f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base",
+        )
+
+    def test_a_remote_named_upstream_ranks_as_gh_ranks_it(self) -> None:
+        path = self.checkout("Upstream")
+        for remote in ("Upstream", "origin"):
+            git("config", f"remote.{remote}.gh-resolved", "base", cwd=path)
+        at = f"git -C {path} config"
+        self.assertEqual(
+            self.problem(path),
+            "gh's default repo is the remote Upstream, and agents work in origin; make it origin: "
+            f"{at} --unset-all remote.Upstream.gh-resolved && {at} remote.origin.gh-resolved base",
+        )
 
 
 if __name__ == "__main__":
