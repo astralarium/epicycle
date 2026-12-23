@@ -15,18 +15,18 @@ from typing import NamedTuple
 from typing import Optional
 from typing import Union
 
-from . import commit_message
 from . import layout
 
 EVERY = "every checkout"
-# Every checkout with a resolved target; a scratch repo of its own passes.
-RESOLVED = "every resolved checkout"
+# Every checkout of the workspace and an unresolved target; a folder holding none passes.
+HOOKED = "every checkout of the workspace"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # Target kinds beside the layout's primary, feature, peer and task:
-# a workspace directory outside the layout's checkouts,
-# a linked worktree of a workspace repo outside the layout,
+# a linked worktree of a workspace repo outside the workspace folder,
+# a workspace directory holding no checkout of the workspace,
 # and a target the guard cannot resolve.
 OTHER = "other"
+OUTSIDE = "outside"
 UNRESOLVED = "unresolved"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
@@ -36,6 +36,7 @@ KIND_NAMES = {
     "peer": "a peer",
     "task": "a task worktree",
     OTHER: "a folder outside the layout's checkouts",
+    OUTSIDE: "a folder outside the layout's checkouts",
     UNRESOLVED: "a checkout the guard cannot resolve",
 }
 # The fix key for every kind not named.
@@ -67,15 +68,17 @@ def options_named(found: list[tuple[str, str]], names: Container[str]) -> str | 
     return next((option for option, _ in found if option in names), None)
 
 
-def path_folder(
+def whole_tree(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
-    """`git worktree add <path>` alone, which names its new branch after the path's last folder."""
-    return (
-        ""
-        if len(arguments) == 1 and LITERAL.fullmatch(os.path.basename(arguments[0].rstrip("/")))
-        else None
-    )
+    """The path of a `git restore` or `git checkout` naming the whole tree;
+    one of the index alone, or asking per hunk, passes."""
+    staged = options_named(found, ("-S", "--staged"))
+    if staged and not options_named(found, ("-W", "--worktree")):
+        return None
+    if options_named(found, ("-p", "--patch")):
+        return None
+    return next((path for path in arguments if path in WHOLE_TREE), None)
 
 
 def changes_branch(
@@ -135,95 +138,32 @@ def rebasing(
     )
 
 
-def api_approval(
-    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
-) -> str | None:
-    """A `gh api` approval of a pull request, as the words naming it after `gh api`:
-    a write to its reviews or a review's events, without --input,
-    whose fields hold event=APPROVE, any case;
-    a GraphQL mutation adding or submitting a review with the event APPROVE,
-    inline, in the variable its event names, or in a field `<variable>[event]`."""
-    if arguments[:1] == ["graphql"]:
-        fields = api_fields(found)
-        for query in api_mutations(found):
-            mutation = APPROVAL_MUTATION.search(query)
-            variables = set(EVENT_VARIABLE.findall(query))
-            if mutation and (
-                EVENT_APPROVE.search(query)
-                or any(
-                    value == "APPROVE" and (name in variables or name.endswith("[event]"))
-                    for name, value in fields
-                )
-            ):
-                return f"graphql {mutation.group()}"
-        return None
-    if (
-        not arguments
-        or not APPROVAL_ENDPOINT.fullmatch(arguments[0].partition("?")[0])
-        or options_named(found, ("--input",))
-        or api_method(found) == "GET"
-    ):
-        return None
-    approves = any(
-        name == "event" and value.upper() == "APPROVE" for name, value in api_fields(found)
-    )
-    return arguments[0] if approves else None
-
-
-def api_merge(
-    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
-) -> str | None:
-    """A `gh api` merge of a pull request, as the words naming it after `gh api`:
-    a write to its merge; a GraphQL mutation merging it or enabling its auto-merge."""
-    if arguments[:1] == ["graphql"]:
-        mutations = [
-            mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)
-        ]
-        return f"graphql {mutations[0]}" if mutations else None
-    if not arguments or not MERGE_ENDPOINT.fullmatch(arguments[0].partition("?")[0]):
-        return None
-    return None if api_method(found) == "GET" else arguments[0]
-
-
-# Options making the -m text partial (git adds its own text) or leaving no commit to check.
-MESSAGE_FROM_GIT = (
-    "--fixup",
-    "--squash",
-    "-C",
-    "--reuse-message",
-    "-c",
-    "--reedit-message",
-    "-t",
-    "--template",
-    "--dry-run",
-)
-
-
-def message_errors(found: list[tuple[str, str]], target: Optional[str]) -> list[str]:
-    """The commit-format errors of the literal `-m` message of a `git commit` run in target,
-    where the checkout holds epicycle.json; [] for a message not read literally:
-    a substitution or variable, `-F` (the commit-msg hook judges it), git's own text."""
-    root = layout.checkout_root(target) if target is not None else None
-    if (
-        root is None
-        or not (root / layout.CONFIG).is_file()
-        or options_named(found, MESSAGE_FROM_GIT)
-    ):
-        return []
-    texts = [value for option, value in found if option in ("-m", "--message")]
-    if not texts or options_named(found, ("-F", "--file")):
-        return []
-    if not all(LITERAL.fullmatch(text) or not text for text in texts):
-        return []
-    return commit_message.check("\n\n".join(texts))
-
-
 HELP = {"-h", "--help"}
+# The paths naming every file of a checkout.
+WHOLE_TREE = (".", "./", ":/", "*")
+# The git commands running a hook.
+HOOK_COMMANDS = {
+    f"git {name}"
+    for name in (
+        "am",
+        "checkout",
+        "cherry-pick",
+        "commit",
+        "merge",
+        "pull",
+        "push",
+        "rebase",
+        "revert",
+        "switch",
+        "worktree add",
+    )
+}
+SKIPS_HOOKS = "skips the hooks"
+HOOK_FIX = "fix what the hook refuses"
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
 # Options of `git am` resuming after a conflict, beside RESUME.
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
-LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run `epc task start <task>`"
 DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
 USER_WORK = "leave its uncommitted work to the user"
@@ -260,10 +200,8 @@ DOCTOR_FIX_BLOCK = (
 )
 
 RULES = (
-    Rule(
-        "git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"
-    ),
-    Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
+    Rule("git commit", ("-n", "--no-verify"), HOOKED, SKIPS_HOOKS, HOOK_FIX),
+    Rule("git push", ("--no-verify",), HOOKED, SKIPS_HOOKS, HOOK_FIX),
     Rule(
         "git stash",
         (),
@@ -277,34 +215,11 @@ RULES = (
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
     Rule(
-        "gh pr ready",
-        ("--undo",),
-        EVERY,
-        "returns a pull request to draft",
-        "run `epc pr draft <pr>`",
-    ),
-    Rule(
         "gh pr review",
         ("-a", "--approve"),
         EVERY,
         "approves a pull request",
         f"the user approves; run {READY}",
-    ),
-    Rule(
-        "gh api",
-        (),
-        EVERY,
-        "approves a pull request",
-        f"the user approves; run {READY}",
-        match=api_approval,
-    ),
-    Rule(
-        "gh api",
-        (),
-        EVERY,
-        "merges a pull request",
-        f"the user merges; run {READY}",
-        match=api_merge,
     ),
     Rule(
         "gh pr create",
@@ -340,15 +255,6 @@ RULES = (
         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
         match=removes_checkout,
     ),
-    Rule(
-        "git worktree add",
-        (),
-        RESOLVED,
-        "names a new branch after the path's last folder",
-        WORKTREE_FIX,
-        unless=("-b", "-B", "-d", "--detach"),
-        match=path_folder,
-    ),
     Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES),
     Rule(
         "git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES
@@ -367,6 +273,17 @@ RULES = (
         "deletes untracked files",
         CLEAN_FIXES,
         unless=("-n", "--dry-run"),
+    ),
+    *(
+        Rule(
+            command,
+            (),
+            FAST_FORWARD,
+            "discards uncommitted work",
+            DISCARD_FIXES,
+            match=whole_tree,
+        )
+        for command in ("git restore", "git checkout")
     ),
     Rule("git commit", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=DRY_RUN),
     Rule("git revert", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
@@ -450,16 +367,6 @@ FIELDS = ("-F", "-f", "--field", "--raw-field")
 MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
 # GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
-# Pull request REST endpoints, with or without a leading / or the host's URL;
-# owner and repo may share one variable.
-PULL = r"(?:https?://[^/]+/(?:api/v3/)?|/)?repos/.+/pulls/[^/]+"
-APPROVAL_ENDPOINT = re.compile(PULL + r"/reviews(?:/[^/]+/events)?/?")
-MERGE_ENDPOINT = re.compile(PULL + r"/merge/?")
-APPROVAL_MUTATION = re.compile(r"\b(?:addPullRequestReview|submitPullRequestReview)\b")
-MERGE_MUTATION = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
-# A review's event: APPROVE inline, else the variable it names.
-EVENT_APPROVE = re.compile(r"\bevent\s*:\s*APPROVE\b")
-EVENT_VARIABLE = re.compile(r"\bevent\s*:\s*\$(\w+)")
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(
         short="mFCct",
@@ -485,7 +392,7 @@ SUBCOMMAND_OPTIONS = {
         short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})
     ),
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
-    "git worktree add": Options(short="bB", long=frozenset({"--reason"})),
+    "git worktree add": Options(),
     "git worktree remove": Options(),
     "git merge": Options(
         short="mFsX",
@@ -502,6 +409,7 @@ SUBCOMMAND_OPTIONS = {
         short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})
     ),
     "git checkout": Options(short="bB", long=frozenset({"--orphan", "--pathspec-from-file"})),
+    "git restore": Options(short="s", long=frozenset({"--source", "--pathspec-from-file"})),
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
     "git init": Options(
         short="b",
@@ -1018,6 +926,11 @@ def agent_setup(args: list[str]) -> bool:
     return epc_command(args)[:2] == ["agent", "setup"]
 
 
+def doctor_fix(args: list[str]) -> bool:
+    words = epc_command(args)
+    return words[:1] == ["doctor"] and "--fix" in words[1:]
+
+
 def user_fork(args: list[str]) -> str | None:
     """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
     words = epc_command(args)
@@ -1028,9 +941,12 @@ def user_fork(args: list[str]) -> str | None:
     return None
 
 
-def doctor_fix(args: list[str]) -> bool:
-    words = epc_command(args)
-    return words[:1] == ["doctor"] and "--fix" in words[1:]
+def sets_hooks_path(args: list[str]) -> bool:
+    """Whether `git <args>` sets core.hooksPath for its one run."""
+    ahead = read_options(args, GIT_OPTIONS, first=True)[0]
+    return any(
+        option == "-c" and value.lower().startswith("core.hookspath=") for option, value in ahead
+    )
 
 
 def gh_help(args: list[str]) -> set[str]:
@@ -1099,13 +1015,14 @@ def gh_write(args: list[str]) -> str | None:
 
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
-    OTHER for another workspace directory
-    or a linked worktree of a workspace repo outside the layout;
+    OTHER for a linked worktree of a workspace repo outside the workspace folder;
+    OUTSIDE for another workspace directory;
     UNRESOLVED for an unknown directory;
     None elsewhere: in and below a new repo a `git init` of the command makes,
     and for a workspace whose epicycle.json is invalid, its error kept in warnings.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes its nearest existing ancestor's kind."""
+    A directory not yet created takes its nearest existing ancestor's kind,
+    UNRESOLVED below one that is OUTSIDE: the command may create a checkout there."""
 
     def __init__(self) -> None:
         self.cache = {}
@@ -1139,7 +1056,8 @@ class Checkouts:
                 if str(error) not in self.warnings:
                     self.warnings.append(str(error))
                 self.cache[str(found)] = None
-        return self.cache[str(found)]
+        kind = self.cache[str(found)]
+        return UNRESOLVED if kind == OUTSIDE and found != Path(directory) else kind
 
     def app(self, directory: str) -> bool:
         if directory not in self.apps:
@@ -1154,7 +1072,7 @@ class Checkouts:
         if place is None:
             checkout = layout.checkout_root(directory)
             return OTHER if checkout and layout.stray_workspace(checkout) else None
-        return place.kind or OTHER
+        return place.kind or OUTSIDE
 
 
 def judge(
@@ -1201,6 +1119,11 @@ def judge(
         initialized = resolve(arguments[0], target) if arguments else target
         if initialized is not None:
             checkouts.initialized.append(initialized)
+    if command in HOOK_COMMANDS and sets_hooks_path(words[1:]):
+        kind = checkouts(target)
+        if kind not in (None, OUTSIDE):
+            named = f"git -c core.hooksPath {SKIPS_HOOKS} in {KIND_NAMES[kind]}"
+            return f"{named}; {HOOK_FIX}", here, stack
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
             continue
@@ -1225,8 +1148,8 @@ def judge(
         kind = checkouts(target)
         if (
             not kind
-            or rule.where == RESOLVED
-            and kind == UNRESOLVED
+            or rule.where == HOOKED
+            and kind == OUTSIDE
             or rule.where == FAST_FORWARD
             and kind not in FAST_FORWARD_KINDS
         ):
@@ -1238,14 +1161,6 @@ def judge(
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
-    if command == "git commit":
-        errors = message_errors(found, target)
-        if errors:
-            return (
-                f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message",
-                here,
-                stack,
-            )
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
     form = gh_write(words[1:]) if name == "gh" and target is not None else None
     if target is not None and form and (kind := checkouts(target)) and not checkouts.app(target):

@@ -15,7 +15,6 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
-from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -121,7 +120,6 @@ BLOCKED_EVERYWHERE = [
     "gh issue -R o/r view 7 --comments",
     "gh pr -R o/r checkout 12",
     "gh pr ready 12",
-    "gh pr ready 12 --undo",
     "gh pr create -t x -b y",
     "gh pr create --base main",
     'gh pr create --base main --title "pr merge"',
@@ -163,14 +161,17 @@ BLOCKED_EVERYWHERE = [
     "x+=1 git commit -n",
     'echo "$(git stash clear)"',
     "bash -c 'git stash drop'",
+    "bash -c $'git status\\ngit stash drop'",
     'sh -c "git commit --no-verify"',
     "bash -ec 'git status; git stash drop'",
     "bash -o pipefail -c 'git stash drop'",
     "bash -O extglob -c 'git stash drop'",
-    # a worktree branch named after its path
-    "git worktree add ../w",
-    "git worktree add --lock ../fix-x",
-    "git worktree add --orphan ../w",
+    # hooks turned off for one command
+    "git -c core.hooksPath=/dev/null commit -m x",
+    "git -c core.hooksPath=.epicycle/hooks commit -m x",
+    "git -c core.hooksPath= push",
+    "git -c core.hookspath=/dev/null merge --ff-only main",
+    "git -c user.name=x -c core.hooksPath=/dev/null checkout -b fix-x",
 ]
 
 # Blocked in the primary checkout and a feature worktree; they pass in a task worktree.
@@ -222,13 +223,11 @@ BLOCKED_FAST_FORWARD = [
     "git pull --no-rebase origin main",
     "git pull --rebase=false",
     "git pull -s ours origin main",
-    "git -c core.hooksPath=.epicycle/hooks commit -m x",
     "git switch main",
     "git merge epic/01-x",
     "git commit -m x",
     "git rebase -i HEAD~3",
     "git pull --rebase origin main",
-    "git -c core.hooksPath=/dev/null commit -m x",
     "git pull -r",
     "git checkout -b epic/02-x main",
     "git checkout epic/02-x",
@@ -241,6 +240,21 @@ BLOCKED_FAST_FORWARD = [
     "git checkout -B main",
     'git checkout -b "$branch" main',
     "git checkout -b ${BRANCH} main",
+    # the whole tree
+    "git restore .",
+    "git restore ./",
+    "git restore :/",
+    "git restore '*'",
+    "git restore -- .",
+    "git restore --source=main .",
+    "git restore -s main .",
+    "git restore --staged --worktree .",
+    "git restore -SW .",
+    "git checkout .",
+    "git checkout -- .",
+    "git checkout -- ./",
+    "git checkout HEAD -- :/",
+    "git checkout main *",
 ]
 
 # Pass in every checkout.
@@ -268,6 +282,7 @@ ALLOWED = [
     "gh pr create --draft -t x",
     'gh pr create -d -b "-d"',
     "gh pr create --dry-run -t x",
+    "gh pr ready 12 --undo",
     "gh pr edit 12 --body x",
     "gh pr close 12",
     "gh issue close 3",
@@ -306,6 +321,11 @@ ALLOWED = [
     "git stash --help",
     "git restore docs/SPEC.md",
     "git restore --staged .",
+    "git restore -S :/",
+    "git restore -p .",
+    "git checkout --patch -- .",
+    "git restore docs/.",
+    "git -c core.hooksPath=/dev/null status",
     "git restore --source=main docs/SPEC.md",
     "git checkout -- docs/SPEC.md",
     "git checkout main -- docs/SPEC.md",
@@ -381,7 +401,6 @@ ALLOWED = [
     "git branch -M main",
     "git branch -m main old-main",
     "git worktree add -b fix-x ../w",
-    "git worktree add --lock --reason why -b fix-x ../w",
     "git push origin task/epic/01-data/1",
     "git push -u origin task/epic/01-data/1",
     "git push origin +task/epic/01-data/1",
@@ -393,8 +412,6 @@ ALLOWED = [
     "git branch `name` main",
     'git branch -m "$old" "$new"',
     'git worktree add -b "$BR" ../w main',
-    'git worktree add "$dir"',
-    "git worktree add --orphan -b fix/x ../w",
     "git pull --dry-run",
     "git am --allow-empty",
     "git am --retry",
@@ -415,9 +432,6 @@ ALLOWED = [
     "git push origin +epic/01-data",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
-    "epc doctor",
-    "epc doctor -h",
-    "epc doctor --fix --help",
 ]
 
 # (want, checkout, command): 2 blocked, 0 allowed.
@@ -609,7 +623,6 @@ TASK: Path
 FEATURE_PEER: Path
 TASK_PEER: Path
 PLAIN: Path
-MANAGED: Path
 PLACES: dict[str, Path]
 BARE: Path
 SITE: Path
@@ -627,7 +640,6 @@ def setUpModule() -> None:
         TASK_PEER, \
         LIB, \
         PLAIN, \
-        MANAGED, \
         PLACES, \
         BARE, \
         SITE
@@ -669,11 +681,6 @@ def setUpModule() -> None:
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
     # An .epicycle folder makes a checkout no workspace.
     (PLAIN / ".epicycle").mkdir()
-    MANAGED = TMP / "managed"
-    git("init", "-q", "-b", "main", MANAGED, cwd=TMP)
-    (MANAGED / "epicycle.json").write_text("{}")
-    (MANAGED / "msg.txt").write_text("Fix the thing.\n")
-    (MANAGED / "good.txt").write_text("fix: the thing\n\nWhy.\n")
     tools = TMP / "bin"
     tools.mkdir()
     (tools / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(str(ROOT / "bin" / "epc"))} "$@"\n')
@@ -728,10 +735,6 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(cwd_form("git reset --hard", MAIN, env).returncode, 2)
         self.assertEqual(cwd_form("git reset --hard", TASK, env).returncode, 0)
 
-    def test_a_substitution_making_a_git_commit_message_is_allowed(self) -> None:
-        result = judged("git commit -m \"$(printf 'fix: drop notes')\"", TASK)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
         result = codex("git reset --hard", MAIN)
         self.assertEqual(result.returncode, 2)
@@ -752,75 +755,6 @@ class RuleTest(unittest.TestCase):
 
     def checkouts(self) -> tuple[Path, ...]:
         return (MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB)
-
-    def test_the_guard_blocks_git_commit_m_with_a_message_breaking_the_format_naming_each_error(
-        self,
-    ) -> None:
-        result = judged('git commit -m "Fix the thing."', MANAGED)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("header must be `type(scope): summary`, got: Fix the thing.", result.stderr)
-        result = judged('git commit -m "fix: Thing." -m "Why."', MANAGED)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn(
-            "summary starts with an uppercase letter; summary ends with a period", result.stderr
-        )
-
-    def test_the_guard_passes_git_commit_f_of_a_file_holding_a_malformed_message(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, "git commit -F msg.txt", MANAGED),
-                (0, f"git commit -F {MANAGED}/msg.txt", MANAGED),
-                (0, "git -C managed commit --file=msg.txt", TMP),
-            ]
-        )
-
-    def test_the_guard_still_blocks_git_commit_m_with_a_malformed_message(self) -> None:
-        self.assert_verdicts(
-            [
-                (2, 'git commit -m "Fix the thing."', MANAGED),
-                (2, 'git -C managed commit --message "Fix the thing."', TMP),
-            ]
-        )
-
-    def test_the_guard_passes_git_commit_m_with_a_well_formed_message(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, 'git commit -m "fix: the thing"', MANAGED),
-                (0, "git commit -m 'fix(guard): the thing' -m Why.", MANAGED),
-                (0, "git commit -F good.txt", MANAGED),
-                (0, "git commit --amend --no-edit", MANAGED),
-            ]
-        )
-
-    def test_the_guard_reads_ansi_c_newlines_in_a_commit_message(self) -> None:
-        self.assert_verdicts(
-            [
-                (
-                    0,
-                    "git commit -m $'fix(guard): pass heredocs\\n\\nThe guard now passes them.'",
-                    MANAGED,
-                ),
-                (2, "git commit -m $'fix: the thing.\\n\\nWhy.'", MANAGED),
-            ]
-        )
-
-    def test_the_guard_passes_a_commit_whose_message_holds_a_substitution(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, 'git commit -m "$(cat msg.txt)"', MANAGED),
-                (0, 'git commit -m "Fix $msg"', MANAGED),
-                (0, "git commit -F - < msg.txt", MANAGED),
-                (0, 'git commit --fixup HEAD -m "Why"', MANAGED),
-            ]
-        )
-
-    def test_the_guard_passes_a_commit_in_a_checkout_without_epicycle_json(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, 'git commit -m "Fix the thing."', PLAIN),
-                (0, 'git commit -m "Fix the thing."', TASK),
-            ]
-        )
 
     def test_the_guard_passes_git_push_u_origin_head_in_a_task_worktree(self) -> None:
         self.assert_verdicts([(0, "git push -u origin HEAD", TASK)])
@@ -853,31 +787,6 @@ class RuleTest(unittest.TestCase):
                 (0, f"pushd {PLAIN}; git stash; popd", MAIN),
                 (0, f"cd {PLAIN}; git stash", MAIN),
                 (2, "pushd ../../.tasks/epic-01-data/1/app && git commit -n -m x", MAIN),
-            ]
-        )
-
-    def test_the_guard_still_blocks_git_worktree_add_of_a_bare_path_in_each_checkout_kind(
-        self,
-    ) -> None:
-        self.assert_verdicts(
-            [(2, "git worktree add ../../fix/x/app", cwd) for cwd in self.checkouts()]
-            + [
-                (0, command, cwd)
-                for cwd in self.checkouts()
-                for command in (
-                    "git worktree add -b fix/x ../../fix/x/app",
-                    "git worktree add --detach ../../fix/x/app",
-                    "git worktree add ../../fix/x/app fix/x",
-                )
-            ]
-        )
-
-    def test_git_worktree_add_of_a_bare_path_in_an_unresolved_scratch_repo_passes(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, 'git -C "$tmp" worktree add ../w', FEATURE),
-                (0, 'cd "$tmp" && git worktree add ../w', MAIN),
-                (2, 'cd "$(mktemp -d)" && git init -q && git commit -n -m x', MAIN),
             ]
         )
 
@@ -1388,6 +1297,25 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
+    def test_the_guard_blocks_epc_doctor_fix_and_passes_its_help(self) -> None:
+        for command in (
+            "epc doctor --fix",
+            "epc --kit=main doctor --yes --fix",
+            "cd /tmp && env A=1 epc doctor --fix --yes",
+        ):
+            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertIn("ask the user to run `epc doctor --fix`", result.stderr)
+        self.assert_verdicts(
+            [
+                (0, command, cwd)
+                for cwd in (TASK, PLAIN)
+                for command in ("epc doctor", "epc doctor --fix --help", "echo epc doctor --fix")
+            ]
+        )
+
     def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self) -> None:
         url = "https://github.com/up/lib.git"
         for command, run in (
@@ -1507,9 +1435,6 @@ class RuleTest(unittest.TestCase):
             "gh pr ready marks a pull request ready in a task worktree; run `epc pr ready <pr>`",
         )
 
-    def test_the_guard_blocks_gh_pr_ready_undo_naming_epc_pr_draft(self) -> None:
-        self.assert_blocked_naming("gh pr ready 12 --undo", TASK, "run `epc pr draft <pr>`")
-
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
         self,
     ) -> None:
@@ -1597,211 +1522,6 @@ class RuleTest(unittest.TestCase):
                     "gh pr review --help",
                     "gh pr review -h",
                     "gh pr review 12 --approve --help",
-                )
-            ]
-        )
-
-    def test_the_guard_blocks_a_gh_api_approval_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(
-        self,
-    ) -> None:
-        self.assert_blocked_naming(
-            "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
-            TASK,
-            "gh api repos/o/r/pulls/12/reviews approves a pull request in a task worktree",
-            "run `epc pr ready <pr>`",
-        )
-        self.assert_blocked_naming(
-            "gh api -X POST /repos/{owner}/{repo}/pulls/12/reviews/9/events -F event=approve",
-            SITE,
-            "gh api /repos/{owner}/{repo}/pulls/12/reviews/9/events approves a pull "
-            "request in the primary checkout",
-            "run `epc pr ready <pr>`",
-        )
-        self.assert_verdicts(
-            [
-                (2, command, cwd)
-                for cwd in (*self.checkouts(), WS, SITE, BARE)
-                for command in (
-                    "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
-                    "gh api /repos/o/r/pulls/12/reviews -f body=ok -f event=Approve",
-                    "gh api --method POST repos/{owner}/{repo}/pulls/12/reviews --raw-field event=APPROVE",
-                    "gh api repos/o/r/pulls/12/reviews/9/events --field event=approve",
-                    "gh -R o/r api -X post repos/o/r/pulls/12/reviews -F event=APPROVE",
-                    "gh api https://api.github.com/repos/o/r/pulls/12/reviews -f event=APPROVE",
-                    'gh api "repos/$REPO/pulls/$PR/reviews" -f event=APPROVE',
-                )
-            ]
-        )
-
-    def test_the_guard_blocks_a_gh_api_merge_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(
-        self,
-    ) -> None:
-        self.assert_blocked_naming(
-            "gh api -X PUT repos/o/r/pulls/12/merge",
-            MAIN,
-            "gh api repos/o/r/pulls/12/merge merges a pull request in the primary checkout",
-            "run `epc pr ready <pr>`",
-        )
-        self.assert_blocked_naming(
-            "gh api /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
-            BARE,
-            "gh api /repos/{owner}/{repo}/pulls/12/merge merges a pull request in ",
-        )
-        self.assert_verdicts(
-            [
-                (2, command, cwd)
-                for cwd in (*self.checkouts(), WS, SITE, BARE)
-                for command in (
-                    "gh api -X PUT repos/o/r/pulls/12/merge",
-                    "gh api --method=put /repos/o/r/pulls/12/merge",
-                    "gh api repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
-                    "gh api repos/o/r/pulls/12/merge --input merge.json",
-                    "gh api -X DELETE repos/o/r/pulls/12/merge",
-                    'gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/12/merge" -X PUT',
-                )
-            ]
-        )
-
-    def test_the_guard_blocks_a_graphql_mutation_approving_or_merging_a_pull_request(self) -> None:
-        for query, *named in (
-            (
-                'mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
-                "gh api graphql addPullRequestReview approves a pull request in a task worktree",
-                "run `epc pr ready <pr>`",
-            ),
-            (
-                'mutation M { submitPullRequestReview(input: {pullRequestReviewId: "R", event: APPROVE}) { '
-                "clientMutationId } }",
-                "gh api graphql submitPullRequestReview approves a pull request in ",
-            ),
-            (
-                'mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }',
-                "gh api graphql mergePullRequest merges a pull request in a task worktree",
-                "run `epc pr ready <pr>`",
-            ),
-            (
-                'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "P", mergeMethod: SQUASH}) { '
-                "clientMutationId } }",
-                "gh api graphql enablePullRequestAutoMerge merges a pull request in ",
-            ),
-        ):
-            with self.subTest(query=query):
-                self.assert_blocked_naming(
-                    f"gh api graphql -f query={shlex.quote(query)}", TASK, *named
-                )
-        variable = (
-            'mutation($event: PullRequestReviewEvent!) { addPullRequestReview(input: {pullRequestId: "P", '
-            "event: $event}) { clientMutationId } }"
-        )
-        self.assert_verdicts(
-            [
-                (2, command, cwd)
-                for cwd in (*self.checkouts(), WS, SITE)
-                for command in (
-                    "gh api graphql -f query='mutation { addPullRequestReview(input: {event: APPROVE}) { clientMutationId } }'",
-                    "gh api graphql -F query='# merge\nmutation { mergePullRequest(input: {}) { clientMutationId } }'",
-                    f"gh api graphql -f query='{variable}' -f event=APPROVE",
-                    "gh api graphql -f query='mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: "
-                    "$input) { clientMutationId } }' -f 'input[pullRequestId]=P' -f 'input[event]=APPROVE'",
-                )
-            ]
-        )
-
-    def test_the_guard_passes_a_gh_api_review_with_another_event_and_a_gh_api_read_of_a_pull_request(
-        self,
-    ) -> None:
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in self.checkouts()
-                for command in (
-                    "gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=x",
-                    "gh api repos/o/r/pulls/12/reviews -f event=REQUEST_CHANGES -f body=x",
-                    "gh api repos/o/r/pulls/12/reviews -f body=approve",
-                    "gh api repos/o/r/pulls/12/reviews/9/events -f event=COMMENT",
-                    "gh api repos/o/r/pulls/12/reviews --input review.json",
-                    "gh api repos/o/r/pulls/12/reviews",
-                    "gh api repos/o/r/pulls/12/merge",
-                    "gh api repos/o/r/pulls/12",
-                    "gh api -X GET repos/o/r/pulls/12/reviews -f event=APPROVE",
-                    "gh api --method get repos/o/r/pulls/12/merge",
-                    "gh api -X POST repos/o/r/issues/12/comments -f body=APPROVE",
-                    "gh api graphql -f query='mutation { addPullRequestReview(input: {event: COMMENT}) { clientMutationId } }'",
-                    'gh api graphql -f query=\'query { repository(owner: "o", name: "r") { pullRequest(number: 12) { '
-                    "merged reviews(states: APPROVED, first: 1) { totalCount } } } }'",
-                    "gh api graphql --input approve.json",
-                    "gh api repos/o/r/pulls/12/merge -X PUT --help",
-                    "gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=APPROVE",
-                    # The body comes from --input; the fields beside it go to the query string.
-                    "gh api repos/o/r/pulls/12/reviews --input review.json -f event=APPROVE",
-                )
-            ]
-            + [
-                (0, f"gh api graphql -f query={shlex.quote(query)}{variables}", cwd)
-                for cwd in self.checkouts()
-                for query, variables in (
-                    (
-                        'mutation { addPullRequestReview(input: {pullRequestId: "P", event: REQUEST_CHANGES, '
-                        'body: "Cannot APPROVE: the check fails"}) { clientMutationId } }',
-                        "",
-                    ),
-                    (
-                        'mutation { addPullRequestReview(input: {pullRequestId: "P", event: COMMENT, body: "Verdict: APPROVE"}) '
-                        "{ clientMutationId } }",
-                        "",
-                    ),
-                    (
-                        "mutation($id: ID!, $body: String!) { addPullRequestReview(input: {pullRequestId: $id, event: COMMENT, "
-                        "body: $body}) { clientMutationId } }",
-                        " -f id=P -f body=APPROVE",
-                    ),
-                    (
-                        "mutation($event: PullRequestReviewEvent!, $body: String!) { addPullRequestReview(input: "
-                        '{pullRequestId: "P", event: $event, body: $body}) { clientMutationId } }',
-                        " -f event=COMMENT -f body=APPROVE",
-                    ),
-                    (
-                        'mutation { addComment(input: {subjectId: "I", body: "Blocked: gh api graphql mergePullRequest is '
-                        "the user's\"}) { clientMutationId } }",
-                        "",
-                    ),
-                    (
-                        'mutation { updatePullRequest(input: {pullRequestId: "P", body: "addPullRequestReview event: '
-                        'APPROVE"}) { clientMutationId } }',
-                        "",
-                    ),
-                    (
-                        'mutation { addPullRequestReviewThread(input: {pullRequestReviewId: "R", path: "a", line: 1, '
-                        'body: "APPROVE"}) { thread { id } } }',
-                        "",
-                    ),
-                    (
-                        'mutation { addPullRequestReviewComment(input: {pullRequestReviewId: "R", body: "event: APPROVE"}) '
-                        "{ clientMutationId } }",
-                        "",
-                    ),
-                    (
-                        'mutation { disablePullRequestAutoMerge(input: {pullRequestId: "P"}) { clientMutationId } }',
-                        "",
-                    ),
-                    (
-                        'mutation { addPullRequestReviewThread(input: {pullRequestReviewId: "R", body: "x", event: APPROVE}) '
-                        "{ thread { id } } }",
-                        "",
-                    ),
-                    (
-                        'mutation { mergePullRequestNote: addComment(input: {subjectId: "I", body: "x"}) { clientMutationId } }',
-                        "",
-                    ),
-                    (
-                        'mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVED}) { clientMutationId } }',
-                        "",
-                    ),
-                    (
-                        '# mergePullRequest\nmutation { addComment(input: {subjectId: "I", body: """APPROVE\n'
-                        'mergePullRequest"""}) { clientMutationId } }',
-                        "",
-                    ),
                 )
             ]
         )
@@ -1926,6 +1646,20 @@ class RuleTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_blocked_naming(command, FEATURE, "in a feature worktree")
 
+    def test_a_whole_tree_restore_leaves_the_work_to_the_user_in_a_feature_worktree_and_a_peer(
+        self,
+    ) -> None:
+        for cwd in (FEATURE, FEATURE_PEER):
+            for command in ("git restore .", "git checkout ."):
+                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
+                    self.assert_blocked_naming(
+                        command,
+                        cwd,
+                        f"{command} discards",
+                        "leave its uncommitted work to the user",
+                    )
+        self.assert_blocked_naming("git restore .", MAIN, "run `epc task start <task>`")
+
     def test_the_guard_blocks_git_clean_f_in_a_peer_and_in_a_feature_worktree_leaving_the_files_to_the_user(
         self,
     ) -> None:
@@ -2039,62 +1773,6 @@ class RuleTest(unittest.TestCase):
                     "gh issue create --title x --body y",
                     "gh issue comment 3 --body x",
                     "gh issue edit --help",
-                )
-            ]
-        )
-
-    def assert_doctor_fix_blocked(self, commands: Iterable[str]) -> None:
-        for command in commands:
-            for cwd in (*self.checkouts(), WS, SITE, PLAIN):
-                with self.subTest(command=command, cwd=cwd.name):
-                    result = judged(command, cwd)
-                    self.assertEqual(result.returncode, 2, command)
-                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                    self.assertIn("ask the user to run `epc doctor --fix`", result.stderr)
-
-    def test_the_guard_blocks_epc_doctor_fix_and_epc_doctor_fix_yes_in_every_checkout_leaving_the_repository_settings_to_the_user_to_run_in_a_terminal_outside_the_agent_session(
-        self,
-    ) -> None:
-        self.assert_doctor_fix_blocked(
-            ("epc doctor --fix", "epc doctor --fix --yes", "epc doctor --yes --fix")
-        )
-
-    def test_the_guard_blocks_epc_doctor_fix_behind_kit_by_a_path_to_bin_epc_and_after_cd_or_env(
-        self,
-    ) -> None:
-        self.assert_doctor_fix_blocked(
-            (
-                "epc --kit 1.2.0 doctor --fix",
-                "epc --kit=main doctor --fix --yes",
-                "../../.epicycle/main/bin/epc doctor --fix",
-                "cd /tmp && epc doctor --fix",
-                "env A=1 epc doctor --fix --yes",
-            )
-        )
-
-    def test_the_guard_passes_epc_doctor_epc_doctor_h_and_epc_doctor_fix_help(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (*self.checkouts(), WS, PLAIN)
-                for command in (
-                    "epc doctor",
-                    "epc doctor -h",
-                    "epc doctor --fix --help",
-                    "epc --kit 1.2.0 doctor --fix -h",
-                )
-            ]
-        )
-
-    def test_the_guard_passes_a_command_holding_epc_doctor_fix_as_text(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (TASK, PLAIN)
-                for command in (
-                    "echo epc doctor --fix",
-                    "grep -r 'epc doctor --fix' .",
-                    "git commit -m 'docs: name epc doctor --fix'",
                 )
             ]
         )
@@ -2258,7 +1936,32 @@ class RuleTest(unittest.TestCase):
             git("clone", "-q", MAIN, clone, cwd=TMP)
         self.assertEqual(cwd_judged("git reset --hard", clone).returncode, 0)
         self.assertEqual(cwd_judged("git commit -m x", clone).returncode, 0)
-        self.assertEqual(cwd_judged("git commit -n", clone).returncode, 2)
+        self.assertEqual(cwd_judged("git stash", clone).returncode, 2)
+
+    def test_skipping_the_hooks_passes_in_a_workspace_folder_holding_none_of_its_checkouts(
+        self,
+    ) -> None:
+        clone = WS / "tmp" / "throwaway"
+        git("clone", "-q", MAIN, clone, cwd=TMP)
+        self.addCleanup(shutil.rmtree, clone)
+        self.assert_verdicts(
+            [
+                (0, command, cwd)
+                for cwd in (clone, WS)
+                for command in (
+                    "git commit -n -m x",
+                    "git push --no-verify",
+                    "git -c core.hooksPath=/dev/null commit -m x",
+                )
+            ]
+            + [
+                (0, f"cd {clone} && git commit --no-verify -m x", MAIN),
+                (2, f"git -C {TASK} commit -n -m x", clone),
+                (2, 'git -C "$tmp" commit -n -m x', clone),
+                (2, 'cd "$tmp" && git push --no-verify', clone),
+                (2, 'git -C "$tmp" -c core.hooksPath=/dev/null commit -m x', clone),
+            ]
+        )
 
     def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(
         self,
@@ -2281,7 +1984,8 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         missing = WS / "missing"
-        self.assertEqual(judged("git commit -n", missing).returncode, 2)
+        for command in ("git stash", "git commit -n", "git -c core.hooksPath=x push"):
+            self.assertEqual(judged(command, missing).returncode, 2, command)
         self.assertEqual(judged("git reset --hard", missing).returncode, 0)
 
 

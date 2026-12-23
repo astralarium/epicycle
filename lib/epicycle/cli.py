@@ -298,6 +298,7 @@ With --cwd, pass `-- <command>`, the command one quoted argument; split words bl
 A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory.
 A target outside every workspace passes, except a linked worktree of a workspace's repo;
 an unresolved target is guarded.
+Skipping the hooks passes in a workspace folder holding none of its checkouts.
 A workspace whose epicycle.json or pin fails passes every command with a warning;
 a guard that fails to run blocks."""
 
