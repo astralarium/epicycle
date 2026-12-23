@@ -1425,7 +1425,7 @@ sys.exit(answer["status"])
                 head=branch,
                 draft=draft,
                 sha=sha,
-                body=f"- Closes #{number}\n\n## Needs attention\n\nNothing: ready to merge.",
+                body=f"- Closes #{number}\n\n## Needs attention\n\n- Nothing: ready to merge",
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:

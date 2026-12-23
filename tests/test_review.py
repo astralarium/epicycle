@@ -2136,7 +2136,7 @@ class ReadyChecksTest(ReviewCase):
             head="feat/x",
             base="main",
             draft=True,
-            body="- Closes #12\n\n## Needs attention\n\nNothing: agents are working.\n",
+            body="- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working\n",
         )
         self.epc("worktree", "add", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")

@@ -101,7 +101,7 @@ class StepsCase(HostCase):
             head=branch,
             draft=draft,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Epic: #33\n\n## Needs attention\n\nNothing: ready to merge.",
+            body="- Epic: #33\n\n## Needs attention\n\n- Nothing: ready to merge",
         )
         if not draft:
             git("worktree", "remove", str(checkout), cwd=self.primary)
@@ -419,7 +419,7 @@ class EpicElsewhereTest(StepsCase):
             head="fix/p",
             draft=True,
             sha="a" * 40,
-            body="- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.",
+            body="- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
         )
         self.epc("epic", "refresh", "owner/meta#33")
         self.assertEqual(self.next(), [])
@@ -643,7 +643,7 @@ class PlanHoldsTest(StepsCase):
             head="feat/y",
             draft=True,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Closes #14\n\n## Needs attention\n\nNothing: ready to merge.",
+            body="- Closes #14\n\n## Needs attention\n\n- Nothing: ready to merge",
         )
         self.epic(("repo", 12), ("repo", 14))
         new = self.advance("feat/x", name="x2.txt")
@@ -667,7 +667,7 @@ class PlanHoldsTest(StepsCase):
             head="feat/y",
             draft=True,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Closes #14\n\n## Needs attention\n\nNothing: ready to merge.",
+            body="- Closes #14\n\n## Needs attention\n\n- Nothing: ready to merge",
         )
         self.epic(("repo", 12), ("repo", 14))
         self.pr("feat/x", 12, 13, False, self.advance("feat/x", name="x2.txt"))

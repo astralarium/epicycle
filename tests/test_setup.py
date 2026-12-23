@@ -59,7 +59,7 @@ ELSEWHERE = (
 )
 # The stop at lib, whose adoption issues GitHub leaves unread.
 UNREAD = r"\Aepc setup: lib's adoption issues are unread on GitHub: 500 [^\n]*; run `epc setup` again once GitHub answers\n\Z"
-NEEDS = "## Needs attention\n\nNothing: agents are working.\n\n"
+NEEDS = "## Needs attention\n\n- Nothing: agents are working\n\n"
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
 
 
@@ -2650,7 +2650,7 @@ class AdoptTest(AdoptTestCase):
                 )
                 self.assertEqual(
                     opened,
-                    "## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\nNothing yet.\n",
+                    "## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\nNothing yet.\n",
                 )
                 self.assertIn(
                     f"opened {name}'s adoption issue https://github.com/alice/{name}/issues/1\n",

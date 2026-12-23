@@ -191,7 +191,7 @@ and a later commit other than a task its review clears or a clean base merge.
 {review}
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
-Needs attention ends with `Nothing: agents are working.` and keeps its items,
+Needs attention ends with `- Nothing: agents are working` and keeps its items,
 the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.

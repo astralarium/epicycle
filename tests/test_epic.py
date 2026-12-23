@@ -311,7 +311,7 @@ class EpicTest(unittest.TestCase):
             "alice",
             head="feat/b",
             base="feat/a",
-            body="- Closes #13\n\n## Needs attention\n\nNothing: ready to merge after #40.",
+            body="- Closes #13\n\n## Needs attention\n\n- Nothing: ready to merge (after #40)",
         )
 
     def test_epc_epic_refresh_lists_a_ready_stacked_pr_as_41_ready_after_40_and_a_draft_as_41(
@@ -350,7 +350,7 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41"])
         self.assertEqual(
             self.host.answers[f"/repos/{REPO}/issues/41"]["body"],
-            "- Closes #13\n\n## Needs attention\n\nNothing: ready to merge after #40.",
+            "- Closes #13\n\n## Needs attention\n\n- Nothing: ready to merge (after #40)",
         )
 
     def test_a_closed_pr_whose_body_holds_closes_12_belongs_to_issue_12(self) -> None:
@@ -377,7 +377,7 @@ class EpicTest(unittest.TestCase):
                 "alice",
                 head=head,
                 draft=True,
-                body=f"- Closes #{issue}\n- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.",
+                body=f"- Closes #{issue}\n- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
             )
         out = self.refresh()
         self.assertEqual(

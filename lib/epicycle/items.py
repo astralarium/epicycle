@@ -894,7 +894,7 @@ def ready(
         if session.edit_body(repo, number, edit):
             needs, reviewed = edit.result
             if needs:
-                print(f"{details.reference} needs attention: {line}", file=out)
+                print(f"{details.reference} needs attention: {body.unmarked(line)}", file=out)
             if reviewed:
                 print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
         if user is None:
@@ -1046,7 +1046,8 @@ def draft(
         if session.edit_body(
             repo, number, Edit(details.reference, body.put_ready, body.EMPTY_NEEDS)
         ):
-            print(f"{details.reference} needs attention: {body.EMPTY_NEEDS}", file=out)
+            shown = body.unmarked(body.EMPTY_NEEDS)
+            print(f"{details.reference} needs attention: {shown}", file=out)
         user = session.user
         if user is None:
             print(
