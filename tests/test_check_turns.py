@@ -177,7 +177,11 @@ while not os.path.exists(sys.argv[2]):
         sys.exit(1)
     time.sleep(0.02)
 '''
-write = "import os, sys\nopen(sys.argv[1], 'w').write(str(os.getpid()))\n"
+write = '''import os, sys
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+'''
 subprocess.Popen([sys.executable, "-c", write + wait, sys.argv[2], sys.argv[3]], start_new_session=True,
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                  pass_fds=lock.turn_fds())
