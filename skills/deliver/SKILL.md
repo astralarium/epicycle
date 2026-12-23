@@ -79,7 +79,7 @@ Check both at each task finish and each merge.
 Wait only when the records leave work only the user can do.
 
 **Deferred checks.** A ready PR counts as merged for the work after it.
-The PR next to merge is the first draft of its repo in the epic's Merge next list.
+The PR next to merge is the first draft of its repo in the epic's Open PRs list.
 The autopilot takes that PR's clean moves, with the check each merge runs:
 its base's new commits and the head of each ready PR ahead of it.
 A new feature takes its clean moves at its start:
@@ -273,7 +273,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
   A user-verified task runs the task loop; its check is an item,
   its sub-bullets what to try, where and what passes.
 - Watching: `epc autopilot` runs in the background at all times, whatever else runs.
-  It syncs the workspace after a merge, keeps each epic's Merge next list,
+  It syncs the workspace after a merge, keeps each epic's Open PRs list,
   returns a ready PR to draft once work starts on its feature,
   a gate stops passing or its base conflicts with it,
   names each conflict of a feature you own whose PR is a draft or unopened,
@@ -354,7 +354,7 @@ A required CLA is the user's item too.
    `epc worktree merge --continue <branch>` or `epc worktree merge --abort <branch>` for a merge.
    A ready PR whose check fails returns to draft through `epc pr draft <n>`,
    takes its fix, or the rerun of a job that failed by chance, then `epc pr ready <n>` again.
-5. The user merges in the order of the epic's Merge next list;
+5. The user merges in the order of the epic's Open PRs list;
    the host then retargets a stacked PR to the default branch.
    The autopilot syncs after each merge.
 6. **Epic review**, the lead's,

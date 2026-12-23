@@ -299,12 +299,12 @@ class Reading:
         return Epic(session, issue, subs, found, patches)
 
 
-def listed_merges(text: str) -> list[str]:
-    """The entries of the Merge next list in the lists of an epic's body."""
+def listed_pulls(text: str) -> list[str]:
+    """The entries of the Open PRs list in the lists of an epic's body."""
     out, inside = [], False
     for line in (body.marked(text, epic.MARKER) or "").replace("\r\n", "\n").split("\n"):
         if body.HEADING.match(line):
-            inside = line.lstrip("#").strip() == "Merge next"
+            inside = line.lstrip("#").strip() == "Open PRs"
         elif inside and line.startswith("- "):
             out.append(line[2:].strip())
     return out
@@ -315,11 +315,11 @@ def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
         Step(
             REFRESH,
             held.issue.reference,
-            "its Merge next list differs from its open PRs",
+            "its Open PRs list differs from its open PRs",
             ["epic", "refresh", items.fix_item(held.issue, ws.root)],
         )
         for held in epics
-        if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)
+        if listed_pulls(held.issue.body) != epic.open_pr_lines(held.session, held.issue, held.pulls)
     ]
 
 
@@ -331,7 +331,9 @@ def ready_ahead(
     feature: Feature, epics: list[Epic], pulls: list[provider.Details]
 ) -> list[provider.Details]:
     """The ready PRs of the feature's repo ahead of it in the merge order of its epic:
-    for a PR its place in the order, else its feature issue's place among the epic's sub-issues."""
+    for a PR its place in the order,
+    else the patches and the PRs of the sub-issues ahead of its feature issue.
+    A PR based on the feature's branch merges after the feature, so it is left out."""
     for held in epics:
         if feature.pull is not None and held.contains(feature.pull):
             at = [pull.key for pull in held.pulls].index(feature.pull.key)
@@ -342,13 +344,16 @@ def ready_ahead(
             and feature.issue.key in (sub.key for sub in held.subs)
         ):
             place = [sub.key for sub in held.subs].index(feature.issue.key)
-            before = [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
+            before = held.pulls[: len(held.patches)]
+            before += [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
         else:
             continue
         return [
             pull
             for pull in before
-            if pull.state == READY and pull.repo.lower() == feature.own.lower()
+            if pull.state == READY
+            and pull.repo.lower() == feature.own.lower()
+            and pull.base != feature.branch
         ]
     return []
 
