@@ -154,7 +154,11 @@ def forward_primary(primary: Path, repo: str, todo: Work) -> list[str]:
         return [todo.stuck[repo]]
     if repo not in todo.forward:
         return []
-    upstream = todo.forward[repo]
+    return fast_forward(primary, todo.forward[repo])
+
+
+def fast_forward(primary: Path, upstream: str) -> list[str]:
+    """Fast-forwards primary to upstream, printing that; returns git's refusal."""
     try:
         git("merge", "-q", "--ff-only", "@{upstream}", cwd=primary)
     except Failure as error:
@@ -668,6 +672,43 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
     return failed
 
 
+def update_primary(
+    ws: layout.Workspace, repo: str, primary: Path, sessions: dict[str, provider.Session]
+) -> tuple[list[str], bool]:
+    """Syncs repo's fork, then fetches primary; returns (the failures, whether the fetch ran)."""
+    failed = sync_fork(ws, repo, primary, sessions)
+    found = fetch_primary(primary)
+    return failed + found, not found
+
+
+def update_own_code(
+    ws: layout.Workspace, sessions: dict[str, provider.Session]
+) -> dict[str, tuple[list[str], bool]]:
+    """Updates the primary checkout this code runs from.
+    Where that fast-forwards the checkout, replaces the process with the checkout's epc,
+    on the same arguments and environment.
+    Returns {repo: what update_primary returned} where the checkout stayed,
+    {} where no primary holds the code.
+    A refused fast-forward goes unnamed here: the caller's own pass meets the refusal again."""
+    code = Path(__file__).resolve().parents[2]
+    for repo, primary in present_primaries(ws).items():
+        if primary.resolve() != code:
+            continue
+        failed, fetched = update_primary(ws, repo, primary, sessions)
+        upstream = forwarding(primary)[0] if fetched else None
+        if upstream:
+            head = git("rev-parse", "HEAD", cwd=primary)
+            fast_forward(primary, upstream)
+            # git can exit 0 and leave HEAD, as under branch.<name>.mergeoptions --squash.
+            if git("rev-parse", "HEAD", cwd=primary) != head:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                command = str(code / "bin" / "epc")
+                os.execv(command, [command, *sys.argv[1:]])
+        return {repo: (failed, fetched)}
+    return {}
+
+
 def sync(cwd: str | Path | None = None) -> int:
     """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run.
     Refuses as shared_line says, first."""
@@ -676,17 +717,18 @@ def sync(cwd: str | Path | None = None) -> int:
         raise Failure(launcher.CONVERT)
     ws = config.load_workspace(root)
     refuse_shared(ws)
+    sessions = {}
+    updated = update_own_code(ws, sessions)
     failed = clone_missing(ws)
     primaries = present_primaries(ws)
     unlisted_checkouts(ws)
     for repo in primaries:
         failed += repair(ws, repo)
-    sessions, fetched = {}, []
+    fetched = []
     for repo, primary in primaries.items():
-        failed += sync_fork(ws, repo, primary, sessions)
-        found = fetch_primary(primary)
+        found, ran = updated.get(repo) or update_primary(ws, repo, primary, sessions)
         failed += found
-        if not found:
+        if ran:
             fetched.append(repo)
     todo = work(ws, fetching=False)
     for repo in fetched:
