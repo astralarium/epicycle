@@ -1,4 +1,4 @@
-"""epc agent token and the agents' app against a stub GitHub API on 127.0.0.1."""
+"""The agents' app and its tokens against a stub GitHub API on 127.0.0.1."""
 
 from __future__ import annotations
 
@@ -120,26 +120,25 @@ class AgentCase(unittest.TestCase):
         (self.scratch / "ws" / "epicycle.json").write_text(json.dumps(data))
         return self.scratch / "ws"
 
-    def epc(
-        self,
-        *args: str,
-        cwd: Path | None = None,
-        env: Mapping[str, str] | None = None,
-        ok: bool = True,
-    ) -> subprocess.CompletedProcess[str]:
-        run = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "token", *args],
-            cwd=cwd or self.scratch,
-            env=dict(self.env, **(env or {})),
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
-        if not ok:
-            self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-            self.assertTrue(run.stderr.startswith("epc agent token: "), run.stderr)
-        return run
+    def token(
+        self, repo: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    ) -> str:
+        with mock.patch.dict(os.environ, dict(self.env, **(env or {})), clear=True):
+            return agent.token(repo, cwd or self.scratch)
+
+    def default_repo(self, cwd: Path) -> str:
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return agent.default_repo(cwd, agent.workspace_config(cwd)[1])
+
+    def refused(
+        self, repo: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    ) -> str:
+        """The refusal's message, one line."""
+        with self.assertRaises(config.ConfigError) as caught:
+            self.token(repo, cwd, env)
+        message = str(caught.exception)
+        self.assertEqual(len(message.splitlines()), 1, message)
+        return message
 
     def jwts(self) -> list[str]:
         return [header.split(" ", 1)[1] for _, _, header in self.host.authorizations if header]
@@ -149,23 +148,22 @@ class AgentCase(unittest.TestCase):
 
 
 class TokenTest(AgentCase):
-    def test_epc_agent_token_prints_the_token_the_host_mints_for_the_installation_on_the_repos_owner(
+    def test_agent_token_returns_the_token_the_host_mints_for_the_installation_on_the_repos_owner(
         self,
     ) -> None:
         self.configure()
         self.host.app(installed=["another/thing", REPO])
-        run = self.epc("-R", REPO)
-        self.assertEqual(run.stdout, "ghs_minted1\n")
+        self.assertEqual(self.token(REPO), "ghs_minted1")
         self.assertIn("/repos/owner/repo/installation", self.host.requests)
         self.assertEqual([path for path, _ in self.host.writes], [MINT.format(101)])
 
-    def test_epc_agent_token_signs_a_jwt_that_verifies_as_rs256_against_the_apps_key_issued_60_seconds_back_expiring_within_ten_minutes_the_apps_id_its_issuer(
+    def test_agent_token_signs_a_jwt_that_verifies_as_rs256_against_the_apps_key_issued_60_seconds_back_expiring_within_ten_minutes_the_apps_id_its_issuer(
         self,
     ) -> None:
         self.configure(app=42)
         self.host.app(42, installed=[REPO])
         before = int(time.time())
-        self.epc("-R", REPO)
+        self.token(REPO)
         after = int(time.time())
         token = [header for method, path, header in self.host.authorizations if method == "POST"][0]
         self.assertTrue(token.startswith("Bearer "))
@@ -193,31 +191,31 @@ class TokenTest(AgentCase):
         self.assertTrue(before - 60 <= claims["iat"] <= after - 60, claims)
         self.assertTrue(after < claims["exp"] <= before + 600, claims)
 
-    def test_epc_agent_token_prints_a_cached_token_holding_more_than_five_minutes_and_mints_none(
+    def test_agent_token_returns_a_cached_token_holding_more_than_five_minutes_and_mints_none(
         self,
     ) -> None:
         self.configure()
         self.host.app(installed=[REPO], expires=360)
-        self.assertEqual(self.epc("-R", REPO).stdout, "ghs_minted1\n")
-        self.assertEqual(self.epc("-R", REPO).stdout, "ghs_minted1\n")
+        self.assertEqual(self.token(REPO), "ghs_minted1")
+        self.assertEqual(self.token(REPO), "ghs_minted1")
         self.assertEqual(self.host.minted, ["ghs_minted1"])
         self.assertEqual(len(self.host.authorizations), 2)
 
-    def test_epc_agent_token_mints_a_new_token_within_five_minutes_of_the_cached_ones_expiry(
+    def test_agent_token_mints_a_new_token_within_five_minutes_of_the_cached_ones_expiry(
         self,
     ) -> None:
         self.configure()
         self.host.app(installed=[REPO], expires=290)
-        self.assertEqual(self.epc("-R", REPO).stdout, "ghs_minted1\n")
-        self.assertEqual(self.epc("-R", REPO).stdout, "ghs_minted2\n")
+        self.assertEqual(self.token(REPO), "ghs_minted1")
+        self.assertEqual(self.token(REPO), "ghs_minted2")
 
-    def test_epc_agent_token_keeps_its_cache_in_a_folder_of_mode_700_each_file_of_mode_600(
+    def test_agent_token_keeps_its_cache_in_a_folder_of_mode_700_each_file_of_mode_600(
         self,
     ) -> None:
         self.configure()
         self.host.app(installed=[REPO, "owner/other"])
-        self.epc("-R", REPO)
-        self.epc("-R", "owner/other")
+        self.token(REPO)
+        self.token("owner/other")
         self.assertEqual(self.cache.stat().st_mode & 0o777, 0o700)
         files = sorted(self.cache.iterdir())
         self.assertEqual(len(files), 2)
@@ -225,7 +223,7 @@ class TokenTest(AgentCase):
             with self.subTest(path=path.name):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
-    def test_epc_agent_token_prints_the_token_it_mints_where_its_cache_cannot_be_written(
+    def test_agent_token_returns_the_token_it_mints_where_its_cache_cannot_be_written(
         self,
     ) -> None:
         self.configure()
@@ -233,14 +231,12 @@ class TokenTest(AgentCase):
         blocked = self.scratch / "cache-file"
         blocked.write_text("a file where the cache folder goes\n")
         env = {"XDG_CACHE_HOME": str(blocked)}
-        self.assertEqual(self.epc("-R", REPO, env=env).stdout, "ghs_minted1\n")
-        self.assertEqual(self.epc("-R", REPO, env=env).stdout, "ghs_minted2\n")
+        self.assertEqual(self.token(REPO, env=env), "ghs_minted1")
+        self.assertEqual(self.token(REPO, env=env), "ghs_minted2")
 
-    def test_epc_agent_token_mints_for_the_checkouts_origin_else_the_workspaces_first_repo(
+    def test_the_default_repo_is_the_checkouts_origin_else_the_workspaces_first_repo(
         self,
     ) -> None:
-        self.configure()
-        self.host.app(installed=["owner/one", "owner/two"])
         ws = self.workspace("one", "two")
         checkout = ws / "main" / "two"
         subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=self.env)
@@ -250,18 +246,12 @@ class TokenTest(AgentCase):
             check=True,
             env=self.env,
         )
-        self.epc(cwd=checkout)
-        self.epc(cwd=ws)
-        self.assertEqual(
-            [path for path in self.host.requests if path.endswith("/installation")],
-            ["/repos/owner/two/installation", "/repos/owner/one/installation"],
-        )
+        self.assertEqual(self.default_repo(checkout), "owner/two")
+        self.assertEqual(self.default_repo(ws), "owner/one")
 
-    def test_epc_agent_token_takes_the_workspace_entrys_repo_where_the_checkouts_origin_is_a_proxy(
+    def test_the_default_repo_is_the_workspace_entrys_where_the_checkouts_origin_is_a_proxy(
         self,
     ) -> None:
-        self.configure()
-        self.host.app(installed=["owner/one", "owner/two"])
         ws = self.workspace("one", "two")
         checkout = ws / "main" / "two"
         subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=self.env)
@@ -271,29 +261,26 @@ class TokenTest(AgentCase):
             check=True,
             env=self.env,
         )
-        self.assertEqual(self.epc(cwd=checkout).stdout, "ghs_minted1\n")
-        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
-        self.assertEqual(
-            [path for path in self.host.requests if path.endswith("/installation")],
-            ["/repos/owner/two/installation"],
-        )
+        self.assertEqual(self.default_repo(checkout), "owner/two")
 
-    def test_epc_agent_token_takes_the_app_a_workspaces_epicycle_json_names_over_the_users_config(
+    def test_agent_token_takes_the_app_a_workspaces_epicycle_json_names_over_the_users_config(
         self,
     ) -> None:
         self.configure(app=1, key=self.scratch / "missing.pem")
         self.host.app(2, installed=["owner/one"])
         ws = self.workspace("one", agent={"app": 2, "key": "../app.pem"})
-        self.epc(cwd=ws)
+        self.token("owner/one", cwd=ws)
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"2"})
 
-    def test_epc_agent_token_takes_epicycle_app_and_epicycle_app_key_over_the_workspace_and_the_users_config(
+    def test_agent_token_takes_epicycle_app_and_epicycle_app_key_over_the_workspace_and_the_users_config(
         self,
     ) -> None:
         self.configure(app=1, key=self.scratch / "missing.pem")
         self.host.app(3, installed=["owner/one"])
         ws = self.workspace("one", agent={"app": 2, "key": "missing.pem"})
-        self.epc(cwd=ws, env={"EPICYCLE_APP": "3", "EPICYCLE_APP_KEY": self.key.read_text()})
+        self.token(
+            "owner/one", cwd=ws, env={"EPICYCLE_APP": "3", "EPICYCLE_APP_KEY": self.key.read_text()}
+        )
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"3"})
 
 
@@ -349,30 +336,30 @@ class CacheFolderTest(AgentCase):
 
 
 class RefusalTest(AgentCase):
-    def test_epc_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_variables_in_one_line(
+    def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_variables_in_one_line(
         self,
     ) -> None:
-        run = self.epc("-R", REPO, ok=False)
+        message = self.refused(REPO)
         for named in ("epc agent setup", "EPICYCLE_APP ", "EPICYCLE_APP_KEY"):
             with self.subTest(named=named):
-                self.assertIn(named, run.stderr)
+                self.assertIn(named, message)
         self.assertEqual(self.host.requests, [])
 
-    def test_epc_agent_token_refuses_an_unreadable_key_naming_its_path(self) -> None:
+    def test_agent_token_refuses_an_unreadable_key_naming_its_path(self) -> None:
         missing = self.scratch / "missing.pem"
         self.configure(key=missing)
         self.host.app(installed=[REPO])
-        self.assertIn(str(missing), self.epc("-R", REPO, ok=False).stderr)
+        self.assertIn(str(missing), self.refused(REPO))
         self.assertEqual(self.host.requests, [])
 
-    def test_epc_agent_token_refuses_a_key_wider_than_600_naming_its_chmod(self) -> None:
+    def test_agent_token_refuses_a_key_wider_than_600_naming_its_chmod(self) -> None:
         self.configure()
         self.key.chmod(0o644)
         self.host.app(installed=[REPO])
-        self.assertIn(f"chmod 600 {self.key}", self.epc("-R", REPO, ok=False).stderr)
+        self.assertIn(f"chmod 600 {self.key}", self.refused(REPO))
         self.assertEqual(self.host.requests, [])
 
-    def test_epc_agent_token_refuses_where_openssl_is_missing_from_path(self) -> None:
+    def test_agent_token_refuses_where_openssl_is_missing_from_path(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
         tools = self.scratch / "tools"
@@ -380,51 +367,48 @@ class RefusalTest(AgentCase):
         git = shutil.which("git")
         assert git is not None
         (tools / "git").symlink_to(git)
-        run = self.epc("-R", REPO, env={"PATH": str(tools)}, ok=False)
-        self.assertIn("openssl", run.stderr)
+        self.assertIn("openssl", self.refused(REPO, env={"PATH": str(tools)}))
         self.assertEqual(self.host.requests, [])
 
-    def test_epc_agent_token_refuses_a_repo_the_installation_leaves_out_naming_the_install_page(
+    def test_agent_token_refuses_a_repo_the_installation_leaves_out_naming_the_install_page(
         self,
     ) -> None:
         self.configure()
         self.host.app(slug="team-agents", installed=[REPO])
-        run = self.epc("-R", "owner/elsewhere", ok=False)
-        self.assertIn("owner/elsewhere", run.stderr)
-        self.assertIn("https://github.com/apps/team-agents/installations/new", run.stderr)
+        message = self.refused("owner/elsewhere")
+        self.assertIn("owner/elsewhere", message)
+        self.assertIn("https://github.com/apps/team-agents/installations/new", message)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_agent_token_names_the_hosts_answer_where_a_mint_fails(self) -> None:
+    def test_agent_token_names_the_hosts_answer_where_a_mint_fails(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
         self.host.refuse(MINT.format(100), 403)
-        self.assertIn("403 refused", self.epc("-R", REPO, ok=False).stderr)
+        self.assertIn("403 refused", self.refused(REPO))
         self.assertFalse(self.cache.exists())
 
-    def test_epc_agent_token_refuses_a_user_config_holding_no_valid_json_naming_its_fix(
+    def test_agent_token_refuses_a_user_config_holding_no_valid_json_naming_its_fix(
         self,
     ) -> None:
         self.user_config.mkdir(parents=True)
         (self.user_config / "agent.json").write_text("{nope")
-        run = self.epc("-R", REPO, ok=False)
-        self.assertIn(str(self.user_config / "agent.json"), run.stderr)
-        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", run.stderr)
+        message = self.refused(REPO)
+        self.assertIn(str(self.user_config / "agent.json"), message)
+        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", message)
 
-    def test_epc_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
+    def test_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
         self.key.write_text("no key\n")
         self.configure()
-        run = self.epc("-R", REPO, ok=False)
-        self.assertIn(f"openssl cannot sign with the app's key {self.key}: ", run.stderr)
-        run = self.epc(
-            "-R", REPO, env={"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "no key\n"}, ok=False
-        )
-        self.assertIn("openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", run.stderr)
+        message = self.refused(REPO)
+        self.assertIn(f"openssl cannot sign with the app's key {self.key}: ", message)
+        message = self.refused(REPO, env={"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "no key\n"})
+        self.assertIn("openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", message)
         self.assertEqual(self.host.requests, [])
 
-    def test_epc_agent_token_names_a_refused_jwt_for_a_401_and_the_hosts_answer_for_any_other_failed_installation_read(
+    def test_agent_token_names_a_refused_jwt_for_a_401_and_the_hosts_answer_for_any_other_failed_installation_read(
         self,
     ) -> None:
         self.configure()
@@ -436,10 +420,10 @@ class RefusalTest(AgentCase):
         ):
             with self.subTest(status=status):
                 self.host.deny(path, status, "Bad credentials" if status == 401 else "unavailable")
-                self.assertIn(said, self.epc("-R", REPO, ok=False).stderr)
+                self.assertIn(said, self.refused(REPO))
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_agent_token_refuses_a_mint_answer_holding_no_token_and_caches_none(self) -> None:
+    def test_agent_token_refuses_a_mint_answer_holding_no_token_and_caches_none(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
         for minted in (None, "", 7):
@@ -450,18 +434,18 @@ class RefusalTest(AgentCase):
                 )
                 self.assertIn(
                     f"the host minted no token for {REPO}: malformed answer",
-                    self.epc("-R", REPO, ok=False).stderr,
+                    self.refused(REPO),
                 )
         self.assertFalse(self.cache.exists())
 
-    def test_epc_agent_token_refuses_a_key_wider_than_600_while_its_cache_holds_a_token(
+    def test_agent_token_refuses_a_key_wider_than_600_while_its_cache_holds_a_token(
         self,
     ) -> None:
         self.configure()
         self.host.app(installed=[REPO])
-        self.epc("-R", REPO)
+        self.token(REPO)
         self.key.chmod(0o644)
-        self.assertIn(f"chmod 600 {self.key}", self.epc("-R", REPO, ok=False).stderr)
+        self.assertIn(f"chmod 600 {self.key}", self.refused(REPO))
 
 
 class MissingAppTest(AgentCase):
@@ -503,8 +487,8 @@ class MissingAppTest(AgentCase):
         self.configure()
         for label, cwd, env, said in sources:
             with self.subTest(source=label):
-                run = self.epc("-R", REPO, cwd=cwd, env=env, ok=False)
-                self.assertIn(f"the host has no agents' app 1, {said}", run.stderr)
+                message = self.refused(REPO, cwd=cwd, env=env)
+                self.assertIn(f"the host has no agents' app 1, {said}", message)
         self.host.issue(REPO, 7, "alice", title="The title")
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "view", f"{REPO}#7"],
@@ -569,7 +553,7 @@ class AppTest(AgentCase):
                 shutil.rmtree(ws, ignore_errors=True)
                 ws.mkdir()
                 (ws / "epicycle.json").write_text(json.dumps(data))
-                self.assertIn(problem, self.epc(cwd=ws, ok=False).stderr)
+                self.assertIn(problem, self.refused(REPO, cwd=ws))
         self.assertEqual(
             config.workspace_problems({"repos": {}, "agent": {"app": 2, "key": "app.pem"}}), []
         )
@@ -593,7 +577,7 @@ class AppTest(AgentCase):
                 self.assertFalse(own.exists())
                 self.assertNotEqual(own, cache)
                 self.assertNotIn(cache, own.parents)
-        self.assertIn("epc agent setup", self.epc("-R", REPO, ok=False).stderr)
+        self.assertIn("epc agent setup", self.refused(REPO))
 
 
 class EnvTest(AgentCase):
