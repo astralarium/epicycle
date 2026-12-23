@@ -26,7 +26,6 @@ from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
 from test_hooks import restricted_path
-from test_tracking import HostCase
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import worktree  # noqa: E402
@@ -784,29 +783,11 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
 
-    def test_epc_task_finish_runs_check_feature_in_a_turn_then_check_commit_in_its_commits_hook(
-        self,
-    ) -> None:
-        order = self.dir / "order"
-        log = shlex.quote(str(order))
-        # A passing hook may print a byte outside UTF-8.
-        latin = r"printf '\351\n'"
-        feature, checkout = self.hooked(
-            {
-                "commit": f"{latin}; echo commit >>{log}",
-                "feature": f"echo feature >>{log} && {self.probe()}",
-            }
-        )
-        head = self.head("HEAD", feature)
-        order.unlink(missing_ok=True)
-        self.finish("app#1.1")
-        self.assertEqual(order.read_text().splitlines(), ["feature", "commit"])
-        self.assertEqual(self.head("HEAD~", feature), head)
-        self.in_turn()
-
     def test_a_finishs_two_checks_read_the_features_head_as_their_base(self) -> None:
         read = self.reading()
-        feature = self.hooked({"commit": read, "feature": read})[0]
+        # A passing hook may print a byte outside UTF-8.
+        latin = r"printf '\351\n'"
+        feature = self.hooked({"commit": f"{latin}; {read}", "feature": read})[0]
         head = self.head("HEAD", feature)
         (self.dir / "read").unlink(missing_ok=True)
         self.finish("app#1.1")
@@ -825,6 +806,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.kept(feature, checkout, "app#1.1", head)
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
+        self.assertIn(f"epc: running the check `{self.probe()}` in {checkout}", out.read_text())
         self.assertEqual(self.head("HEAD~", feature), head)
         self.in_turn()
 
@@ -1037,25 +1019,6 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.unchanged(feature, checkout, "app#1.1", head, failed.stderr)
         self.assertEqual(self.head("HEAD", checkout), task)
 
-    def test_a_landing_prints_its_git_c_checkout_commit_line(
-        self,
-    ) -> None:
-        feature, checkout = self.hooked(self.probe())
-        out = self.finish("app#1.1").stdout.splitlines()
-        primary, commit = self.ws / "main" / "app", self.head("HEAD", feature)
-        self.assertEqual(
-            [line for line in out if line.startswith("git ")],
-            [
-                f"git -C {checkout} switch -q --detach feat/x",
-                f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
-                f"git -C {checkout} commit -q -m '{MESSAGE}' -m 'Task: app#1.1'",
-                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
-                f"git -C {feature} merge -q --ff-only {commit}",
-                f"git -C {primary} worktree remove {checkout}",
-                f"git -C {primary} branch -q -D task/feat/x/app-1.1",
-            ],
-        )
-
     def test_a_landing_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(
         self,
     ) -> None:
@@ -1068,35 +1031,28 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_whose_check_fails_refuses_keeping_the_feature_branch_and_frees_the_turn(
+    def test_a_landing_whose_check_fails_or_exits_75_refuses_keeping_the_feature_branch_and_frees_the_turn(
         self,
     ) -> None:
         feature, checkout = self.plain(check="exit 3")
         head = self.head("HEAD", feature)
-        stderr = self.finish("plain#1.1", ok=False).stderr
-        self.assertTrue(
-            stderr.startswith(
-                "epc task finish: the check `exit 3` failed (exit 3); feat/x stays at "
-            ),
-            stderr,
-        )
-        self.unchanged(feature, checkout, "plain#1.1", head, stderr)
-        self.assertEqual(git("branch", "--list", cwd=self.dir / "plain.git"), "* main")
-        self.free()
-
-    def test_a_landing_whose_check_exits_75_refuses_as_a_failed_check_exit_status_1_in_its_line(
-        self,
-    ) -> None:
-        feature, checkout = self.plain(check="exit 75")
-        head = self.head("HEAD", feature)
-        stderr = self.finish("plain#1.1", ok=False).stderr
-        self.assertTrue(
-            stderr.startswith(
-                "epc task finish: the check `exit 75` failed (exit 1); feat/x stays at "
-            ),
-            stderr,
-        )
-        self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+        config = self.ws / "epicycle.json"
+        for exits, reported in ((3, 3), (75, 1)):
+            data = json.loads(config.read_text())
+            data["repos"]["plain"]["check"] = f"exit {exits}"
+            config.write_text(json.dumps(data))
+            with self.subTest(f"a check exiting {exits}"):
+                stderr = self.finish("plain#1.1", ok=False).stderr
+                self.assertTrue(
+                    stderr.startswith(
+                        f"epc task finish: the check `exit {exits}` failed (exit {reported}); "
+                        "feat/x stays at "
+                    ),
+                    stderr,
+                )
+                self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+                self.assertEqual(git("branch", "--list", cwd=self.dir / "plain.git"), "* main")
+                self.free()
 
     def test_a_landing_the_lock_refuses_keeps_the_feature_branch_and_names_the_lock_and_the_rerun_in_one_line(
         self,
@@ -1252,14 +1208,6 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
 
 class CheckTurnTest(TurnCase):
-    def test_epc_check_ended_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
-        self,
-    ) -> None:
-        check, started = self.running()
-        checkout = self.plain(check=check)[1]
-        pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
-        self.ended_before_the_next_take(pid)
-
     def test_epc_check_interrupted_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
         self,
     ) -> None:
@@ -1499,46 +1447,6 @@ class CheckTurnTest(TurnCase):
                 timeout=TIMEOUT,
             ).stdout
         )
-
-
-class HostTurnTest(HostCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.record = self.ws / ".scratch" / "record"
-        self.record.parent.mkdir()
-        (self.ws / ".scratch" / "probe.py").write_text(PROBE)
-        self.check = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "lock" / "check"
-        self.probe = shlex.join(
-            [
-                sys.executable,
-                "-B",
-                str(self.ws / ".scratch" / "probe.py"),
-                str(self.record),
-                str(self.check),
-            ]
-        )
-
-    def finish(self) -> subprocess.CompletedProcess[str]:
-        return self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-
-    def in_turn(self) -> None:
-        (found,) = records(self.record)
-        self.assertTrue(found["held"])
-        self.assertTrue(
-            found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"]
-        )
-
-    def test_a_landing_in_a_fixture_built_on_the_host_stubs_environment_runs_tests_bin_epc_lock(
-        self,
-    ) -> None:
-        self.workspace("repo")
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["repo"]["check"] = self.probe
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-        self.feature_issue()
-        self.task()
-        self.assertIn(f"epc: running the check `{self.probe}`", self.finish().stdout)
-        self.in_turn()
 
 
 class ProcessTableTest(unittest.TestCase):

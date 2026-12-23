@@ -85,6 +85,9 @@ class PilotCase(StepsCase):
             "no_proxy": "127.0.0.1,localhost",
         }
 
+    def next_env(self) -> dict[str, str]:
+        return self.pushing()
+
     def epc(
         self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
@@ -174,27 +177,26 @@ class PilotCase(StepsCase):
 
 
 class RunTest(PilotCase):
-    def test_epc_autopilot_runs_each_due_step_that_needs_no_judgement_one_at_a_time_and_prints_one_line_for_each_step_it_ran(
+    def test_epc_autopilot_runs_each_due_step_once_and_prints_one_line_for_each_step_it_ran(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.host.epic(REPO, 33, (REPO, 12))
-        self.advance(fetch=False)
-        run = self.pilot()
-        self.assertEqual(
-            run.ran(), ["epc sync", "epc epic refresh 33", "epc worktree merge --clean-only feat/x"]
-        )
-        self.assertEqual([line for line in run.lines if not line.startswith("ran `")], [])
-        self.assertEqual(self.next(), [])
-
-    def test_epc_autopilot_plans_again_after_each_step_after_the_sync_that_fetches_a_moved_base_it_runs_the_clean_merge_that_base_calls_for_in_the_pr_next_to_merge(
-        self,
-    ) -> None:
-        checkout, _ = self.make("feat/x", 12, pull=13)
         sha = self.advance(fetch=False)
         run = self.pilot()
-        self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
-        self.assertTrue(self.contains("feat/x", sha))
+        head = git("rev-parse", "feat/x", cwd=self.primary)
+        with self.subTest("each due step, one line each"):
+            self.assertEqual(
+                run.ran(),
+                ["epc sync", "epc epic refresh 33", "epc worktree merge --clean-only feat/x"],
+            )
+            self.assertEqual([line for line in run.lines if not line.startswith("ran `")], [])
+            self.assertTrue(self.contains("feat/x", sha))
+            self.assertEqual(self.next(), [])
+        with self.subTest("a second run changes nothing"):
+            second = self.pilot()
+            self.assertEqual((second.ran(), second.lines), ([], []))
+            self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
     def test_epc_autopilot_takes_a_clean_base_move_and_the_head_of_a_ready_pr_ahead_into_the_owned_draft_pr_next_to_merge_one_merge_at_a_time(
         self,
@@ -229,7 +231,7 @@ class RunTest(PilotCase):
         self.assertNotIn("epc worktree merge --clean-only feat/y", run.ran())
         self.assertFalse(self.contains("feat/y", moved))
 
-    def test_epc_autopilot_merges_nothing_into_an_owned_draft_pr_behind_another_draft_and_prints_its_conflict_with_its_base_as_epc_next_does(
+    def test_epc_autopilot_runs_no_merge_beside_the_conflict_of_a_draft_pr_behind_another(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -237,31 +239,14 @@ class RunTest(PilotCase):
         self.epic(("repo", 12), ("repo", 14))
         sha = self.advance(name="feat-y.txt")
         run = self.pilot()
-        wanted = [line for line in self.next() if line.startswith("feat/y: ")]
-        self.assertEqual(len(wanted), 1)
-        self.assertIn(wanted[0], run.lines)
-        self.assertEqual(run.ran(), [])
-        self.assertFalse(self.contains("feat/y", sha))
-
-    def test_epc_autopilot_runs_no_step_that_needs_judgement_and_prints_it_as_epc_next_does(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        before = git("rev-parse", "feat/x", cwd=self.primary)
-        self.advance(name="feat-x.txt")
-        run = self.pilot()
-        self.assertEqual(run.lines, self.next())
-        self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), before)
-
-    def test_epc_autopilot_runs_no_merge_while_it_holds_a_line_for_the_orchestrator(self) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.make("feat/y", 14, pull=15)
-        self.epic(("repo", 12), ("repo", 14))
-        sha = self.advance(name="feat-y.txt")
-        run = self.pilot()
-        self.assertEqual(len([line for line in run.lines if line.startswith("feat/y: ")]), 1)
-        self.assertEqual(run.ran(), [])
-        self.assertFalse(self.contains("feat/x", sha))
+        with self.subTest("the conflict is printed as epc next prints it"):
+            wanted = [line for line in self.next() if line.startswith("feat/y: ")]
+            self.assertEqual(len(wanted), 1)
+            self.assertEqual([line for line in run.lines if line.startswith("feat/y: ")], wanted)
+        with self.subTest("nothing is merged into either draft"):
+            self.assertEqual(run.ran(), [])
+            self.assertFalse(self.contains("feat/y", sha))
+            self.assertFalse(self.contains("feat/x", sha))
 
 
 class ExitTest(PilotCase):
@@ -350,10 +335,12 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
+        before = git("rev-parse", "feat/x", cwd=self.primary)
         self.advance(name="feat-x.txt")
         run = self.pilot(polls=4)
         self.assertEqual(run.status, None)
         self.assertEqual(run.lines, self.next())
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), before)
 
     def test_epc_autopilot_prints_a_mismatch_its_epc_sync_names_once_and_exits(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -574,17 +561,6 @@ class StateTest(PilotCase):
         run = self.pilot(lambda: sha.append(self.advance(fetch=False)), polls=2)
         self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
         self.assertTrue(self.contains("feat/x", sha[0]))
-
-    def test_epc_autopilot_run_twice_over_one_state_makes_each_change_once(self) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
-        self.advance(fetch=False)
-        first = self.pilot()
-        head = git("rev-parse", "feat/x", cwd=self.primary)
-        second = self.pilot()
-        self.assertEqual(len(first.ran()), 3)
-        self.assertEqual((second.ran(), second.lines), ([], []))
-        self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
     def test_a_second_epc_autopilot_in_a_workspace_refuses_in_one_line_naming_epc_watch_and_one_in_another_workspace_runs(
         self,
