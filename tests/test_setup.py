@@ -656,7 +656,7 @@ class SetupTest(FolderTest):
         self.assertIn(f"found: {app}, a lone clone\n", out)
         self.assertIn(f"  move {app} to {app / 'main' / 'app'}\n", out)
         self.assertIn(
-            f"  move the linked worktree {beside} to {app / 'feat-beside' / 'app'}\n", out
+            f"  move the linked worktree {beside} to {app / 'feat/beside' / 'app'}\n", out
         )
 
     def test_epc_setup_in_a_linked_worktree_outside_a_workspace_prints_epc_setup_in_its_primary_checkout(
@@ -1266,10 +1266,18 @@ class ApplyTest(FolderTest):
         ws = self.folder("ws")
         run(EPC, "init", cwd=ws, env=self.env)
         self.apply(url_answers(str(self.remote())), ws)
-        (ws / "feat-x" / "app" / ".git").mkdir(parents=True)
+        git(
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/x",
+            ws / "feat/x" / "app",
+            cwd=ws / "main" / "app",
+        )
         (ws / "notes.txt").write_text("x\n")
         before = snapshot(ws)
-        for entry in ("main", "feat-x", "AGENTS.md", ".epicycle"):
+        for entry in ("main", "feat", "AGENTS.md", ".epicycle"):
             for mode in ("--plan", "--apply"):
                 with self.subTest(entry=entry, mode=mode):
                     fix = "name one of notes.txt" if mode == "--plan" else "run `epc setup --plan`"
@@ -1411,7 +1419,7 @@ class ApplyTest(FolderTest):
         self.assertWorkspace(app, "app")
         self.assertFalse(beside.exists())
         self.assertEqual(
-            git("branch", "--show-current", cwd=app / "feat-beside" / "app"), "feat/beside"
+            git("branch", "--show-current", cwd=app / "feat/beside" / "app"), "feat/beside"
         )
 
     def test_epc_setup_apply_converts_a_bare_repo_in_place_into_a_primary_checkout(self) -> None:
@@ -1640,7 +1648,7 @@ class WorkspaceTestCase(KitTest):
         self.host.pull(repo, number, "alice", head=setup.FEATURE, title="adopt", sha=sha, **fields)
 
     def task_branch(self, repo: str, task: str, installed: bool = True) -> Path:
-        path = self.ws / ".tasks" / "chore-epicycle" / f"{repo}-{task}" / repo
+        path = self.ws / ".tasks" / "chore/epicycle" / f"{repo}-{task}" / repo
         git(
             "worktree",
             "add",
@@ -1690,7 +1698,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self,
     ) -> None:
         lib = self.unmanaged("lib")
-        task = self.ws / ".tasks" / "feat-docs" / "1" / "lib"
+        task = self.ws / ".tasks" / "feat/docs" / "1" / "lib"
         git("worktree", "add", "-q", "-b", "task/feat/docs/1", task, cwd=lib)
         out = self.setup(cwd=task).splitlines()
         self.assertEqual(out[0], f"found: {self.ws}, a workspace")
@@ -2608,7 +2616,7 @@ class AdoptTestCase(WorkspaceTestCase):
 
     def task(self, name: str, task: str) -> Path:
         folder = task if task == worktree.MERGE_TASK else f"{name}-{task}"
-        return self.ws / ".tasks" / "chore-epicycle" / folder / name
+        return self.ws / ".tasks" / "chore/epicycle" / folder / name
 
     def issue(self, repo: str = "alice/lib", number: int = 1) -> Json:
         return self.host.issues[repo][number]
@@ -2790,7 +2798,7 @@ class AdoptTest(AdoptTestCase):
                 self.assertEqual(git("status", "--porcelain", cwd=self.task(name, "1.1")), "")
         with self.subTest("the task folders"):
             self.assertEqual(
-                sorted(path.name for path in (self.ws / ".tasks" / "chore-epicycle").iterdir()),
+                sorted(path.name for path in (self.ws / ".tasks" / "chore/epicycle").iterdir()),
                 ["lib-1.1", "web-1.1"],
             )
 
@@ -2974,8 +2982,8 @@ class AdoptTest(AdoptTestCase):
         lib = self.adoptable("lib")
         web = self.adoptable("web", default="develop")
         self.apply(adopting("lib,web"))
-        self.assertTrue((self.ws / "chore-epicycle" / "web" / "develop.txt").is_file())
-        self.assertFalse((self.ws / "chore-epicycle" / "lib" / "develop.txt").exists())
+        self.assertTrue((self.ws / "chore/epicycle" / "web" / "develop.txt").is_file())
+        self.assertFalse((self.ws / "chore/epicycle" / "lib" / "develop.txt").exists())
         self.assertEqual(git("config", "branch.chore/epicycle.epicycleBase", cwd=web), "develop")
         self.assertEqual(
             git("rev-parse", "chore/epicycle", cwd=lib), git("rev-parse", "main", cwd=lib)
@@ -3543,7 +3551,7 @@ class FinishTest(AdoptTestCase):
         self.finished("lib")
         self.close("lib", 2)
         lib = self.ws / "main" / "lib"
-        git("worktree", "remove", "--force", self.ws / "chore-epicycle" / "lib", cwd=lib)
+        git("worktree", "remove", "--force", self.ws / "chore/epicycle" / "lib", cwd=lib)
         git("branch", "-q", "-D", "chore/epicycle", cwd=lib)
         self.assertNotEqual(
             git("rev-parse", "--verify", "-q", "refs/remotes/origin/chore/epicycle", cwd=lib), ""
@@ -3582,12 +3590,12 @@ class FinishTest(AdoptTestCase):
                 result.stdout,
             )
         with self.subTest("the ended repo's worktrees and branches go"):
-            self.assertFalse((self.ws / "chore-epicycle" / "web").exists())
+            self.assertFalse((self.ws / "chore/epicycle" / "web").exists())
             self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
         with self.subTest("the other repo's adoption stays"):
             self.assertIn("- [x] lib#1.1 Adopt the epicycle workflow: ", self.issue()["body"])
             self.assertEqual(self.issue()["state"], "open")
-            self.assertTrue((self.ws / "chore-epicycle" / "lib").exists())
+            self.assertTrue((self.ws / "chore/epicycle" / "lib").exists())
         with self.subTest("the remote branch's deletion is the user's"):
             self.assertEqual(
                 self.items(result, "user"),
@@ -3671,7 +3679,7 @@ class FinishTest(AdoptTestCase):
         data["repos"]["lib"]["checkout"] = {"teardown": f"pwd >> {log}"}
         self.write_config(data)
         self.apply(adopting("lib"))
-        feature = self.ws / "chore-epicycle"
+        feature = self.ws / "chore/epicycle"
         (feature / "lib" / "scratch.txt").write_text("uncommitted\n")
         self.assertTrue((feature / "consumer" / ".git").exists())
         self.assertTrue((self.task("lib", "1.1").parent / "consumer" / ".git").exists())
@@ -3681,9 +3689,9 @@ class FinishTest(AdoptTestCase):
             [self.task("lib", "1.1"), feature / "lib"],
         )
         self.assertFalse(feature.exists())
-        self.assertFalse((self.ws / ".tasks" / "chore-epicycle").exists())
+        self.assertFalse((self.ws / ".tasks" / "chore/epicycle").exists())
         listed = git("worktree", "list", "--porcelain", cwd=self.primary)
-        self.assertNotIn("chore-epicycle", listed)
+        self.assertNotIn("chore/epicycle", listed)
         self.assertEqual(
             git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "lib"), ""
         )
@@ -3717,7 +3725,7 @@ class FinishTest(AdoptTestCase):
     ) -> None:
         self.adoptable("lib")
         self.apply(adopting("lib"))
-        feature = self.ws / "chore-epicycle" / "lib"
+        feature = self.ws / "chore/epicycle" / "lib"
         git("switch", "-q", "-c", "feat/precious", cwd=feature)
         result = self.end("lib", ok=False)
         self.assertIn(
@@ -3774,7 +3782,7 @@ class FinishTest(AdoptTestCase):
         self.assertNotEqual(git("branch", "--list", "task/*", cwd=web), "")
         result = self.end("web")
         self.assertFalse(self.task("web", "1.1").exists())
-        self.assertFalse((self.ws / "chore-epicycle" / "web").exists())
+        self.assertFalse((self.ws / "chore/epicycle" / "web").exists())
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
         self.assertNotIn("delete", result.stdout)
         self.assertNotIn("action items:", result.stdout)
@@ -3810,8 +3818,8 @@ class FinishTest(AdoptTestCase):
         self.merge("lib", 2)
         result = self.apply(adopting("lib", lib="true"))
         self.assertIn("run: epc sync", self.ran(result))
-        self.assertFalse((self.ws / "chore-epicycle").exists())
-        self.assertFalse((self.ws / ".tasks" / "chore-epicycle").exists())
+        self.assertFalse((self.ws / "chore/epicycle").exists())
+        self.assertFalse((self.ws / ".tasks" / "chore/epicycle").exists())
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=lib), "")
 
     def test_epc_setup_end_rerun_after_a_fix_task_peers_teardown_failed_removes_that_folder(
@@ -4011,7 +4019,7 @@ class FinishTest(AdoptTestCase):
 
     def without_feature_branch(self, name: str) -> None:
         primary = self.ws / "main" / name
-        git("worktree", "remove", "--force", self.ws / "chore-epicycle" / name, cwd=primary)
+        git("worktree", "remove", "--force", self.ws / "chore/epicycle" / name, cwd=primary)
         git("branch", "-q", "-D", "chore/epicycle", cwd=primary)
 
     def test_epc_setup_plan_and_apply_for_an_open_adoptions_repo_with_no_pr_whose_origin_holds_chore_epicycle_name_the_deletion_item(
@@ -4229,7 +4237,7 @@ class RefusedWriteTest(AdoptTestCase):
         )
         self.assertNotIn("adoption ended", self.issue("alice/web")["body"])
         self.assertEqual(self.host.pulls["alice/web"][2]["state"], "open")
-        self.assertTrue((self.ws / "chore-epicycle" / "web").exists())
+        self.assertTrue((self.ws / "chore/epicycle" / "web").exists())
 
     def test_epc_setup_end_of_a_repo_whose_prs_went_unread_prints_one_line_naming_the_reason_and_the_rerun_and_writes_nothing(
         self,
@@ -4267,7 +4275,7 @@ class RefusedWriteTest(AdoptTestCase):
             "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
             self.issue("alice/web")["body"],
         )
-        self.assertFalse((self.ws / "chore-epicycle" / "web").exists())
+        self.assertFalse((self.ws / "chore/epicycle" / "web").exists())
         self.assertEqual(
             git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "web"), ""
         )
@@ -4289,7 +4297,7 @@ class DoctorLineTest(unittest.TestCase):
         with mock.patch.object(doctor, "repo_settings", return_value=(None, "alice/app", found)):
             settings = doctor.settings_lines(ws, "app", "main/app", {})
         with mock.patch.object(
-            layout, "moved_worktrees", return_value=[(root / "feat-x" / "app", "/elsewhere")]
+            layout, "moved_worktrees", return_value=[(root / "feat/x" / "app", "/elsewhere")]
         ):
             moved = doctor.moved_worktrees(ws, "app", "main/app")
         stale = types.SimpleNamespace(stale=("CLAUDE.md, which differs",), notes=())

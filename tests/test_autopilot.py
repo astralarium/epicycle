@@ -270,7 +270,7 @@ class ExitTest(PilotCase):
         self.assertEqual(run.status, 0)
         self.assertEqual(run.lines[0], "owner/repo#13 pr merged: merged")
         self.assertEqual(run.ran(), ["epc sync"])
-        self.assertFalse((self.ws / "feat-x").exists())
+        self.assertFalse((self.ws / "feat/x").exists())
         self.assertTrue(run.lines[-1].startswith("since "))
 
     def test_epc_autopilot_prints_a_change_the_host_made_while_a_merge_ran_runs_no_further_merge_and_exits(

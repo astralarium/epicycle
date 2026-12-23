@@ -43,7 +43,7 @@ class CheckBaseTest(unittest.TestCase):
             cwd=self.primary,
         )
         self.ahead = self.commit(self.primary)
-        self.feature = self.worktree(self.ws / "feat-x" / "app", "-b", "feat/x", "main")
+        self.feature = self.worktree(self.ws / "feat/x" / "app", "-b", "feat/x", "main")
         git("config", "branch.feat/x.epicycleBase", "main", cwd=self.primary)
         self.head = self.commit(self.feature)
 
@@ -67,7 +67,7 @@ class CheckBaseTest(unittest.TestCase):
 
     def test_a_task_worktree_measures_from_its_feature_on_a_branch_or_detached(self) -> None:
         task = self.worktree(
-            self.ws / ".tasks" / "feat-x" / "app-1.1" / "app", "-b", "task/feat/x/app-1.1", "feat/x"
+            self.ws / ".tasks" / "feat/x" / "app-1.1" / "app", "-b", "task/feat/x/app-1.1", "feat/x"
         )
         self.commit(task)
         self.assertEqual(self.base(task), self.head)
@@ -75,7 +75,7 @@ class CheckBaseTest(unittest.TestCase):
         self.assertEqual(self.base(task), self.head)
 
     def test_a_feature_worktree_measures_from_its_base_on_origin_else_the_local_one(self) -> None:
-        stacked = self.worktree(self.ws / "feat-y" / "app", "-b", "feat/y", "feat/x")
+        stacked = self.worktree(self.ws / "feat/y" / "app", "-b", "feat/y", "feat/x")
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=self.primary)
         self.commit(stacked)
         self.assertEqual(self.base(stacked), self.head)

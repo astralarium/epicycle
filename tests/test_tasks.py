@@ -447,10 +447,10 @@ class TaskStartCase(TaskCase):
     def started(self, body: str = BODY) -> Path:
         self.feature(body)
         self.epc("worktree", "add", "feat/x")
-        return self.ws / "feat-x" / "repo"
+        return self.ws / "feat/x" / "repo"
 
     def checkout(self, task: str = "repo#12.2", branch: str = "feat/x") -> Path:
-        return self.ws / ".tasks" / branch.replace("/", "-") / task.replace("#", "-") / "repo"
+        return self.ws / ".tasks" / branch / task.replace("#", "-") / "repo"
 
     def no_task(self) -> None:
         self.assertFalse((self.ws / ".tasks").exists())
@@ -574,7 +574,7 @@ class TaskStartTest(TaskStartCase):
         self.refused(
             "start",
             "repo#12.2",
-            said=f"feat/x of repo has no feature worktree at {self.ws / 'feat-x' / 'repo'}; run "
+            said=f"feat/x of repo has no feature worktree at {self.ws / 'feat/x' / 'repo'}; run "
             "`epc worktree add 12`",
         )
         self.no_task()
@@ -625,7 +625,7 @@ class TaskStartTest(TaskStartCase):
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "repo")
         self.assertEqual(listed.count("branch refs/heads/task/feat/x/repo-12.2"), 1)
 
-    def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back_a_registered_task_worktree_whose_folder_was_deleted_included(
+    def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back(
         self,
     ) -> None:
         self.started()
@@ -635,12 +635,34 @@ class TaskStartTest(TaskStartCase):
         git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
-        shutil.rmtree(self.ws / ".tasks")
-        self.epc("task", "start", "repo#12.2")
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
         )
+
+    def test_epc_task_start_refuses_a_task_worktree_whose_folder_is_gone_keeping_its_record(
+        self,
+    ) -> None:
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        primary, checkout = self.ws / "main" / "repo", self.checkout()
+        moved = self.ws / "elsewhere"
+        checkout.rename(moved)
+        records = git("worktree", "list", "--porcelain", cwd=primary)
+        commands = (
+            f"git -C {primary} worktree repair",
+            f"git -C {primary} worktree remove {checkout}",
+        )
+        view = self.epc("task", "view", "repo#12.2").stdout
+        for said in (
+            self.epc("task", "start", "repo#12.2", ok=False).stderr,
+            self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False).stderr,
+            next(line for line in view.splitlines() if line.startswith("worktree: none; ")),
+        ):
+            for command in commands:
+                self.assertIn(command, said)
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
+        git("worktree", "repair", moved, cwd=primary)
+        self.assertEqual(git("branch", "--show-current", cwd=moved), "task/feat/x/repo-12.2")
 
     def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(
         self,
@@ -652,13 +674,14 @@ class TaskStartTest(TaskStartCase):
         peer = self.checkout().parent / "lib"
         self.assertTrue((peer / ".git").exists())
         shutil.rmtree(self.ws / ".tasks")
+        git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
         )
         self.assertEqual(
             git("rev-parse", "HEAD", cwd=peer),
-            git("rev-parse", "HEAD", cwd=self.ws / "feat-x" / "lib"),
+            git("rev-parse", "HEAD", cwd=self.ws / "feat/x" / "lib"),
         )
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "lib")
         self.assertEqual(listed.count(f"worktree {peer.resolve()}"), 1)
@@ -840,7 +863,7 @@ class TaskTakeTest(TaskStartCase):
         self.held(BODY)
         self.start("repo#12.2")
         head = self.commit(self.checkout(), "wip")
-        shutil.rmtree(self.ws / ".tasks")
+        git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.start("repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), STARTED)
@@ -1436,7 +1459,7 @@ class TaskCancelTest(TaskStartCase):
             run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"
         )
         self.assertEqual(sorted({path for path, _ in self.host.writes}), [ISSUE])
-        self.assertTrue((self.ws / "feat-x" / "repo" / ".git").exists())
+        self.assertTrue((self.ws / "feat/x" / "repo" / ".git").exists())
 
     def test_epc_task_cancel_drops_the_tasks_uncommitted_and_committed_work_printing_its_head(
         self,
@@ -1448,6 +1471,16 @@ class TaskCancelTest(TaskStartCase):
         self.assertIn(f"epc: dropping task/feat/x/repo-12.2 of repo at {head}\n", run.stdout)
         self.no_task()
         self.assertEqual(git("cat-file", "-t", head, cwd=self.ws / "main" / "repo"), "commit")
+
+    def test_epc_task_cancel_keeps_the_record_of_another_worktree_moved_with_mv(self) -> None:
+        self.cancelled()
+        primary, moved = self.ws / "main" / "repo", self.ws / "elsewhere"
+        self.epc("worktree", "add", "feat/y")
+        (self.ws / "feat/y" / "repo").rename(moved)
+        self.cancel("repo#12.2", "--reason", "x")
+        self.no_task()
+        git("worktree", "repair", str(moved), cwd=primary)
+        self.assertEqual(git("branch", "--show-current", cwd=moved), "feat/y")
 
     def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(
         self,
@@ -1560,7 +1593,7 @@ class TaskCancelTest(TaskStartCase):
     def patch(self, state: str | None) -> None:
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
-        feature = self.ws / "fix-y" / "repo"
+        feature = self.ws / "fix/y" / "repo"
         self.commit(feature, "fix: y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
@@ -1580,7 +1613,7 @@ class TaskCancelTest(TaskStartCase):
     ) -> None:
         self.patch("closed")
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
-        self.assertFalse((self.ws / "fix-y").exists())
+        self.assertFalse((self.ws / "fix/y").exists())
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertEqual(
             git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main"
@@ -1610,7 +1643,7 @@ class TaskCancelTest(TaskStartCase):
 
     def test_epc_task_cancel_of_a_patch_refuses_naming_the_fix_and_removes_nothing(self) -> None:
         self.patch("closed")
-        sha = git("rev-parse", "HEAD", cwd=self.ws / "fix-y" / "repo")
+        sha = git("rev-parse", "HEAD", cwd=self.ws / "fix/y" / "repo")
         cancel = ("cancel", "repo#0.1", "fix/y", "--reason", "x")
 
         def holding(state: str, merged: bool = False) -> None:
@@ -1627,7 +1660,7 @@ class TaskCancelTest(TaskStartCase):
 
         def unchanged() -> None:
             self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
-            self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
+            self.assertTrue((self.ws / "fix/y" / "repo" / ".git").exists())
             self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
             self.assertEqual(self.host.writes, [])
 
@@ -1665,7 +1698,7 @@ class TaskCancelTest(TaskStartCase):
         self.patch(None)
         self.cancel("repo#0.1", "--reason", "x")
         self.assertFalse((self.ws / ".tasks").exists())
-        self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
+        self.assertTrue((self.ws / "fix/y" / "repo" / ".git").exists())
         self.assertEqual(
             git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "fix/y\nmain"
         )
@@ -1707,11 +1740,11 @@ class TaskCancelTest(TaskStartCase):
         run = self.cancel("repo#0.1", "--reason", "x", ok=False)
         self.assertIn("then run `epc task cancel repo#0.1 fix/y --reason x` again", run.stderr)
         self.assertFalse((self.ws / ".tasks").exists())
-        self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
+        self.assertTrue((self.ws / "fix/y" / "repo" / ".git").exists())
         flag.unlink()
         run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
         self.assertIn("owner/repo#40: holds the comment x\n", run.stdout)
-        self.assertFalse((self.ws / "fix-y").exists())
+        self.assertFalse((self.ws / "fix/y").exists())
         self.assertEqual(
             [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
             ["x"],

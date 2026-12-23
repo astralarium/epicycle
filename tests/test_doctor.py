@@ -38,7 +38,7 @@ def tearDownModule() -> None:
 
 class DoctorTest(KitTest):
     def task(self, path: Path, branch: str = "feat/x", task: str = "1.1") -> Path:
-        folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
+        folder = path.parent.parent / ".tasks" / branch / task / path.name
         git(
             "-c",
             "core.hooksPath=/dev/null",

@@ -199,7 +199,7 @@ def workspace(root: Path, version: str, commit: str | None = None, **primary: An
         "-q",
         "-b",
         "feat/data",
-        root / "feat-data" / "app",
+        root / "feat/data" / "app",
         cwd=root / "main" / "app",
     )
     git(
@@ -208,7 +208,7 @@ def workspace(root: Path, version: str, commit: str | None = None, **primary: An
         "-q",
         "-b",
         "task/feat/data/1.1",
-        root / ".tasks" / "feat-data" / "1.1" / "app",
+        root / ".tasks" / "feat/data" / "1.1" / "app",
         "feat/data",
         cwd=root / "main" / "app",
     )
@@ -261,10 +261,10 @@ class BootstrapTest(unittest.TestCase):
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.9.0"])
         self.assertEqual(
-            self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"),
+            self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat/data" / "1.1" / "app" / "src"),
             "v0.9.0 doctor -v\n",
         )
-        for where in (ws, ws / "main" / "app" / "src", ws / "feat-data" / "app", ws / ".tasks"):
+        for where in (ws, ws / "main" / "app" / "src", ws / "feat/data" / "app", ws / ".tasks"):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("worktree", "list", cwd=where), "v0.9.0 worktree list\n")
 
@@ -323,8 +323,8 @@ class BootstrapTest(unittest.TestCase):
         ws = workspace(self.dir / "ws", "v0.10.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
         for where in (
             ws / "main" / "app",
-            ws / "feat-data" / "app" / "src",
-            ws / ".tasks" / "feat-data" / "1.1" / "app",
+            ws / "feat/data" / "app" / "src",
+            ws / ".tasks" / "feat/data" / "1.1" / "app",
         ):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(
@@ -378,7 +378,7 @@ class BootstrapTest(unittest.TestCase):
         for command in (("hook", "pre-commit"), ("doctor",)):
             with self.subTest(command=command[0]):
                 self.assertEqual(
-                    self.epc(*command, cwd=ws / "feat-data" / "app" / "src"),
+                    self.epc(*command, cwd=ws / "feat/data" / "app" / "src"),
                     f"v0.9.0 {' '.join(command)}\n",
                 )
 
@@ -398,7 +398,7 @@ class BootstrapTest(unittest.TestCase):
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(
-            self.epc("hook", "pre-commit", cwd=ws / "feat-data" / "app" / "src"),
+            self.epc("hook", "pre-commit", cwd=ws / "feat/data" / "app" / "src"),
             "v0.9.0 hook pre-commit\n",
         )
 
@@ -406,7 +406,7 @@ class BootstrapTest(unittest.TestCase):
         self,
     ) -> None:
         ws = workspace(self.dir / "ws", "main", kit="working tree")
-        task = ws / ".tasks" / "feat-data" / "1.1" / "app"
+        task = ws / ".tasks" / "feat/data" / "1.1" / "app"
         (task / "epicycle.json").unlink()
         (task / "lib" / "release").write_text("task tree\n")
         self.offline()
@@ -423,7 +423,7 @@ class BootstrapTest(unittest.TestCase):
             for where in (
                 ws,
                 ws / "main" / "app" / "src",
-                ws / ".tasks" / "feat-data" / "1.1" / "app" / "src",
+                ws / ".tasks" / "feat/data" / "1.1" / "app" / "src",
             ):
                 with self.subTest(command=command[0], where=str(where.relative_to(ws))):
                     self.assertEqual(
@@ -433,7 +433,7 @@ class BootstrapTest(unittest.TestCase):
 
     def test_epc_hook_in_a_checkout_of_the_kit_runs_that_checkouts_working_tree(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0", kit="kit main")
-        feature = ws / "feat-data" / "app"
+        feature = ws / "feat/data" / "app"
         (feature / "lib" / "release").write_text("kit feature\n")
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=feature / "src"), "kit feature hook pre-commit\n"
@@ -459,7 +459,7 @@ class BootstrapTest(unittest.TestCase):
 
     def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        for where in (ws / ".tasks" / "feat-data" / "1.1" / "app" / "src", self.outside):
+        for where in (ws / ".tasks" / "feat/data" / "1.1" / "app" / "src", self.outside):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("where", "..", cwd=where), f"{where.parent}\n")
 
@@ -476,7 +476,7 @@ class BootstrapTest(unittest.TestCase):
         self,
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        for where in (ws, ws / ".tasks" / "feat-data" / "1.1" / "app"):
+        for where in (ws, ws / ".tasks" / "feat/data" / "1.1" / "app"):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("setup", "--plan", cwd=where), "v0.10.0 setup --plan\n")
         self.assertEqual(self.versions(ws), [])
@@ -1000,7 +1000,7 @@ class PackageTest(unittest.TestCase):
         outside.mkdir()
         ws = workspace(self.dir / "epc", "v0.9.0")
         for cwd, expected in (
-            (ws / "feat-data" / "app", "v0.9.0 doctor -v\n"),
+            (ws / "feat/data" / "app", "v0.9.0 doctor -v\n"),
             (outside, "v0.10.0 doctor -v\n"),
         ):
             with self.subTest(cwd=cwd.name):

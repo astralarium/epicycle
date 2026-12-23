@@ -1376,13 +1376,16 @@ def movable(state: State) -> list[str]:
     if state.kind != WORKSPACE:
         return state.others
     assert state.workspace is not None
-    repos = state.workspace.repos
+    root = state.workspace.root.resolve()
+    held = {
+        found.root.relative_to(root).parts[0]
+        for found in layout.checkouts(state.workspace)
+        if found.root is not None
+    }
     return [
         name
         for name in entries(state.folder)
-        if not name.startswith(".")
-        and name not in OWN
-        and not any((state.folder / name / repo / ".git").exists() for repo in repos)
+        if not name.startswith(".") and name not in OWN and name not in held
     ]
 
 
