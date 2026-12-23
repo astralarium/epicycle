@@ -224,6 +224,11 @@ and `epc pr ready` a PR head's.
 The user's override `git push --no-verify` skips `pre-push` and its Git LFS upload.
 Git LFS is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
 
+When it writes the shims, and after a `checkout.setup` or a check,
+`epc` unsets a `core.hooksPath` of the repo's own that turns them aside,
+so the work of the hooks it named belongs in `check.commit`;
+a repo without `epicycle.json` keeps its value.
+
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).

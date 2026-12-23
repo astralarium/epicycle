@@ -1225,6 +1225,20 @@ class CheckTurnTest(TurnCase):
                 self.assertIn(".husky/_", result.stdout)
                 self.assertEqual(self.branch_config("core.hooksPath", checkout), "")
 
+    def test_a_core_hookspath_that_cannot_be_unset_leaves_the_checks_own_result(self) -> None:
+        checkout = self.standalone({"check": "true"})
+        lock = checkout / ".git" / "config.lock"
+        for status in (0, 1):
+            with self.subTest(status=status):
+                check = f"git config core.hooksPath .husky/_; : >{lock}; exit {status}"
+                (checkout / "epicycle.json").write_text(json.dumps({"check": check}))
+                result = self.epc("check", cwd=checkout, check=False)
+                lock.unlink()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(f"git -C {checkout} config --local --unset-all", result.stderr)
+                self.assertEqual(f"(exit {status})" in result.stderr, bool(status), result.stderr)
+
     def test_epc_check_interrupted_in_its_turn_ends_the_check_before_another_request_gets_the_turn(
         self,
     ) -> None:

@@ -1830,9 +1830,16 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
     _, setup = adopt_commands(data)
     setup = None if answers.skips_setup(repo.name) else setup
     try:
-        code = run_shell(setup, path) if setup else 0
-    finally:
-        hooks.keep_shims(path)
+        code = (
+            workspace.run_keeping_shims(
+                path, lambda: run_shell(setup, path), lambda status: status == 0
+            )
+            if setup
+            else 0
+        )
+    except workspace.Failure:
+        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        raise
     if code:
         workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(SETUP_FAILED.format(name=repo.name, command=setup, code=code))

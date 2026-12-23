@@ -3040,6 +3040,20 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, setup_command))
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
+    def test_epc_setup_restores_epicycle_json_where_core_hookspath_cannot_be_unset_after_the_setup(
+        self,
+    ) -> None:
+        self.adoptable("lib")
+        setup_command = (
+            'git config core.hooksPath .husky/_; : >"$(git rev-parse --git-common-dir)/config.lock"'
+        )
+        result = self.apply(
+            {"repos": {"lib": {"adopt": {"checkout": {"setup": setup_command}}}}}, ok=False
+        )
+        self.assertIn("--unset-all core.hooksPath", result.stderr)
+        task = self.task("lib", "1.1")
+        self.assertNotIn("core.hooksPath", (task / "epicycle.json").read_text())
+
     def test_epc_setup_apply_stops_at_a_failing_checkout_setup_with_the_one_line_naming_the_command_its_exit_status_and_skip_setup_the_task_worktree_clean(
         self,
     ) -> None:

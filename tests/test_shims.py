@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -21,6 +23,7 @@ BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 KIT_PATHS = ("bin", "hooks", "lib", "blocks")
 NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
 sys.path.insert(0, str(LIB))
+from epicycle import config  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
@@ -463,6 +466,78 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(problems(), [])
         self.write_shims(main)
         self.assertEqual(problems(), [])
+
+    def test_a_core_hookspath_of_a_worktree_or_an_included_file_is_named_with_its_own_fix(
+        self,
+    ) -> None:
+        main = self.workspace() / "main" / "app"
+        self.write_shims(main)
+        included = self.hooks_dir(main).parent / "extra"
+        included.write_text("[core]\n\thooksPath = /included\n")
+
+        def problems() -> list[str]:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                return kit_hooks.shim_problems(main)
+
+        self.git("config", "include.path", included, cwd=main)
+        (named,) = problems()
+        self.assertIn(str(included), named)
+        self.assertNotIn("run `", named)
+        self.git("config", "--unset", "include.path", cwd=main)
+        self.git("config", "extensions.worktreeConfig", "true", cwd=main)
+        self.git("config", "--worktree", "core.hooksPath", "/of-the-worktree", cwd=main)
+        (named,) = problems()
+        subprocess.run(
+            named.partition("run `")[2].rstrip("`"), shell=True, check=True, env=self.env
+        )
+        self.assertEqual(problems(), [])
+
+    def test_keeping_the_shims_over_a_users_core_hookspath_sets_the_repos_own_to_the_hooks_folder(
+        self,
+    ) -> None:
+        main = self.workspace() / "main" / "app"
+        personal = self.dir / "gitconfig"
+        personal.write_text("[core]\n\thooksPath = /elsewhere\n")
+        env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
+        self.git("config", "core.hooksPath", ".husky/_", cwd=main)
+        with mock.patch.dict(os.environ, env, clear=True):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                kit_hooks.keep_shims(main)
+        held = self.git("config", "--get", "core.hooksPath", cwd=main, env=env).stdout.strip()
+        self.assertEqual(Path(held), self.hooks_dir(main))
+        for value in (".husky/_", "/elsewhere", held):
+            self.assertIn(value, out.getvalue())
+
+    def test_keeping_the_shims_raises_only_where_a_failed_unset_leaves_the_value(self) -> None:
+        main = self.workspace() / "main" / "app"
+        lock = self.hooks_dir(main).parent / "config.lock"
+
+        def released(_: float) -> None:
+            lock.unlink(missing_ok=True)
+
+        def unset_elsewhere(_: float) -> None:
+            released(_)
+            self.git("config", "--unset", "core.hooksPath", cwd=main)
+
+        for case, meanwhile, raises in (
+            ("a lock released", released, False),
+            ("the value unset by another process", unset_elsewhere, False),
+            ("a lock held", lambda _: None, True),
+        ):
+            with self.subTest(case):
+                lock.unlink(missing_ok=True)
+                self.git("config", "core.hooksPath", ".husky/_", cwd=main)
+                lock.touch()
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    with mock.patch("time.sleep", meanwhile):
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            if raises:
+                                with self.assertRaisesRegex(config.ConfigError, "--unset-all"):
+                                    kit_hooks.keep_shims(main)
+                                continue
+                            kit_hooks.keep_shims(main)
+                held = self.git("config", "--get", "core.hooksPath", cwd=main, check=False)
+                self.assertEqual(held.stdout, "")
 
 
 if __name__ == "__main__":

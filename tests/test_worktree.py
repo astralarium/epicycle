@@ -601,6 +601,18 @@ class WorktreeAddTest(WorktreeTestCase):
         self.refused("feat/x", cwd=self.ws)
         self.assertEqual(self.branch_config("core.hooksPath", main), "")
 
+    def test_a_failing_setup_keeps_its_own_error_where_core_hookspath_cannot_be_unset(
+        self,
+    ) -> None:
+        setup = (
+            'test "$(basename "$(dirname "$PWD")")" = main || { git config core.hooksPath .husky/_; '
+            ': >"$(git rev-parse --git-common-dir)/config.lock"; exit 3; }'
+        )
+        self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
+        error = self.refused("feat/x", cwd=self.ws)
+        self.assertIn("checkout.setup exited 3", error)
+        self.assertIn("--unset-all core.hooksPath", error)
+
     def test_a_setup_in_a_repo_without_epicycle_json_keeps_the_core_hookspath_it_sets(
         self,
     ) -> None:

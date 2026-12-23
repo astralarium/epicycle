@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Literal
+from typing import TypeVar
 from typing import overload
 
 from . import config
@@ -31,6 +32,8 @@ from . import layout
 
 if TYPE_CHECKING:
     from . import provider
+
+R = TypeVar("R")
 
 CONFIG = layout.CONFIG
 # Seconds --fork waits for the host to serve each fork; the first pause between reads,
@@ -143,6 +146,24 @@ def write_config(
     return True
 
 
+def run_keeping_shims(root: str | Path, run: Callable[[], R], passed: Callable[[R], bool]) -> R:
+    """The result of run, a command of the repo's in root, followed by hooks.keep_shims.
+    A failure of keep_shims raises Failure where passed holds for the result;
+    else it is printed, and the command's own failure stands."""
+    good = False
+    try:
+        result = run()
+        good = passed(result)
+        return result
+    finally:
+        try:
+            hooks.keep_shims(root)
+        except config.ConfigError as error:
+            if good:
+                raise Failure(str(error)) from None
+            print(f"epc: {error}", file=sys.stderr, flush=True)
+
+
 def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
@@ -154,11 +175,14 @@ def run_checkout(
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key)
     if command:
-        try:
-            run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
-        finally:
-            if key == "setup":
-                hooks.keep_shims(root)
+
+        def start() -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+
+        if key == "setup":
+            run = run_keeping_shims(root, start, lambda ran: ran.returncode == 0)
+        else:
+            run = start()
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
     return commands
