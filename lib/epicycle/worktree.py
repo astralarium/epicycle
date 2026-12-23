@@ -1634,9 +1634,7 @@ def remove_empty(folder: Path, root: Path) -> None:
     for found in (folder, *folder.parents):
         if found == root or root not in found.parents:
             return
-        try:
-            found.rmdir()
-        except OSError:
+        if not workspace.drop_folder(found):
             return
 
 
