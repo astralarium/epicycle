@@ -1629,15 +1629,28 @@ def misplaced(primary: Path, worktrees: Iterable[Worktree]) -> list[str]:
     return out
 
 
+def drop_folder(folder: Path) -> bool:
+    """Whether folder is gone: absent, or removed as empty.
+    On macOS a folder that holds only Finder's .DS_Store counts as empty."""
+    if folder.is_symlink():
+        return False
+    try:
+        held = list(folder.iterdir())
+        if sys.platform == "darwin" and [entry.name for entry in held] == [".DS_Store"]:
+            held[0].unlink()
+        folder.rmdir()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def remove_emptied(root: Path, worktrees: Iterable[Move], keep: Iterable[Path]) -> None:
     stops = {root, *root.parents, *keep}
     for tree in worktrees:
         folder = tree.source.parent
-        while folder not in stops and folder.is_dir() and not any(folder.iterdir()):
-            try:
-                folder.rmdir()
-            except OSError:
-                break
+        while folder not in stops and folder.is_dir() and drop_folder(folder):
             print(f"epc: removed {folder}, which the moves emptied")
             folder = folder.parent
 
