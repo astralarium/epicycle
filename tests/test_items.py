@@ -482,7 +482,7 @@ class ItemsTest(HostCase):
     def test_epc_pr_view_refuses_a_command_with_no_item(self) -> None:
         run = self.epc("pr", "view")
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("item", run.stderr)
+        self.assertIn("<pr>", run.stderr)
         self.assertEqual(self.host.requests, [])
 
     def test_epc_asks_the_host_once_per_author_and_repo_in_a_run(self) -> None:
@@ -1280,7 +1280,7 @@ class BodyCheckTest(WriteCase):
         )
         self.assertEqual(len(self.patches()), 1)
         self.assertIn(
-            f"epc: {REPO}#7: a peer's change may be lost: it fell between this edit's read and its write, "
+            f"epc: {REPO}#7: another writer's change may be lost: it fell between this edit's read and its write, "
             f"and a newer edit follows; check {REPO}#7\n",
             run.stdout,
         )
@@ -1582,14 +1582,14 @@ class DecideTest(WriteCase):
                 "A",
                 "owner/repo#8 is a PR; epc issue decide takes an issue; run "
                 "`epc plan add <epic> --pr owner/repo#8`, then "
-                f"`epc issue decide <n> a --file {path}`",
+                f"`epc issue decide <issue> a --file {path}`",
             ),
             (f"{REPO}#7", "a", " \n", "is empty; write the Decision's text into"),
             (
                 f"{REPO}#7",
                 " ",
                 "A",
-                "epc issue decide: <name> takes a name; pass epc issue decide <n> <name> "
+                "epc issue decide: <name> takes a name; pass epc issue decide <issue> <name> "
                 "--file <file>\n",
             ),
         ):
@@ -1813,7 +1813,7 @@ class PrBodyTest(WriteCase):
         run = self.write(SECTIONS, item="7", ok=False)
         self.assertEqual(
             run.stderr,
-            f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: run `epc pr body <n> "
+            f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: run `epc pr body <pr> "
             f"--file {path}`\n",
         )
         self.assertEqual(self.host.writes, [])
@@ -2184,7 +2184,7 @@ class ReadyTest(WriteCase):
         run = self.ready("41", "-R", REPO, ok=False)
         self.assertEqual(
             run.stderr,
-            "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: land "
+            "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: finish "
             "a task of owner/repo#12 to open the PR of feat/a; run `epc pr ready 41 -R owner/repo` again once these clear\n",
         )
         self.assertTrue(self.host.pulls[REPO][41]["draft"])
@@ -3078,7 +3078,7 @@ class ReadyRecordsTest(ReviewCase):
         head = self.commit(self.feature, "feat: more", name="more.txt")
         self.checked()
         self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (neither a landed task nor a merge of "
+            f"commits past round 1 of the feature review: {head[:12]} (neither a task commit nor a merge of "
             "main): run `epc review record 13",
             self.ready_refused(),
         )
@@ -3677,7 +3677,7 @@ class GateTest(unittest.TestCase):
     def test_a_patchs_landing_past_the_feature_review_is_named_as_one(self) -> None:
         self.assertEqual(
             review.landed_task(mock.Mock(), mock.Mock(), "repo#0.1"),
-            "repo#0.1, a patch's landing past the feature review",
+            "repo#0.1, a patch's task commit past the feature review",
         )
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(

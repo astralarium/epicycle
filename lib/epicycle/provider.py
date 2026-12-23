@@ -1375,7 +1375,7 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
         found = host.item_page(text.strip())
         if found:
             return (host, *found)
-    raise ValueError(f"{text!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
+    raise ValueError(f"{text!r} names no issue or PR: give <n>, <owner>/<repo>#<n> or its URL")
 
 
 class Session:
@@ -1880,7 +1880,7 @@ class Session:
                 break
             if count == WRITES:
                 print(
-                    f"epc: {item.reference}: a peer's last change stands overwritten after {WRITES} writes; "
+                    f"epc: {item.reference}: another writer's last change stands overwritten after {WRITES} writes; "
                     f"check {item.reference}",
                     flush=True,
                 )
@@ -1903,7 +1903,7 @@ class Session:
             self.get(url, "PATCH", {"body": peer})
         except HostError as error:
             print(
-                f"epc: {reference}: a peer's change stands overwritten: its write-back failed: {error}; "
+                f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
                 f"check {reference}",
                 flush=True,
             )
@@ -1932,7 +1932,7 @@ class Session:
             return None
         if newest > 0:
             print(
-                f"epc: {reference}: a peer's change may be lost: it fell between this edit's read and its "
+                f"epc: {reference}: another writer's change may be lost: it fell between this edit's read and its "
                 f"write, and a newer edit follows; check {reference}",
                 flush=True,
             )

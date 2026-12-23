@@ -739,7 +739,7 @@ class ReviewRecordTest(ReviewCase):
             "--md",
             self.file("f", FINDINGS),
             said="repo#0.1 is a patch's task, whose review needs no record; once `epc task finish repo#0.1 "
-            "fix/y -m <message> --file <sections>` opens its PR, run `epc review record <n>` for that PR",
+            "fix/y -m <message> --file <sections>` opens its PR, run `epc review record <pr>` for that PR",
         )
         self.assertEqual(self.host.writes, [])
 
@@ -855,7 +855,7 @@ class ReviewRecordTest(ReviewCase):
             "repo#12.2",
             "--md",
             self.file("f", FINDINGS),
-            said="repo#12.2 landed without a task review round; its feature review covers the task: "
+            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
             f"run `epc review record {pull} --xl <file>`",
         )
 
@@ -868,7 +868,7 @@ class ReviewRecordTest(ReviewCase):
             "repo#12.2",
             "--md",
             self.file("f", FINDINGS),
-            said="repo#12.2 landed; its task review takes only rulings: run `epc review record repo#12.2 "
+            said="repo#12.2 is finished; its task review takes only rulings: run `epc review record repo#12.2 "
             "--round 1 --file <rulings>`",
         )
         run = self.epc(
@@ -891,7 +891,7 @@ class ReviewRecordTest(ReviewCase):
             "repo#12.2",
             "--md",
             self.file("f", FINDINGS),
-            said="repo#12.2 landed without a task review round; its feature review covers the task: "
+            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
             f"run `epc review record {pull} --lg <file> --md <file>`",
         )
         run = self.epc("review", "record", str(pull), "--md", self.file("f", FINDINGS))
@@ -916,7 +916,7 @@ class ReviewRecordTest(ReviewCase):
             "1",
             "--file",
             self.file("r", "F1 fixed\n"),
-            said="repo#12.2 landed without a task review round; its feature review covers the task: "
+            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
             f"run `epc review record {pull} --lg <file> --md <file>`",
         )
 
@@ -1025,7 +1025,7 @@ class ReviewRecordTest(ReviewCase):
             "--md",
             self.file("f", FINDINGS),
             said="owner/repo#12 has no open PR, which holds its feature review; its draft PR opens at its "
-            "first landing: run `epc task finish <task> -m <message>`",
+            "first finish: run `epc task finish <task> -m <message>`",
         )
 
     def test_epc_review_record_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(

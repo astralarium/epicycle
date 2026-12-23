@@ -614,7 +614,7 @@ def patch_refusal(task: str, branch: str | None) -> str:
     finish = tracking.finish_command(task, branch, tracking.MESSAGE)
     return (
         f"{task} is a patch's task, whose review needs no record; once `{finish}` opens its PR, run "
-        "`epc review record <n>` for that PR"
+        "`epc review record <pr>` for that PR"
     )
 
 
@@ -624,7 +624,7 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     _, data, _ = held_record(review)
     if data and data["rounds"]:
         return (
-            f"{review.task} landed; its task review takes only rulings: run `epc review record {review.task} "
+            f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(data['rounds'])} --file <rulings>`"
         )
     pulls = epic.feature_pulls(review.session, review.holder)
@@ -635,7 +635,7 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     named = tracking.fix_item(ws, held[0]) if held else "<n>"
     rounds = feature_rounds(review.session, held[0]) if held else []
     return (
-        f"{review.task} landed without a task review round; its feature review covers the task: "
+        f"{review.task} is finished without a task review round; its feature review covers the task: "
         f"run `epc review record {named} {flags('feature', rounds)}`"
     )
 
@@ -894,7 +894,7 @@ def item_review(
         if not pulls:
             raise Failure(
                 f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
-                f"its first landing: run `{tracking.finish_command('<task>', message=tracking.MESSAGE)}`"
+                f"its first finish: run `{tracking.finish_command('<task>', message=tracking.MESSAGE)}`"
             )
         return feature_review(
             ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged
@@ -1353,7 +1353,7 @@ def landed_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str 
     the reason names the fix.
     None where it passes."""
     if layout.task_issue(task) == 0:
-        return f"{task}, a patch's landing past the feature review"
+        return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
     except workspace.Failure:
@@ -1408,7 +1408,7 @@ def unreviewed(
             if why:
                 out.append(f"{short(commit)} ({why})")
         else:
-            out.append(f"{short(commit)} (neither a landed task nor a merge of {pull.base})")
+            out.append(f"{short(commit)} (neither a task commit nor a merge of {pull.base})")
     return out
 
 

@@ -1424,11 +1424,11 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self) -> None:
         for cwd in self.checkouts():
-            self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <n>`")
+            self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <pr>`")
 
     def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self) -> None:
         for cwd in self.checkouts():
-            self.assert_blocked_naming("gh issue view 7 -c", cwd, "run `epc issue view <n>`")
+            self.assert_blocked_naming("gh issue view 7 -c", cwd, "run `epc issue view <issue>`")
 
     def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_trust_levels(
         self,
@@ -1505,11 +1505,11 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "gh pr ready 12",
             TASK,
-            "gh pr ready marks a pull request ready in a task worktree; run `epc pr ready <n>`",
+            "gh pr ready marks a pull request ready in a task worktree; run `epc pr ready <pr>`",
         )
 
     def test_the_guard_blocks_gh_pr_ready_undo_naming_epc_pr_draft(self) -> None:
-        self.assert_blocked_naming("gh pr ready 12 --undo", TASK, "run `epc pr draft <n>`")
+        self.assert_blocked_naming("gh pr ready 12 --undo", TASK, "run `epc pr draft <pr>`")
 
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
         self,
@@ -1518,13 +1518,13 @@ class RuleTest(unittest.TestCase):
             "gh pr review 12 --approve",
             TASK,
             "gh pr review --approve approves a pull request in a task worktree",
-            "run `epc pr ready <n>`",
+            "run `epc pr ready <pr>`",
         )
         self.assert_blocked_naming(
             "gh pr review -a 12",
             MAIN,
             "gh pr review -a approves a pull request in the primary checkout",
-            "run `epc pr ready <n>`",
+            "run `epc pr ready <pr>`",
         )
         self.assert_verdicts(
             [
@@ -1609,14 +1609,14 @@ class RuleTest(unittest.TestCase):
             "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
             TASK,
             "gh api repos/o/r/pulls/12/reviews approves a pull request in a task worktree",
-            "run `epc pr ready <n>`",
+            "run `epc pr ready <pr>`",
         )
         self.assert_blocked_naming(
             "gh api -X POST /repos/{owner}/{repo}/pulls/12/reviews/9/events -F event=approve",
             SITE,
             "gh api /repos/{owner}/{repo}/pulls/12/reviews/9/events approves a pull "
             "request in the primary checkout",
-            "run `epc pr ready <n>`",
+            "run `epc pr ready <pr>`",
         )
         self.assert_verdicts(
             [
@@ -1641,7 +1641,7 @@ class RuleTest(unittest.TestCase):
             "gh api -X PUT repos/o/r/pulls/12/merge",
             MAIN,
             "gh api repos/o/r/pulls/12/merge merges a pull request in the primary checkout",
-            "run `epc pr ready <n>`",
+            "run `epc pr ready <pr>`",
         )
         self.assert_blocked_naming(
             "gh api /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
@@ -1668,7 +1668,7 @@ class RuleTest(unittest.TestCase):
             (
                 'mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
                 "gh api graphql addPullRequestReview approves a pull request in a task worktree",
-                "run `epc pr ready <n>`",
+                "run `epc pr ready <pr>`",
             ),
             (
                 'mutation M { submitPullRequestReview(input: {pullRequestReviewId: "R", event: APPROVE}) { '
@@ -1678,7 +1678,7 @@ class RuleTest(unittest.TestCase):
             (
                 'mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }',
                 "gh api graphql mergePullRequest merges a pull request in a task worktree",
-                "run `epc pr ready <n>`",
+                "run `epc pr ready <pr>`",
             ),
             (
                 'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "P", mergeMethod: SQUASH}) { '
@@ -1811,7 +1811,7 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         self.assert_blocked_naming(
-            "gh pr create -t x -b y", FEATURE, "add --draft; `epc pr ready <n>` marks the PR ready"
+            "gh pr create -t x -b y", FEATURE, "add --draft; `epc pr ready <pr>` marks the PR ready"
         )
         self.assert_verdicts(
             [(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
@@ -1831,7 +1831,7 @@ class RuleTest(unittest.TestCase):
             "gh pr view --json comments shows comments without their authors' trust levels",
         )
         self.assert_blocked_naming(
-            "gh issue view 3 --json latestReviews", TASK, "run `epc issue view <n>`"
+            "gh issue view 3 --json latestReviews", TASK, "run `epc issue view <issue>`"
         )
         self.assert_verdicts(
             [(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()]
@@ -1969,7 +1969,7 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         self.assert_blocked_naming(
-            "git merge feat/x", MAIN, "in the primary checkout", "run `epc pr ready <n>`"
+            "git merge feat/x", MAIN, "in the primary checkout", "run `epc pr ready <pr>`"
         )
 
     def test_the_guard_blocks_git_pull_rebase_in_the_primary_checkout_as_rewriting_the_branch(
@@ -2103,7 +2103,7 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     command,
                     cwd,
-                    "run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
+                    "run `epc pr view <pr>` or `gh pr diff <n>` to read the pull request; run "
                     "`epc worktree add <branch> --take` to take its feature over, only at the user's word",
                 )
 

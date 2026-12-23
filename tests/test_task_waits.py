@@ -121,13 +121,13 @@ class TaskStartWaitsTest(TaskWaitsCase):
         with self.subTest("a task of its own feature"):
             self.refuses(
                 f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
-                "they land"
+                "they finish"
             )
         with self.subTest("a task of another feature"):
             self.host.edit(REPO, 12, body=feature_body("repo#12.1, repo#14.1"))
             self.refuses(
                 "repo#12.3 waits for repo#14.1 (Planned); run `epc task start repo#12.3` once "
-                "they land"
+                "they finish"
             )
         with self.subTest("a cancelled task"):
             lines = "- ~~repo#12.4 Fourth~~: Cancelled: covered\n"
@@ -322,7 +322,7 @@ class TaskViewWaitsTest(TaskWaitsCase):
                 "- [ ] repo#12.3 Third: Planned",
                 "feature: owner/repo#12, feat/x",
                 "base: main",
-                f"waits for: repo#12.1 (landed as {COMMIT}), repo#14.1 (Blocked by #30), repo#12.4 (Cancelled: covered), "
+                f"waits for: repo#12.1 (finished as {COMMIT}), repo#14.1 (Blocked by #30), repo#12.4 (Cancelled: covered), "
                 "repo#12.9 (owner/repo#12 holds no line for repo#12.9)",
             ],
         )

@@ -731,7 +731,7 @@ class EpicTest(unittest.TestCase):
         self.assertNotIn("fix/", self.body())
         for number in (41, 42):
             self.assertIn(
-                f"owner/lib#{number} left out of owner/repo#33: an item of a private repo in a public issue",
+                f"owner/lib#{number} left out of owner/repo#33: an issue or PR of a private repo in a public issue",
                 out,
             )
 
@@ -805,7 +805,7 @@ class EpicTest(unittest.TestCase):
         )
         self.assertNotIn("owner/lib", self.body())
         self.assertIn(
-            "owner/lib#7 left out of owner/repo#33: an item of a private repo in a public issue",
+            "owner/lib#7 left out of owner/repo#33: an issue or PR of a private repo in a public issue",
             out,
         )
 
@@ -981,7 +981,7 @@ class EpicTest(unittest.TestCase):
         self.primaries()
         run = self.epc("sync")
         self.assertIn(
-            "owner/repo#33: its lists differ from the host's items; run "
+            "owner/repo#33: its lists differ from the host's issues and PRs; run "
             "`epc epic refresh owner/repo#33`\n",
             run.stdout,
         )

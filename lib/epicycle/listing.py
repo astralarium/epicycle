@@ -60,7 +60,7 @@ def feature_fields(primary: Path, repo: str, branch: str) -> list[str]:
     try:
         name, ref = base_ref(primary, repo, branch)
         found = last_task(primary, ref, branch)
-        landed = f"task {found[0]}: {found[1]}" if found else "no task landed"
+        landed = f"task {found[0]}: {found[1]}" if found else "no task finished"
         return [landed, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
     except Failure as error:
         return [str(error)]

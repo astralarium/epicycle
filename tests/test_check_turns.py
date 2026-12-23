@@ -567,7 +567,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
             ),
             line,
         )
-        self.assertNotIn("land a fix", line)
+        self.assertNotIn("finish a fix task", line)
         self.assertEqual(
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
         )

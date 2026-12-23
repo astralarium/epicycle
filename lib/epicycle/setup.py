@@ -168,7 +168,7 @@ REOPEN_ITEM = "run `gh pr reopen {url}`, or tell the agent to end {name}'s adopt
 PROGRESS = {
     BRANCH: "task branch {branch}, epc install pending",
     TASK: "task branch {branch}",
-    LANDED: f"task landed on {FEATURE}, PR pending",
+    LANDED: f"task committed onto {FEATURE}, PR pending",
     OPEN: "PR {url} open",
     CLOSED: CLOSED_PR,
     MERGED: "merged, waiting for epc sync",

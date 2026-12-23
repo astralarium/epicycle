@@ -37,14 +37,14 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
         if host is None:
             raise Failure(
                 f"the origin of {root}, {url or 'unset'}, is on a host epc has no provider for; "
-                "name the item as <owner>/<repo>#<n>"
+                "name the issue or PR as <owner>/<repo>#<n>"
             )
         assert repo is not None
         return host, repo
     held = layout.find_workspace(Path(cwd))
     if held is None:
         raise Failure(
-            "a bare number names an item of the current checkout or workspace; "
+            "a bare number names an issue or PR of the current checkout or workspace; "
             "pass -R <owner>/<repo> or name <owner>/<repo>#<n>"
         )
     origins = [
@@ -529,7 +529,7 @@ def decide(
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
-    name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
+    name = item_name(name, "<name>", "epc issue decide <issue> <name> --file <file>")
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
@@ -539,7 +539,7 @@ def decide(
             [name, "--file", str(path), *(["--topic", topic] if topic is not None else [])]
         )
         if holder is pull:
-            return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <n> {rest}`"
+            return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <issue> {rest}`"
         return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
 
     try:
@@ -681,7 +681,7 @@ def pr_body(
             number,
             "body",
             cwd,
-            usage=f"epc pr body <n> --file {shlex.quote(str(path))}",
+            usage=f"epc pr body <pr> --file {shlex.quote(str(path))}",
         )
         holder = decision_holder(session, pull) if sections.decisions else pull
         if holder is not pull:
@@ -739,7 +739,7 @@ def unopened_base(session: provider.Session, pull: provider.Details) -> str:
             f"its base {pull.base} has no open PR and no feature issue; run `gh pr edit {pull.number} "
             f"-R {pull.repo} --base {session.default_branch(pull.repo)}`"
         )
-    return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open the PR of {pull.base}"
+    return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
 
 def held(
@@ -973,7 +973,7 @@ def reply(
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <n>")
+        details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <issue>")
         thread = session.review_thread(repo, number, comment)
         if thread is None:
             raise Failure(
@@ -1078,7 +1078,9 @@ def check_assignees(
         try:
             found = session.open_items(repo)
         except provider.HostError as error:
-            failed.append(f"the open items of {repo} went unread: {error}; run `epc sync` again")
+            failed.append(
+                f"the open issues and PRs of {repo} went unread: {error}; run `epc sync` again"
+            )
             continue
         for item in found:
             try:

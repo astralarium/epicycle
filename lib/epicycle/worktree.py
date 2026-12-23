@@ -990,7 +990,7 @@ def item_repo(
     given = chosen_repos(ws, repos, cwd) if repos else []
     if len(given) > 1:
         raise Failure(
-            f"an item names one repo; pass one --repo: {','.join(given)} names {len(given)}"
+            f"an issue or PR names one repo; pass one --repo: {','.join(given)} names {len(given)}"
         )
     here = layout.place(ws, cwd).repo
     if own is not None:
@@ -1313,7 +1313,7 @@ def removal(
     if revs and git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary):
         if task is not None:
             raise Failure(
-                f"task {task} of {repo} has yet to land: its HEAD sits outside {holders}; "
+                f"task {task} of {repo} is unfinished: its HEAD sits outside {holders}; "
                 f"{task_fixes(task, feature)}"
             )
         pull = closed_pull(ws, repo, branch) if closed else None
@@ -1385,7 +1385,7 @@ def check_squashed(primary: Path, repo: str, feature: str, task: str, branch: st
         "rev-parse", f"refs/heads/{feature}^{{tree}}", cwd=primary
     ):
         raise Failure(
-            f"task {task} of {repo} has yet to land: {branch} holds changes outside {feature}; "
+            f"task {task} of {repo} is unfinished: {branch} holds changes outside {feature}; "
             f"{task_fixes(task, feature)}"
         )
 
@@ -2324,7 +2324,7 @@ def check_stayed(primary: Path, checkout: Path, branch: str, refusal: str) -> No
 
 
 def went(checkout: Path, rerun: str) -> str:
-    return f"the task of {checkout} landed or was removed during the wait; run `{rerun}` again"
+    return f"the task of {checkout} finished or was removed during the wait; run `{rerun}` again"
 
 
 def check_landing(repo: str, feature: str, checkout: Path, landing_at: Path) -> None:
@@ -2479,7 +2479,7 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
         raise Failure(str(error)) from None
     except agent.Failure as error:
         raise Failure(
-            f"the agents' bot, the landing's author, went unread: {error}; land again once it reads"
+            f"the agents' bot, the commit's author, went unread: {error}; run `{rerun}` again once it reads"
         ) from None
     return Writer(author, host.git_url(served), functools.partial(agent.token, served, ws.root))
 
@@ -2561,7 +2561,7 @@ def diverged(primary: Path, feature: str, at: Path | None) -> str:
     return (
         f"{feature} and origin/{feature} diverged: {feature} holds {', '.join(c[:12] for c in lacked)}, which "
         f"origin's lacks; the user runs `{keep}` to keep them, then `{reset}` to move {feature} back; their "
-        "change lands again through a task"
+        "change comes back through a task"
     )
 
 
@@ -2629,7 +2629,7 @@ def unmoved(
     primary: Path, feature: str, landing_at: Path, commit: str, error: object, rerun: str
 ) -> str:
     """rerun: the command that finishes the task commit."""
-    held = f"{one_line(error)}; origin/{feature} holds the landing {commit[:12]}"
+    held = f"{one_line(error)}; origin/{feature} holds the commit {commit[:12]}"
     if git(
         "rev-list",
         "-1",
@@ -2659,7 +2659,7 @@ def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -
         return
     except (provider.HostError, Failure) as error:
         print(
-            f"epc: the Owner line of {feature} went unread: {error}; landing as its owner",
+            f"epc: the Owner line of {feature} went unread: {error}; going on as its owner",
             flush=True,
         )
         return
@@ -2766,7 +2766,7 @@ def land_task(
     if not git(
         "diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary
     ):
-        raise Failure(f"{branch} holds no changes to land")
+        raise Failure(f"{branch} holds no changes to commit onto {feature}")
     check_draft(open_pulls(ws, repo, feature, warn=False), rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
@@ -2864,7 +2864,7 @@ def finish_steps(
             restore(checkout, branch)
             report.note(dirty=False)
             print(f"epc: {error}; building the task again onto its new head", flush=True)
-    print(f"epc: landed task {task} on {feature} as {commit[:12]}", flush=True)
+    print(f"epc: committed task {task} onto {feature} as {commit[:12]}", flush=True)
     return commit
 
 
@@ -2924,7 +2924,7 @@ def finish_landed(
     A clean task worktree on its branch moves to commit
     where commit makes the branch's change (same_change)."""
     primary = layout.path(ws, repo)
-    print(f"epc: task {task} landed on {feature} as {commit[:12]} already")
+    print(f"epc: task {task} is on {feature} as {commit[:12]} already")
     title = tracking.summary(
         git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
     )
@@ -3376,7 +3376,7 @@ def continue_steps(
         layout.path(ws, repo),
         checkout,
         task_branch(feature, MERGE_TASK),
-        f"the merge of {checkout} landed or was dropped during the wait; "
+        f"the merge of {checkout} finished or was dropped during the wait; "
         f"to merge a base again, run `{again}`",
     )
     check_draft(open_pulls(ws, repo, feature), rerun)
@@ -3414,7 +3414,7 @@ def land_merge(
         and is_ancestor(primary, ref, held[0])
         and is_ancestor(primary, held[0], f"refs/heads/{feature}")
     ):
-        print(f"epc: the merge of {base} landed on {feature} as {held[0][:12]} already")
+        print(f"epc: {feature} holds the merge of {base} as {held[0][:12]} already")
         return {"base": base, "push": False}
     commits = git(
         "rev-list", "--first-parent", f"refs/heads/{feature}..refs/heads/{branch}", cwd=primary
@@ -3473,7 +3473,7 @@ def land_merge(
         raise Failure(
             unmoved(primary, feature, landing_at, commit, error, continue_command(feature))
         ) from None
-    print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}", flush=True)
+    print(f"epc: merged {base} into {feature} as {commit[:12]}", flush=True)
     return {"base": base, "push": not remote}
 
 
@@ -3582,7 +3582,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
             run_check(ws, repo, at, kind="pr")
         except CheckFailed as error:
             raise Failure(
-                f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; land a fix, then "
+                f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
                 f"run `epc worktree check {shlex.quote(feature)}` again"
             ) from None
         except TurnRefused as error:

@@ -3448,7 +3448,7 @@ class FinishTest(AdoptTestCase):
             out,
         )
         self.assertIn(
-            "  web (https://github.com/alice/web.git): task landed on chore/epicycle, PR pending; adoption "
+            "  web (https://github.com/alice/web.git): task committed onto chore/epicycle, PR pending; adoption "
             "issue https://github.com/alice/web/issues/1\n",
             out,
         )

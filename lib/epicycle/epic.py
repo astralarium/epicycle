@@ -320,7 +320,7 @@ class Refresh:
         """Notes each item left out."""
         if listable(self.session, self.epic.repo, ref[0]):
             return True
-        self.note(ref, "an item of a private repo in a public issue")
+        self.note(ref, "an issue or PR of a private repo in a public issue")
         return False
 
     def line(self, ref: tuple[str, int], rest: str = "") -> str:
@@ -597,7 +597,7 @@ def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[
         try:
             if stale(session, epic_repo, number, repos):
                 print(
-                    f"{epic_repo}#{number}: its lists differ from the host's items; run `{rerun}`",
+                    f"{epic_repo}#{number}: its lists differ from the host's issues and PRs; run `{rerun}`",
                     file=out,
                     flush=True,
                 )

@@ -236,14 +236,14 @@ CLEAN_FIXES = {
 }
 WORKTREE_FIX = "run `epc worktree add <branch>`"
 CHECKOUT_FIX = (
-    "run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
+    "run `epc pr view <pr>` or `gh pr diff <n>` to read the pull request; run "
     "`epc worktree add <branch> --take` to take its feature over, only at the user's word"
 )
 BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
 PEER_FIX = "run `epc worktree add <branch> --repo <repo>`"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
 PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
-READY = "`epc pr ready <n>`"
+READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
@@ -280,7 +280,7 @@ RULES = (
         ("--undo",),
         EVERY,
         "returns a pull request to draft",
-        "run `epc pr draft <n>`",
+        "run `epc pr draft <pr>`",
     ),
     Rule(
         "gh pr review",
@@ -313,13 +313,13 @@ RULES = (
         f"add --draft; {READY} marks the PR ready",
         unless=("-d", "--draft", "--dry-run"),
     ),
-    Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <n>`", match=reads_comments),
+    Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <pr>`", match=reads_comments),
     Rule(
         "gh issue view",
         (),
         EVERY,
         COMMENTS_REASON,
-        "run `epc issue view <n>`",
+        "run `epc issue view <issue>`",
         match=reads_comments,
     ),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),

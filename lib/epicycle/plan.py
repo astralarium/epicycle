@@ -35,8 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-USAGE = "epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)"
-MOVE_USAGE = "epc plan move <item> (--epic <epic> [--before <item>] | --backlog)"
+USAGE = "epc plan add (<epic> [--before <issue>] | --backlog) (<file>... | --pr <pr>)"
+MOVE_USAGE = "epc plan move <issue> (--epic <epic> [--before <issue>] | --backlog)"
 EMPTY_BEFORE = "--before is empty; name a feature after it, or drop --before"
 ISSUE_TYPE = "Feature"
 BACKLOG = "Backlog"
@@ -810,7 +810,7 @@ def check_patches(
         ):
             fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
             raise items.Failure(
-                f"{plan.path}: {plan.branch} holds the landed patch task {task}; "
+                f"{plan.path}: {plan.branch} holds the finished patch task {task}; "
                 + fix.replace("epc plan add <epic>", shlex.join(head))
             )
 
@@ -1306,9 +1306,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
                     f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
                     f"then {fix}"
                 )
-            raise items.Failure(
-                f"{merged.reference}, the PR of {branch}, merged; its feature landed: run {fix}"
-            )
+            raise items.Failure(f"{merged.reference}, the PR of {branch}, merged: run {fix}")
         name = held_repo(names, issue.repo)
         dropping = None
         if name:

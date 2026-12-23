@@ -272,7 +272,7 @@ def feature_issue(
             if command is None:
                 raise Failure(
                     f"{own} holds no issue {number}, which a task's id names; run "
-                    "`epc task add <n> --title <title>`"
+                    "`epc task add <issue> --title <title>`"
                 ) from None
             raise Failure(
                 f"{own} holds no issue {number}: name the feature issue, or run "
@@ -447,7 +447,7 @@ def patch_fix(
         return f"run {opened}`{add}{pr}`"
     start = f"run `epc task start {task} {named}`, or `epc plan add <epic> <file>`"
     if branch is None:
-        return f"where {task} landed, run `{add}<pr>`; else {start}"
+        return f"where {task} is finished, run `{add}<pr>`; else {start}"
     return start
 
 
@@ -484,7 +484,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
         )
     if patch_landed(issues, ws, repo, branch):
         raise Failure(
-            f"{patch_task(repo)} of {branch} landed; for a second task, "
+            f"{patch_task(repo)} of {branch} is finished; for a second task, "
             f"{patch_fix(ws, repo, branch, landed=True, held=False)}"
         )
     if task != patch_task(repo):
@@ -1481,7 +1481,7 @@ def check_pull(
         assert issue is not None
         missing = f", and {branch} of {own} has no PR" if task == last else ""
         print(
-            f"{issue.reference}: task {task} landed as {commit[:12]} and its line is unchecked{missing}; "
+            f"{issue.reference}: task {task} finished as {commit[:12]} and its line is unchecked{missing}; "
             f"run `{finish_command(task, branch)}`",
             flush=True,
         )

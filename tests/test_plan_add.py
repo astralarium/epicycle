@@ -228,7 +228,7 @@ class PlanAddTest(unittest.TestCase):
             (
                 ("a.md",),
                 "epc plan add: name the epic, or pass --backlog: epc plan add (<epic> "
-                "[--before <item>] | --backlog) (<file>... | --pr <pr>)\n",
+                "[--before <issue>] | --backlog) (<file>... | --pr <pr>)\n",
             ),
         ):
             with self.subTest(args=args):
@@ -775,7 +775,7 @@ class PlanAddPullTest(HostCase):
                     (run.returncode, run.stderr),
                     (
                         1,
-                        f"epc plan add: {path}: fix/y holds the landed patch task repo#0.1; run "
+                        f"epc plan add: {path}: fix/y holds the finished patch task repo#0.1; run "
                         f"`epc plan add {args[0]} --pr {pull}`\n",
                     ),
                 )
