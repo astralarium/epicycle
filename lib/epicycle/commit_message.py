@@ -44,7 +44,7 @@ NEEDS_FOOTER = (
 )
 PREFIX = "commit message"
 
-USAGE = "usage: check-commit-message <message file>   (the commit-msg hook)"
+USAGE = "usage: check-commit-message <message file>"
 
 
 def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:

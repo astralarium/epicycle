@@ -1141,12 +1141,14 @@ class ConvertTest(unittest.TestCase):
 
         for build in (fold, fresh):
             for stop, raised in stops:
+                # Each round that stops leaves proj as it was, for the next round;
+                # the last round converts the project.
+                proj = self.outside / f"{build.__name__}-{stop.__name__}"
+                trees = build(proj)
+                before = state(proj, trees)
                 at = 0
                 while True:
                     at += 1
-                    proj = self.outside / f"{build.__name__}-{stop.__name__}-{at}"
-                    trees = build(proj)
-                    before = state(proj, trees)
                     root, moves, refusals = workspace.in_place(proj)
                     plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
                     self.assertEqual(plan.refusals, [])
@@ -1175,8 +1177,9 @@ class ConvertTest(unittest.TestCase):
                                 )
                         else:
                             break
-                    with self.subTest(build=build.__name__, stop=stop.__name__, at=at):
-                        self.assertEqual(state(proj, trees), before)
+                    self.assertEqual(
+                        state(proj, trees), before, f"{build.__name__}, {stop.__name__} at {at}"
+                    )
                 self.assertGreater(at, 5)
 
     def stopping(self, act: FunctionType) -> FunctionType:

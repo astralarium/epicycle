@@ -883,6 +883,70 @@ class HookTest(unittest.TestCase):
         self.assertNotIn("post-checkout", result.stderr)
         self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 2)
 
+    def test_each_hook_does_its_work_run_directly_and_in_the_process_of_epc_hook(self) -> None:
+        work = self.dir / "ws" / "main" / "app"
+        work.mkdir(parents=True)
+        (self.dir / "ws" / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
+        consumer(work, config(), self.env)
+        (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
+        git("add", ".gitattributes", cwd=work)
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=work)
+        (self.dir / "message").write_text("x\n")
+        stubs = self.dir / "python"
+        stubs.mkdir()
+        (stubs / "python3").write_text(
+            f'#!/bin/sh\necho "$*" >>"$KIT_TEST_PYTHON_LOG"\nexec "{sys.executable}" "$@"\n'
+        )
+        (stubs / "python3").chmod(0o755)
+        started = self.dir / "python.log"
+        env = dict(
+            self.env,
+            PATH=f"{stubs}{os.pathsep}{self.env['PATH']}",
+            KIT_TEST_PYTHON_LOG=str(started),
+            KIT_TEST_CHECK_FAIL="1",
+        )
+        epc: list[object] = [sys.executable, "-B", ROOT / "bin" / "epc", "hook"]
+        refs = f"refs/heads/main {'1' * 40} refs/heads/main {'0' * 40}\n"
+
+        def hook(through_epc: bool, name: str, *args: object) -> subprocess.CompletedProcess[str]:
+            command = [*epc, name] if through_epc else [ROOT / "hooks" / name]
+            return run(*command, *args, cwd=work, env=env, check=False, input=refs)
+
+        for through_epc in (True, False):
+            with self.subTest(through_epc=through_epc):
+                started.unlink(missing_ok=True)
+                (self.dir / "lfs.log").unlink(missing_ok=True)
+                for name, args, refusal in (
+                    ("pre-commit", [], "pre-commit: the check"),
+                    ("commit-msg", [self.dir / "message"], f"{MESSAGE}: header"),
+                    (
+                        "pre-push",
+                        ["origin"],
+                        "pre-push: refusing an update of main on origin",
+                    ),
+                ):
+                    refused = hook(through_epc, name, *args)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    self.assertIn(refusal, refused.stderr)
+                for name, args in (
+                    ("post-checkout", ["from a", "to", "1"]),
+                    ("post-commit", []),
+                    ("post-merge", ["0"]),
+                ):
+                    passed = hook(through_epc, name, *args)
+                    self.assertEqual(passed.returncode, 0, passed.stderr)
+                self.assertEqual(
+                    lfs_log(self.dir),
+                    "git-lfs post-checkout from a to 1\ngit-lfs post-commit\ngit-lfs post-merge 0\n",
+                )
+                if through_epc:
+                    self.assertFalse(started.exists(), "a hook started a second interpreter")
+
+        git("rm", "-q", "--cached", ".gitattributes", cwd=work)
+        (self.dir / "lfs.log").unlink()
+        passed = hook(True, "post-checkout", "1")
+        self.assertEqual((passed.returncode, lfs_log(self.dir)), (0, ""), passed.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,8 @@ from test_clone import snapshot
 from test_epicycle import ENV
 from test_epicycle import EPC
 from test_epicycle import ROOT
+from test_epicycle import contents
+from test_epicycle import copy_tree
 from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import run
@@ -49,16 +51,38 @@ TMP: Path
 KIT_REMOTE: Path
 ARCHIVES: Path
 COMMITS: dict[str, str]
+# For each set of repo names built: the folder each workspace of those repos copies,
+# and the files under that folder that name the folder.
+TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, KIT_REMOTE, ARCHIVES, COMMITS, TEMPLATES
+    TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
     KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
 
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
+
+
+def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
+    """TEMPLATES' entry for names, built at the first call:
+    a test folder holding the sources, the remotes, the workspace, the cache and the setup log.
+    """
+    if names not in TEMPLATES:
+        builder = WorktreeTestCase()
+        builder.setUp()
+        builder.build(*names)
+        path = os.fsencode(builder.dir)
+        naming = [
+            item.relative_to(builder.dir)
+            for item, content in contents(builder.dir)
+            if path in content
+        ]
+        TEMPLATES[names] = builder.dir, naming
+    return TEMPLATES[names]
 
 
 class WorktreeTestCase(unittest.TestCase):
@@ -72,6 +96,7 @@ class WorktreeTestCase(unittest.TestCase):
             EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
             KIT_TEST_LOG=str(self.log),
         )
+        self.set_up_env = dict(self.env)
         self.outside = self.dir / "outside"
         self.outside.mkdir()
         self.ws = self.outside / "ws"
@@ -115,6 +140,20 @@ class WorktreeTestCase(unittest.TestCase):
         return result
 
     def workspace(self, *names: str) -> Path:
+        """A copy of the template for names.
+        A test that has changed its environment builds its own workspace,
+        as the build reads that environment.
+        """
+        if self.env != self.set_up_env:
+            return self.build(*names)
+        folder, naming = template(names)
+        copy_tree(folder, self.dir)
+        for path in naming:
+            item = self.dir / path
+            item.write_bytes(item.read_bytes().replace(os.fsencode(folder), os.fsencode(self.dir)))
+        return self.ws
+
+    def build(self, *names: str) -> Path:
         self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
@@ -215,6 +254,15 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
         hook = remote / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\necho 'the remote refuses every push' >&2\nexit 1\n")
         hook.chmod(0o755)
+
+
+class WorktreeTemplateTest(WorktreeTestCase):
+    def test_no_file_or_link_of_a_copied_workspace_names_the_templates_path(self) -> None:
+        names = ("app", "lib")
+        self.workspace(*names)
+        path = os.fsencode(template(names)[0])
+        for item, content in contents(self.dir):
+            self.assertNotIn(path, content, item)
 
 
 class WorktreeAddTest(WorktreeTestCase):

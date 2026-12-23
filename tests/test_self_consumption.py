@@ -294,7 +294,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def release(self, version: str, old: str, new: str) -> None:
         run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)
-        installer = self.kit / "bin" / "epc"
+        installer = self.kit / "lib" / "epicycle" / "install.py"
         text = installer.read_text()
         self.assertEqual(text.count(old), 1, old)
         installer.write_text(text.replace(old, new))
