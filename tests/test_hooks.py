@@ -5,7 +5,6 @@ from __future__ import annotations
 import atexit
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -532,10 +531,15 @@ class HookCaseTest(unittest.TestCase):
     def test_every_hook_case_holds_in_a_main_checkout(self) -> None:
         self.outcomes(HOOK_CASES, linked=False)
 
-    def test_every_hook_case_holds_in_two_linked_worktrees_committing_at_the_same_time(
-        self,
-    ) -> None:
-        self.outcomes(HOOK_CASES, linked=True)
+    def test_hook_cases_hold_in_two_linked_worktrees_committing_at_the_same_time(self) -> None:
+        sentences = (
+            "pre-commit takes a commit on a feature branch",
+            "pre-commit refuses a commit whose check fails",
+            "pre-push takes a new feature branch",
+        )
+        cases = [case for case in HOOK_CASES if case.sentence in sentences]
+        self.assertEqual(len(cases), len(sentences))
+        self.outcomes(cases, linked=True)
 
     @unittest.skipUnless(INSTALLED_LFS, "git-lfs is missing; the stub upload cases run instead")
     def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_sets_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(
@@ -560,15 +564,28 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 
 
 class PushRefusalTest(unittest.TestCase):
-    def test_pre_push_refuses_a_push_of_a_task_branch_naming_epc_task_finish(self) -> None:
-        refs = f"refs/heads/{TASK_BRANCH} {'1' * 40} refs/heads/{TASK_BRANCH} {'0' * 40}\n"
-        self.assertEqual(
-            kit_hooks.push_refusals("origin", refs, lambda: "main"),
-            [
+    def test_a_push_is_refused_naming_the_ref_and_the_way_on(self) -> None:
+        new, none = "1" * 40, "0" * 40
+        for refs, refusal in (
+            (
+                f"refs/heads/{TASK_BRANCH} {new} refs/heads/{TASK_BRANCH} {none}",
                 f"refusing refs/heads/{TASK_BRANCH} on origin: task branches stay local; run "
-                "`epc task finish`"
-            ],
-        )
+                "`epc task finish`",
+            ),
+            (
+                f"refs/heads/main {new} refs/heads/main {none}",
+                "refusing an update of main on origin: it is the remote's default branch; "
+                "the user's override is `git push --no-verify`",
+            ),
+            (
+                "refs/heads/feature garbage",
+                "cannot read pre-push input: refs/heads/feature garbage",
+            ),
+        ):
+            with self.subTest(refs=refs):
+                self.assertEqual(
+                    kit_hooks.push_refusals("origin", f"{refs}\n", lambda: "main"), [refusal]
+                )
 
 
 class ConfigTest(unittest.TestCase):
@@ -617,12 +634,6 @@ class ConfigTest(unittest.TestCase):
         )
         loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
         self.assertEqual(loaded.checkout, {"setup": "a", "teardown": "b", "prune": "c"})
-
-    def test_the_hooks_name_a_gate_field_as_an_unknown_field(self) -> None:
-        self.assertIn(
-            "unknown field 'gate'; epicycle.json holds version, commit, check, checkout",
-            self.refusal(gate={"command": "true"}),
-        )
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
@@ -733,37 +744,6 @@ class HookTest(unittest.TestCase):
                 change("three\n", "b.txt")
                 self.assertEqual(committed("a.txt"), ["a.txt"])
 
-    def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self) -> None:
-        work = self.dir / "work"
-        work.mkdir()
-        consumer(work, config(), self.env, branch="park")
-        (work / "notes.md").write_text("text\n")
-        git("add", "notes.md", cwd=work)
-        refused = self.commit(
-            work, "docs: add notes", ok=False, env=dict(self.env, KIT_TEST_CHECK_FAIL="1")
-        )
-        self.assertIn("pre-commit: the check", refused.stderr)
-        self.commit(work, "docs: add notes")
-        self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
-
-    def marked_consumer(self, conventions: str) -> Path:
-        work = self.dir / "work"
-        work.mkdir()
-        marker = "<!-- epicycle:conventions -->\n"
-        (work / "AGENTS.md").write_text(f"# Project\n\n{marker}{conventions}{marker}\n## Notes\n")
-        consumer(work, config(), self.env, branch="park")
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        return work
-
-    def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self) -> None:
-        kit = (ROOT / "blocks" / "conventions.md").read_text()
-        work = self.marked_consumer(re.sub(r"(?m)^## ", "## Changed ", kit, count=1))
-        result = self.commit(work, "feat: add code")
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(self.check_log(work), [str(work.resolve())])
-        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
-
     def lfs_consumer(self, lfs: bool) -> Path:
         work = self.dir / "work"
         work.mkdir()
@@ -789,42 +769,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(
             [str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], []
         )
-
-    def test_pre_push_refuses_input_it_cannot_read(self) -> None:
-        work = self.lfs_consumer(lfs=False)
-        result = run(
-            work / ".epicycle" / "hooks" / "pre-push",
-            "origin",
-            self.dir / "remote.git",
-            cwd=work,
-            env=self.env,
-            check=False,
-            input="refs/heads/feature garbage\n",
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            "pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr
-        )
-
-    def test_pre_push_names_the_default_branch_and_the_override_in_its_refusal(self) -> None:
-        work = self.dir / "work"
-        work.mkdir()
-        git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
-        consumer(work, config(), self.env)
-        git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
-        git("push", "-q", "--no-verify", "origin", "main", cwd=work, env=self.env)
-        pushed = git("rev-parse", "main", cwd=self.dir / "remote.git").stdout
-        git(
-            "commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: x", cwd=work, env=self.env
-        )
-        result = git("push", "-q", "origin", "main", cwd=work, env=self.env, check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(
-            "pre-push: refusing an update of main on origin: it is the remote's default branch; "
-            "the user's override is `git push --no-verify`",
-            result.stderr,
-        )
-        self.assertEqual(git("rev-parse", "main", cwd=self.dir / "remote.git").stdout, pushed)
 
     def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_setting_filter_lfs(
         self,

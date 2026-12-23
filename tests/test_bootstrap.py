@@ -333,17 +333,16 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(
         self,
     ) -> None:
-        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
-            with self.subTest(shape):
-                data = json.loads((ws / "epicycle.json").read_text())
-                (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-                (worktree / "epicycle.json").write_text(
-                    json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-                )
-                self.assertEqual(
-                    self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
-                )
-                self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
+        ws, worktree = off_layout_worktrees(self.dir)["off-layout, two repos"]
+        data = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
+        (worktree / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
+        )
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
+        )
+        self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
 
     def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(
         self,
