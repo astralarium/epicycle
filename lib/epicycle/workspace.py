@@ -1003,11 +1003,11 @@ def parked_refusal(move: Move, then: str) -> Refusal | None:
 
 
 def filesystem_refusal(path: Path, move: Move, then: str) -> Refusal | None:
-    landing = next(folder for folder in move.target.parents if folder.exists())
-    if move.moves and path.stat().st_dev != landing.stat().st_dev:
+    existing = next(folder for folder in move.target.parents if folder.exists())
+    if move.moves and path.stat().st_dev != existing.stat().st_dev:
         return Refusal(
             f"{path} sits on another filesystem than {move.target}",
-            f"move it to {landing}'s filesystem, or pick a --dir on its own, then {then}",
+            f"move it to {existing}'s filesystem, or pick a --dir on its own, then {then}",
             user=True,
         )
     return None
@@ -2122,8 +2122,8 @@ def bare_move(name: str, common: Path, target: Path, then: str) -> tuple[Bare, l
     ]
     if fold is None:
         return move, out
-    landing = filesystem_refusal(common, Move(name, common, target / ".git"), then)
-    return move, out + ([landing] if landing else [])
+    refusal = filesystem_refusal(common, Move(name, common, target / ".git"), then)
+    return move, out + ([refusal] if refusal else [])
 
 
 def writes_branches(refspec: str) -> bool:

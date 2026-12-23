@@ -491,7 +491,7 @@ class Patch:
     owner: Optional[str] = None  # login in the Owner line of the issue to open (patch_owner); None
 
 
-def landed(ws: layout.Workspace, name: str, pull: provider.Details, rerun: list[str]) -> str:
+def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: list[str]) -> str:
     """Fetches origin where the checkout lacks the head; refuses a patch without a task commit.
     Returns twelve hex digits.
     rerun: the command to run again once origin holds the head."""
@@ -506,7 +506,7 @@ def landed(ws: layout.Workspace, name: str, pull: provider.Details, rerun: list[
     base = tracking.base_ref(primary, name, pull.base)
     found = [
         commit
-        for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha)
+        for held, commit, _ in tracking.task_commits(primary, base, pull.head, pull.sha)
         if held == task
     ]
     if not found:
@@ -568,7 +568,7 @@ def patch_of(
         decisions = body.held_decisions(pull.body)
     except ValueError as error:
         raise items.Failure(f"{pull.reference}: {error}") from None
-    commit = landed(ws, name, pull, rerun)
+    commit = task_commit(ws, name, pull, rerun)
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
     made = issue if issue is not None and made_from(issue, name, commit) else None
     if issue is not None and made is None:
@@ -805,10 +805,10 @@ def check_patches(
                 f"`{tracking.finish_command(task, plan.branch, tracking.MESSAGE)}`, then "
                 f"`{shlex.join(head)} --pr <pr>`"
             )
-        if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(
+        if issues.feature(plan.branch, plan.repo) is None and tracking.patch_squashed(
             issues, ws, name, plan.branch
         ):
-            fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
+            fix = tracking.patch_fix(ws, name, plan.branch, squashed=True, held=False)
             raise items.Failure(
                 f"{plan.path}: {plan.branch} holds the finished patch task {task}; "
                 + fix.replace("epc plan add <epic>", shlex.join(head))

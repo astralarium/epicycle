@@ -358,19 +358,19 @@ def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) 
     sys.stdout.flush()
 
 
-def patch_landed(issues: Issues, ws: layout.Workspace, repo: str, branch: str) -> bool:
+def patch_squashed(issues: Issues, ws: layout.Workspace, repo: str, branch: str) -> bool:
     """Returns False where the primary checkout, branch or base is absent or unread."""
     primary = layout.path(ws, repo)
     if not (primary / ".git").exists() or not has_ref(primary, f"refs/heads/{branch}"):
         return False
     try:
         base = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
-        return any(task == patch_task(repo) for task, _, _ in landings(primary, base, branch))
+        return any(task == patch_task(repo) for task, _, _ in task_commits(primary, base, branch))
     except (provider.HostError, Failure):
         return False
 
 
-def landed_patches(
+def squashed_patches(
     ws: layout.Workspace, repo: str
 ) -> tuple[list[str], list[tuple[str, provider.Details]]]:
     """Returns (patch branches with a task commit and no open feature issue,
@@ -387,7 +387,7 @@ def landed_patches(
         for head in git(
             "for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=primary
         ).split():
-            if head.startswith("task/") or not patch_landed(issues, ws, repo, head):
+            if head.startswith("task/") or not patch_squashed(issues, ws, repo, head):
                 continue
             issue = issues.feature(head, own)
             if issue is None:
@@ -403,11 +403,11 @@ def patch_fix(
     ws: layout.Workspace,
     repo: str,
     branch: str | None = None,
-    landed: bool | None = None,
+    squashed: bool | None = None,
     held: bool | None = None,
 ) -> str:
     """Returns the `run ...` clause that gives the patch's task a feature issue.
-    landed and held: whether the task has a task commit and whether a task folder holds it;
+    squashed and held: whether the task has a task commit and whether a task folder holds it;
     None reads them.
     A host failure reads no PR, so the task counts as unfinished.
     Without branch, `<branch>` stands in."""
@@ -428,19 +428,19 @@ def patch_fix(
                     ),
                     None,
                 )
-            if landed is None and not held:
-                landed = session is not None and patch_landed(
+            if squashed is None and not held:
+                squashed = session is not None and patch_squashed(
                     Issues(session, [own]), ws, repo, branch
                 )
         except provider.HostError:
-            landed = landed or False
+            squashed = squashed or False
     pr = fix_item(ws, pull) if pull is not None else "<pr>"
     if held:
-        landing = finish_command(
+        command = finish_command(
             task, branch or BRANCH, MESSAGE, sections=None if pull is not None else SECTIONS
         )
-        return f"run `{landing}`, then `{add}{pr}`"
-    if landed:
+        return f"run `{command}`, then `{add}{pr}`"
+    if squashed:
         opened = (
             "" if pull is not None or branch is None else f"`{finish_command(task, branch)}`, then "
         )
@@ -482,15 +482,15 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
             f"{branch} has the feature issue {issue.reference}; {listed}: run "
             f"`epc task add {fix_item(ws, issue)} --title <title>`"
         )
-    if patch_landed(issues, ws, repo, branch):
+    if patch_squashed(issues, ws, repo, branch):
         raise Failure(
             f"{patch_task(repo)} of {branch} is finished; for a second task, "
-            f"{patch_fix(ws, repo, branch, landed=True, held=False)}"
+            f"{patch_fix(ws, repo, branch, squashed=True, held=False)}"
         )
     if task != patch_task(repo):
         raise Failure(
             f"{branch} has no feature issue in {own}, so its one task is {patch_task(repo)}; "
-            f"{patch_fix(ws, repo, branch, landed=False)}"
+            f"{patch_fix(ws, repo, branch, squashed=False)}"
         )
 
 
@@ -515,7 +515,7 @@ def progress(session: provider.Session, issue: provider.Details) -> None:
         pass
 
 
-def land(
+def finish(
     ws: layout.Workspace,
     repo: str,
     branch: str,
@@ -1114,7 +1114,7 @@ def ahead(primary: Path, base: str, ref: str) -> bool:
     return git("rev-list", "-1", ref, "--not", base, cwd=primary) != ""
 
 
-def landings(
+def task_commits(
     primary: Path, base: str | list[str], branch: str, head: str | None = None
 ) -> list[tuple[str, str, str]]:
     """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first.
@@ -1390,9 +1390,9 @@ def check_feature(
     try:
         base = base_branch(issues, issue, ws, repo)
         ref = base_ref(primary, repo, base)
-        landed = [
+        squashed = [
             (task, commit)
-            for task, commit, _ in (landings(primary, ref, branch) if local else [])
+            for task, commit, _ in (task_commits(primary, ref, branch) if local else [])
             if of_repo(task, repo)
         ]
     except (provider.HostError, Failure) as error:
@@ -1409,7 +1409,7 @@ def check_feature(
         elif not of_issue(issue, task) and not is_patch(task):
             print(skipped(issue, task, repo), flush=True)
     unchecked = []
-    for task, commit in landed:
+    for task, commit in squashed:
         held = entries.get(task)
         if of_issue(issue, task) and (held is None or held[2] < DONE):
             unchecked.append((task, commit))
@@ -1437,7 +1437,7 @@ def check_patch_branch(
         ref = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
         held = set(tasks) | {
             task
-            for task, _, _ in (landings(primary, ref, branch) if local else [])
+            for task, _, _ in (task_commits(primary, ref, branch) if local else [])
             if of_repo(task, repo)
         }
         if not held and not (local and ahead(primary, ref, f"refs/heads/{branch}")):
@@ -1518,7 +1518,9 @@ def missing_pull(
         ):
             return [], None
         tasks = [
-            task for task, _, _ in landings(primary, base, branch, head=ref) if of_repo(task, repo)
+            task
+            for task, _, _ in task_commits(primary, base, branch, head=ref)
+            if of_repo(task, repo)
         ]
     except (provider.HostError, Failure) as error:
         return [f"the PRs of {branch} in {own} went unread: {error}; run `epc sync` again"], None

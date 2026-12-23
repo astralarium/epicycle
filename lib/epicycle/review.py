@@ -618,7 +618,7 @@ def patch_refusal(task: str, branch: str | None) -> str:
     )
 
 
-def landed_refusal(ws: layout.Workspace, review: Review) -> str:
+def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
     else the feature review on the feature's PR, else the merged PR's refusal."""
     _, data, _ = held_record(review)
@@ -640,7 +640,7 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     )
 
 
-def landed(review: Review) -> bool:
+def finished(review: Review) -> bool:
     """review: a task review."""
     assert review.task is not None and review.fix is not None
     try:
@@ -684,8 +684,8 @@ def task_review(
     )
     if not ranged:
         return review
-    if landed(review):
-        raise Failure(landed_refusal(ws, review))
+    if finished(review):
+        raise Failure(finished_refusal(ws, review))
     try:
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
@@ -1194,8 +1194,8 @@ def rule(
     ruled: dict[int, tuple[str, str]],
 ) -> None:
     if not 1 <= number <= len(rounds):
-        if not rounds and review.task and landed(review):
-            raise Failure(landed_refusal(ws, review))
+        if not rounds and review.task and finished(review):
+            raise Failure(finished_refusal(ws, review))
         if not rounds:
             raise Failure(
                 f"--round {number} names no round of the {review.label}, which records none; run "
@@ -1347,7 +1347,7 @@ def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
 
-def landed_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str | None:
+def finished_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str | None:
     """Why the finished task of pull's feature fails the gate of epc pr ready:
     its task review is unrecorded or its last round holds a defect ruled outside PASSING;
     the reason names the fix.
@@ -1378,7 +1378,7 @@ def unreviewed(
     ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
     """A description of each first-parent commit of start..the head of pull,
-    except a finished task of its feature that landed_task passes
+    except a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes."""
     try:
         base = worktree.base_of(primary, pull.repo, pull.base)[1]
@@ -1404,7 +1404,7 @@ def unreviewed(
             elif not clean_merge(primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
-            why = landed_task(ws, pull, named[0])
+            why = finished_task(ws, pull, named[0])
             if why:
                 out.append(f"{short(commit)} ({why})")
         else:
