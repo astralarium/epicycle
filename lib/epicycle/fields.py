@@ -92,6 +92,12 @@ def task_line(line: str) -> TaskLine | None:
     return found
 
 
+def holds_status(title: str) -> bool:
+    """Whether a Planned line of the title reads back with another title or status."""
+    found = task_line(TaskLine("repo#1.1", title, PLANNED_STATUS).text())
+    return found is None or (found.title, found.status) != (title, PLANNED_STATUS)
+
+
 def heading(task: str, title: str) -> str:
     return f"## {task} {title}"
 
@@ -106,10 +112,11 @@ def heading_task(line: str) -> str | None:
 WAITS = re.compile(r"(?:[-*+]|\d+[.)])\s+[*_]*Waits for[*_]*\s*:[*_]*(.*)", re.IGNORECASE)
 
 
-def waits_for(lines: list[str]) -> list[str]:
-    """Returns each entry of every Waits for in a section's lines, unchecked, an empty one too.
+def waits_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
+    """Returns (line index, entries) of each Waits for in a section's lines, unchecked,
+    an empty entry too.
     The caller blanks fenced lines."""
-    entries: list[str] = []
+    out: list[tuple[int, list[str]]] = []
     for index, line in enumerate(lines):
         found = WAITS.fullmatch(line)
         if not found:
@@ -119,14 +126,25 @@ def waits_for(lines: list[str]) -> list[str]:
             if not (further[:1].isspace() and further.strip()):
                 break
             value.append(further.strip())
-        entries += [entry.strip() for entry in " ".join(value).split(",")]
-    return entries
+        out.append((index, [entry.strip() for entry in " ".join(value).split(",")]))
+    return out
+
+
+def waits_for(lines: list[str]) -> list[str]:
+    """Returns the entries of waits_lines."""
+    return [entry for _, entries in waits_lines(lines) for entry in entries]
+
+
+# A feature file's task of an earlier file: its branch in backticks, then the task's number.
+SIBLING = re.compile(r"`([^`\s]+)`\s+task\s+([0-9]+)\b(?!\.[0-9])")
 
 
 # Header lines, read ahead of a body's first heading (body.preamble).
 OWNER = re.compile(r"-\s+Owner:\s*`([^`\s]+)`\s*")
 # A value outside its form is read whole, so its reader names it as no branch.
 BASE = re.compile(r"-\s+Base:\s*(.*?)\s*")
+# The form of a Base value a feature file holds.
+BRANCH_OR_ITEM = re.compile(r"(?:[\w.-]+/[\w.-]+)?#[0-9]+|[\w./+@-]*\w")
 EPIC = re.compile(r"-\s+Epic:\s*(\S+)\s*")
 # A PR body's first line.
 CLOSES = re.compile(r"- Closes (#[0-9]+)\s*")

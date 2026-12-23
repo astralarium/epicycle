@@ -150,6 +150,14 @@ class TaskAddTest(TaskCase):
                     title,
                     said=f"--title takes the task's title, one line: {title!r}",
                 )
+        title = "Report: Blocked by items"
+        self.refused(
+            "add",
+            "12",
+            "--title",
+            title,
+            said=f"--title {title!r} holds a task's status after its colon; reword the title",
+        )
         self.unwritten()
 
     def test_epc_task_add_and_edit_refuse_a_file_whose_waits_for_names_no_task_id(self) -> None:

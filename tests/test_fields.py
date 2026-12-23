@@ -60,6 +60,16 @@ class TaskLineTest(unittest.TestCase):
                 line = f"- [ ] repo#12.2 fix: the x: {status}"
                 self.assertEqual(read(line)[1:], ("fix: the x", status, fields.STARTED))
 
+    def test_a_title_that_opens_a_status_after_a_colon_holds_a_status(self) -> None:
+        for title, held in (
+            ("Report: Blocked by items", True),
+            ("The guard: Review 2 rounds", True),
+            ("Blocked by lines read whole", False),
+            ("fix: the x: Planned lines", False),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(fields.holds_status(title), held)
+
     def test_a_struck_line_reads_cancelled_whatever_its_status(self) -> None:
         for end in ("", " Planned", f" {COMMIT}"):
             with self.subTest(end=end):

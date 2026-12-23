@@ -225,9 +225,12 @@ REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task ids <repo>#N.<k> name, else the epic's repo,
 in that repo's milestone of the epic, typed Feature where offered,
-as the epic's last sub-issue or ahead of --before, with an Epic line.
+as the epic's last sub-issue or ahead of --before.
+A body holds its Base line, its Decisions and a section ## <repo>#N.<k> <title> for each task;
+the issue gains the Epic line, Needs attention and a Planned task line for each section.
 Takes an <epic> or --backlog, and files or --pr.
 The issue's number fills its task ids and the Base of a later file naming its branch in that repo.
+In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.

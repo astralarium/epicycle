@@ -37,8 +37,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
+STATUS_IN_TITLE = "holds a task's status after its colon; reword the title"
+
+
 def title_of(title: str) -> str:
-    return items.one_line(title, "--title", "the task's title")
+    held = items.one_line(title, "--title", "the task's title")
+    if fields.holds_status(held):
+        raise Failure(f"--title {held!r} {STATUS_IN_TITLE}")
+    return held
 
 
 def section_text(path: str | Path) -> list[str]:
@@ -52,7 +58,7 @@ def section_text(path: str | Path) -> list[str]:
                 f"--file {path} holds the heading {lines[index].strip()!r}; epc writes the task's heading; "
                 "make it ### or lower"
             )
-    for entry in waits_within(lines, 0, len(lines)):
+    for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
         if not layout.TASK.fullmatch(entry):
             raise Failure(
                 f"--file {path} has the Waits for entry {entry!r}; name each task by its id {layout.TASK_FORM}, "
@@ -489,17 +495,15 @@ class WaitError(Exception):
         self.why, self.unread = why, unread
 
 
-def waits_within(lines: list[str], start: int, end: int) -> list[str]:
-    """Returns the Waits for entries of lines[start:end], those of fenced blocks left out."""
+def unfenced_within(lines: list[str], start: int, end: int) -> list[str]:
+    """Returns lines[start:end], each line of a fenced block blank."""
     outside = set(body.unfenced(lines))
-    return fields.waits_for(
-        [lines[index] if index in outside else "" for index in range(start, end)]
-    )
+    return [lines[index] if index in outside else "" for index in range(start, end)]
 
 
 def waits_for(lines: list[str], task: str) -> list[str]:
     held = task_sections(lines).get(task)
-    return waits_within(lines, held[0] + 1, held[1]) if held else []
+    return fields.waits_for(unfenced_within(lines, held[0] + 1, held[1])) if held else []
 
 
 def read_wait(
