@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from typing import TextIO
 
 from . import body
+from . import branches
 from . import config
 from . import conflicts
 from . import epic
@@ -63,12 +64,12 @@ class Step:
 
 
 @contextlib.contextmanager
-def unread(host: provider.GitHub) -> Generator[None]:
+def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
     try:
         yield
     except provider.HostError as error:
         raise Unread(
-            f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again"
+            f"{host.name} went unread: {worktree.one_line(error)}; run `{command}` again"
         ) from None
 
 
@@ -115,6 +116,14 @@ class Feature:
     def ready(self) -> bool:
         return self.pull is not None and self.pull.state == READY
 
+    def base_stale(self) -> bool:
+        """Whether this workspace owns the feature and its PR's recorded base is stale."""
+        return (
+            self.owned
+            and self.pull is not None
+            and branches.stale_base(self.primary, self.pull.sha, self.pull.base, self.pull.base_sha)
+        )
+
     def merging(self) -> bool:
         return any(place.task == worktree.MERGE_TASK for place in self.tasks)
 
@@ -151,14 +160,15 @@ class Move:
 
 
 class Reading:
-    """The host's and the workspace's state, read once."""
+    """The host's and the workspace's state, read once.
+    command: the one an unread host's message says to run again."""
 
-    def __init__(self, ws: layout.Workspace) -> None:
-        self.ws, self.sessions, self.cache = ws, {}, {}
+    def __init__(self, ws: layout.Workspace, command: str = "epc next") -> None:
+        self.ws, self.command, self.sessions, self.cache = ws, command, {}, {}
 
     def session(self, host: provider.GitHub) -> provider.Session:
         if host.name not in self.sessions:
-            with unread(host):
+            with unread(host, self.command):
                 self.sessions[host.name] = provider.session_of(host, self.ws.root)
         return self.sessions[host.name]
 
@@ -166,7 +176,7 @@ class Reading:
         """The open PRs of repo by a core author, not from a fork."""
         found = self.cache.setdefault(("pulls", repo.lower()), None)
         if found is None:
-            with unread(session.host):
+            with unread(session.host, self.command):
                 found = [
                     pull
                     for pull in session.open_pulls(repo)
@@ -179,12 +189,18 @@ class Reading:
         return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
 
     def features(self) -> list[Feature]:
+        found = list(self.folders())
+        for feature in found:
+            self.load(feature)
+        return found
+
+    def folders(self) -> Generator[Feature]:
+        """The Feature of each feature worktree, yet to load."""
         places = list(layout.checkouts(self.ws))
         tasks = {}
         for place in places:
             if place.kind == "task":
                 tasks.setdefault((place.repo, place.folder), []).append(place)
-        found = []
         for place in places:
             if place.kind != "feature" or place.task is not None or place.folder is None:
                 continue
@@ -196,7 +212,7 @@ class Reading:
                 continue
             branch = worktree.folder_branch(primary, place.folder)
             if branch is not None:
-                feature = Feature(
+                yield Feature(
                     self.ws,
                     place.repo,
                     own,
@@ -205,9 +221,6 @@ class Reading:
                     self.session(host),
                     tasks.get((place.repo, place.folder), []),
                 )
-                self.load(feature)
-                found.append(feature)
-        return found
 
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
@@ -220,7 +233,7 @@ class Reading:
             key=lambda pull: pull.number,
         )
         feature.pull = pulls[-1] if pulls else None
-        with unread(session.host):
+        with unread(session.host, self.command):
             feature.issue = self.issues(session, feature.own).feature(feature.branch, feature.own)
             if not session.app():
                 feature.owned = feature.pull is not None or feature.issue is not None
@@ -550,6 +563,11 @@ def plan(ws: layout.Workspace) -> list[Step]:
         for repo, upstream in todo.forward.items()
     ]
     held += [(branch, "its merged folder stands") for branch in todo.remove()]
+    held += [
+        (feature.opened_pull.reference, "GitHub records a stale base for the PR")
+        for feature in features
+        if feature.base_stale()
+    ]
     if held:
         held.sort(key=lambda entry: entry[0])
         steps.append(

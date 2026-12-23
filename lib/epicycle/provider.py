@@ -59,6 +59,7 @@ class Details:
     head: str  # a PR's head branch; empty for an issue
     fork: bool  # a PR whose head lives in another repo
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
+    base_sha: str = ""  # the base commit the host records for a PR; empty where sha is
     merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
     created: str = ""  # ISO 8601 UTC
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
@@ -1180,6 +1181,7 @@ class GitHub:
             fork=fork,
             merge_commit_sha=merge_commit(pull),
             sha=head.get("sha", ""),
+            base_sha=((pull or {}).get("base") or {}).get("sha", ""),
             created=issue.get("created_at", ""),
             id=issue.get("id") or 0,
             status=self.status_name(issue) if "pull_request" not in issue else "",
@@ -1212,6 +1214,7 @@ class GitHub:
             merge_commit_sha=merge_commit(pull),
             fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
             sha=head.get("sha", ""),
+            base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
             node=pull.get("node_id") or "",
             association=association(pull),

@@ -50,6 +50,7 @@ SYNC = """Clone missing repos, sync each fork's default branch with its upstream
 fast-forward each primary checkout,
 remove merged feature folders.
 A fork's refused sync prints one note.
+An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""

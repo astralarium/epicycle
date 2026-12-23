@@ -28,6 +28,25 @@ def has_ref(primary: str | Path, ref: str) -> bool:
     )
 
 
+def stale_base(primary: str | Path, head: str, base: str, recorded: str) -> bool:
+    """Whether head's merge base with origin's base differs from its merge base with recorded,
+    the base commit the host holds for a PR.
+    False where the primary lacks a commit."""
+    found = []
+    for ref in (f"refs/remotes/origin/{base}", recorded):
+        run = subprocess.run(
+            ["git", "merge-base", head, ref],
+            cwd=primary,
+            capture_output=True,
+            text=True,
+            env=config.project_env(),
+        )
+        if run.returncode != 0:
+            return False
+        found.append(run.stdout.strip())
+    return found[0] != found[1]
+
+
 def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
     """(origin's default branch, its ref) in the checkout at primary."""
     found = hooks.default_branch("origin", cwd=primary)
