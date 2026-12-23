@@ -417,7 +417,8 @@ class HostStub:
         An issues entry of a PR updates its pulls entry too.
         A pulls entry updates the state of its issues entry."""
         if "/pulls/" in path and "base" in data:
-            data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
+            head = self.base_head(path.removeprefix("/repos/").split("/pulls/")[0], data["base"])
+            data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"], sha=head))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
         if "milestone" in data and rest.isdigit():
             found = next(
@@ -1000,7 +1001,7 @@ sys.exit(answer["status"])
             "number": number,
             "node_id": node,
             "draft": draft,
-            "base": {"ref": base, "repo": {"full_name": repo}},
+            "base": {"ref": base, "sha": self.base_head(repo, base), "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}},
             "merged_at": merged_at,
             "merge_commit_sha": merge_commit,
@@ -1027,6 +1028,18 @@ sys.exit(answer["status"])
         self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
         self.server.deletes[requested] = lambda data: self.unrequest_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
+
+    def base_head(self, repo: str, branch: str) -> str:
+        """branch's head in the bare repo git_remote names for repo,
+        else a commit no checkout holds."""
+        if repo not in self.remotes:
+            return "b" * 40
+        run = subprocess.run(
+            ["git", "--git-dir", str(self.remotes[repo]), "rev-parse", f"refs/heads/{branch}"],
+            capture_output=True,
+            text=True,
+        )
+        return run.stdout.strip() if run.returncode == 0 else "b" * 40
 
     def request_review(self, repo: str, number: int, data: Json) -> Reply:
         """POST /repos/<repo>/pulls/<n>/requested_reviewers: adds data's logins;

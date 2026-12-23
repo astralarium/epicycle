@@ -528,9 +528,49 @@ def unlisted_checkouts(ws: layout.Workspace) -> None:
             )
 
 
+def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str]:
+    """Sets the base again of each owned feature's PR whose recorded base is stale,
+    so that the host reads the commits merged since.
+    A refused write prints one note.
+    Returns the failures."""
+    from . import steps
+
+    reading = steps.Reading(ws, "epc sync")
+    reading.sessions[session.host.name] = session
+    for feature in reading.folders():
+        try:
+            reading.load(feature)
+        except steps.Unread as error:
+            return [str(error)]
+        except (Failure, items.Failure):
+            # check_features names the feature's fault.
+            continue
+        if not feature.base_stale():
+            continue
+        pull = feature.opened_pull
+        try:
+            session.set_base(pull.repo, pull.number, pull.base)
+        except provider.HostError as error:
+            # The note names a refused write; the exit status stays sync's.
+            if str(error) in agent.REFUSED:
+                agent.REFUSED.remove(str(error))
+            print(
+                f"epc: the host left the base {pull.base} of {pull.reference} stale: "
+                f"{agent.answer(error)}; "
+                f"run `gh pr edit {pull.number} -R {pull.repo} --base {shlex.quote(pull.base)}`"
+            )
+            continue
+        print(
+            f"epc: set the base {pull.base} of {pull.reference} again, "
+            "for GitHub to read the commits merged since"
+        )
+    return []
+
+
 def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
-    """Prints each mismatch of the features, a line opening with its item or branch.
-    `epc:` lines report local work."""
+    """Prints each mismatch of the features, a line opening with its item or branch,
+    and sets each stale PR base again.
+    `epc:` lines report the work done."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -543,6 +583,7 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
             continue
         failed += epic.sync_host(session, repos, sys.stdout)
         failed += tracking.check_features(ws, session, repos, features)
+        failed += set_stale_bases(ws, session)
         sys.stdout.flush()
         failed += items.check_assignees(session, repos)
     return failed
