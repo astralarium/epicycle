@@ -1377,6 +1377,23 @@ class FeaturePullTest(HostCase):
         self.assertEqual(git("config", "branch.feat/x.epicycleBase", cwd=primary), "feat/w")
         self.assertEqual(git("rev-parse", "refs/heads/feat/x", cwd=primary), tip)
 
+    def test_epc_worktree_add_reads_a_base_line_under_a_tasks_heading_as_text(self) -> None:
+        self.workspace("repo")
+        section = "## repo#18.1 First\n\n- Base: `feat/w`"
+        self.feature_issue(body=section)
+        self.feature_issue(body=section, number=19, branch="feat/y")
+        self.epc("worktree", "add", "feat/w")
+        self.commit(self.ws / "feat/w" / "repo", "feat: base work")
+        git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
+        primary = self.ws / "main" / "repo"
+        self.epc("worktree", "add", "feat/x")
+        self.assertEqual(
+            git("rev-parse", "refs/heads/feat/x", cwd=primary),
+            git("rev-parse", "refs/heads/main", cwd=primary),
+        )
+        self.epc("worktree", "add", "feat/y", "--base", "main")
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/19"), f"- Base: `main`\n\n{section}")
+
     def test_epc_worktree_add_base_writes_the_base_line_into_an_issue_that_has_none(self) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")

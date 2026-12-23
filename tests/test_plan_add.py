@@ -310,13 +310,17 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_writes_each_issues_number_into_its_bodys_task_ids_in_place_of_n(
         self,
     ) -> None:
-        rest = "## repo#N.1 One\n\nSee repo#N.2; keep FN.1 and N.x.\n\n## repo#N.2 Two\n"
+        rest = (
+            "## repo#N.1 One\n\nSee repo#N.2; keep FN.1 and N.x.\n\n"
+            "### After repo#N.2 lands\n\n## repo#N.2 Two\n"
+        )
         self.post(self.file("a.md", "`feat/a`: one", rest=rest))
         self.assertEqual(
             self.entry(34)["body"],
             "- Epic: #33\n- Base: `main`\n\n"
             + written("- [ ] repo#34.1 One: Planned", "- [ ] repo#34.2 Two: Planned")
-            + "## repo#34.1 One\n\nSee repo#34.2; keep FN.1 and N.x.\n\n## repo#34.2 Two\n",
+            + "## repo#34.1 One\n\nSee repo#34.2; keep FN.1 and N.x.\n\n"
+            "### After repo#34.2 lands\n\n## repo#34.2 Two\n",
         )
 
     def test_epc_plan_add_leaves_an_n_k_inside_a_code_span_or_a_fenced_block_as_written(
@@ -702,7 +706,8 @@ class PlanAddTest(unittest.TestCase):
             (f"{good}### repo#N.2 Two\n", 6, "### repo#N.2 Two"),
             (f"{good}## repo#N.2: Two\n", 6, "## repo#N.2: Two"),
             (f"{good}## repo#N.2\n", 6, "## repo#N.2"),
-            (f"{good}## Task repo#N.2\n", 6, "## Task repo#N.2"),
+            (f"{good}   ## repo#N.2 Two\n", 6, "## repo#N.2 Two"),
+            (f"{good}## `repo#N.2` Two\n", 6, "## `repo#N.2` Two"),
             (f"{good}{good}", 6, "repo#N.1"),
             (f"{good}## repo#N.2 Two: Blocked by x\n", 6, "'Two: Blocked by x'"),
             (f"{waits}none\n", 7, "'none'"),
@@ -778,6 +783,23 @@ class PlanAddTest(unittest.TestCase):
             ok=False,
         )
         self.assert_refused(run, "a.md:7: ", "`feat/b` task 1")
+        with self.subTest("two other repos hold the branch"):
+            self.other_repo()
+            config = self.scratch / "epicycle.json"
+            data = json.loads(config.read_text())
+            data["repos"]["third"] = {"remotes": {"origin": "https://github.com/owner/third.git"}}
+            config.write_text(json.dumps(data))
+            self.host.repo("owner/third")
+            self.host.permission("owner/third", "alice", "write")
+            self.host.milestone("owner/third", 6, "Third 01", f"Epic: {EPIC}")
+            waits = section("third#N.1") + "\n- **Waits for**: `feat/a` task 1\n"
+            run = self.post(
+                self.file("c.md", "`feat/a`: here"),
+                self.file("d.md", "`feat/a`: there", rest=section("other#N.1")),
+                self.file("e.md", "`feat/e`: third", rest=waits),
+                ok=False,
+            )
+            self.assert_refused(run, "e.md:7: ", "`feat/a` task 1")
 
     def test_a_rerun_after_a_failed_post_posts_no_issue_twice_and_writes_the_ids_left(
         self,
@@ -1013,7 +1035,7 @@ class PlanAddPullTest(HostCase):
             git("worktree", "remove", "--force", self.feature, cwd=primary)
             git("branch", "-q", "-D", "fix/y", cwd=primary)
             run = self.add(ok=False)
-            self.assertIn("run `epc worktree add fix/y`, then `epc task finish", run.stderr)
+            self.assertIn("run `epc worktree add fix/y --take`, then `epc task finish", run.stderr)
             self.epc("worktree", "add", "fix/y", "--take")
             self.epc("task", "finish", "repo#0.1", "fix/y")
             self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
@@ -1231,6 +1253,14 @@ class PlanAddPullTest(HostCase):
         self.pull(newest)
         self.add()
         self.assertIn(f"- [x] repo#41.1 y: {newest[:12]}\n", self.host.issues[REPO][41]["body"])
+
+    def test_epc_plan_add_pr_refuses_a_title_that_opens_a_status_after_a_colon(self) -> None:
+        self.finished_patch(title="fix(epicycle): report: Blocked by items")
+        self.pulled = PULL_BODY
+        self.refused(
+            f"{REPO}#40: the title 'report: Blocked by items' holds a task's status after its "
+            "colon; reword the title"
+        )
 
     def test_epc_plan_add_pr_refuses_a_patch_whose_task_is_unfinished_naming_epc_task_finish(
         self,

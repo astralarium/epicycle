@@ -1,4 +1,4 @@
-"""The task line and the task heading, as read from a host body and written into one."""
+"""The form of each line `epc` reads back from a host body."""
 
 from __future__ import annotations
 
