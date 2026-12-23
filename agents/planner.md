@@ -23,8 +23,10 @@ and write a research report or a plan to a file in the session scratchpad.
 A plan holds, in order:
 
 1. Its research, in the parts of a research report.
-2. Foundational changes, each marked "before the next release"
-   where it is a `!` change to the consumer interface, else "after".
+2. Foundational changes, each marked `!`
+   where it breaks an interface others depend on, as `AGENTS.md` defines `!`.
+   Where `AGENTS.md` names the project's releases,
+   a `!` change is also marked "before the next release", and any other "after".
 3. Features with tasks.
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
@@ -80,8 +82,7 @@ write one file per issue to the folder the brief names: the title line, a blank 
 
 - A body stands alone: it names no plan file or section.
 - A feature file is one repo; it numbers its tasks `<repo>#N.1`, `<repo>#N.2` and on.
-- A task carrying a foundational change holds its mark,
-  before or after the next release, in its Interface field.
+- A task carrying a foundational change holds the change's marks in its Interface field.
 - A Base naming a sibling feature names it by its branch.
 - A feature file holds its `Depends on`, an entry naming a sibling feature only by its branch.
 - A feature file names a task of a sibling feature

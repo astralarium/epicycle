@@ -50,7 +50,7 @@ Run a suite-wide run in the check turn, and a run scoped to the code a change to
 Stage by path, commit with a plain `git commit`,
 and run nothing in that worktree until the commit returns.
 Undo with `git revert`.
-Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
+Never merge to the default branch, force-push, rewrite pushed history, or skip hooks.
 
 ### The host
 
@@ -117,6 +117,8 @@ The deliver skill's table gives each role its size and effort.
 The orchestrator runs on the session's model
 and launches each agent on the model `EPICYCLE_MODELS` maps its size to.
 A size the map leaves out launches with no model named.
+Where the harness refuses an xl-size agent's model,
+or reports running the agent on another model, relaunch the agent at lg size.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
 
