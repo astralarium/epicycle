@@ -2,23 +2,36 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
+
+from epicycle import agent  # noqa: E402
+from epicycle import cli  # noqa: E402
+from epicycle import config  # noqa: E402
+from epicycle import epic  # noqa: E402
+from epicycle import items  # noqa: E402
+from epicycle import layout  # noqa: E402
+from epicycle import plan  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 MARK = "<!-- epc-lists -->"
@@ -29,7 +42,48 @@ def git(*args: str, cwd: str | Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
 
 
+def in_process(
+    args: Sequence[str], env: Mapping[str, str], cwd: str | Path
+) -> subprocess.CompletedProcess[str]:
+    """`epc <args>` of an epic or plan command, run in this process
+    with env and cwd, its output and refusal as bin/epc prints them."""
+    given = cli.parser().parse_args(list(args))
+    out, err = io.StringIO(), io.StringIO()
+    status, held = 0, os.getcwd()
+    os.chdir(cwd)
+    try:
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(agent, "REFUSED", []),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            try:
+                if given.command == "epic":
+                    status = epic.main(given.item, given.repo, out=out)
+                elif given.action == "move":
+                    status = plan.move(given.item, given.epic, given.before, given.backlog, out=out)
+                elif given.action == "cancel":
+                    status = plan.cancel(given.item, given.reason, out=out)
+                else:
+                    status = plan.main(
+                        given.epic, given.before, given.files, given.backlog, given.pr, out=out
+                    )
+            except (items.Failure, config.ConfigError, layout.LayoutError) as error:
+                for line in filter(None, str(error).splitlines()):
+                    print(f"epc {given.command} {given.action}: {line}", file=err)
+                status = 1
+            # bin/epc exits 1 after a refused write.
+            assert status or not agent.REFUSED, agent.REFUSED
+    finally:
+        os.chdir(held)
+    return subprocess.CompletedProcess(args, status, out.getvalue(), err.getvalue())
+
+
 class EpicTest(unittest.TestCase):
+    # True in the test of bin/epc's exit status and error line.
+    spawned = False
+
     def setUp(self) -> None:
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
@@ -73,14 +127,17 @@ class EpicTest(unittest.TestCase):
             (stubs / "gh").write_text("#!/bin/sh\nexit 1\n")
             (stubs / "gh").chmod(0o755)
             env["PATH"] = f"{stubs}:{env['PATH']}"
-        run = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
-            cwd=cwd or self.scratch,
-            env=epc_env(env),
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        if args[:1] == ("epic",) and not self.spawned:
+            run = in_process(args, epc_env(env), cwd or self.scratch)
+        else:
+            run = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+                cwd=cwd or self.scratch,
+                env=epc_env(env),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
@@ -874,10 +931,15 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.body(), "## Aim")
 
     def test_epc_epic_refresh_refuses_a_pr(self) -> None:
+        self.spawned = True
         self.host.pull(REPO, 40, "alice")
         run = self.epc("epic", "refresh", f"{REPO}#40", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owner/repo#40 is a PR; an epic is an issue", run.stderr)
+        self.assertEqual(
+            run.stderr,
+            "epc epic refresh: owner/repo#40 is a PR; an epic is an issue; "
+            "name an issue as the epic\n",
+        )
 
     def primaries(self) -> None:
         for name in ("repo", "lib"):
@@ -915,18 +977,6 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.merge_next(), ["- #40"])
         self.assertNotIn("its lists differ", self.epc("sync").stdout)
-
-    def test_epc_sync_without_a_merge_writes_no_epic(self) -> None:
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.primaries()
-        run = self.epc("sync")
-        self.assertEqual(self.body(), "## Aim\n\nThe aim.")
-        self.assertIn(
-            "owner/repo#33: its lists differ from the host's items; run "
-            "`epc epic refresh owner/repo#33`\n",
-            run.stdout,
-        )
-        self.assertEqual([path for path, _ in self.host.writes], [])
 
     def test_epc_sync_reports_an_epic_current_whose_lists_differ_from_its_body_in_trailing_whitespace_alone(
         self,

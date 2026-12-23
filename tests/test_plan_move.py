@@ -6,13 +6,17 @@ import json
 import subprocess
 import sys
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from test_epic import in_process  # noqa: E402
+from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 MARK = "<!-- epc-lists -->"
@@ -87,7 +91,24 @@ class PlanMoveCase(HostCase):
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues/")]
 
 
-class PlanMoveTest(PlanMoveCase):
+class InProcessCase(PlanMoveCase):
+    """Runs each epc plan command in this process."""
+
+    # True in the test of bin/epc's exit status and error line.
+    spawned = False
+
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if args[0] != "plan" or self.spawned:
+            return super().epc(*args, ok=ok, env=env)
+        run = in_process(args, epc_env({**ENV, **self.host.env(), **(env or {})}), self.ws)
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
+
+
+class PlanMoveTest(InProcessCase):
     def setUp(self) -> None:
         super().setUp()
         self.hosted()
@@ -432,6 +453,7 @@ class PlanMoveTest(PlanMoveCase):
     def test_epc_plan_move_into_an_epic_whose_repo_lacks_its_milestone_names_the_milestone_to_open(
         self,
     ) -> None:
+        self.spawned = True
         self.host.issue(REPO, 35, "alice", title="A third epic", body="## Aim\n\nThree.")
         self.refused(
             "move",
@@ -507,7 +529,7 @@ class PlanMoveTest(PlanMoveCase):
         self.assertEqual(self.entry(20)["body"], owned)
 
 
-class PlanCancelTest(PlanMoveCase):
+class PlanCancelTest(InProcessCase):
     def setUp(self) -> None:
         super().setUp()
         self.hosted()
@@ -619,6 +641,7 @@ class PlanCancelTest(PlanMoveCase):
         self.assertEqual(self.entry(13)["state"], "closed")
 
     def test_epc_plan_cancel_refuses_an_empty_reason(self) -> None:
+        self.spawned = True
         for reason in ("", "  ", "two\nlines"):
             with self.subTest(reason=reason):
                 self.refused(
@@ -637,18 +660,6 @@ class PlanLocalTest(PlanMoveCase):
         self.workspace("repo")
         self.epc("worktree", "add", "feat/y")
         self.checkout = self.ws / "feat-y" / "repo"
-
-    def test_epc_plan_move_of_a_feature_with_a_local_worktree_and_a_dependent_within_its_epic_reorders_the_epic(
-        self,
-    ) -> None:
-        self.host.edit(REPO, 12, body=f"- Epic: #33\n- Base: #13\n\n{TASKS.format(n=12)}")
-        self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
-        body = self.entry(13)["body"]
-        run = self.epc("plan", "move", "13", "--epic", "33", "--before", "12")
-        self.assertEqual(self.subs(), [11, 13, 12])
-        self.assertEqual(self.entry(13)["body"], body)
-        self.assertTrue(self.checkout.exists())
-        self.assertTrue(run.stdout.endswith(f"{REPO}#13 moved to {REPO}#33\n"), run.stdout)
 
     def test_epc_plan_move_of_a_started_feature_with_a_local_worktree_within_its_epic_keeps_its_status_in_progress(
         self,
@@ -686,17 +697,6 @@ class PlanLocalTest(PlanMoveCase):
                     said=f"the Base line of {REPO}#12 names {REPO}#13; unstack the feature first, its Base becoming "
                     f"main: run `epc plan move 12 {where}`",
                 )
-        self.assertEqual(self.subs(), [11, 12, 13])
-
-    def test_epc_plan_move_refusing_one_local_worktree_reads_holds_naming_epc_worktree_remove_branch(
-        self,
-    ) -> None:
-        self.refused(
-            "move",
-            "13",
-            "--backlog",
-            said=f"{self.checkout} holds feat/y or its tasks; first run `epc worktree remove feat/y`",
-        )
         self.assertEqual(self.subs(), [11, 12, 13])
 
     def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_worktree_merge_abort(

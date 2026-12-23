@@ -23,7 +23,6 @@ from hoststub import Json
 from test_clone import SETUP
 from test_clone import release_kit
 from test_clone import snapshot
-from test_convert import unrefreshed
 from test_convert import unstamped
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -122,7 +121,7 @@ class RepoAddCase(unittest.TestCase):
 
 
 class RepoAddTest(RepoAddCase):
-    def test_epc_repo_add_clones_the_new_repo_beside_the_first_and_lists_it_in_the_workspace_config(
+    def test_epc_repo_add_clones_the_new_repo_beside_the_first_and_a_rerun_changes_nothing(
         self,
     ) -> None:
         ws = self.workspace("app")
@@ -130,62 +129,31 @@ class RepoAddTest(RepoAddCase):
         lib_remote = self.remote("lib")
         self.epc("repo", "add", lib_remote, cwd=ws)
         lib = ws / "main" / "lib"
-        self.assertTrue((lib / ".git").is_dir())
-        self.assertEqual((lib / "README.md").read_text(), "# lib\n")
-        self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
-        self.assertEqual(
-            self.config(),
-            {
-                "repos": {
-                    "app": {"remotes": {"origin": app_remote}},
-                    "lib": {"remotes": {"origin": str(lib_remote)}},
-                },
-                "version": "v0.9.0",
-                "commit": COMMITS["v0.9.0"],
-            },
-        )
-        self.assertEqual(
-            self.log.read_text().splitlines()[-2:], [f"setup {ws / 'main' / 'app'}", f"setup {lib}"]
-        )
-        self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
-
-    def test_epc_repo_add_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
-        self.epc(
-            "repo",
-            "add",
-            self.remote(
-                "lib",
-                config={
+        with self.subTest("the new repo is cloned and set up"):
+            self.assertTrue((lib / ".git").is_dir())
+            self.assertEqual((lib / "README.md").read_text(), "# lib\n")
+            self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
+            self.assertEqual(
+                self.log.read_text().splitlines()[-2:],
+                [f"setup {ws / 'main' / 'app'}", f"setup {lib}"],
+            )
+            self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
+        with self.subTest("the workspace config lists it"):
+            self.assertEqual(
+                self.config(),
+                {
+                    "repos": {
+                        "app": {"remotes": {"origin": app_remote}},
+                        "lib": {"remotes": {"origin": str(lib_remote)}},
+                    },
                     "version": "v0.9.0",
                     "commit": COMMITS["v0.9.0"],
-                    "check": "true",
-                    "checkout": {"setup": setup},
                 },
-            ),
-            cwd=ws,
-        )
-        self.assertEqual(
-            git("config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=ws / "main" / "lib"),
-            "remote.origin.gh-resolved base",
-        )
-
-    def test_epc_repo_add_writes_the_shims_in_a_new_repo_holding_epicycle_json(self) -> None:
-        ws = self.workspace("app", "lib")
-        self.epc("repo", "add", self.remote("plain", pinned=False), cwd=ws)
-        for name, shims in (("lib", True), ("plain", False)):
-            checkout = ws / "main" / name
-            hooks_dir = checkout / ".git" / "hooks"
-            for hook in hooks.NAMES:
-                with self.subTest(repo=name, hook=hook):
-                    if shims:
-                        self.assertEqual((hooks_dir / hook).read_text(), hooks.shim(hook))
-                        self.assertTrue(os.access(hooks_dir / hook, os.X_OK))
-                    else:
-                        self.assertFalse((hooks_dir / hook).exists())
+            )
+        with self.subTest("a second add changes no file"):
+            before = snapshot(self.outside)
+            self.epc("repo", "add", lib_remote, cwd=lib)
+            self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self) -> None:
         ws = self.workspace("app")
@@ -193,77 +161,56 @@ class RepoAddTest(RepoAddCase):
         self.assertIn("git clone", self.refused(self.dir / "absent.git", cwd=ws))
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_repo_add_refuses_a_repo_whose_epicycle_json_the_kit_refuses_naming_it(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        remote = self.remote("lib", config={"check": "true", "extra": 1})
-        # the clone, made and removed, touches the folder's mtime
-        before = unrefreshed(snapshot(self.outside), "ws/main")
-        stderr = self.refused(remote, cwd=ws)
-        self.assertTrue(
-            stderr.startswith(
-                f"epc repo add: the repo lib from {remote} cannot join the workspace: "
-            ),
-            stderr,
-        )
-        self.assertIn("'extra'", stderr)
-        self.assertEqual(unrefreshed(snapshot(self.outside), "ws/main"), before)
-        self.assertNotIn("lib", self.config()["repos"])
-
-    def test_epc_repo_add_refuses_a_name_another_repo_holds_ignoring_case(self) -> None:
-        ws = self.workspace("app")
-        remote = self.remote("lib")
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused(f"APP={remote}", cwd=ws),
-            f"epc repo add: the workspace holds app, one name with APP ignoring case; run "
-            f"`epc repo add {self.dir.name}-APP={remote}`\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_repo_add_refuses_an_origin_another_repo_holds(self) -> None:
+    def test_epc_repo_add_refuses_a_name_or_origin_it_cannot_list_before_any_clone(self) -> None:
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]
+        remote = self.remote("lib")
         before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused(f"other={origin}", cwd=ws),
-            f"epc repo add: the workspace holds {origin} as app\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
+        for case, given, said in (
+            (
+                "a name another repo holds, ignoring case",
+                f"APP={remote}",
+                "epc repo add: the workspace holds app, one name with APP ignoring case; run "
+                f"`epc repo add {self.dir.name}-APP={remote}`\n",
+            ),
+            (
+                "an origin another repo holds",
+                f"other={origin}",
+                f"epc repo add: the workspace holds {origin} as app\n",
+            ),
+            (
+                "a name that is no folder name",
+                f"my lib={remote}",
+                "epc repo add: 'my lib' names no repo folder: letters, digits, ., _ and -, opening "
+                "with neither . nor -\n",
+            ),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.refused(given, cwd=ws), said)
+                self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_repo_add_refuses_a_name_holding_a_character_outside_letters_digits_dot_underscore_and_hyphen(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused(f"my lib={self.remote('lib')}", cwd=ws),
-            "epc repo add: 'my lib' names no repo folder: letters, digits, ., _ and -, opening with "
-            "neither . nor -\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_repo_add_clones_several_repos_and_lists_each_in_the_workspace_config(self) -> None:
+    def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
         lib, docs = self.remote("lib"), self.remote("docs", pinned=False)
         self.log.unlink()
         out = self.epc("repo", "add", lib, docs, cwd=ws).stdout
         for name, remote in (("lib", lib), ("docs", docs)):
-            with self.subTest(repo=name):
+            with self.subTest(f"{name} is cloned and listed"):
                 self.assertIn(f"epc: cloned {remote} into {ws / 'main' / name}", out)
                 self.assertEqual(self.config()["repos"][name], {"remotes": {"origin": str(remote)}})
-        self.assertIn(f"epc: added lib, docs to {ws / 'epicycle.json'}", out)
-        self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
-        self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
-
-    def test_epc_repo_add_takes_the_name_before_an_equals_sign(self) -> None:
-        ws = self.workspace("app")
-        lib = self.remote("lib")
-        self.epc("repo", "add", f"tools={lib}", cwd=ws)
-        self.assertEqual((ws / "main" / "tools" / "README.md").read_text(), "# lib\n")
-        self.assertEqual(self.config()["repos"]["tools"], {"remotes": {"origin": str(lib)}})
-        self.assertNotIn("lib", self.config()["repos"])
+        with self.subTest("one line names both, listed in order"):
+            self.assertIn(f"epc: added lib, docs to {ws / 'epicycle.json'}", out)
+            self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
+            self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
+        for name, shims in (("lib", True), ("docs", False)):
+            hooks_dir = ws / "main" / name / ".git" / "hooks"
+            for hook in hooks.NAMES:
+                with self.subTest("shims where the repo holds epicycle.json", repo=name, hook=hook):
+                    if shims:
+                        self.assertEqual((hooks_dir / hook).read_text(), hooks.shim(hook))
+                        self.assertTrue(os.access(hooks_dir / hook, os.X_OK))
+                    else:
+                        self.assertFalse((hooks_dir / hook).exists())
 
     def test_epc_repo_add_with_one_failing_repo_lists_none_and_leaves_no_clone(self) -> None:
         ws = self.workspace("app")
@@ -275,6 +222,7 @@ class RepoAddTest(RepoAddCase):
             stderr.startswith(f"epc repo add: the repo bad from {bad} cannot join the workspace: "),
             stderr,
         )
+        self.assertIn("'unknown'", stderr)
         # ws/main alone changes its mtime: the clones came and went.
         self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
         self.assertEqual(list(self.config()["repos"]), ["app"])
@@ -315,14 +263,6 @@ class RepoAddTest(RepoAddCase):
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
         self.assertFalse((ws / "main" / "docs").exists())
         self.assertEqual(list(self.config()["repos"]), ["app", "docs", "lib"])
-
-    def test_a_second_repo_add_changes_no_file(self) -> None:
-        ws = self.workspace("app")
-        remote = self.remote("lib")
-        self.epc("repo", "add", remote, cwd=ws)
-        before = snapshot(self.outside)
-        self.epc("repo", "add", remote, cwd=ws / "main" / "lib")
-        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_refuses_a_name_the_workspace_holds_suggesting_the_owner_prefixed_name(
         self,
@@ -390,34 +330,59 @@ class ForkTest(RepoAddCase):
     def fork_writes(self) -> list[tuple[str, Json]]:
         return [write for write in self.host.writes if write[0] == "/repos/up/lib/forks"]
 
-    def test_epc_repo_add_fork_clones_the_users_fork_as_origin_and_lists_upstream(self) -> None:
-        self.held_fork()
-        self.add()
-        lib = self.ws / "main" / "lib"
-        self.assertEqual(
-            self.config()["repos"]["lib"],
-            {"remotes": {"origin": self.read("alice/lib"), "upstream": self.read("up/lib")}},
-        )
-        self.assertEqual(git("config", "remote.origin.url", cwd=lib), FORK)
-        self.assertEqual(git("config", "remote.upstream.url", cwd=lib), UPSTREAM)
-        self.assertEqual(
-            git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
-            git("rev-parse", "HEAD", cwd=lib),
-        )
-        self.assertEqual(
-            git("config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=lib),
-            "remote.origin.gh-resolved base",
-        )
-
-    def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none_and_waits_until_the_host_serves_it(
+    def test_epc_repo_add_fork_of_a_fork_the_user_holds_lists_it_as_origin_and_upstream(
         self,
     ) -> None:
+        self.held_fork()
+        out = self.add()
+        lib = self.ws / "main" / "lib"
+        with self.subTest("the fork is origin and the upstream is listed"):
+            self.assertEqual(
+                self.config()["repos"]["lib"],
+                {"remotes": {"origin": self.read("alice/lib"), "upstream": self.read("up/lib")}},
+            )
+            self.assertEqual(git("config", "remote.origin.url", cwd=lib), FORK)
+            self.assertEqual(git("config", "remote.upstream.url", cwd=lib), UPSTREAM)
+            self.assertEqual(
+                git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
+                git("rev-parse", "HEAD", cwd=lib),
+            )
+        with self.subTest("origin is gh's default repo"):
+            self.assertEqual(
+                git("config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=lib),
+                "remote.origin.gh-resolved base",
+            )
+        with self.subTest("no fork is made and the host takes no write"):
+            self.assertEqual(self.fork_writes(), [])
+            self.assertEqual(self.host.writes, [])
+            self.assertNotIn("made the fork", out)
+        with self.subTest("a second add changes no file and asks the host nothing"):
+            before, asked = snapshot(self.outside), len(self.host.authorizations)
+            self.add()
+            self.assertEqual(snapshot(self.outside), before)
+            self.assertEqual(len(self.host.authorizations), asked)
+        with self.subTest("epc sync names no remote of the new repo"):
+            self.assertNotIn("the remote", self.epc("sync", cwd=self.ws).stdout)
+
+    def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)
-        self.add()
-        self.assertEqual(self.fork_writes(), [("/repos/up/lib/forks", {})])
-        self.assertEqual(self.host.requests.count("/repos/alice/lib/branches/main"), 3)
-        self.assertEqual(self.config()["repos"]["lib"]["remotes"]["origin"], self.read("alice/lib"))
-        self.assertTrue((self.ws / "main" / "lib" / ".git").is_dir())
+        out = self.add()
+        with self.subTest("it makes the fork and waits until the host serves it"):
+            self.assertEqual(self.fork_writes(), [("/repos/up/lib/forks", {})])
+            self.assertEqual(self.host.requests.count("/repos/alice/lib/branches/main"), 3)
+        with self.subTest("the fork is cloned as origin"):
+            self.assertEqual(
+                self.config()["repos"]["lib"]["remotes"]["origin"], self.read("alice/lib")
+            )
+            self.assertTrue((self.ws / "main" / "lib" / ".git").is_dir())
+        with self.subTest("a line says its Actions start off"):
+            self.assertEqual(
+                [line for line in out.splitlines() if "made the fork" in line],
+                [
+                    "epc: made the fork alice/lib of up/lib; its Actions start off: turn them on at "
+                    "https://github.com/alice/lib/actions where its workflows should run"
+                ],
+            )
 
     def test_epc_repo_add_fork_names_the_fork_and_the_rerun_where_the_host_serves_no_fork_within_the_time_limit(
         self,
@@ -438,23 +403,15 @@ class ForkTest(RepoAddCase):
         )
         self.assertEqual(snapshot(self.ws), before)
 
-    def test_epc_repo_add_fork_uses_the_users_existing_fork_and_makes_none(self) -> None:
-        self.held_fork()
+    def test_epc_repo_add_fork_turns_the_forks_issues_on_and_says_so(self) -> None:
+        self.held_fork(issues=False)
         out = self.add()
-        self.assertEqual(self.fork_writes(), [])
-        self.assertEqual(self.host.writes, [])
-        self.assertNotIn("made the fork", out)
-
-    def test_epc_repo_add_fork_turns_the_forks_issues_on(self) -> None:
-        self.held_fork(issues=False)
-        self.add()
-        self.assertEqual(self.host.writes, [("/repos/alice/lib", {"has_issues": True})])
-        self.assertIs(self.host.answers["/repos/alice/lib"]["has_issues"], True)
-
-    def test_epc_repo_add_fork_prints_a_line_where_it_turned_the_forks_issues_on(self) -> None:
-        self.held_fork(issues=False)
-        notes = [line for line in self.add().splitlines() if "issues" in line]
-        self.assertEqual(notes, ["epc: turned on the issues of the fork alice/lib"])
+        with self.subTest("the issues are turned on"):
+            self.assertEqual(self.host.writes, [("/repos/alice/lib", {"has_issues": True})])
+            self.assertIs(self.host.answers["/repos/alice/lib"]["has_issues"], True)
+        with self.subTest("one line says so"):
+            notes = [line for line in out.splitlines() if "issues" in line]
+            self.assertEqual(notes, ["epc: turned on the issues of the fork alice/lib"])
 
     def test_epc_repo_add_fork_names_the_step_whose_host_write_failed(self) -> None:
         self.held_fork(issues=False)
@@ -587,95 +544,63 @@ class ForkTest(RepoAddCase):
             {"remotes": {"origin": self.read("alice/lib"), "upstream": self.read("up/lib")}},
         )
 
-    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_itself_names_it_the_upstream_itself(
+    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_refuses_naming_the_repo(
         self,
     ) -> None:
         self.held_fork()
-        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        config = self.ws / "epicycle.json"
+        held = config.read_text()
+
+        def listing(name: str, **remotes: str) -> None:
+            data = json.loads(held)
+            data["repos"].setdefault(name, {"remotes": {}})["remotes"].update(remotes)
+            config.write_text(json.dumps(data, indent=2) + "\n")
+
         ws = self.ws.resolve()
-        self.assertEqual(
-            self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: the workspace holds lib from {UPSTREAM}, the upstream itself; to work in the "
-            f"user's fork, list it as origin and {UPSTREAM} as upstream in repos.lib.remotes of "
+        itself = (
+            f"epc repo add: the workspace holds lib from {UPSTREAM}, the upstream itself; to work in "
+            f"the user's fork, list it as origin and {UPSTREAM} as upstream in repos.lib.remotes of "
             f"{ws / 'epicycle.json'}, run `git -C {ws / 'main' / 'lib'} remote "
-            f"set-url origin <fork>` to point the checkout at the fork, then run `epc sync`\n",
+            f"set-url origin <fork>` to point the checkout at the fork, then run `epc sync`\n"
         )
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_in_another_url_form_names_it_the_upstream_itself(
-        self,
-    ) -> None:
-        self.held_fork()
-        data = self.config()
-        data["repos"]["lib"] = {"remotes": {"origin": "git@github.com:up/lib.git"}}
-        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-        ws = self.ws.resolve()
-        self.assertEqual(
-            self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: the workspace holds lib from {UPSTREAM}, the upstream itself; to work in the "
-            f"user's fork, list it as origin and {UPSTREAM} as upstream in repos.lib.remotes of "
-            f"{ws / 'epicycle.json'}, run `git -C {ws / 'main' / 'lib'} remote "
-            f"set-url origin <fork>` to point the checkout at the fork, then run `epc sync`\n",
-        )
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_in_another_url_form_names_the_repo_it_lists_and_clones_no_second_fork(
-        self,
-    ) -> None:
-        self.held_fork()
+        for case, origin in (
+            ("lists the upstream itself", UPSTREAM),
+            ("lists the upstream itself in another URL form", "git@github.com:up/lib.git"),
+        ):
+            with self.subTest(case):
+                listing("lib", origin=origin)
+                self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws), itself)
+                self.assertEqual(self.host.writes, [])
+        with self.subTest("lists it as another repo's origin in another URL form"):
+            listing("lib", origin="git@github.com:up/lib.git")
+            self.assertEqual(
+                self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
+                f"epc repo add: the workspace holds {UPSTREAM} as lib\n",
+            )
+            self.assertEqual(self.host.writes, [])
+            self.assertFalse((self.ws / "main" / "up-lib").exists())
+        config.write_text(held)
         self.add()
-        data = self.config()
-        data["repos"]["lib"]["remotes"]["upstream"] = "git@github.com:Up/lib"
-        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-        before, asked = snapshot(self.outside), len(self.host.authorizations)
-        self.add()
-        self.assertEqual(
-            self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
-            f"epc repo add: the workspace holds {UPSTREAM} as lib\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-        self.assertEqual(len(self.host.authorizations), asked)
-        self.assertEqual(list(self.config()["repos"]), ["app", "lib"])
-
-    def test_epc_repo_add_fork_of_a_listed_upstream_named_in_another_case_names_the_repo_it_lists(
-        self,
-    ) -> None:
-        self.held_fork()
-        self.add()
-        data = self.config()
-        data["repos"]["lib"]["remotes"]["upstream"] = UPSTREAM
-        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused("--fork", "https://github.com/UP/LIB/", cwd=self.ws),
-            "epc repo add: the workspace holds https://github.com/UP/LIB/ as lib\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_repo_add_fork_of_an_upstream_listed_as_another_repos_origin_in_another_url_form_names_that_repo(
-        self,
-    ) -> None:
-        self.held_fork()
-        data = self.config()
-        data["repos"]["lib"] = {"remotes": {"origin": "git@github.com:up/lib.git"}}
-        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-        self.assertEqual(
-            self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
-            f"epc repo add: the workspace holds {UPSTREAM} as lib\n",
-        )
-        self.assertEqual(self.host.writes, [])
-        self.assertFalse((self.ws / "main" / "up-lib").exists())
-
-    def test_epc_repo_add_fork_notes_that_a_fork_it_makes_starts_with_its_actions_off(self) -> None:
-        self.host.forkable("up/lib", "alice/lib")
-        notes = [line for line in self.add().splitlines() if "made the fork" in line]
-        self.assertEqual(
-            notes,
-            [
-                "epc: made the fork alice/lib of up/lib; its Actions start off: turn them on at "
-                "https://github.com/alice/lib/actions where its workflows should run"
-            ],
-        )
+        held = config.read_text()
+        with self.subTest("lists the upstream of a fork in another URL form"):
+            listing("lib", upstream="git@github.com:Up/lib")
+            before, asked = snapshot(self.outside), len(self.host.authorizations)
+            self.add()
+            self.assertEqual(
+                self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
+                f"epc repo add: the workspace holds {UPSTREAM} as lib\n",
+            )
+            self.assertEqual(snapshot(self.outside), before)
+            self.assertEqual(len(self.host.authorizations), asked)
+            self.assertEqual(list(self.config()["repos"]), ["app", "lib"])
+        with self.subTest("lists the upstream of a fork, named in another case"):
+            listing("lib", upstream=UPSTREAM)
+            before = snapshot(self.outside)
+            self.assertEqual(
+                self.refused("--fork", "https://github.com/UP/LIB/", cwd=self.ws),
+                "epc repo add: the workspace holds https://github.com/UP/LIB/ as lib\n",
+            )
+            self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_fork_makes_the_fork_and_turns_its_issues_on_with_the_users_token_where_the_agents_have_an_app(
         self,
@@ -693,27 +618,21 @@ class ForkTest(RepoAddCase):
         )
         self.assertIs(self.host.answers["/repos/alice/lib"]["has_issues"], True)
 
-    def test_epc_repo_add_fork_prints_the_apps_install_page_for_a_fork_it_makes_where_the_agents_have_an_app(
-        self,
-    ) -> None:
-        self.with_app(installed=["up/lib"])
-        self.host.forkable("up/lib", "alice/lib")
-        self.assertIn(
-            "epc: the agents' app agents is not installed on alice/lib; install the app at "
-            "https://github.com/apps/agents/installations/new",
-            self.add().splitlines(),
-        )
-
-    def test_epc_repo_add_fork_reads_the_apps_installation_on_a_fork_it_makes_once_the_host_serves_it(
-        self,
-    ) -> None:
+    def test_epc_repo_add_fork_of_a_fork_it_makes_checks_the_apps_installation_on_it(self) -> None:
         self.with_app(installed=["up/lib"])
         self.host.forkable("up/lib", "alice/lib", unserved=2)
-        self.add()
-        paths = [path for _, path, _ in self.host.authorizations]
-        served = len(paths) - paths[::-1].index("/repos/alice/lib/branches/main")
-        self.assertIn("/repos/alice/lib/installation", paths[served:])
-        self.assertNotIn("/repos/alice/lib/installation", paths[:served])
+        out = self.add()
+        with self.subTest("it prints the install page"):
+            self.assertIn(
+                "epc: the agents' app agents is not installed on alice/lib; install the app at "
+                "https://github.com/apps/agents/installations/new",
+                out.splitlines(),
+            )
+        with self.subTest("it reads the installation once the host serves the fork"):
+            paths = [path for _, path, _ in self.host.authorizations]
+            served = len(paths) - paths[::-1].index("/repos/alice/lib/branches/main")
+            self.assertIn("/repos/alice/lib/installation", paths[served:])
+            self.assertNotIn("/repos/alice/lib/installation", paths[:served])
 
     def test_a_rerun_of_epc_repo_add_fork_after_the_time_limit_prints_the_apps_install_page(
         self,
@@ -761,20 +680,6 @@ class ForkTest(RepoAddCase):
         self.assertEqual(
             self.config()["repos"]["lib"]["remotes"]["origin"], self.read("alice/lib-1")
         )
-
-    def test_a_second_epc_repo_add_fork_changes_no_file_and_asks_the_host_nothing(self) -> None:
-        self.held_fork()
-        self.add()
-        before, asked = snapshot(self.outside), len(self.host.authorizations)
-        self.add()
-        self.assertEqual(snapshot(self.outside), before)
-        self.assertEqual(len(self.host.authorizations), asked)
-
-    def test_epc_sync_after_epc_repo_add_fork_names_no_remote_of_the_new_repo(self) -> None:
-        self.held_fork()
-        self.add()
-        out = self.epc("sync", cwd=self.ws).stdout
-        self.assertNotIn("the remote", out)
 
 
 if __name__ == "__main__":

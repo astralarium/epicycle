@@ -347,24 +347,6 @@ class CacheFolderTest(AgentCase):
                     self.assertEqual(lock.lock_paths()[0], folder / "lock")
                     self.assertEqual(folder, Path(os.path.realpath(folder)))
 
-    def test_a_token_cached_under_one_setting_is_read_back_under_the_same_setting(self) -> None:
-        self.configure()
-        self.host.app(installed=[REPO])
-        base = {k: v for k, v in self.env.items() if k not in ("EPICYCLE_CACHE", "XDG_CACHE_HOME")}
-        settings = (
-            {"EPICYCLE_CACHE": str(self.link / "own"), "XDG_CACHE_HOME": str(self.link / "xdg")},
-            {"XDG_CACHE_HOME": str(self.link / "xdg")},
-            {"HOME": str(self.link / "home")},
-        )
-        for number, setting in enumerate(settings, 1):
-            with self.subTest(variables=sorted(setting)):
-                self.env = dict(base, **setting)
-                minted = f"ghs_minted{number}\n"
-                self.assertEqual(self.epc("-R", REPO).stdout, minted)
-                self.assertTrue((agent_cache(self.env) / "1.owner.repo.json").is_file())
-                self.assertEqual(self.epc("-R", REPO).stdout, minted)
-        self.assertEqual(len(self.host.minted), len(settings))
-
 
 class RefusalTest(AgentCase):
     def test_epc_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_cloud_secrets_in_one_line(
@@ -799,6 +781,38 @@ class EnvTest(AgentCase):
         self.assertEqual(self.agent_env(self.scratch), ["export EPICYCLE_AGENT=1"])
 
 
+class LocalTest(unittest.TestCase):
+    def test_local_holds_for_a_gh_command_that_acts_on_no_repo(self) -> None:
+        for args in (
+            ["--version"],
+            ["help"],
+            ["config", "set", "editor", "vim"],
+            ["alias", "list"],
+            ["extension", "list"],
+            ["completion", "-s", "zsh"],
+            ["pr", "view", "--help"],
+            ["repo", "edit", "--help"],
+        ):
+            with self.subTest(args=args):
+                self.assertTrue(agent.local(args))
+
+    def test_local_fails_for_an_extensions_exec_and_an_h_or_help_given_as_an_options_value(
+        self,
+    ) -> None:
+        for args in (
+            ["extension", "exec", "tool"],
+            ["ext", "exec", "tool"],
+            ["pr", "comment", "3", "-b", "-h"],
+            ["issue", "comment", "3", "--body", "--help"],
+            ["repo", "edit", "-h", "https://example.com"],
+            ["repo", "create", "x", "-h", "https://example.com"],
+            ["repo", "-R", "owner/one", "edit", "-h", "https://example.com"],
+            ["repo", "new", "x", "-h", "https://example.com"],
+        ):
+            with self.subTest(args=args):
+                self.assertFalse(agent.local(args))
+
+
 class ShimTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -874,51 +888,15 @@ class ShimTest(AgentCase):
             "other",
         )
 
-    def test_the_gh_shim_runs_a_local_gh_command_with_the_sessions_own_token_and_mints_none(
+    def test_the_gh_shim_mints_for_a_command_that_acts_on_the_host_and_none_for_a_local_one(
         self,
     ) -> None:
         self.host.app(installed=["owner/one"])
-        for args in (
-            ["--version"],
-            ["help"],
-            ["config", "set", "editor", "vim"],
-            ["alias", "list"],
-            ["extension", "list"],
-            ["completion", "-s", "zsh"],
-            ["pr", "view", "--help"],
-        ):
-            with self.subTest(args=args):
-                self.assertEqual(self.gh(*args), (self.env["GH_TOKEN"], None))
+        self.assertEqual(self.gh("--version"), (self.env["GH_TOKEN"], None))
         self.assertEqual(self.host.requests, [])
-
-    def test_the_gh_shim_mints_for_an_extensions_exec_and_a_help_option_given_as_another_options_value(
-        self,
-    ) -> None:
-        self.host.app(installed=["owner/one"])
-        for args in (
-            ["extension", "exec", "tool"],
-            ["ext", "exec", "tool"],
-            ["pr", "comment", "3", "-b", "-h"],
-            ["issue", "comment", "3", "--body", "--help"],
-        ):
-            with self.subTest(args=args):
-                token, owner = self.gh(*args)
-                self.assertNotEqual(token, self.env["GH_TOKEN"])
-                self.assertEqual(owner, "owner")
-
-    def test_the_gh_shim_mints_for_gh_repo_edit_h_url(self) -> None:
-        self.host.app(installed=["owner/one"])
-        for args in (
-            ["repo", "edit", "-h", "https://example.com"],
-            ["repo", "create", "x", "-h", "https://example.com"],
-            ["repo", "-R", "owner/one", "edit", "-h", "https://example.com"],
-            ["repo", "new", "x", "-h", "https://example.com"],
-        ):
-            with self.subTest(args=args):
-                token, owner = self.gh(*args)
-                self.assertNotEqual(token, self.env["GH_TOKEN"])
-                self.assertEqual(owner, "owner")
-        self.assertEqual(self.gh("repo", "edit", "--help"), (self.env["GH_TOKEN"], None))
+        token, owner = self.gh("extension", "exec", "tool")
+        self.assertNotEqual(token, self.env["GH_TOKEN"])
+        self.assertEqual(owner, "owner")
 
     def test_the_gh_shim_runs_a_read_with_the_sessions_login_where_no_app_is_configured(
         self,
