@@ -216,13 +216,13 @@ def gather(
     return subs, pulls, patches
 
 
-def places(
+def ordered(
     session: provider.Session,
     pulls: dict[tuple[str, int], list[provider.Details]],
     subs: list[provider.Details],
     patches: list[provider.Details],
-) -> list[list[provider.Details]]:
-    """The epic's merge order in parts: the patches ahead of every feature,
+) -> list[provider.Details]:
+    """The epic's open PRs and patches in merge order: the patches ahead of every feature,
     then for each sub-issue the open PRs of its feature and the patches that follow them.
     A patch follows a feature where its base, or that of the patches it stacks on,
     is the branch of a sub-issue that is open or holds an open PR.
@@ -245,17 +245,7 @@ def places(
     parts = [[], *opened]
     for _, place, patch in sorted(chains, key=lambda found: found[0]):
         parts[place].append(patch)
-    return parts
-
-
-def ordered(
-    session: provider.Session,
-    pulls: dict[tuple[str, int], list[provider.Details]],
-    subs: list[provider.Details],
-    patches: list[provider.Details],
-) -> list[provider.Details]:
-    """The epic's open PRs and patches in merge order."""
-    return [pull for part in places(session, pulls, subs, patches) for pull in part]
+    return [pull for part in parts for pull in part]
 
 
 class Refresh:

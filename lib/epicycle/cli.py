@@ -140,9 +140,10 @@ A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
-`<issue, PR or branch>: <what holds>; run `<command>``, in the order of epc sync, epc epic refresh,
-epc pr draft, epc pr ready or view, epc worktree merge --continue, epc worktree merge,
-epc worktree merge --clean-only.
+`<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
+a failed check of a default branch, which names no command and whose repair comes first,
+epc epic refresh, epc pr draft, epc pr ready or view, epc worktree merge --continue,
+epc worktree merge, epc worktree merge --clean-only.
 It prints nothing where no step is due, and writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
@@ -158,6 +159,7 @@ Polls as epc watch does and plans again after each step and each change on the h
 Print `ran <command>: <what held>` for each step it ran,
 the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
+It plans again too once a pending check of a default branch finishes.
 Exit 0 once one prints past the first pass, with `since <time>` last.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -182,6 +184,7 @@ Ready refuses
 a base besides the default without an open PR,
 a failed check,
 a conflict with its base, as the host reports it,
+for a draft, a conflict in text with a ready PR,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head that epc worktree check passed on none,

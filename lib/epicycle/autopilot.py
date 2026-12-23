@@ -75,6 +75,8 @@ class Autopilot:
     tried     command -> what held when it last ran, for each command still in the plan
     carry     the lines a step printed, held until the plan after it drops those that plan runs
     mark      the fingerprint of the branches the last plan read
+    unpassed  the default branches whose checks the last plan read as pending or failed
+              (steps.broken)
     first     whether the first pass runs: its lines end nothing
     noted     whether the run ends once its pass settles
     polled    whether the poll before the next merge ran
@@ -85,6 +87,7 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
+        self.unpassed = []
         self.mark = self.complaint = self.child = self.pending = None
         self.running = False
         self.first, self.noted, self.stale, self.stopping, self.polled = (
@@ -148,8 +151,9 @@ class Autopilot:
         """The due steps; None where the host or origin went unread, noted once,
         or where a refusal no retry clears went out as a line that ends the run."""
         self.mark = self.fingerprint()
+        self.unpassed = []
         try:
-            found = steps.due(self.ws)
+            found = steps.due(self.ws, self.unpassed)
         except Failure as error:
             if not isinstance(error, worktree.Unread):
                 self.report([f"epc autopilot: {error}"])
@@ -188,10 +192,13 @@ class Autopilot:
                 self.notice(step.item, step.line())
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
+        """The first step to run.
+        A clean merge waits while a printed line stands, a failed default branch's aside."""
+        broken = {step.item for step in found if step.number == steps.BROKEN}
         for step in found:
             if step.judgement or self.tried.get(step.command()) == step.held:
                 continue
-            if step.number == steps.CLEAN and (self.printed or self.noted):
+            if step.number == steps.CLEAN and (self.noted or set(self.printed.values()) - broken):
                 continue
             return step
         return None
@@ -265,6 +272,14 @@ class Autopilot:
     def moved(self) -> bool:
         return self.fingerprint() != self.mark
 
+    def rechecked(self) -> bool:
+        """Whether an unpassed default branch has a new head or verdict; no watch reports one."""
+        for session, repo, branch, was in self.unpassed:
+            found = self.waiter.attempt(session.branch_checks, repo, branch)
+            if found is None or (found.head, found.verdict) != (was.head, was.verdict):
+                return True
+        return False
+
     def run(self, prs: Sequence[str], since: str | None) -> int:
         lines = self.waiter.open(prs, None, since, str(self.ws.root))
         self.report(lines)
@@ -274,7 +289,7 @@ class Autopilot:
             self.waiter.pause()
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
-            if lines or self.watch.changed or self.stale or self.moved():
+            if lines or self.watch.changed or self.stale or self.moved() or self.rechecked():
                 self.settle()
         self.say(f"since {self.watch.window}")
         return 0

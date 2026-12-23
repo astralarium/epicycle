@@ -80,26 +80,24 @@ Check both at each task finish and each merge.
 Wait only when the records leave work only the user can do.
 
 **Deferred checks.** A ready PR counts as merged for the work after it.
+A draft takes another PR's commits in two cases:
+it builds on that PR, or that PR is ready and the two conflict in text.
+Every other draft stays on its own base, so ready PRs merge in any order.
 The PR next to merge is the first draft of its repo in the epic's Open PRs list.
-The autopilot takes that PR's clean moves, with the check each merge runs:
-its base's new commits and the head of each ready PR ahead of it.
-A new feature takes its clean moves at its start:
+The autopilot takes its base's new commits into that PR, with the check each merge runs.
+A new feature takes them at its start:
 after `epc worktree add <issue>`,
 run the first step `epc next` prints, then `epc next` again, until it prints none,
-before the first `epc task start`,
-so new work starts on its base and the head of each ready PR ahead of it.
+before the first `epc task start`.
 Once its first task starts it waits as a draft does.
-A conflict of any feature you own whose PR is a draft or unopened, with its base
-or with the head of a ready PR ahead of it, is yours at once:
-the `epc worktree merge` that `epc next` names,
+A conflict of any feature you own whose PR is a draft or unopened,
+with its base or with any ready PR of the repo, is yours at once:
+the `epc worktree merge` that `epc next` or `epc pr ready` names,
 its conflict resolved in the merge's task worktree,
 with a quick run of the touched tests beside the merge's check.
-A ready PR is up to date with its base,
-so once it merges, the default branch's content equals its head:
-taking the default branch then changes no file,
-and a check holds for every head whose content it checked.
+A failed check of a default branch, which `epc next` names, is repaired before other work.
 A ready PR that changes returns to draft through `epc pr draft <pr>`,
-and the work after it takes the change as a base move.
+and the work built on it takes the change as a base move.
 Before its PR is next, a draft takes a clean move only where a task needs the base,
 through `epc worktree merge <branch>`.
 Once the PR is next and its content changed since its check:
@@ -283,7 +281,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
   returns a ready PR to draft once work starts on its feature,
   a gate stops passing or its base conflicts with it,
   names each conflict of a feature you own whose PR is a draft or unopened,
-  with its base or with a ready PR ahead of it,
+  with its base or with a ready PR,
+  names a failed check of a default branch,
   and takes the clean moves into a feature at its start and into the PR next to merge.
   At each exit, act on its lines: a change to a PR or an issue you own, a step it leaves,
   a step that failed, a mismatch;
@@ -365,7 +364,7 @@ A required CLA is the user's item too.
    `epc worktree merge --continue <branch>` or `epc worktree merge --abort <branch>` for a merge.
    A ready PR whose check fails returns to draft through `epc pr draft <pr>`,
    takes its fix, or the rerun of a job that failed by chance, then `epc pr ready <pr>` again.
-5. The user merges in the order of the epic's Open PRs list;
+5. The user merges ready PRs in any order;
    the host then retargets a stacked PR to the default branch.
    The autopilot syncs after each merge.
 6. **Epic review**, the lead's, once the epic's features merge, before any release of them.

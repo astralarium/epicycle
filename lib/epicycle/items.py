@@ -12,6 +12,7 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import conflicts
 from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
@@ -312,8 +313,9 @@ def fix_item(details: provider.Details, cwd: str | Path) -> str:
     return details.reference
 
 
-def merge_command(details: provider.Details, cwd: str | Path) -> str:
-    """The `epc worktree merge` of details' head, with --repo in a workspace of several repos."""
+def merge_command(details: provider.Details, cwd: str | Path, base: str | None = None) -> str:
+    """The `epc worktree merge` of details' head, taking base where given,
+    with --repo in a workspace of several repos."""
     from epicycle import tracking
 
     root = layout.find_workspace(Path(cwd))
@@ -326,7 +328,8 @@ def merge_command(details: provider.Details, cwd: str | Path) -> str:
             if tracking.served(ws, name)[1].lower() == details.repo.lower()
         ]
         named = ["--repo", named[0]] if named else []
-    return "`" + shlex.join(["epc", "worktree", "merge", details.head, *named]) + "`"
+    taken = [base] if base else []
+    return "`" + shlex.join(["epc", "worktree", "merge", details.head, *taken, *named]) + "`"
 
 
 def opened(
@@ -750,6 +753,65 @@ def unopened_base(session: provider.Session, pull: provider.Details) -> str:
     return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
 
+def other_pulls(session: provider.Session, pull: provider.Details) -> list[provider.Details]:
+    """The other open PRs of pull's repo by a core author, not from a fork, by number."""
+    return sorted(
+        (
+            found
+            for found in session.open_pulls(pull.repo)
+            if found.number != pull.number and not found.fork and session.trusted_open(found)
+        ),
+        key=lambda found: found.number,
+    )
+
+
+def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
+    """The primary checkout of pull's repo; None outside a workspace."""
+    from epicycle import review
+
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return None
+    ws = config.load_workspace(root)
+    return layout.path(ws, review.repo_of(ws, pull.repo))
+
+
+def fetched(primary: Path, sha: str) -> bool:
+    """Whether the primary holds sha, after a fetch of origin where the sha is missing.
+    A head still missing belongs to a branch deleted or moved meanwhile."""
+    if not has_ref(primary, f"{sha}^{{commit}}"):
+        workspace.git("fetch", "-q", "origin", cwd=primary)
+    return has_ref(primary, f"{sha}^{{commit}}")
+
+
+def ready_conflicts(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> list[str]:
+    """A gate for each ready PR a draft conflicts with in text, a PR based on its branch aside.
+    A ready PR takes none: of two that conflict, the one marked first stays ready."""
+    if pull.state != "draft":
+        return []
+    others = [
+        found
+        for found in other_pulls(session, pull)
+        if found.state == "open" and found.base != pull.head
+    ]
+    primary = primary_of(pull, cwd)
+    if not others or primary is None or not fetched(primary, pull.sha):
+        return []
+    out = []
+    for other in others:
+        if not fetched(primary, other.sha):
+            continue
+        paths = conflicts.merge_tree(primary, pull.sha, other.sha)[1]
+        if paths:
+            out.append(
+                f"conflicts with {other.reference}, a ready PR, in {', '.join(paths)}: "
+                f"run {merge_command(pull, cwd, other.head)}"
+            )
+    return out
+
+
 def holders(
     session: provider.Session, pull: provider.Details, cwd: str | Path
 ) -> list[provider.Details]:
@@ -760,30 +822,17 @@ def holders(
     Of two that hold each other, the descendant waits, else the higher number.
     A fork's PR and one by an author outside the core trust level hold nothing back.
     Fetches origin where the primary lacks a head."""
-    from epicycle import review
     from epicycle import worktree
 
-    others = sorted(
-        (
-            found
-            for found in session.open_pulls(pull.repo)
-            if found.number != pull.number and not found.fork and session.trusted_open(found)
-        ),
-        key=lambda found: found.number,
-    )
-    root = layout.find_workspace(Path(cwd))
-    if not others or root is None:
+    others = other_pulls(session, pull)
+    primary = primary_of(pull, cwd)
+    if not others or primary is None:
         return []
-    ws = config.load_workspace(root)
-    primary = layout.path(ws, review.repo_of(ws, pull.repo))
     default = session.default_branch(pull.repo)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
-        if not has_ref(primary, f"{found.sha}^{{commit}}"):
-            workspace.git("fetch", "-q", "origin", cwd=primary)
-            # A head origin lacks after a fetch belongs to a branch deleted or moved meanwhile.
-            if not has_ref(primary, f"{found.sha}^{{commit}}"):
-                return set()
+        if not fetched(primary, found.sha):
+            return set()
         args = [found.sha, f"^refs/remotes/origin/{default}"]
         base = f"refs/remotes/origin/{found.base}"
         if own and has_ref(primary, base):
@@ -844,6 +893,7 @@ def held(
     no unchecked item in Needs attention;
     no failed check, pending ones passing;
     no conflict with its base, as the host reports it;
+    for a draft with no such conflict, none in text with a ready PR (ready_conflicts);
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
 
@@ -865,6 +915,8 @@ def held(
         gates.append(f"checks failed: {provider.listed(failed)}")
     if pull.conflicts or checks.verdict == "conflicting":
         gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
+    else:
+        gates += ready_conflicts(session, pull, cwd)
     return gates, checks
 
 
