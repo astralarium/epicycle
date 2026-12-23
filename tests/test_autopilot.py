@@ -144,7 +144,6 @@ class PilotCase(StepsCase):
                         out=out,
                         err=err,
                         sleep=sleep,
-                        clock=lambda: 0.0,
                         epc=epc,
                         built=made.append,
                     )

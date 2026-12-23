@@ -32,10 +32,8 @@ if TYPE_CHECKING:
 
 
 T = TypeVar("T")
-START = 30
-CEILING = 300
-# Seconds of no change until the interval reaches CEILING.
-RAMP = 3600
+# Seconds between two reads of the host.
+INTERVAL = 30
 # An issue event -> the state change it makes.
 STATE_EVENTS = {
     "closed": "closed",
@@ -48,10 +46,6 @@ STATE_EVENTS = {
 
 class Failure(Exception):
     """A refusal or host failure; the command exits 1."""
-
-
-def interval(idle: float) -> float:
-    return min(CEILING, START + (CEILING - START) * idle / RAMP)
 
 
 def stamp(text: str) -> str:
@@ -761,23 +755,14 @@ class Waiter:
         label: str,
         err: TextIO,
         sleep: Callable[[float], object],
-        clock: Callable[[], float],
-        schedule: Callable[[float], float],
     ) -> None:
-        self.label, self.err, self.sleep, self.clock, self.schedule = (
-            label,
-            err,
-            sleep,
-            clock,
-            schedule,
-        )
-        self.began = clock()
+        self.label, self.err, self.sleep = label, err, sleep
         # open sets both before any read.
         self.session: provider.Session | None = None
         self.watch: Watch | None = None
 
     def pause(self) -> None:
-        self.sleep(self.schedule(self.clock() - self.began))
+        self.sleep(INTERVAL)
 
     def attempt(self, action: Callable[..., T], *args: object) -> T:
         noted = False
@@ -832,11 +817,9 @@ def main(
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
     sleep: Callable[[float], object] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-    schedule: Callable[[float], float] = interval,
 ) -> int:
     """The exit status: 0 after a change, 1 on another host failure."""
-    waiter = Waiter("epc watch", err, sleep, clock, schedule)
+    waiter = Waiter("epc watch", err, sleep)
     try:
         lines = waiter.open(prs, repo_option, since, cwd)
         watch = waiter.watch

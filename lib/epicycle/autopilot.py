@@ -286,8 +286,6 @@ def main(
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
     sleep: Callable[[float], object] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-    schedule: Callable[[float], float] = watch.interval,
     epc: list[str] | None = None,
     built: Callable[[Autopilot], object] | None = None,
 ) -> int:
@@ -302,7 +300,7 @@ def main(
         epc = setup.epc_argv()
     ws = config.load_workspace(root)
     os.chdir(root)
-    pilot = Autopilot(ws, watch.Waiter("epc autopilot", err, sleep, clock, schedule), out, err, epc)
+    pilot = Autopilot(ws, watch.Waiter("epc autopilot", err, sleep), out, err, epc)
     if built is not None:
         built(pilot)
     held = {

@@ -124,7 +124,6 @@ class WatchTest(unittest.TestCase):
                     out=out,
                     err=err,
                     sleep=sleep,
-                    clock=lambda: 0.0,
                 )
         except Quiet:
             return None, None, err.getvalue()
