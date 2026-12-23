@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -543,6 +544,27 @@ class ConvertTest(unittest.TestCase):
             sorted(p.name for p in proj.iterdir()),
             sorted([".epicycle", "epicycle.json", "feat", "main", *HARNESS]),
         )
+
+    def test_epc_convert_worktrees_refuses_a_missing_worktree_on_the_default_branch_and_converts_after_its_command(
+        self,
+    ) -> None:
+        for name, lock, force in (("free", (), ""), ("held", ("--reason", "on a drive"), "-f -f ")):
+            with self.subTest(name):
+                proj = self.outside / name
+                self.bare_project(proj)
+                main = proj / "main"
+                if lock:
+                    git("worktree", "lock", *lock, main, cwd=proj)
+                shutil.rmtree(main)
+                before = snapshot(self.outside)
+                refused = self.refused("--worktrees", cwd=proj)
+                command = f"git --git-dir={proj / '.bare'} worktree remove {force}{main}"
+                self.assertEqual(refused.count(f"the worktree {main} "), 1, refused)
+                self.assertIn(f"`{command}`", refused)
+                self.assertEqual(snapshot(self.outside), before)
+                run(*shlex.split(command), cwd=proj)
+                self.convert("--worktrees", cwd=proj)
+                self.assertEqual(git("branch", "--show-current", cwd=proj / "main" / "app"), "main")
 
     def test_epc_convert_worktrees_refuses_a_fresh_primary_where_a_worktree_that_cannot_fold_holds_the_default_branch(
         self,
@@ -2265,6 +2287,30 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(git("status", "--porcelain", cwd=moved), "?? wip.txt")
         self.assertEqual((moved / "wip.txt").read_text(), "wip\n")
         self.assertFalse((ws / "fix").exists())
+
+    def test_epc_convert_worktrees_refuses_to_move_a_worktree_onto_a_deleted_peers_path(
+        self,
+    ) -> None:
+        ws = self.outside / "ws"
+        self.checkout(self.remote(), ws / "app")
+        self.checkout(self.remote(name="lib"), ws / "lib")
+        self.convert("app", "lib", cwd=ws)
+        lib = ws / "main" / "lib"
+        peer = ws / "feat" / "x" / "lib"
+        peering = ("--detach", "--lock", "--reason", "epicycle peer")
+        git("worktree", "add", "-q", *peering, peer, cwd=lib)
+        shutil.rmtree(peer)
+        stray = self.worktree(lib, "feat/x", ws / "odd" / "lib")
+        before = snapshot(self.outside)
+        stderr = self.refused("--worktrees", cwd=ws)
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertIn(f"the worktree {peer} is missing", stderr)
+        command = f"git -C {lib} worktree remove -f -f {peer}"
+        self.assertIn(f"`{command}`", stderr)
+        run(*shlex.split(command), cwd=ws)
+        self.convert("--worktrees", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=peer), "feat/x")
+        self.assertFalse(stray.exists())
 
     def test_epc_convert_worktrees_leaves_peers_tasks_and_detached_worktrees_at_their_places(
         self,

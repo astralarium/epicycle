@@ -114,8 +114,12 @@ def folder(workspace: Workspace, branch: str) -> Path:
     """Refuses a name whose first part is main in any case, the primaries' folder,
     and a name holding an empty, `.` or `..` part."""
     parts = branch.split("/")
-    if parts[0].lower() == PRIMARY or any(part in ("", ".", "..") for part in parts):
-        raise LayoutError(f"branch {branch!r} takes the folder {branch!r}, which the layout keeps")
+    if parts[0].lower() == PRIMARY:
+        raise LayoutError(
+            f"branch {branch!r} takes a folder under {PRIMARY}, which holds the primary checkouts"
+        )
+    if any(part in ("", ".", "..") for part in parts):
+        raise LayoutError(f"branch {branch!r} holds an empty, `.` or `..` part")
     return workspace.root / branch
 
 
@@ -301,6 +305,10 @@ class Record:
     def gone(self) -> bool:
         return not names_admin(self.path, self.admin)
 
+    @property
+    def user_locked(self) -> bool:
+        return (self.admin / "locked").exists() and not locked_as_peer(self.admin)
+
 
 def moved_to(root: Path, admin: Path, recorded: Path) -> Path:
     """recorded; for one outside root, the longest tail of it that under root holds the worktree
@@ -421,15 +429,22 @@ def gone_worktrees(workspace: Workspace, repo: str) -> list[Record]:
     return [record for record in records(workspace, repo) if record.gone]
 
 
-def gone_line(primary: str | Path, record: Record) -> str:
-    """The line naming a gone record and the command for a moved and for a deleted folder."""
+def gone_line(primary: str | Path, record: Record, remove: str | None = None) -> str:
+    """The line naming a gone record and the command for a moved and for a deleted folder.
+    remove: the command for a deleted one, in place of git's."""
     git = f"git -C {shlex.quote(str(primary))} worktree"
     force = "-f -f " if (record.admin / "locked").exists() else ""
+    remove = remove or f"{git} remove {force}{shlex.quote(str(record.recorded))}"
     return (
         f"git records a worktree at {record.recorded}, whose folder is gone: if it moved, run "
-        f"`{git} repair <its new path>`; if it was deleted, run "
-        f"`{git} remove {force}{shlex.quote(str(record.recorded))}`"
+        f"`{git} repair <its new path>`; if it was deleted, run `{remove}`"
     )
+
+
+def missed_worktrees(workspace: Workspace, repo: str) -> list[Record]:
+    """The gone records of repo, but one the user locked:
+    a lock marks a folder on a disk that is not always mounted."""
+    return [record for record in gone_worktrees(workspace, repo) if not record.user_locked]
 
 
 def linked_places(workspace: Workspace, repo: str) -> list[Path]:

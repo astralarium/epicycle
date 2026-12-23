@@ -157,10 +157,10 @@ def no_branch(folder: str) -> str:
 
 def feature_folders(
     ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]
-) -> dict[str, tuple[str | None, str | None]]:
-    """Returns {branch folder: (feature branch, None) or (None, why it stays)}.
+) -> dict[str, str | None]:
+    """Returns {branch folder: why it stays}; None for a folder that is its branch's feature.
     listed: repo -> the Listed of its worktrees."""
-    branches, others = {}, {}
+    out, others = {}, {}
     for place in layout.checkouts(ws):
         if (
             place.kind != "feature"
@@ -174,26 +174,16 @@ def feature_folders(
         entry = next(
             (item for item in listed[place.repo] if item.path == str(root.resolve())), None
         )
+        out.setdefault(place.folder, None)
         if entry and entry.branch:
-            branch = entry.branch
-            if branch != place.folder:
+            if entry.branch != place.folder:
                 others.setdefault(place.folder, []).append(
-                    f"{place.root} holds {branch}, of another folder"
+                    f"{place.root} holds {entry.branch}, of another folder"
                 )
-                continue
-        else:
-            branch = worktree.folder_branch(layout.path(ws, place.repo), place.folder)
-        branches.setdefault(place.folder, set()).add(branch)
-    out = {}
-    for folder in sorted(set(branches) | set(others)):
-        found = branches.get(folder, set())
-        if folder in others:
-            out[folder] = (None, "; ".join(others[folder]))
-        elif None in found:
-            out[folder] = (None, no_branch(folder))
-        else:
-            out[folder] = (folder, None)
-    return out
+        elif not worktree.has_branch(layout.path(ws, place.repo), place.folder):
+            out[place.folder] = no_branch(place.folder)
+    out.update({folder: "; ".join(reasons) for folder, reasons in others.items()})
+    return dict(sorted(out.items()))
 
 
 def task_names(
@@ -208,8 +198,14 @@ def folder_removals(
     ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
 ) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
     """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
-    Raises Failure with every reason a worktree stays."""
+    Raises Failure with every reason a worktree stays, one whose folder is gone included."""
     refusals, tasks, features = [], [], []
+
+    def lost(found: worktree.Removal, name: str) -> list[str]:
+        record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
+        remove = f"epc worktree remove {shlex.quote(name)}"
+        return [layout.gone_line(found.primary, record, remove)] if record else []
+
     for task in task_names(ws, branch, listed):
         for repo in listed:
             try:
@@ -219,6 +215,7 @@ def folder_removals(
                 continue
             if found:
                 tasks.append(found)
+                refusals += lost(found, task)
     for repo in listed:
         try:
             found = worktree.removal(
@@ -230,6 +227,7 @@ def folder_removals(
         if found is None:
             continue
         features.append(found)
+        refusals += lost(found, branch)
         if found.branch is not None:
             reason = unstarted(layout.path(ws, repo), repo, branch)
             if reason:
@@ -267,8 +265,7 @@ class Work:
     kept       feature branch -> why its folder stays
     unread     repo -> why origin went unread
     listed     repo -> the Listed of its worktrees
-    folders    branch folder -> (feature branch, None),
-    or (None, why it stays); as feature_folders gives
+    folders    branch folder -> why it stays, or None; as feature_folders gives
     """
 
     def __init__(self) -> None:
@@ -377,7 +374,7 @@ def work(
     }
     found.listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     found.folders = feature_folders(ws, found.listed)
-    held = [branch for branch, _ in found.folders.values() if branch is not None]
+    held = [folder for folder, why in found.folders.items() if why is None]
     for repo, primary in primaries.items():
         if fetching and worktree.has_origin(primary):
             branches = [
@@ -615,24 +612,22 @@ def sync(cwd: str | Path | None = None) -> int:
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders
     features = {
-        branch: task_names(ws, branch, listed)
-        for branch, _ in folders.values()
-        if branch is not None
+        folder: task_names(ws, folder, listed) for folder, why in folders.items() if why is None
     }
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
     left = set()
-    for folder, (branch, why) in folders.items():
+    for folder, why in folders.items():
         removed = False
-        if branch is None:
+        if why is not None:
             print(f"epc: kept {ws.root / folder}: {why}")
             left.add(folder)
         else:
-            found, removed = remove_folder(ws, branch, todo)
+            found, removed = remove_folder(ws, folder, todo)
             failed += found
             if found or removed:
                 left.add(folder)
             if removed:
-                features.pop(branch)
+                features.pop(folder)
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
             failed += move_peers(ws, folder)
@@ -659,9 +654,12 @@ def sync(cwd: str | Path | None = None) -> int:
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)
+    kept = "; ".join(todo.kept.values())
     for repo, primary in primaries.items():
-        for record in layout.gone_worktrees(ws, repo):
-            print(f"epc: {layout.gone_line(primary, record)}")
+        for record in layout.missed_worktrees(ws, repo):
+            # A kept folder's reason has named its record already.
+            if f"a worktree at {record.recorded}, " not in kept:
+                print(f"epc: {layout.gone_line(primary, record)}")
     sys.stdout.flush()
     for repo, primary in primaries.items():
         try:

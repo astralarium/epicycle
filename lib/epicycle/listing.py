@@ -185,18 +185,14 @@ def pull_requests(rows: list[Row]) -> None:
             row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
 
 
-def folder_feature(
-    ws: layout.Workspace, folder: str, places: list[layout.Place]
-) -> tuple[str | None, str | None]:
-    """Returns (branch, None) or (None, why)."""
-    found = {
-        worktree.folder_branch(layout.path(ws, repo_of(place)), folder)
+def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]) -> str | None:
+    """Why folder, judged by its task worktrees, is no feature's; None where it is one's."""
+    held = all(
+        worktree.has_branch(layout.path(ws, repo_of(place)), folder)
         for place in places
         if place.task is not None and place.kind == "task"
-    }
-    if None in found:
-        return None, sync.no_branch(folder)
-    return folder, None
+    )
+    return None if held else sync.no_branch(folder)
 
 
 def list_worktrees(cwd: str | Path | None = None) -> int:
@@ -214,24 +210,23 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
     features, unresolved, apart = [], [], []
     for folder in sorted(held):
         if folder in resolved:
-            branch, reason = resolved[folder]
+            reason = resolved[folder]
         elif any(place.task is not None and place.kind == "task" for place in held[folder]):
-            branch, reason = folder_feature(ws, folder, held[folder])
+            reason = folder_feature(ws, folder, held[folder])
         else:
             continue
-        if branch is None:
+        if reason:
             rows, _ = folder_rows(
                 ws, None, [place for place in held[folder] if place.task is not None], listed
             )
-            assert reason
             unresolved.append(("  ", Row(folder, [reason.replace(str(rel) + os.sep, "")])))
             unresolved += [("    ", row) for row in rows]
             continue
-        rows, aside = folder_rows(ws, branch, held[folder], listed)
+        rows, aside = folder_rows(ws, folder, held[folder], listed)
         apart += [("  ", row) for row in aside]
         if not rows:
             continue
-        features.append((branch, rows))
+        features.append((folder, rows))
     lines = [layout.PRIMARY] + [
         (
             "  ",

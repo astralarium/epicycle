@@ -579,7 +579,7 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
         problems += moved_worktrees(workspace, repo, rel)
         problems += [
             f"{rel}: {layout.gone_line(primary, record)}"
-            for record in layout.gone_worktrees(workspace, repo)
+            for record in layout.missed_worktrees(workspace, repo)
         ]
         gh_default = gh_default_problem(primary)
         if gh_default:

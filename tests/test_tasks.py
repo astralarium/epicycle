@@ -625,7 +625,7 @@ class TaskStartTest(TaskStartCase):
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "repo")
         self.assertEqual(listed.count("branch refs/heads/task/feat/x/repo-12.2"), 1)
 
-    def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back_a_registered_task_worktree_whose_folder_was_deleted_included(
+    def test_epc_task_start_of_a_task_branch_without_a_folder_adds_its_folder_back(
         self,
     ) -> None:
         self.started()
@@ -635,12 +635,34 @@ class TaskStartTest(TaskStartCase):
         git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
-        shutil.rmtree(self.ws / ".tasks")
-        self.epc("task", "start", "repo#12.2")
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
         )
+
+    def test_epc_task_start_refuses_a_task_worktree_whose_folder_is_gone_keeping_its_record(
+        self,
+    ) -> None:
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        primary, checkout = self.ws / "main" / "repo", self.checkout()
+        moved = self.ws / "elsewhere"
+        checkout.rename(moved)
+        records = git("worktree", "list", "--porcelain", cwd=primary)
+        commands = (
+            f"git -C {primary} worktree repair",
+            f"git -C {primary} worktree remove {checkout}",
+        )
+        view = self.epc("task", "view", "repo#12.2").stdout
+        for said in (
+            self.epc("task", "start", "repo#12.2", ok=False).stderr,
+            self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False).stderr,
+            next(line for line in view.splitlines() if line.startswith("worktree: none; ")),
+        ):
+            for command in commands:
+                self.assertIn(command, said)
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
+        git("worktree", "repair", moved, cwd=primary)
+        self.assertEqual(git("branch", "--show-current", cwd=moved), "task/feat/x/repo-12.2")
 
     def test_epc_task_start_adds_back_a_deleted_task_folder_of_two_repos_its_peer_included(
         self,
@@ -652,6 +674,7 @@ class TaskStartTest(TaskStartCase):
         peer = self.checkout().parent / "lib"
         self.assertTrue((peer / ".git").exists())
         shutil.rmtree(self.ws / ".tasks")
+        git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.epc("task", "start", "repo#12.2")
         self.assertEqual(
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
@@ -840,7 +863,7 @@ class TaskTakeTest(TaskStartCase):
         self.held(BODY)
         self.start("repo#12.2")
         head = self.commit(self.checkout(), "wip")
-        shutil.rmtree(self.ws / ".tasks")
+        git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.start("repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), STARTED)

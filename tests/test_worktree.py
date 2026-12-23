@@ -4326,7 +4326,47 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
         self.assertEqual((moved / "draft.txt").read_text(), "draft\n")
 
-    def test_the_command_epc_doctor_prints_for_a_deleted_locked_worktree_removes_its_record(
+    def test_epc_sync_keeps_the_record_and_branch_of_a_merged_features_worktree_moved_with_mv(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app,lib", cwd=ws)
+        for repo in ("app", "lib"):
+            feature = ws / "feat/x" / repo
+            self.commit(feature)
+            self.push(feature, "feat/x")
+            self.merge_on_remote(repo, "feat/x")
+        recorded, moved = ws / "feat/x" / "app", ws / "elsewhere"
+        (recorded / "draft.txt").write_text("draft\n")
+        git("add", "draft.txt", cwd=recorded)
+        recorded.rename(moved)
+        run = self.sync()
+        self.assertEqual((run.stdout + run.stderr).count("whose folder is gone"), 1, run.stdout)
+        self.assertIn(f"epc: kept {ws / 'feat/x'}: ", run.stdout)
+        self.assertIn("feat/x", self.branches(ws))
+        git("worktree", "repair", moved, cwd=ws / "main" / "app")
+        self.assertEqual(git("status", "--porcelain", cwd=moved), "A  draft.txt")
+
+    def test_epc_worktree_remove_which_epc_sync_names_removes_a_merged_feature_deleted_by_hand(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app,lib", cwd=ws)
+        for repo in ("app", "lib"):
+            feature = ws / "feat/x" / repo
+            self.commit(feature)
+            self.push(feature, "feat/x")
+            self.merge_on_remote(repo, "feat/x")
+        shutil.rmtree(ws / "feat/x" / "app")
+        self.assertIn("if it was deleted, run `epc worktree remove feat/x`", self.sync().stdout)
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        for repo in ("app", "lib"):
+            with self.subTest(repo=repo):
+                heads = git("for-each-ref", "refs/heads/feat", cwd=ws / "main" / repo)
+                self.assertEqual(heads, "")
+        self.assertFalse((ws / "feat").exists())
+
+    def test_epc_sync_and_doctor_pass_over_a_deleted_worktree_the_user_locked_and_the_command_worktree_add_prints_removes_it(
         self,
     ) -> None:
         ws = self.workspace("app")
@@ -4335,8 +4375,9 @@ class SyncTest(WorktreeTestCase):
         git("worktree", "lock", str(checkout), cwd=primary)
         shutil.rmtree(checkout)
         doctor = self.epc("doctor", cwd=ws, check=False)
-        out = doctor.stdout + doctor.stderr
-        line = next(line for line in out.splitlines() if "whose folder is gone" in line)
+        for out in (self.sync().stdout, doctor.stdout + doctor.stderr):
+            self.assertNotIn(str(checkout), out)
+        line = self.refused("feat/x", cwd=ws)
         command = line.split("if it was deleted, run `")[1].split("`")[0]
         subprocess.run(shlex.split(command), cwd=ws, env=self.env, check=True)
         self.assertNotIn(str(checkout), git("worktree", "list", "--porcelain", cwd=primary))
@@ -4362,6 +4403,17 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(str(recorded), stderr)
         self.assertIn(f"git -C {primary} worktree repair", stderr)
         self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), records)
+
+    def test_epc_worktree_add_refuses_a_folder_git_records_for_another_branchs_gone_worktree(
+        self,
+    ) -> None:
+        primary, recorded, moved = self.moved_by_hand()
+        ws = primary.parents[1]
+        git("branch", "-m", "feat/x", "feat/y", cwd=primary)
+        stderr = self.refused("feat/x", cwd=ws)
+        self.assertIn(str(recorded), stderr)
+        self.assertIn(f"git -C {primary} worktree repair", stderr)
+        self.assertEqual(self.branches(ws), ["feat/y", "main"])
 
     def refill(self) -> Path:
         ws = self.workspace("app", "lib")

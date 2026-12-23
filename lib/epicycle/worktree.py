@@ -1008,13 +1008,11 @@ def check_places(ws: layout.Workspace, plans: list[Plan], peer_plans: list[Plan]
 
 def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[str]:
     """A task worktree already on its branch stays.
-    Git's record of a task worktree or peer whose folder is gone goes first.
+    Refuses a task worktree whose folder is gone.
+    Git's record of a peer whose folder is gone goes first.
     Returns the failures."""
     primary, target = layout.path(ws, repo), layout.path(ws, repo, feature, task)
-    if not target.exists() and any(
-        listed.path == os.path.realpath(target) for listed in worktrees(primary)
-    ):
-        git("worktree", "remove", str(target), cwd=primary)
+    check_gone(ws, repo, target)
     held = checked_out(primary, task_branch(feature, task))
     started = held is not None and os.path.realpath(held) == os.path.realpath(target)
     plans = [] if started else [task_plan(ws, repo, feature, task)]
@@ -1040,10 +1038,10 @@ def check_feature_folder(repo: str, feature: str, at: Path, fix: str) -> None:
         raise Failure(f"{at} has {held} checked out in place of {feature}; {switch}")
 
 
-def folder_branch(primary: str | Path, folder: str) -> str | None:
-    """The branch folder names, where the repo of primary holds that local branch; else None."""
+def has_branch(primary: str | Path, branch: str) -> bool:
+    """Whether the repo of primary lists the local branch; case counts on any disk."""
     listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=primary)
-    return folder if folder in listed.splitlines() else None
+    return branch in listed.splitlines()
 
 
 def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str] = ()) -> list[str]:
@@ -1060,21 +1058,21 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
             continue
         if found.kind in ("feature", "task") and folders.get((found.folder, found.task)) is None:
             assert found.repo is not None
-            folders[(found.folder, found.task)] = folder_branch(
+            folders[(found.folder, found.task)] = has_branch(
                 layout.path(ws, found.repo), found.folder
             )
     failed = []
-    for (folder, task), feature in sorted(folders.items(), key=lambda item: item[0][1] is not None):
-        if feature is None:
+    for (folder, task), held in sorted(folders.items(), key=lambda item: item[0][1] is not None):
+        if not held:
             print(f"epc: kept {ws.root / folder} as it is: the repo holds no local branch {folder}")
             continue
-        if held_config(ws, feature, PEERS_KEY) is not None:
+        if held_config(ws, folder, PEERS_KEY) is not None:
             continue
         try:
             plans = (
-                task_peers(ws, feature, task, repos)
+                task_peers(ws, folder, task, repos)
                 if task is not None
-                else feature_peers(ws, feature, repos)
+                else feature_peers(ws, folder, repos)
             )
             for plan in plans:
                 clear_stale_peer(ws, plan)

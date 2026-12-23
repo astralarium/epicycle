@@ -1139,6 +1139,8 @@ def place_worktrees(
     stale: path git records -> the place of the layout holding that worktree."""
     out = []
     for found in listed:
+        if isinstance(move, Bare) and move.fold and move.fold.path == found.path:
+            continue  # a missing one, which fold_refusals names
         # A fold moves after the worktrees, which leave it from where they sit.
         source = stale.get(found.path) or moved_path(
             found.path, [] if isinstance(move, Bare) else [move]
@@ -1181,19 +1183,23 @@ def worktree_refusals(
     standing: Iterable[str] = (),
 ) -> list[Refusal]:
     """Each Refusal of the linked worktrees: one outside the layout that cannot take a place,
-    one that moves locked or mid-operation, two of one repo on one branch, a place taken,
+    one missing where another of its repo moves, one that moves locked or mid-operation,
+    two of one repo on one branch, a place taken,
     a move across filesystems, submodules a move strands,
     a branch folder folder_clash refuses.
     moves: the primary checkouts'.
     standing: the branch folders of the workspace's other worktrees."""
     out = []
+    targets = {(tree.name, tree.target) for tree in worktrees if tree.moves}
     for tree in worktrees:
-        if tree.outside and tree.missing:
+        # git would hold two records for one path.
+        if tree.missing and (tree.outside or (tree.name, tree.path) in targets):
+            force = "" if tree.lock is None else "-f -f "
             out.append(
                 Refusal(
                     f"the worktree {tree.path} is missing",
                     f"bring it back, or run `git {git_at(tree.home)} worktree remove "
-                    f"{shlex.quote(str(tree.path))}`; then {then}",
+                    f"{force}{shlex.quote(str(tree.path))}`; then {then}",
                     user=True,
                 )
             )
@@ -1867,7 +1873,7 @@ class Bare(Move):
 
     def lines(self) -> list[str]:
         out = [
-            f"fold the linked worktree {self.source} into the primary checkout {self.target}, its .git the bare "
+            f"fold the linked worktree {self.fold.path} into the primary checkout {self.target}, its .git the bare "
             f"repo {self.common}"
             if self.fold
             else f"move the bare repo {self.common} to {self.target / '.git'} and check out {self.branch} in "
@@ -2160,7 +2166,10 @@ def bare_move(name: str, common: Path, target: Path, then: str) -> tuple[Bare, l
         ]
     fold = next((found for found in listed if listed_branch(found) == branch), None)
     if fold is not None:
-        move.fold, move.source, move.admin = fold, fold.path, layout.gitdir_of(fold.path)
+        move.fold, move.admin = fold, layout.gitdir_of(fold.path)
+        # A missing one is refused below; the later reads take the bare repo in its place.
+        if move.admin is not None:
+            move.source = fold.path
         out += fold_refusals(move, then)
     out += [
         Refusal(f"{parked} exists", f"move it aside, then {then}", user=True)
@@ -2188,15 +2197,16 @@ def fold_refusals(move: Bare, then: str) -> list[Refusal]:
     sparse-checkout, submodules, per-worktree refs,
     a split index or any admin dir entry outside INERT;
     the primary checkout's own refusals name an operation in progress."""
-    tree, admin, common = move.source, move.admin, move.common
     assert move.fold is not None
+    tree, admin, common = move.fold.path, move.admin, move.common
     reasons = []  # (what, its fix)
-    if move.fold.prunable or not tree.exists() or admin is None:
+    if admin is None:
+        force = "" if move.fold.lock is None else "-f -f "
         reasons.append(
             (
                 "is missing",
                 f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree remove "
-                f"{shlex.quote(str(tree))}`",
+                f"{force}{shlex.quote(str(tree))}`",
             )
         )
     else:
@@ -2259,11 +2269,12 @@ def fold_refusals(move: Bare, then: str) -> list[Refusal]:
                 for found, fix in unknown_entries(tree, admin)
                 if not (refs and admin / "refs" in found.parents)
             ]
+    switch = f"; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`" if admin else ""
     return [
         Refusal(
             f"the worktree {tree} holds the default branch {move.branch} and cannot fold into the primary "
             f"checkout: it {what}",
-            f"{fix}; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`; then {then}",
+            f"{fix}{switch}; then {then}",
             user=True,
         )
         for what, fix in reasons
