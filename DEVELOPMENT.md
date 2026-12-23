@@ -266,11 +266,15 @@ A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
-`epc doctor --fix` prints each change and asks `Apply these changes? [y/N]` before applying them;
+`epc doctor --fix` repairs the worktrees git records, writes the harness
+and deletes the unused version folders, as `epc sync` does, then applies the settings above.
+It prints each change and asks `Apply these changes? [y/N]` before applying them;
 `--yes` applies them unasked.
-The user runs it in a terminal; it refuses in an agent session.
+The user runs it in a terminal;
+in an agent session, and without a terminal or `--yes`, it applies no setting.
 It creates or updates the repo's rulesets `default branch rules`,
 `required checks` and `agent limits`, and turns the Actions approvals off.
+It ends with doctor's report.
 
 ## Tests
 
