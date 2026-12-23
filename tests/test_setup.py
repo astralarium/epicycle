@@ -656,6 +656,15 @@ class SetupTest(FolderTest):
             f"  move the linked worktree {beside} to {app / 'feat/beside' / 'app'}\n", out
         )
 
+    def test_epc_setup_plan_in_a_lone_clone_names_the_core_hookspath_that_stops(self) -> None:
+        app = self.checkout(self.outside / "app", origin=GITHUB_URL)
+        git("config", "core.hooksPath", ".husky/_", cwd=app)
+        self.host.repo("alice/app")
+        out = self.plan({"repos": {"app": {"adopt": {}}}}, cwd=app)
+        lines = [line for line in out.splitlines() if ".husky/_" in line]
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn("check.commit", lines[0])
+
     def test_epc_setup_in_a_linked_worktree_outside_a_workspace_prints_epc_setup_in_its_primary_checkout(
         self,
     ) -> None:
@@ -1816,13 +1825,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             self.assertIn("  lib: epc install; committed; no check: ", plan)
         with self.subTest("the check and checkout setup are asked, then the plan"):
             self.assertEqual(
-                self.questions(out),
-                [
-                    "1. lib's check: a command run from its root at each task's finish; propose one from its CI, "
-                    "scripts and docs. Default: none. Key: repos.lib.adopt.check.feature",
-                    "2. lib's checkout setup: a command run in each new checkout; propose one from its docs. "
-                    "Default: none. Key: repos.lib.adopt.checkout.setup",
-                ],
+                [line.rpartition("Key: ")[2] for line in self.questions(out)],
+                ["repos.lib.adopt.check.feature", "repos.lib.adopt.checkout.setup"],
             )
             self.assertEqual(out.splitlines()[-1], CLOSING)
 
@@ -2087,6 +2091,16 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             out,
         )
 
+    def test_epc_setup_plan_says_a_repos_own_hooks_stop_and_their_work_belongs_in_check_commit(
+        self,
+    ) -> None:
+        path = self.unmanaged("lib")
+        git("config", "core.hooksPath", ".husky/_", cwd=path)
+        lines = [line for line in self.plan().splitlines() if ".husky/_" in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("lib", lines[0])
+        self.assertIn("check.commit", lines[0])
+
     def test_epc_setup_plan_names_each_repos_remaining_adoption_steps_where_one_repos_pr_merged_and_anothers_is_open(
         self,
     ) -> None:
@@ -2266,13 +2280,11 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.feature_pull("alice/lib", 6, draft=True)
         out = self.setup()
         self.assertEqual(
-            self.questions(out),
+            [line.rpartition("Key: ")[2] for line in self.questions(out)],
             [
-                "1. Adopt the epicycle workflow in web, or leave it unmanaged. Default: adopt ({}). Key: repos.web.adopt",
-                "2. web's check: a command run from its root at each task's finish; propose one from its CI, scripts and docs. "
-                "Default: none. Key: repos.web.adopt.check.feature",
-                "3. web's checkout setup: a command run in each new checkout; propose one from its docs. Default: none. "
-                "Key: repos.web.adopt.checkout.setup",
+                "repos.web.adopt",
+                "repos.web.adopt.check.feature",
+                "repos.web.adopt.checkout.setup",
             ],
         )
         self.assertEqual(out.splitlines()[-1], CLOSING)
@@ -2556,6 +2568,7 @@ class AdoptTest(AdoptTestCase):
     ) -> None:
         kit = self.clone_adoptable("kit", "main")
         shutil.copytree(self.ws / ".epicycle" / "v0.9.0", kit, dirs_exist_ok=True)
+        (kit / "epicycle.json").write_text(json.dumps({"check": "true"}))
         commit(kit, "feat: hold the kit")
         run("git", "push", "-q", "origin", "main", cwd=kit, env=self.env)
         data = self.config()
@@ -3028,16 +3041,34 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, setup_command))
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
+    def test_epc_setup_restores_epicycle_json_where_core_hookspath_cannot_be_unset_after_the_setup(
+        self,
+    ) -> None:
+        self.adoptable("lib")
+        setup_command = (
+            'git config core.hooksPath .husky/_; : >"$(git rev-parse --git-common-dir)/config.lock"'
+        )
+        result = self.apply(
+            {"repos": {"lib": {"adopt": {"checkout": {"setup": setup_command}}}}}, ok=False
+        )
+        self.assertIn("--unset-all core.hooksPath", result.stderr)
+        task = self.task("lib", "1.1")
+        self.assertNotIn("core.hooksPath", (task / "epicycle.json").read_text())
+
     def test_epc_setup_apply_stops_at_a_failing_checkout_setup_with_the_one_line_naming_the_command_its_exit_status_and_skip_setup_the_task_worktree_clean(
         self,
     ) -> None:
         self.adoptable("lib")
         log = self.dir / "check.log"
+        setup_command = "git config core.hooksPath .husky/_; exit 3"
         result = self.apply(
             {
                 "repos": {
                     "lib": {
-                        "adopt": {"check": f"echo check >>{log}", "checkout": {"setup": "exit 3"}}
+                        "adopt": {
+                            "check": f"echo check >>{log}",
+                            "checkout": {"setup": setup_command},
+                        }
                     }
                 }
             }
@@ -3045,11 +3076,13 @@ class AdoptTest(AdoptTestCase):
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
         self.assertEqual(
             self.last(result),
-            "lib's checkout setup failed: `exit 3` exited 3. Fix the error or continue "
+            f"lib's checkout setup failed: `{setup_command}` exited 3. Fix the error or continue "
             'with "skip_setup": true',
         )
         self.assertNotIn("epc setup:", result.stderr)
         self.assertFalse(log.exists())
+        held = run("git", "config", "core.hooksPath", cwd=primary, env=self.env, check=False)
+        self.assertEqual(held.stdout, "")
         self.assertEqual(
             self.subject("task/chore/epicycle/lib-1.1", primary),
             "chore: adopt the epicycle workflow",

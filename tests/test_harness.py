@@ -225,14 +225,14 @@ class HarnessTest(unittest.TestCase):
                     "Blocked by epc guard: git stash uses the one stash list", blocked.stderr
                 )
                 self.assertEqual(
-                    self.hook(ws, rel, "cd .tasks/feat/x/1/app && git reset --hard", ws).returncode,
+                    self.hook(ws, rel, "cd .tasks/feat/x/1/app && git rebase main", ws).returncode,
                     0,
                 )
                 self.assertEqual(
-                    self.hook(ws, rel, "cd feat/x/app && git reset --hard", ws).returncode, 2
+                    self.hook(ws, rel, "cd feat/x/app && git rebase main", ws).returncode, 2
                 )
                 self.assertEqual(
-                    self.hook(ws, rel, "git -C main/app reset --hard", ws).returncode, 2
+                    self.hook(ws, rel, "git -C main/app rebase main", ws).returncode, 2
                 )
 
     def launched_guard(self, ws: Path, command: str) -> subprocess.CompletedProcess[str]:
@@ -295,7 +295,9 @@ class HarnessTest(unittest.TestCase):
         (other / "main" / "app").mkdir(parents=True)
         (other / "epicycle.json").write_text("{")
         target = other / "main" / "app"
-        command = f"cd {target} && git stash && cd {other} && git reset --hard && cd {target} && git stash"
+        command = (
+            f"cd {target} && git stash && cd {other} && git rebase main && cd {target} && git stash"
+        )
         self.assert_warned_once(self.launched_guard(ws, command), "is not valid JSON")
         self.assertEqual(self.launched_guard(ws, "git stash").returncode, 2)
 
@@ -405,13 +407,12 @@ class HarnessTest(unittest.TestCase):
             ".claude/skills/verify": "->../../docs/verify",
         }
         remote = self.remote("kit", files, config={"check": "true"})
-        env = dict(
-            self.env,
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
-        self.epc("clone", remote, "--dir", "ws", cwd=self.outside, env=env)
+        self.epc("clone", remote, "--dir", "ws", cwd=self.outside)
         ws = self.outside / "ws"
+        pinned = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(json.dumps({"repos": pinned["repos"], "version": "main"}))
+        workspace = config.load_workspace(ws)
+        harness.Harness(workspace, harness.kit_tree(workspace)).write()
         self.assertEqual(
             self.link(ws / ".claude/skills/kit-skill"), "../../main/kit/skills/kit-skill"
         )
@@ -422,7 +423,6 @@ class HarnessTest(unittest.TestCase):
             self.link(ws / ".claude/agents/kit-agent.md"), "../../main/kit/agents/kit-agent.md"
         )
         self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
-        self.assertFalse((ws / ".epicycle").exists())
 
     def test_the_workspace_agents_md_imports_each_repos_agents_md_whether_its_primary_holds_one_or_not(
         self,

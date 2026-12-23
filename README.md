@@ -58,5 +58,6 @@ Codex sessions have these limits:
 
 - The agents' own `gh` commands write to GitHub as you.
   With a GitHub app set up for the agents, `epc` writes as the app's bot.
+  The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
 - Sizes have no effect: each agent runs on the session's model.
 - Agents have no tool limits: a reviewer can edit files.

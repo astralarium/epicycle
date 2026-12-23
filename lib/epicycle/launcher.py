@@ -380,13 +380,18 @@ def same_kit(tree: str | Path, kit: str | Path) -> bool:
 
 
 def kit_primary(workspace: layout.Workspace) -> Path:
-    for repo in workspace.repos:
-        primary = layout.path(workspace, repo)
-        if (primary / COMMAND).is_file():
-            return primary
-    raise Failure(
-        f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds {COMMAND}"
-    )
+    """The first listed primary checkout of the kit;
+    one whose epicycle.json wrongly pins a version counts only where no other is there."""
+    held = [layout.path(workspace, repo) for repo in workspace.repos]
+    held = [
+        root for root in held if all((root / name).is_file() for name in (COMMAND, layout.CONFIG))
+    ]
+    if not held:
+        raise Failure(
+            f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds "
+            f"{COMMAND} and {layout.CONFIG}"
+        )
+    return next(filter(is_own_kit, held), held[0])
 
 
 def version_tree(root: str | Path, version: str) -> Path | None:
@@ -450,22 +455,25 @@ def outside_refusal(checkout: Path | None) -> str:
 
 
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
-    """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder."""
+    """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
+    A checkout's own tree runs only a hook of the kit's repo in a workspace that pins main."""
     directory = Path(directory).resolve()
     checkout = layout.checkout_root(directory)
-    own = checkout if is_own_kit(checkout) else None
-    if command == HOOK and own:
-        return own
     root = layout.find_workspace(directory)
     if root is None:
         if command == HOOK:
             raise Failure(outside_refusal(checkout))
-        return own or cached_release(releases=releases)
+        return cached_release(releases=releases)
     workspace = layout.read_workspace(root)
     if workspace.commit is not None and not workspace.version:
         raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
-        return kit_primary(workspace)
+        primary = kit_primary(workspace)
+        if command == HOOK:
+            found = layout.place(workspace, directory)
+            if found.repo == primary.name and found.root and is_own_kit(found.root):
+                return found.root
+        return primary
     if command in NEWEST:
         return cached_release(releases=releases)
     if command == HOOK:

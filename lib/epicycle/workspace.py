@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Literal
+from typing import TypeVar
 from typing import overload
 
 from . import config
@@ -31,6 +32,8 @@ from . import layout
 
 if TYPE_CHECKING:
     from . import provider
+
+R = TypeVar("R")
 
 CONFIG = layout.CONFIG
 # Seconds --fork waits for the host to serve each fork; the first pause between reads,
@@ -89,14 +92,10 @@ def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
 def local_pin(
     primaries: Iterable[str | Path],
     pins: Iterable[tuple[str | None, ...]] = (),
-    own_kit: bool = False,
 ) -> tuple[str | None, ...] | None:
     """(version, commit or None) the primaries name, read from disk, with pins,
     (version, commit) read elsewhere.
-    Main for a primary that is a checkout of the kit, or for own_kit.
-    Else the newest release a primary or pins names; None if none names one."""
-    if own_kit or any(launcher.is_own_kit(Path(primary)) for primary in primaries):
-        return layout.MAIN, None
+    The newest release a primary or pins names; None if none names one."""
     pins = [*pins, *(launcher.read_pin(primary) for primary in primaries)]
     pins = [
         (version, commit) for version, commit in pins if launcher.RELEASE.fullmatch(version or "")
@@ -109,7 +108,7 @@ def resolved_pin(
 ) -> tuple[str | None, ...]:
     """(version, commit) of a local_pin: its commit resolved where missing,
     the newest release for None."""
-    if found is not None and (found[0] == layout.MAIN or found[1]):
+    if found is not None and found[1]:
         return found
     releases = releases or launcher.Releases()
     if found is None:
@@ -143,6 +142,24 @@ def write_config(
     return True
 
 
+def run_keeping_shims(root: str | Path, run: Callable[[], R], passed: Callable[[R], bool]) -> R:
+    """The result of run, a command of the repo's in root, followed by hooks.keep_shims.
+    A failure of keep_shims raises Failure where passed holds for the result;
+    else it is printed, and the command's own failure stands."""
+    good = False
+    try:
+        result = run()
+        good = passed(result)
+        return result
+    finally:
+        try:
+            hooks.keep_shims(root)
+        except config.ConfigError as error:
+            if good:
+                raise Failure(str(error)) from None
+            print(f"epc: {error}", file=sys.stderr, flush=True)
+
+
 def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
@@ -154,7 +171,14 @@ def run_checkout(
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key)
     if command:
-        run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+
+        def start() -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+
+        if key == "setup":
+            run = run_keeping_shims(root, start, lambda ran: ran.returncode == 0)
+        else:
+            run = start()
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
     return commands
@@ -1668,11 +1692,9 @@ REPO_ONLY = ".claude/, .mcp.json, CLAUDE.md"
 
 def stage_version(
     root: Path, version: str, commit: str | None, releases: launcher.Releases | None
-) -> Path | None:
+) -> Path:
     """A temporary folder beside root holding the version folder of the pin (version, commit),
-    which proves the pin runs before anything moves; None for the pin main."""
-    if version == layout.MAIN:
-        return None
+    which proves the pin runs before anything moves."""
     stage = None
     try:
         beside = next(folder for folder in root.parents if folder.is_dir())
@@ -1864,17 +1886,6 @@ class Bare(Move):
         return tuple(
             value if isinstance(value, str) and value else None
             for value in (data.get("version"), data.get("commit"))
-        )
-
-    def own_kit(self) -> bool:
-        return (
-            bool(self.branch)
-            and self.tree_file(CONFIG) is not None
-            and self.tree_pin()[0] is None
-            and bare_git(
-                self.common, "cat-file", "-e", f"refs/heads/{self.branch}:{launcher.COMMAND}"
-            )
-            is not None
         )
 
     def parks(self) -> list[Path]:
@@ -2498,7 +2509,6 @@ class Plan:
             else local_pin(
                 [move.source for move in moves if move not in fresh],
                 [move.tree_pin() for move in fresh],
-                any(move.own_kit() for move in fresh),
             )
         )
         self.updates = self.hand_updates()
