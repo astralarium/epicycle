@@ -301,11 +301,11 @@ class WorktreeAddTest(WorktreeTestCase):
 
     def test_epc_worktree_add_shares_a_root_folder_with_the_users_files(self) -> None:
         ws = self.workspace("app")
-        (ws / "docs").mkdir()
-        (ws / "docs" / "notes.txt").write_text("mine\n")
+        (ws / "Docs").mkdir()
+        (ws / "Docs" / "notes.txt").write_text("mine\n")
         self.epc("worktree", "add", "docs/x", cwd=ws)
         self.assertEqual(git("branch", "--show-current", cwd=ws / "docs" / "x" / "app"), "docs/x")
-        self.assertEqual((ws / "docs" / "notes.txt").read_text(), "mine\n")
+        self.assertEqual((ws / "Docs" / "notes.txt").read_text(), "mine\n")
 
     def test_epc_worktree_add_starts_a_new_feature_branch_at_upstreams_default_branch_in_a_repo_listing_upstream(
         self,
@@ -690,17 +690,48 @@ class WorktreeAddTest(WorktreeTestCase):
         self.epc("worktree", "add", "feat/y", "--base", "feat/w", cwd=ws)
         self.assertEqual(self.head("HEAD", ws / "feat/y" / "app"), self.head("feat/w", primary))
 
-    def test_epc_worktree_add_refuses_a_feature_whose_branch_folder_matches_another_ignoring_case(
+    def refused_untouched(self, branch: str, ws: Path) -> str:
+        """The refusal of epc worktree add, having made no branch, worktree or folder."""
+
+        def state() -> tuple[object, ...]:
+            paths = sorted(p for p in ws.rglob("*") if ".git" not in p.parts)
+            listed = git("worktree", "list", cwd=ws / "main" / "app")
+            return self.branches(ws), listed, paths
+
+        before = state()
+        refused = self.refused(branch, cwd=ws)
+        self.assertEqual(state(), before)
+        return refused
+
+    def test_epc_worktree_add_refuses_a_branch_folder_that_nests_with_another_matches_it_ignoring_case_or_is_under_main(
         self,
     ) -> None:
         ws = self.workspace("app")
-        self.epc("worktree", "add", "feat/Login", cwd=ws)
-        self.assertEqual(
-            self.refused("feat/login", cwd=ws),
-            f"epc worktree add: the folder of feat/login matches {ws / 'feat/Login'} ignoring "
-            "case; name the feature another branch\n",
-        )
-        self.assertNotIn("feat/login", self.branches(ws))
+        self.epc("worktree", "add", "feat/a", cwd=ws)
+        self.epc("worktree", "add", "fix/deep/b", cwd=ws)
+        for branch, named in (
+            ("feat/a/b", "branch feat/a;"),
+            ("fix/deep", "branch fix/deep/b;"),
+            ("Feat/y", "branch feat/a;"),
+            ("feat/A", "branch feat/a;"),
+            ("main/x", "'main/x'"),
+            ("Main/x", "'Main/x'"),
+        ):
+            with self.subTest(branch=branch):
+                self.assertIn(named, self.refused_untouched(branch, ws))
+
+    def test_epc_worktree_add_refuses_a_branch_folder_where_the_root_holds_a_checkout_a_file_or_a_symlink(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        run("git", "init", "-q", ws / "docs", cwd=ws)
+        (ws / "test").write_text("mine\n")
+        self.assertIn(f"the checkout {ws / 'docs'};", self.refused_untouched("docs/x", ws))
+        self.assertIn(f"the file {ws / 'test'};", self.refused_untouched("test/x", ws))
+        (ws / "perf").symlink_to(self.outside)
+        self.assertIn(f"the symlink {ws / 'perf'};", self.refused_untouched("perf/x", ws))
+        self.assertFalse((self.outside / "x").exists())
+        self.assertEqual((ws / "test").read_text(), "mine\n")
 
     def test_epc_worktree_add_names_the_added_checkout_whose_epicycle_json_the_kit_refuses_and_keeps_it(
         self,

@@ -106,6 +106,7 @@ def off_layout_worktrees(folder: Path) -> dict[str, tuple[Path, Path]]:
         ("under a dot folder", ["app"], ".wts/dot", "fix/dot"),
         ("off-layout, two repos", ["app", "lib"], "fix-b", "fix/b"),
         ("below main/", ["app"], "main/app/wt/app", "feat/wt"),
+        ("below main/ in another case", ["app"], "Main/x/app", "feat/up"),
     ):
         ws = build(folder / shape.replace(" ", "-").replace(",", ""), repos)
         worktree = ws.root / rel

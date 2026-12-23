@@ -111,8 +111,10 @@ def read_workspace(root: str | Path) -> Workspace:
 
 
 def folder(workspace: Workspace, branch: str) -> Path:
-    """Refuses main, which the primaries take, and a name holding an empty, `.` or `..` part."""
-    if branch == PRIMARY or any(part in ("", ".", "..") for part in branch.split("/")):
+    """Refuses a name whose first part is main in any case, the primaries' folder,
+    and a name holding an empty, `.` or `..` part."""
+    parts = branch.split("/")
+    if parts[0].lower() == PRIMARY or any(part in ("", ".", "..") for part in parts):
         raise LayoutError(f"branch {branch!r} takes the folder {branch!r}, which the layout keeps")
     return workspace.root / branch
 
@@ -341,7 +343,7 @@ def laid_out(
     # A branch name's parts open with no dot; below main/, only main/<repo> is a place.
     if not branch or any(part.startswith(".") for part in branch):
         return nowhere
-    if task is None and branch[0] == PRIMARY and len(branch) > 1:
+    if task is None and branch[0].lower() == PRIMARY and branch != (PRIMARY,):
         return nowhere
     return parts[-1], "/".join(branch), task
 

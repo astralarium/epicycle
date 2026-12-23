@@ -1835,11 +1835,12 @@ class ConvertTest(unittest.TestCase):
         foreign = self.checkout(self.remote(name="other"), self.outside / "feat/x")
         tree = self.worktree(app, "feat/x", self.outside / "app-x")
         before = snapshot(self.outside)
-        self.assertIn(
-            f"the branch folder {foreign} of the worktree {tree} is a checkout the conversion leaves in "
-            "place; move it aside, or run `git -C ",
-            self.refused("app", "lib", "--worktrees", cwd=self.outside),
-        )
+        refused = self.refused("app", "lib", "--worktrees", cwd=self.outside)
+        for named in (
+            f"the checkout {foreign};",
+            f"move it aside, or run `git -C {tree} branch -m",
+        ):
+            self.assertIn(named, refused)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_a_bare_repo(self) -> None:
@@ -1848,10 +1849,74 @@ class ConvertTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", self.remote(name="other"), foreign, cwd=self.dir)
         tree = self.worktree(app, "feat/x", self.outside / "app-x")
         before = snapshot(self.outside)
+        refused = self.refused("app", "--dir", ".", "--worktrees", cwd=self.outside)
+        for named in (f"the bare repo {foreign};", f"git -C {tree} branch -m"):
+            self.assertIn(named, refused)
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_refuses_worktrees_of_two_repos_whose_branch_folders_clash_naming_both(
+        self,
+    ) -> None:
+        remotes = {name: self.remote(name=name) for name in ("app", "lib")}
+        for case, branches in enumerate((("feat/a", "feat/a/b"), ("feat/x", "Feat/y"))):
+            with self.subTest(branches=branches):
+                folder = self.outside / str(case)
+                for (name, remote), branch in zip(remotes.items(), branches):
+                    checkout = self.checkout(remote, folder / name)
+                    self.worktree(checkout, branch, folder / f"{name}-tree")
+                before = snapshot(folder)
+                refused = self.refused("app", "lib", "--worktrees", cwd=folder)
+                for branch in branches:
+                    self.assertRegex(refused, rf"branch {branch}[ ;]")
+                self.assertEqual(snapshot(folder), before)
+
+    def test_epc_convert_worktrees_refuses_a_branch_folder_holding_a_file(self) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        tree = self.worktree(app, "feat/x", self.outside / "app-x")
+        (self.outside / "feat").write_text("mine\n")
+        before = snapshot(self.outside)
+        refused = self.refused("app", "--dir", ".", "--worktrees", cwd=self.outside)
+        for named in (f"the file {self.outside / 'feat'};", f"git -C {tree} branch -m"):
+            self.assertIn(named, refused)
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_refuses_a_branch_folder_behind_a_symlink(self) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        tree = self.worktree(app, "feat/x", self.outside / "app-x")
+        elsewhere = self.outside / "elsewhere"
+        elsewhere.mkdir()
+        (self.outside / "feat").symlink_to(elsewhere)
+        before = snapshot(self.outside)
+        refused = self.refused("app", "--dir", ".", "--worktrees", cwd=self.outside)
+        for named in (f"the symlink {self.outside / 'feat'};", f"git -C {tree} branch -m"):
+            self.assertIn(named, refused)
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_refuses_a_branch_folder_under_a_checkout_it_leaves(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        foreign = self.checkout(self.remote(name="other"), self.outside / "feat")
+        self.worktree(app, "feat/x", self.outside / "app-x")
+        before = snapshot(self.outside)
         self.assertIn(
-            f"the branch folder {foreign} of the worktree {tree} is a bare repo the conversion leaves in "
-            "place",
+            f"the checkout {foreign};",
             self.refused("app", "--dir", ".", "--worktrees", cwd=self.outside),
+        )
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_refuses_a_branch_folder_clashing_with_a_worktree_of_a_repo_the_workspace_lists(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        self.worktree(app, "feat/a", self.outside / "app-a")
+        self.convert("--worktrees", cwd=app)
+        lib = self.checkout(self.remote(name="lib"), self.outside / "lib")
+        self.worktree(lib, "feat/a/b", self.outside / "lib-b")
+        before = snapshot(self.outside)
+        self.assertIn(
+            "the folder of the branch feat/a;",
+            self.refused("lib", "--dir", "app", "--worktrees", cwd=self.outside),
         )
         self.assertEqual(snapshot(self.outside), before)
 
@@ -1892,11 +1957,9 @@ class ConvertTest(unittest.TestCase):
         tree = self.worktree(home / ".bare", "feat/x", home / "feature")
         foreign = self.checkout(self.remote(name="other"), home / "feat/x")
         before = snapshot(self.outside)
-        self.assertIn(
-            f"the branch folder {foreign} of the worktree {tree} is a checkout the conversion leaves in "
-            "place",
-            self.refused("--worktrees", cwd=home),
-        )
+        refused = self.refused("--worktrees", cwd=home)
+        for named in (f"the checkout {foreign};", f"git -C {tree} branch -m"):
+            self.assertIn(named, refused)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_worktrees_takes_a_branch_folder_the_plan_moves_named_in_another_case(

@@ -491,22 +491,16 @@ def upstream_start(ws: layout.Workspace, repo: str) -> str:
 
 
 def check_folder(ws: layout.Workspace, branch: str) -> None:
-    """Refuses a feature whose branch folder matches a folder beside it ignoring case:
-    a case-insensitive disk holds both in one."""
-    folder = layout.folder(ws, branch)
-    beside = sorted(folder.parent.iterdir()) if folder.parent.is_dir() else []
-    twin = next(
-        (
-            entry
-            for entry in beside
-            if entry.name != folder.name and entry.name.lower() == folder.name.lower()
-        ),
-        None,
-    )
-    if twin:
-        raise Failure(
-            f"the folder of {branch} matches {twin} ignoring case; name the feature another branch"
-        )
+    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses."""
+    another = "name the feature another branch"
+    try:
+        layout.folder(ws, branch)
+    except layout.LayoutError as error:
+        raise Failure(f"{error}; {another}")
+    folders = [found.folder for found in layout.checkouts(ws) if found.folder is not None]
+    found = workspace.folder_clash(ws.root, branch, folders)
+    if found:
+        raise Failure(f"the folder of {branch} clashes with {found[0]}; {another}")
 
 
 def check_branch(branch: str, primary: Path) -> None:
