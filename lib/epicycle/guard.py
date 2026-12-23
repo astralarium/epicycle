@@ -323,6 +323,13 @@ RULES = (
         "run `epc issue view <issue>`",
         match=reads_comments,
     ),
+    Rule(
+        "gh issue edit",
+        ("-b", "--body", "-F", "--body-file"),
+        EVERY,
+        "writes the whole body over what others wrote since the read",
+        "run `epc issue edit <issue> --old <file> --new <file>`",
+    ),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule(
@@ -534,6 +541,33 @@ SUBCOMMAND_OPTIONS = {
     ),
     "gh pr view": GH_VIEW_OPTIONS,
     "gh issue view": GH_VIEW_OPTIONS,
+    "gh issue edit": Options(
+        short="bFmRt",
+        long=frozenset(
+            {
+                "--add-assignee",
+                "--add-blocked-by",
+                "--add-blocking",
+                "--add-label",
+                "--add-project",
+                "--add-sub-issue",
+                "--attach",
+                "--body",
+                "--body-file",
+                "--milestone",
+                "--parent",
+                "--remove-assignee",
+                "--remove-blocked-by",
+                "--remove-blocking",
+                "--remove-label",
+                "--remove-project",
+                "--remove-sub-issue",
+                "--repo",
+                "--title",
+                "--type",
+            }
+        ),
+    ),
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
     "gh api": GH_API_OPTIONS,
 }

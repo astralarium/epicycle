@@ -307,7 +307,9 @@ then a fix review by an lg-size `reviewer` at medium effort.
 
 ## The host
 
-Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
+Read issues and PRs through `epc issue view` and `epc pr view`.
+Edit an issue's text through `epc issue edit`, a PR's through `epc pr body`;
+everything else is plain `gh`.
 Work on the repo's own branches.
 Leave the bookkeeping the `core` block lists to `epc`.
 An unmanaged repo's commits follow its own conventions,

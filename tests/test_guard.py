@@ -2007,6 +2007,42 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
+    def test_the_guard_blocks_gh_issue_edit_with_a_body_naming_epc_issue_edit(self) -> None:
+        for command in (
+            "gh issue edit 3 -b x",
+            "gh issue edit 3 --body x",
+            "gh issue edit 3 --body=x",
+            "gh issue edit 3 -F body.md",
+            "gh issue edit 3 --body-file body.md",
+            "gh issue edit 3 -R o/r -b x",
+            "gh issue edit 3 --body x --repo o/r",
+            "gh -R o/r issue edit 3 --body-file body.md",
+            "gh issue -R o/r edit 3 -F -",
+        ):
+            for cwd in self.checkouts():
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assert_blocked_naming(command, cwd, "run `epc issue edit <issue> ")
+
+    def test_the_guard_passes_gh_issue_edit_without_a_body(self) -> None:
+        self.assert_verdicts(
+            [
+                (0, command, cwd)
+                for cwd in self.checkouts()
+                for command in (
+                    "gh issue edit 3 --title x",
+                    "gh issue edit 3 -R o/r --add-label x --milestone m",
+                    "gh issue edit 3 --parent 1 --add-blocked-by 2",
+                    "gh issue edit 3 --title --body",
+                    "gh issue edit 3 -t -b",
+                    "gh issue edit 3 --add-label --body-file",
+                    "gh issue edit 3 -m -F",
+                    "gh issue create --title x --body y",
+                    "gh issue comment 3 --body x",
+                    "gh issue edit --help",
+                )
+            ]
+        )
+
     def assert_doctor_fix_blocked(self, commands: Iterable[str]) -> None:
         for command in commands:
             for cwd in (*self.checkouts(), WS, SITE, PLAIN):
