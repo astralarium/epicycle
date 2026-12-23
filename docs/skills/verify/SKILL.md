@@ -70,7 +70,7 @@ Run from the checkout root; `epicycle.json` names them.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
   (the build venv: `DEVELOPMENT.md`, Tests), in the background.
 - `tests/lint [--fix] [<path>...]` runs only the lint:
-  ruff, ty, mdformat, Vale, ShellCheck and actionlint
+  ruff, ty, mdformat, ShellCheck and actionlint
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs only the named script tests.
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.
