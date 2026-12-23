@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from . import environment
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from collections.abc import Iterator
     from typing import Any
 
@@ -35,25 +35,6 @@ def cache_folder() -> Path:
 
 class LayoutError(Exception):
     """A layout refusal; the message says why."""
-
-
-def branch_folder(branch: str) -> str:
-    folder = branch.replace("/", "-")
-    if folder in ("", ".", "..", PRIMARY):
-        raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
-    return folder
-
-
-def branch_of_folder(branches: Iterable[str], folder: str) -> str | None:
-    """The branch whose branch folder is folder; None for no branch or several."""
-    found = []
-    for branch in branches:
-        try:
-            if branch_folder(branch) == folder:
-                found.append(branch)
-        except LayoutError:
-            pass
-    return found[0] if len(found) == 1 else None
 
 
 def task_folder(task: str) -> str:
@@ -129,6 +110,24 @@ def read_workspace(root: str | Path) -> Workspace:
     return Workspace(root, dict(repos), data.get("version"), data.get("commit"))
 
 
+def folder(workspace: Workspace, branch: str) -> Path:
+    """Refuses a name whose first part is main in any case, the primaries' folder,
+    and a name holding an empty, `.` or `..` part."""
+    parts = branch.split("/")
+    if parts[0].lower() == PRIMARY:
+        raise LayoutError(
+            f"branch {branch!r} takes a folder under {PRIMARY}, which holds the primary checkouts"
+        )
+    if any(part in ("", ".", "..") for part in parts):
+        raise LayoutError(f"branch {branch!r} holds an empty, `.` or `..` part")
+    return workspace.root / branch
+
+
+def task_home(workspace: Workspace, branch: str) -> Path:
+    """The folder of branch's task folders."""
+    return workspace.root / TASKS / folder(workspace, branch).relative_to(workspace.root)
+
+
 def path(
     workspace: Workspace, repo: str, branch: str | None = None, task: str | None = None
 ) -> Path:
@@ -137,14 +136,14 @@ def path(
     if branch is None:
         if task is not None:
             raise LayoutError(f"task {task!r} needs its feature branch")
-        folder = workspace.root / PRIMARY
+        base = workspace.root / PRIMARY
     elif task is None:
-        folder = workspace.root / branch_folder(branch)
+        base = folder(workspace, branch)
     else:
         if task in ("", ".", "..") or "/" in task:
             raise LayoutError(f"task {task!r} names no folder")
-        folder = workspace.root / TASKS / branch_folder(branch) / task_folder(task)
-    return folder / repo
+        base = task_home(workspace, branch) / task_folder(task)
+    return base / repo
 
 
 class Place:
@@ -154,7 +153,7 @@ class Place:
     workspace  the Workspace holding the directory
     root       the checkout's root folder
     repo       the checkout's repo
-    folder     the branch folder: main for a primary
+    folder     the branch folder's path below the root, `/` between its parts: main for a primary
     task       the task folder's name, for a task worktree and the peers beside it
     kind       primary, feature, task or peer
     """
@@ -243,16 +242,93 @@ def is_linked(gitdir: Path) -> bool:
     return (gitdir / "commondir").is_file()
 
 
-def linked_worktrees(primary: str | Path) -> list[Path]:
-    """Reads files: each admin dir's gitdir file names the worktree's .git file."""
+def admin_records(primary: str | Path) -> list[tuple[Path, Path]]:
+    """(admin folder, recorded worktree path) of each linked worktree of primary.
+    Reads files: each admin folder's gitdir file names the worktree's .git file."""
     out = []
     for admin in sorted((Path(primary) / ".git" / "worktrees").glob("*")):
-        try:
-            dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            continue
-        out.append((admin / dotgit).parent if not dotgit.is_absolute() else dotgit.parent)
+        recorded = recorded_path(admin)
+        if recorded is not None:
+            out.append((admin, recorded))
     return out
+
+
+def recorded_path(admin: Path) -> Path | None:
+    """The worktree path admin's gitdir file records; None where it reads none."""
+    try:
+        dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return Path(os.path.normpath(admin / dotgit)).parent
+
+
+def as_recorded(root: Path, checkout: Path) -> Path:
+    """The path git records for the linked worktree at checkout, where that path is checkout's
+    folder; else checkout.
+    A disk folding case takes a directory in another case than the branch's."""
+    gitdir = gitdir_of(checkout)
+    recorded = None if gitdir is None else recorded_path(gitdir)
+    if recorded is None:
+        return checkout
+    recorded = Path(os.path.realpath(recorded))
+    try:
+        same = os.path.samefile(recorded, checkout)
+    except OSError:
+        return checkout
+    return recorded if same and root in recorded.parents else checkout
+
+
+def linked_worktrees(primary: str | Path) -> list[Path]:
+    return [recorded for _, recorded in admin_records(primary)]
+
+
+def names_admin(folder: Path, admin: Path) -> bool:
+    """Whether folder holds a .git file naming an admin folder of admin's name."""
+    if not (folder / ".git").is_file():
+        return False
+    named = gitdir_of(folder)
+    return named is not None and (named.parent.name, named.name) == ("worktrees", admin.name)
+
+
+class Record:
+    """Git's record of one linked worktree.
+
+    admin     the record's folder under the primary's .git/worktrees
+    recorded  the worktree path git records
+    path      where the worktree sits: recorded, else its place after a move of the workspace
+    """
+
+    def __init__(self, admin: Path, recorded: Path, path: Path) -> None:
+        self.admin, self.recorded, self.path = admin, recorded, path
+
+    @property
+    def gone(self) -> bool:
+        return not names_admin(self.path, self.admin)
+
+    @property
+    def user_locked(self) -> bool:
+        return (self.admin / "locked").exists() and not locked_as_peer(self.admin)
+
+
+def moved_to(root: Path, admin: Path, recorded: Path) -> Path:
+    """recorded; for one outside root, the longest tail of it that under root holds the worktree
+    of admin, where one does."""
+    resolved = Path(os.path.realpath(recorded))
+    if root in resolved.parents:
+        return resolved
+    for start in range(1, len(recorded.parts)):
+        place = Path(os.path.realpath(root.joinpath(*recorded.parts[start:])))
+        if root in place.parents and names_admin(place, admin):
+            return place
+    return resolved
+
+
+def records(workspace: Workspace, repo: str) -> list[Record]:
+    root = workspace.root.resolve()
+    return [
+        Record(admin, recorded, moved_to(root, admin, recorded))
+        for admin, recorded in admin_records(path(workspace, repo))
+    ]
 
 
 def locate(directory: str | Path) -> Place | None:
@@ -266,15 +342,18 @@ def laid_out(
     """(repo, branch folder, task) of the checkout at parts, its path under the workspace root,
     where parts match the layout; (None, None, None) elsewhere."""
     nowhere = (None, None, None)
-    if parts[:1] == (TASKS,):
-        if len(parts) < 3:
-            return nowhere
-        folder, task, rest = parts[1], parts[2], parts[3:]
-    elif parts and not parts[0].startswith("."):
-        folder, task, rest = parts[0], None, parts[1:]
-    else:
+    if len(parts) < 2 or parts[-1] not in workspace.repos:
         return nowhere
-    return (rest[0], folder, task) if len(rest) == 1 and rest[0] in workspace.repos else nowhere
+    if parts[0] == TASKS:
+        branch, task = parts[1:-2], parts[-2]
+    else:
+        branch, task = parts[:-1], None
+    # A branch name's parts open with no dot; below main/, only main/<repo> is a place.
+    if not branch or any(part.startswith(".") for part in branch):
+        return nowhere
+    if task is None and branch[0].lower() == PRIMARY and branch != (PRIMARY,):
+        return nowhere
+    return parts[-1], "/".join(branch), task
 
 
 def repo_of(workspace: Workspace, gitdir: Path) -> str | None:
@@ -308,22 +387,20 @@ def kind(
 def place(workspace: Workspace, directory: str | Path) -> Place:
     """A checkout of no kind under a top-level dot folder other than .tasks has no place."""
     root = workspace.root.resolve()
-    parts = Path(directory).resolve().relative_to(root).parts
     checkout = checkout_root(directory, top=root)
-    rel = checkout.relative_to(root).parts if checkout else ()
-    found, repo = kind(workspace, checkout, rel[0] == TASKS) if checkout else (None, None)
-    # .notes, .epicycle and the harness's folders hold no layout checkout;
-    # a branch folder opens with no dot, as git refuses such a branch name.
-    if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
-        if parts[:1] == (TASKS,):
-            return Place(
-                workspace,
-                folder=parts[1] if len(parts) > 1 else None,
-                task=parts[2] if len(parts) > 2 else None,
-            )
-        return Place(workspace, folder=parts[0] if parts and not parts[0].startswith(".") else None)
-    laid, folder, task = laid_out(workspace, rel) if found else (None, None, None)
-    if laid is not None and laid != repo:
+    if checkout is None:
+        return Place(workspace)
+    rel = checkout.relative_to(root).parts
+    found, repo = kind(workspace, checkout, rel[0] == TASKS)
+    if found is None:
+        # .notes, .epicycle and the harness's folders hold no layout checkout.
+        hidden = rel[0].startswith(".") and rel[0] != TASKS
+        return Place(workspace) if hidden else Place(workspace, checkout)
+    if found != "primary":
+        checkout = as_recorded(root, checkout)
+        rel = checkout.relative_to(root).parts
+    laid, folder, task = laid_out(workspace, rel)
+    if laid != repo:
         folder, task = None, None
     return Place(workspace, checkout, repo, folder, task, found)
 
@@ -348,51 +425,81 @@ def subfolders(folder: Path, dot: bool = True) -> list[Path]:
     return sorted(f for f in folder.iterdir() if f.is_dir() and (dot or not f.name.startswith(".")))
 
 
-def bases(workspace: Workspace) -> list[Path]:
-    root = workspace.root.resolve()
-    return subfolders(root, dot=False) + [
-        task for folder in subfolders(root / TASKS) for task in subfolders(folder)
-    ]
+def gone_worktrees(workspace: Workspace, repo: str) -> list[Record]:
+    return [record for record in records(workspace, repo) if record.gone]
+
+
+def gone_line(primary: str | Path, record: Record, remove: str | None = None) -> str:
+    """The line naming a gone record and the command for a moved and for a deleted folder.
+    remove: the command for a deleted one, in place of git's."""
+    git = f"git -C {shlex.quote(str(primary))} worktree"
+    force = "-f -f " if (record.admin / "locked").exists() else ""
+    remove = remove or f"{git} remove {force}{shlex.quote(str(record.recorded))}"
+    return (
+        f"git records a worktree at {record.recorded}, whose folder is gone: if it moved, run "
+        f"`{git} repair <its new path>`; if it was deleted, run `{remove}`"
+    )
+
+
+def missed_worktrees(workspace: Workspace, repo: str) -> list[Record]:
+    """The gone records of repo, but one the user locked:
+    a lock marks a folder on a disk that is not always mounted."""
+    return [record for record in gone_worktrees(workspace, repo) if not record.user_locked]
 
 
 def linked_places(workspace: Workspace, repo: str) -> list[Path]:
-    return [base / repo for base in bases(workspace) if (base / repo / ".git").is_file()]
+    """The folder of each linked worktree of repo inside the workspace."""
+    root = workspace.root.resolve()
+    return [
+        record.path
+        for record in records(workspace, repo)
+        if root in record.path.parents and not record.gone
+    ]
 
 
 def moved_worktrees(workspace: Workspace, repo: str) -> list[tuple[Path, Path]]:
     """(place, recorded path) of each linked worktree that git records outside the workspace
-    though a layout place holds it, as after a move of the workspace:
-    its .git file names the admin dir of that name."""
+    though the workspace holds the worktree, as after a move of the workspace."""
     root = workspace.root.resolve()
-    admins = Path(path(workspace, repo)) / ".git" / "worktrees"
-    out = []
-    for place in linked_places(workspace, repo):
-        try:
-            text = (place / ".git").read_text(encoding="utf-8").strip()
-        except (OSError, ValueError):
-            continue
-        named = Path(text[len("gitdir:") :].strip()) if text.startswith("gitdir:") else None
-        if named is None or named.parent.name != "worktrees":
-            continue
-        try:
-            recorded = Path(
-                (admins / named.name / "gitdir").read_text(encoding="utf-8").strip()
-            ).parent
-        except (OSError, ValueError):
-            continue
-        if recorded.is_absolute() and recorded != root and root not in recorded.parents:
-            out.append((place, recorded))
-    return out
+    return [
+        (record.path, record.recorded)
+        for record in records(workspace, repo)
+        if root in record.path.parents
+        and root not in Path(os.path.realpath(record.recorded)).parents
+    ]
 
 
 def checkouts(workspace: Workspace) -> Iterator[Place]:
-    """A folder that a link resolves outside the workspace holds no checkout."""
+    """Each primary and linked worktree at a place of the layout:
+    the root's folders by name, then the task folders.
+    A folder that a link resolves outside the workspace holds no checkout."""
     root = workspace.root.resolve()
-    for base in bases(workspace):
-        for candidate in (base / repo for repo in workspace.repos):
-            resolved = candidate.resolve()
-            if resolved != root and root not in resolved.parents:
-                continue
-            found = place(workspace, candidate)
-            if found.kind and found.root == candidate:
-                yield found
+    order = list(workspace.repos)
+    held: dict[Path, tuple[str, Path | None]] = {}  # root -> (repo, record's admin folder)
+    for repo in order:
+        primary = root / PRIMARY / repo
+        if (primary / ".git").is_dir() and root in primary.resolve().parents:
+            held[primary] = repo, None
+        for record in records(workspace, repo):
+            if root in record.path.parents and not record.gone:
+                held[record.path] = repo, record.admin
+    placed = {}
+    for checkout, (repo, admin) in held.items():
+        parts = checkout.relative_to(root).parts
+        laid, folder, task = laid_out(workspace, parts)
+        if laid is None:
+            continue
+        if laid != repo:
+            folder, task = None, None
+        kind = (
+            "primary"
+            if admin is None
+            else "peer"
+            if locked_as_peer(admin)
+            else "task"
+            if parts[0] == TASKS
+            else "feature"
+        )
+        found = Place(workspace, checkout, repo, folder, task, kind)
+        placed[(parts[0] == TASKS, parts[:-1], order.index(laid))] = found
+    yield from (placed[key] for key in sorted(placed))

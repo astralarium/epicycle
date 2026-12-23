@@ -860,14 +860,14 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         self.assert_verdicts(
-            [(2, "git worktree add ../../fix-x/app", cwd) for cwd in self.checkouts()]
+            [(2, "git worktree add ../../fix/x/app", cwd) for cwd in self.checkouts()]
             + [
                 (0, command, cwd)
                 for cwd in self.checkouts()
                 for command in (
-                    "git worktree add -b fix/x ../../fix-x/app",
-                    "git worktree add --detach ../../fix-x/app",
-                    "git worktree add ../../fix-x/app fix/x",
+                    "git worktree add -b fix/x ../../fix/x/app",
+                    "git worktree add --detach ../../fix/x/app",
+                    "git worktree add ../../fix/x/app fix/x",
                 )
             ]
         )
@@ -1109,7 +1109,7 @@ class RuleTest(unittest.TestCase):
     def test_git_commit_is_blocked_in_a_feature_worktree_an_agent_detached_which_stays_a_feature(
         self,
     ) -> None:
-        detached = WS / "fix-detached" / "app"
+        detached = WS / "fix/detached" / "app"
         git("worktree", "add", "-q", "-b", "fix/detached", detached, cwd=MAIN)
         git("checkout", "-q", "--detach", cwd=detached)
         self.assertEqual(cwd_judged("git commit -m x", detached).returncode, 2)
@@ -1128,10 +1128,10 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(judged(f"git -C {FEATURE} merge task/epic/01-data/1", TASK).returncode, 2)
 
     def test_the_rules_hold_in_a_several_repo_workspaces_checkouts(self) -> None:
-        feature, task = WS / "fix-lib" / "lib", WS / ".tasks" / "fix-lib" / "1" / "lib"
+        feature, task = WS / "fix/lib" / "lib", WS / ".tasks" / "fix/lib" / "1" / "lib"
         git("worktree", "add", "-q", "-b", "fix/lib", feature, cwd=LIB)
         git("worktree", "add", "-q", "-b", "task/fix/lib/1", task, "fix/lib", cwd=LIB)
-        peer(MAIN, WS / ".tasks" / "fix-lib" / "1" / "app")
+        peer(MAIN, WS / ".tasks" / "fix/lib" / "1" / "app")
         self.assert_verdicts(
             [
                 (2, "git commit -m x", LIB),
@@ -1139,7 +1139,7 @@ class RuleTest(unittest.TestCase):
                 (2, "git reset --hard", feature),
                 (0, "git commit -m x", task),
                 (0, "git reset --hard", task),
-                (2, "git commit -m x", WS / ".tasks" / "fix-lib" / "1" / "app"),
+                (2, "git commit -m x", WS / ".tasks" / "fix/lib" / "1" / "app"),
                 (2, "git commit -n -m x", task),
                 (2, "git stash", task),
             ]

@@ -2710,7 +2710,7 @@ class ReadyRecordsTest(ReviewCase):
             body=f"- Closes #12\n\n{NEEDS}Nothing: agents are working.\n",
         )
         self.epc("worktree", "add", "feat/x")
-        self.feature = self.ws / "feat-x" / "repo"
+        self.feature = self.ws / "feat/x" / "repo"
         self.start = self.head("main")
         self.commit(self.feature, "feat: work", name="feature.txt")
 
@@ -3036,7 +3036,7 @@ class ReadyRecordsTest(ReviewCase):
             REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n"
         )
         self.epc("worktree", "add", "feat/y", "--base", "feat/x")
-        child = self.ws / "feat-y" / "repo"
+        child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
         self.epc("review", "record", "14", "--md", self.file("child", CLEAN))
         self.commit(self.feature, "feat: more", name="more.txt")
@@ -3061,7 +3061,7 @@ class ReadyRecordsTest(ReviewCase):
         self.round()
         self.main_moves()
         self.assertEqual(self.epc("worktree", "merge", "feat/x", ok=False).returncode, 1)
-        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
+        checkout = self.ws / ".tasks" / "feat/x" / "merge" / "repo"
         (checkout / "feature.txt").write_text("both\n")
         git("add", "feature.txt", cwd=checkout)
         git("commit", "-q", "--no-edit", cwd=checkout)

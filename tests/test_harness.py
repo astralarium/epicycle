@@ -202,7 +202,7 @@ class HarnessTest(unittest.TestCase):
             "-q",
             "-b",
             "feat/x",
-            ws / "feat-x" / "app",
+            ws / "feat/x" / "app",
             cwd=ws / "main" / "app",
         )
         git(
@@ -213,23 +213,23 @@ class HarnessTest(unittest.TestCase):
             "-q",
             "-b",
             "task/feat/x/1",
-            ws / ".tasks" / "feat-x" / "1" / "app",
+            ws / ".tasks" / "feat/x" / "1" / "app",
             "feat/x",
             cwd=ws / "main" / "app",
         )
         for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
             with self.subTest(rel):
-                blocked = self.hook(ws, rel, "cd feat-x/app && git stash", ws)
+                blocked = self.hook(ws, rel, "cd feat/x/app && git stash", ws)
                 self.assertEqual(blocked.returncode, 2, blocked.stderr)
                 self.assertIn(
                     "Blocked by epc guard: git stash uses the one stash list", blocked.stderr
                 )
                 self.assertEqual(
-                    self.hook(ws, rel, "cd .tasks/feat-x/1/app && git reset --hard", ws).returncode,
+                    self.hook(ws, rel, "cd .tasks/feat/x/1/app && git reset --hard", ws).returncode,
                     0,
                 )
                 self.assertEqual(
-                    self.hook(ws, rel, "cd feat-x/app && git reset --hard", ws).returncode, 2
+                    self.hook(ws, rel, "cd feat/x/app && git reset --hard", ws).returncode, 2
                 )
                 self.assertEqual(
                     self.hook(ws, rel, "git -C main/app reset --hard", ws).returncode, 2
@@ -536,6 +536,9 @@ class HarnessTest(unittest.TestCase):
         (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
         mine = ws / ".claude/skills/mine"
         mine.mkdir()
+        editor = ws / ".vscode/settings.json"
+        deeper = dict(json.loads(editor.read_text()), **{"git.repositoryScanMaxDepth": 5})
+        editor.write_text(json.dumps(deeper))
         self.epc("install", cwd=ws)
         state = snapshot(ws)
         out = self.epc("install", cwd=ws).stdout
@@ -559,6 +562,7 @@ class HarnessTest(unittest.TestCase):
             (ws / harness.CLAUDE_SETTINGS).read_text(), json.dumps(settings, indent=4) + "\n"
         )
         self.assertTrue(mine.is_dir() and not mine.is_symlink())
+        self.assertEqual(json.loads(editor.read_text())["git.repositoryScanMaxDepth"], 5)
 
     def test_the_harness_links_a_primary_checkouts_own_codex_agent_holding_the_kits_header_as_it_links_any_entry(
         self,
@@ -666,7 +670,7 @@ class HarnessTest(unittest.TestCase):
             ).returncode,
             0,
         )
-        self.assertEqual(self.guard(ws, "--cwd", ws / "feat-new", "--", "git stash").returncode, 2)
+        self.assertEqual(self.guard(ws, "--cwd", ws / "feat/new", "--", "git stash").returncode, 2)
         self.assertEqual(
             self.guard(
                 ws, "--cwd", ws, "--", f"cd {self.outside / 'absent'} && git stash"
@@ -767,7 +771,7 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("the editor's settings hide tasks"):
             vscode = json.loads((ws / ".vscode/settings.json").read_text())
             self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
-            self.assertEqual(vscode["git.repositoryScanMaxDepth"], 2)
+            self.assertEqual(vscode["git.repositoryScanMaxDepth"], 3)
         with self.subTest("AGENTS.md imports the core block"):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())

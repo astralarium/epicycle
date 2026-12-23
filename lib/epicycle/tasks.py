@@ -906,6 +906,7 @@ def finish(
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         if issue is None and patch:
             start_fix = f"run `{shlex.join(['epc', 'task', 'start', task, branch])}`"
+        worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
     if commit is None and message is None:
         raise Failure(
@@ -1274,12 +1275,16 @@ def checkout_lines(
     reviewed: str | None,
     missing: Callable[[], str],
 ) -> list[str]:
-    """missing() returns the fix for a missing worktree."""
+    """missing() returns the fix for a missing worktree git holds no record of."""
     from . import review
 
     primary, named = layout.path(ws, repo), task_branch(feature, task)
     place = layout.path(ws, repo, feature, task)
-    out = [f"worktree: {place}" if (place / ".git").exists() else f"worktree: none; {missing()}"]
+    if (place / ".git").exists():
+        out = [f"worktree: {place}"]
+    else:
+        record = worktree.gone_at(ws, repo, place)
+        out = [f"worktree: none; {layout.gone_line(primary, record) if record else missing()}"]
     if not has_ref(primary, f"refs/heads/{named}"):
         return out
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)

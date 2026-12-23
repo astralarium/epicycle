@@ -7,10 +7,9 @@ run git and the project's commands inside a checkout (`cd <folder> && …` or `g
 | Checkout | Path |
 | -- | -- |
 | primary | `main/<repo>` |
-| feature worktree | `<branch folder>/<repo>` |
-| task worktree | `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` |
+| feature worktree | `<branch>/<repo>` |
+| task worktree | `.tasks/<branch>/<repo>-<n>.<k>/<repo>` |
 
-- The branch folder is the branch name with `/` as `-`.
 - The primary checkout stays on its default branch and only fast-forwards.
 - `.epicycle/` holds the kit's version folders; `.notes/` holds local notes, untracked.
 - `epc` works the same from anywhere here.

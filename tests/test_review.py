@@ -91,7 +91,7 @@ class ReviewCase(HostCase):
         )
         start = self.head("main")
         self.epc("worktree", "add", "feat/x")
-        self.commit(self.ws / "feat-x" / "repo", "feat: work", name="feature.txt")
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.commit(self.primary, "chore: main moves", name="main.txt")
         return start
 
@@ -664,7 +664,7 @@ class ReviewRecordTest(ReviewCase):
             "--file",
             self.file("r", "F1 fixed\nF2 disputed: no\n"),
         )
-        self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.epc("review", "record", "12", "--md", self.file("g", FINDINGS))
         comment, data = self.record(13, "feature")
         self.assertEqual(
@@ -746,9 +746,9 @@ class ReviewRecordTest(ReviewCase):
     def test_a_recorded_round_keeps_each_earlier_findings_location(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
-        self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.epc("review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"))
-        self.commit(self.ws / "feat-x" / "repo", "fix: y", name="fix2.txt")
+        self.commit(self.ws / "feat/x" / "repo", "fix: y", name="fix2.txt")
         self.epc("review", "record", "12", "--md", self.file("h", "Defects: 0, suggestions: 0\n"))
         comment, data = self.record(13, "feature")
         self.assertEqual(
@@ -768,7 +768,7 @@ class ReviewRecordTest(ReviewCase):
             REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12"
         )
         self.epc("worktree", "add", "feat/x")
-        self.commit(self.ws / "feat-x" / "repo", "feat: work", name="feature.txt")
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         clone = self.ws / ".remotes" / "repo-clone"
         git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
         self.commit(clone, "chore: main moves", name="main.txt")
@@ -1443,7 +1443,7 @@ class TaskTakeRecordTest(ReviewCase):
     ) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
         """Returns the recorded range of round 2 and the range it should hold."""
         start = self.taken(off_branch)
-        head = self.commit(self.ws / ".tasks" / "feat-x" / "repo-12.2" / "repo", "wip")
+        head = self.commit(self.ws / ".tasks" / "feat/x" / "repo-12.2" / "repo", "wip")
         self.epc(
             "review",
             "record",
@@ -1648,7 +1648,7 @@ class ReviewViewTest(ReviewCase):
             self.file("r", "F1 fixed\nF2 disputed: no\n"),
         )
         reviewed = self.head("feat/x")
-        self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         run = self.epc("review", "view", "12")
         self.assertEqual(
             run.stdout,
@@ -2139,7 +2139,7 @@ class ReadyChecksTest(ReviewCase):
             body="- Closes #12\n\n## Needs attention\n\nNothing: agents are working.\n",
         )
         self.epc("worktree", "add", "feat/x")
-        self.commit(self.ws / "feat-x" / "repo", "feat: work", name="feature.txt")
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
 
     def round(self, *outputs: tuple[str, str]) -> None:
         args = [
