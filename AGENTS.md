@@ -13,9 +13,11 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
   `./check --full` before a PR is marked ready.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
-<!-- epicycle:core -->
+<!-- epicycle:style -->
 
 ## Writing
+
+These writing rules hold for the repo whose `AGENTS.md` places this block.
 
 ### Prose
 
@@ -28,10 +30,6 @@ Keep a clause, a parenthetical or the words after a colon only where the reader 
 Be clear and direct; avoid convoluted language.
 Give each list item one condition and a plain verb.
 Repeat the noun where "it" or "one" leaves the reader guessing.
-Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
-Deliverables describe the current state; history lives in git.
-That covers names, comments and output labels too: name things for what they are now,
-with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
@@ -58,9 +56,11 @@ Comments follow the prose rules.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 
-Never address the reviewer: no edit justifications, no debugging history.
+<!-- epicycle:style -->
 
-### Notes
+<!-- epicycle:core -->
+
+## Notes
 
 | Kind | Home | Ends when |
 | -- | -- | -- |
@@ -77,6 +77,12 @@ where no issue or PR holds it.
 `<ws>` is the workspace folder holding the checkouts; its `.notes/` is untracked.
 Committed docs, issues and PRs name no workspace location, path or note,
 except the `<ws>/…` placeholders.
+
+Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
+Deliverables describe the current state; history lives in git.
+That covers names, comments and output labels too: name things for what they are now,
+with no draft numbers, review rounds or "old"/"candidate" variants.
+Never address the reviewer: no edit justifications, no debugging history.
 
 ## Git
 
@@ -204,9 +210,9 @@ Python 3.9 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
-A rule every agent needs goes in the `core` block once it passes the rule bar,
-and role rules go in the agent files.
-Rules that tooling enforces stay out of the `core` block.
+A rule every agent needs goes in the `core` block, a writing rule in the `style` block,
+once it passes the rule bar, and role rules go in the agent files.
+Rules that tooling enforces stay out of both blocks.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.

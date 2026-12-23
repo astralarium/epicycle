@@ -34,6 +34,7 @@ SHAPES = FIXTURES / "core-block"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
+STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
@@ -260,19 +261,22 @@ class CoreBlockTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_core_block_outside_agents_md(self) -> None:
+    def test_epc_doctor_names_a_core_block_and_a_style_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
             f"{claude}\n<!-- epicycle:core -->\n{CORE}<!-- epicycle:core -->\n"
+            f"<!-- epicycle:style -->\n{STYLE}<!-- epicycle:style -->\n"
         )
-        line = len(claude.splitlines()) + 2
+        core = len(claude.splitlines()) + 2
+        style = core + len(CORE.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn(
-            f"CLAUDE.md:{line}: block core belongs only in AGENTS.md, which every agent loads",
-            result.stderr,
-        )
-        self.assertIn("epc doctor: 1 failed", result.stderr)
+        for line, name in ((core, "core"), (style, "style")):
+            self.assertIn(
+                f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
+                result.stderr,
+            )
+        self.assertIn("epc doctor: 2 failed", result.stderr)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()

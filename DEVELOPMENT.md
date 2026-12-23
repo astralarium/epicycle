@@ -85,7 +85,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | Path | Holds |
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `style`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `hooks/` | git hooks |
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
@@ -118,6 +118,7 @@ and, in a task worktree, a missing config:
 | Item | Where |
 | -- | -- |
 | Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Writing rules, if adopted | `AGENTS.md`, the `style` block, its markers placed by the project |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |

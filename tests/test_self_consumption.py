@@ -51,9 +51,9 @@ def copy_kit(target: Path) -> None:
     commit(target, "feat: kit")
 
 
-def changed(text: str) -> str:
-    """The file content with its first level-2 heading changed."""
-    return re.sub(r"(?m)^## ", "## Changed ", text, count=1)
+def changed(text: str, heading: str = "") -> str:
+    """The file content with its first level-2 heading opening with heading changed."""
+    return re.sub(rf"(?m)^## (?={heading})", "## Changed ", text, count=1)
 
 
 def line_of(path: Path, block: str) -> str:
@@ -415,7 +415,7 @@ class SelfConsumptionTest(unittest.TestCase):
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")
         for rel in ("blocks/core.md", "AGENTS.md"):
-            (kit / rel).write_text(changed((kit / rel).read_text()))
+            (kit / rel).write_text(changed((kit / rel).read_text(), "Notes"))
 
         result = self.installed_epc(app, "install")
         self.assert_ok(result)

@@ -50,7 +50,8 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    shutil.copy2(ROOT / "blocks" / "core.md", kit / "blocks" / "core.md")
+    for block in ("core.md", "style.md"):
+        shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
@@ -85,6 +86,11 @@ HOLDS_CORE = (
     "# app\n\n<!-- epicycle:core -->\n"
     + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
     + "<!-- epicycle:core -->\n"
+)
+HOLDS_STYLE = (
+    "# app\n\n<!-- epicycle:style -->\n"
+    + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
+    + "<!-- epicycle:style -->\n"
 )
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
@@ -743,7 +749,7 @@ class HarnessTest(unittest.TestCase):
     def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
         self,
     ) -> None:
-        ws = self.workspace()
+        ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest("asks before an edit of each repo's config"):
             for entry in (
@@ -765,6 +771,7 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("AGENTS.md imports the core block"):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
+            self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
     def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
         self,

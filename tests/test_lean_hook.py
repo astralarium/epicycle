@@ -47,7 +47,7 @@ class VerificationTest(unittest.TestCase):
         (work / ".git").mkdir(parents=True)
         core = CORE.read_text(encoding="utf-8")
         verify = (ROOT / "blocks" / "verify.md").read_text(encoding="utf-8")
-        core_here, kit_word = reword(core, 40)
+        core_here, kit_word = reword(core, 25)
         verify_here, verify_word = reword(verify, 20)
         (work / "AGENTS.md").write_text("# Project\n\n" + marked("core", core_here))
         skill = work / VERIFY_SKILL

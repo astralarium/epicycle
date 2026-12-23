@@ -23,6 +23,7 @@ from . import layout
 from . import sync
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
+from .check import AGENTS_MD_BLOCKS
 from .check import CLAUDE_MD
 from .check import CORE
 from .check import block_problems
@@ -99,9 +100,12 @@ def check_blocks(root: Path, texts: dict[str, str], at: str) -> list[str]:
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
-            if block.name == CORE and (root / rel).resolve() != (root / AGENTS_MD).resolve():
+            if (
+                block.name in AGENTS_MD_BLOCKS
+                and (root / rel).resolve() != (root / AGENTS_MD).resolve()
+            ):
                 problems.append(
-                    f"{rel}:{block.start + 1}: block {CORE} belongs only in {AGENTS_MD}, "
+                    f"{rel}:{block.start + 1}: block {block.name} belongs only in {AGENTS_MD}, "
                     "which every agent loads"
                 )
         problems += block_problems(rel, lines, found, texts, at)
