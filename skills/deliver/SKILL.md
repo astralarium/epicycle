@@ -33,7 +33,7 @@ its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
 `Epic: <owner>/<repo>#<n>` for an epic in another repo.
 A second task opens its issue with `epc plan add <epic> --pr <pr>`,
 or `epc plan add --backlog --pr <pr>` outside an epic: `<repo>#0.1` becomes `<repo>#<n>.1`,
-checked at its task commit; the next task comes through `epc task add`.
+finished at its task commit; the next task comes through `epc task add`.
 
 ## Plan
 
@@ -56,7 +56,7 @@ A feature issue's Decision `Depends on` holds the planner's judgement:
 each open feature that bears on it, what in that feature,
 and the point its tasks and its feature review wait for there:
 nothing, named tasks finished, the PR ready, or the merge where the work needs the merged commit.
-Start a feature review once its points are met, read from the host: a task line checked,
+Start a feature review once its points are met, read from the host: a task's commit on its line,
 a PR ready, a PR merged.
 `epc task start` holds each task to its Waits for and `Blocked by`;
 once a task's PR meets the point, run `epc task unblock <task>`.

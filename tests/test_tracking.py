@@ -30,6 +30,7 @@ from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import fields  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
@@ -68,23 +69,21 @@ def epc_env(env: Mapping[str, str]) -> dict[str, str]:
 class TaskLineTest(unittest.TestCase):
     def test_a_line_without_a_status_keeps_its_text_as_its_title_on_moving_forward(self) -> None:
         self.assertEqual(
-            tracking.put(
-                "## Tasks\n\n- [ ] 1 Write the docs", "1", tracking.STARTED, "In progress"
-            ),
+            tracking.put("## Tasks\n\n- [ ] 1 Write the docs", "1", "In progress"),
             "## Tasks\n\n- [ ] 1 Write the docs: In progress",
         )
 
-    def test_an_unchecked_status_other_than_planned_counts_as_in_progress(self) -> None:
+    def test_a_line_under_review_counts_as_started(self) -> None:
         text = "## Tasks\n\n- [ ] 1 First: Review 1"
-        self.assertEqual(tracking.put(text, "1", tracking.STARTED, "In progress"), text)
+        self.assertEqual(tracking.put(text, "1", "In progress"), text)
         self.assertEqual(
-            tracking.put(text, "1", tracking.DONE, "0123456789ab"),
+            tracking.put(text, "1", "0123456789ab"),
             "## Tasks\n\n- [x] 1 First: 0123456789ab",
         )
 
     def test_a_tasks_name_ends_at_a_colon(self) -> None:
         self.assertEqual(
-            tracking.put("## Tasks\n\n- [ ] 3: Planned", "3", tracking.STARTED, "In progress"),
+            tracking.put("## Tasks\n\n- [ ] 3: Planned", "3", "In progress"),
             "## Tasks\n\n- [ ] 3: In progress",
         )
 
@@ -93,7 +92,6 @@ class TaskLineTest(unittest.TestCase):
             tracking.put(
                 "## Tasks\n\n- [ ] 1 First: Planned\n\nNotes.\n\n## Decisions",
                 "2",
-                tracking.DONE,
                 "0123456789ab",
                 "Second",
             ),
@@ -105,7 +103,6 @@ class TaskLineTest(unittest.TestCase):
             tracking.put(
                 "## Tasks\n\n- [ ] 1 A: Planned\n  - a note on 1\n\nNotes.",
                 "2",
-                tracking.STARTED,
                 "In progress",
                 "B",
             ),
@@ -114,18 +111,16 @@ class TaskLineTest(unittest.TestCase):
 
     def test_a_blocked_line_reads_in_progress_and_a_struck_line_stays_as_it_is(self) -> None:
         text = "## Tasks\n\n- [ ] 1 A: Blocked by #30\n- ~~2 B~~: Cancelled: covered"
-        self.assertEqual(tracking.put(text, "1", tracking.STARTED, "In progress"), text)
-        self.assertEqual(tracking.put(text, "2", tracking.DONE, "0123456789ab", "B"), text)
-        self.assertEqual(
-            tracking.task_lines(list(text.split("\n")))["2"], (3, "B", tracking.CANCELLED)
-        )
+        self.assertEqual(tracking.put(text, "1", "In progress"), text)
+        self.assertEqual(tracking.put(text, "2", "0123456789ab", "B"), text)
+        index, line = tracking.task_lines(list(text.split("\n")))["2"]
+        self.assertEqual((index, line.title, line.rank), (3, "B", fields.CANCELLED))
 
     def test_a_new_line_follows_the_last_task_line_ahead_of_the_next_section(self) -> None:
         self.assertEqual(
             tracking.put(
                 "## Tasks\n\n- [ ] 1 First: Planned\n\n## Decisions\n\nSome.",
                 "2",
-                tracking.DONE,
                 "0123456789ab",
                 "Second",
             ),
@@ -137,7 +132,6 @@ class TaskLineTest(unittest.TestCase):
             tracking.put(
                 "## Tasks\n\nNothing yet.\n\n## Decisions\n\nSome.",
                 "1",
-                tracking.DONE,
                 "0123456789ab",
                 "First",
             ),
@@ -146,15 +140,13 @@ class TaskLineTest(unittest.TestCase):
 
     def test_a_new_line_keeps_an_empty_section_line_inside_a_fenced_block_of_tasks(self) -> None:
         self.assertEqual(
-            tracking.put(
-                "## Tasks\n\n```\nNothing yet.\n```", "1", tracking.DONE, "0123456789ab", "First"
-            ),
+            tracking.put("## Tasks\n\n```\nNothing yet.\n```", "1", "0123456789ab", "First"),
             "## Tasks\n\n```\nNothing yet.\n```\n- [x] 1 First: 0123456789ab",
         )
 
     def test_a_body_without_the_tasks_section_gains_it_at_its_end(self) -> None:
         self.assertEqual(
-            tracking.put("## Aim\n\nAn aim.\n", "2", tracking.STARTED, "In progress", "Second"),
+            tracking.put("## Aim\n\nAn aim.\n", "2", "In progress", "Second"),
             "## Aim\n\nAn aim.\n\n## Tasks\n\n- [ ] 2 Second: In progress",
         )
 
@@ -271,7 +263,7 @@ class HostCase(unittest.TestCase):
     ) -> str:
         missing = f", and {branch} of {missing} has no PR" if missing else ""
         return (
-            f"{issue}: task {task} is on {branch} as {commit} and its line is unchecked{missing}; run "
+            f"{issue}: task {task} is on {branch} as {commit} and its line names no commit{missing}; run "
             f"`epc task finish {task} {branch}`\n"
         )
 
@@ -589,7 +581,7 @@ class TrackingTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task start: repo#18.1 is cancelled; nothing to start: "
+                "epc task start: repo#18.1 is Cancelled; nothing to start: "
                 "for its work, run `epc task add owner/repo#18 --title <title>`\n",
             ),
         )
@@ -734,6 +726,10 @@ class TrackingTest(HostCase):
             self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)"
         )
         self.assertEqual(self.host.writes, [])
+        with self.subTest("its box ticked by hand"):
+            self.host.edit(REPO, 18, body=self.body().replace("- [ ]", "- [x]"))
+            run = self.epc("sync")
+            self.assertIn(self.unchecked("repo#18.1", self.task_commit()), run.stdout)
 
     def test_epc_task_start_in_an_agent_session_without_an_app_adds_the_task_worktree_names_epc_agent_setup_in_one_line_and_exits_1(
         self,
@@ -950,7 +946,7 @@ class TrackingTest(HostCase):
         commit = self.based("Base: `feat/x`")
         self.drop_feature("feat/x")
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_reads_a_features_task_lines_after_its_base_feature_merged_and_its_branch_is_gone(
@@ -962,7 +958,7 @@ class TrackingTest(HostCase):
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17", merged=True)
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_a_base_line_naming_a_branch_takes_its_open_feature_issue_over_a_merged_pr_of_an_earlier_feature(
@@ -972,7 +968,7 @@ class TrackingTest(HostCase):
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_a_finish_whose_push_origin_refuses_keeps_worktree_and_line_naming_epc_task_finish_in_one_line(
@@ -1065,13 +1061,13 @@ class TrackingTest(HostCase):
     def test_a_base_line_naming_a_branch_gives_the_base_as_one_naming_an_issue_does(self) -> None:
         commit = self.based("Base: #17")
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
         self.host.answers[ISSUE]["body"] = (
             "- Base: `feat/x`\n\n## Tasks\n\n- [ ] repo#18.2 Second: Planned"
         )
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_keeps_the_line_of_a_task_whose_trailer_came_in_with_a_merged_branch(
@@ -1931,7 +1927,7 @@ class FeaturePullTest(HostCase):
         git("config", "branch.feat/x.epicycleBase", "feat/gone", cwd=self.ws / "main" / "lib")
         run = self.epc("sync", ok=False)
         self.assertIn(
-            " and its line is unchecked, and feat/x of owner/repo has no PR; run "
+            " and its line names no commit, and feat/x of owner/repo has no PR; run "
             "`epc task finish repo#18.1 feat/x`\n",
             run.stdout,
         )
@@ -2784,7 +2780,7 @@ class BodyCheckTest(HostCase):
         self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]", body=theirs))
         run = self.epc("task", "edit", "repo#18.1", "--title", "Renamed", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("repo#18.1 is checked", run.stderr)
+        self.assertIn("repo#18.1 is finished", run.stderr)
         self.assertEqual(
             self.body_writes(), ["## Tasks\n\n- [ ] repo#18.1 Renamed: Planned", theirs]
         )

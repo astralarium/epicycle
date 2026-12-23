@@ -12,6 +12,7 @@ from . import agent
 from . import body
 from . import config
 from . import epic
+from . import fields
 from . import items
 from . import layout
 from . import membership
@@ -31,15 +32,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = "Tasks"
-# A task line: box, task name up to a space or colon, rest.
-LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
-# A struck task line: task name, title, status.
-STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 OWNER_LINE = re.compile(r"\s*-\s+Owner:\s*`([^`\s]+)`\s*")
 TOP_ITEM = re.compile(r"- \S")
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
-PLANNED, STARTED, DONE, CANCELLED = range(4)
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
 
 
@@ -55,78 +51,43 @@ def title_branch(title: str) -> str | None:
 
 
 def started(branch: str, task: str) -> str:
-    return f"In progress (`{task_branch(branch, task)}`)"
+    return fields.started_status(task_branch(branch, task))
 
 
-def title_status(rest: str) -> tuple[str, str]:
-    """Returns (title, status); the status follows the line's last `: `."""
-    if rest.startswith(":"):
-        return "", rest[1:].strip()
-    title, colon, status = rest.strip().rpartition(": ")
-    return (title, status.strip()) if colon else (rest.strip(), "")
-
-
-def task_lines(lines: list[str]) -> dict[str, tuple[int, str, int]]:
-    """Returns task -> (line index, title, rank); a task's first line counts."""
-    return {task: held[:3] for task, held in task_entries(lines).items()}
-
-
-def task_entries(lines: list[str]) -> dict[str, tuple[int, str, int, str]]:
-    """Returns task -> (line index, title, rank, status); a task's first line counts.
-    The rank is Planned (status Planned or none), In progress (any other unchecked status),
-    done (checked) or cancelled (struck)."""
+def task_lines(lines: list[str]) -> dict[str, tuple[int, fields.TaskLine]]:
+    """Returns task -> (line index, its line); a task's first line counts."""
     span = body.section(lines, TASKS)
     if span is None:
         return {}
     out = {}
     for index in body.unfenced(lines):
-        line = lines[index].rstrip() if span[0] < index < span[1] else ""
-        match, struck = LINE.fullmatch(line), STRUCK.fullmatch(line)
-        if struck and struck.group(1) not in out:
-            out[struck.group(1)] = (
-                index,
-                struck.group(2).strip(),
-                CANCELLED,
-                struck.group(3).strip(),
-            )
-        if not match or match.group(2) in out:
-            continue
-        title, status = title_status(match.group(3))
-        rank = DONE if match.group(1) != " " else PLANNED if status in ("", "Planned") else STARTED
-        out[match.group(2)] = index, title, rank, status
+        found = fields.task_line(lines[index].rstrip()) if span[0] < index < span[1] else None
+        if found and found.task not in out:
+            out[found.task] = index, found
     return out
-
-
-def status_of(rank: int, status: str) -> str:
-    return status or {DONE: "checked", CANCELLED: "cancelled"}.get(rank, "Planned")
 
 
 def fix_item(ws: layout.Workspace, issue: provider.Details) -> str:
     return str(issue.number) if len(ws.repos) == 1 else issue.reference
 
 
-def render(task: str, title: str, rank: int, status: str) -> str:
-    named = f"{task}{' ' + title if title else ''}"
-    if rank == CANCELLED:
-        return f"- ~~{named}~~: {status}"
-    return f"- [{'x' if rank == DONE else ' '}] {named}: {status}"
-
-
-def put(text: str, task: str, rank: int, status: str, title: str | None = None) -> str:
-    """Returns text with the line of task moved forward to rank and status.
+def put(text: str, task: str, status: str, title: str | None = None) -> str:
+    """Returns text with the line of task moved forward to status.
     A task without a line gains one where title is given.
     A line only moves forward; a struck line stays."""
     lines, newline = body.lines_of(text)
     found = task_lines(lines)
     held = found.get(task)
+    moved_to = fields.TaskLine(task, title or "", status)
     if held is not None:
-        if held[2] >= rank:
+        index, line = held
+        if line.rank >= moved_to.rank:
             return text
-        lines[held[0]] = render(task, held[1], rank, status)
+        lines[index] = fields.TaskLine(task, line.title, status).text()
         return newline.join(lines)
     if title is None:
         return text
-    line = render(task, title, rank, status)
+    line = moved_to.text()
     span = body.section(lines, TASKS)
     if span is None:
         kept = body.trimmed(lines)
@@ -140,7 +101,7 @@ def put(text: str, task: str, rank: int, status: str, title: str | None = None) 
         lines[empty[0]] = line
         return newline.join(lines)
     if found:
-        last = max(index for index, _, _ in found.values())
+        last = max(index for index, _ in found.values())
         while last + 1 < span[1] and lines[last + 1].strip() and lines[last + 1][:1].isspace():
             last += 1
     else:
@@ -151,11 +112,11 @@ def put(text: str, task: str, rank: int, status: str, title: str | None = None) 
     return newline.join(lines)
 
 
-def moved(text: str, moves: Iterable[tuple[str, int, str, str | None]]) -> tuple[str, list[str]]:
+def moved(text: str, moves: Iterable[tuple[str, str, str | None]]) -> tuple[str, list[str]]:
     """Returns (text with its task lines moved forward, the changes made)."""
     changes = []
-    for task, rank, status, title in moves:
-        changed = put(text, task, rank, status, title)
+    for task, status, title in moves:
+        changed = put(text, task, status, title)
         if changed != text:
             changes.append(f"task {task}: {status}")
             text = changed
@@ -165,7 +126,7 @@ def moved(text: str, moves: Iterable[tuple[str, int, str, str | None]]) -> tuple
 def write(
     session: provider.Session,
     issue: provider.Details,
-    moves: list[tuple[str, int, str, str | None]],
+    moves: list[tuple[str, str, str | None]],
 ) -> None:
     """Moves issue's task lines forward and prints each change."""
     edit = items.Edit(None, moved, moves)
@@ -467,9 +428,9 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
     if issue is not None:
         held = [
             named
-            for named, (_, _, rank, status) in task_entries(body.lines_of(issue.body)[0]).items()
-            if rank in (PLANNED, STARTED)
-            and not status.startswith("Blocked by ")
+            for named, (_, line) in task_lines(body.lines_of(issue.body)[0]).items()
+            if line.rank in (fields.PLANNED, fields.STARTED)
+            and not line.blocked
             and of_repo(named, repo)
             and of_issue(issue, named)
         ]
@@ -497,7 +458,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
 def start(session: provider.Session, issue: provider.Details, branch: str, task: str) -> None:
     """A host failure warns; Owned (another bot's feature) raises."""
     try:
-        write(session, issue, [(task, STARTED, started(branch, task), None)])
+        write(session, issue, [(task, started(branch, task), None)])
     except provider.HostError as error:
         unwritten(issue, task, error, f"epc task start {task}")
     progress(session, issue)
@@ -545,7 +506,7 @@ def finish(
     if issue is not None:
         try:
             if of_issue(issue, task):
-                write(session, issue, [(task, DONE, commit[:12], title)])
+                write(session, issue, [(task, commit[:12], title)])
             elif not is_patch(task):
                 print(skipped(issue, task), flush=True)
         except provider.HostError as error:
@@ -1340,12 +1301,14 @@ def next_k(issue: provider.Details, repo: str) -> int:
 
 
 def next_number(text: str, repo: str, number: int) -> int:
-    """Struck lines count."""
+    """Struck lines count, and so does a task's section without a line."""
     prefix = f"{repo}#{number}."
+    lines = body.lines_of(text)[0]
+    headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
     return 1 + max(
         (
             int(task[len(prefix) :])
-            for task in task_lines(body.lines_of(text)[0])
+            for task in [*task_lines(lines), *filter(None, headed)]
             if task.startswith(prefix) and task[len(prefix) :].isdecimal()
         ),
         default=0,
@@ -1397,25 +1360,25 @@ def check_feature(
         ]
     except (provider.HostError, Failure) as error:
         return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
-    entries = task_entries(body.lines_of(issue.body)[0])
+    entries = task_lines(body.lines_of(issue.body)[0])
     for task in tasks:
         held = entries.get(task)
-        if of_issue(issue, task) and (held is None or held[2] == PLANNED):
+        if of_issue(issue, task) and (held is None or held[1].rank == fields.PLANNED):
             print(
                 f"{issue.reference}: task {task} has its task folder and its line reads "
-                f"{status_of(*held[2:]) if held else 'nothing'}; run `epc task start {task}`",
+                f"{held[1].status if held else 'nothing'}; run `epc task start {task}`",
                 flush=True,
             )
         elif not of_issue(issue, task) and not is_patch(task):
             print(skipped(issue, task, repo), flush=True)
-    unchecked = []
+    unfinished = []
     for task, commit in squashed:
         held = entries.get(task)
-        if of_issue(issue, task) and (held is None or held[2] < DONE):
-            unchecked.append((task, commit))
+        if of_issue(issue, task) and (held is None or held[1].rank < fields.DONE):
+            unfinished.append((task, commit))
         elif not of_issue(issue, task) and not is_patch(task):
             print(skipped(issue, task), flush=True)
-    return check_pull(issues, issue, ws, repo, branch, ref, unchecked) + check_closed(
+    return check_pull(issues, issue, ws, repo, branch, ref, unfinished) + check_closed(
         issues, issue, ws, repo, branch
     )
 
@@ -1469,23 +1432,23 @@ def check_pull(
     repo: str,
     branch: str,
     base: str,
-    unchecked: Sequence[tuple[str, str]] = (),
+    unfinished: Sequence[tuple[str, str]] = (),
 ) -> list[str]:
-    """unchecked: (task, commit) pairs, oldest first.
-    The newest unchecked task names both fixes in one line."""
+    """unfinished: (task, commit) pairs on the branch whose line names no commit, oldest first.
+    The newest such task names both fixes in one line."""
     failed, last = missing_pull(issues, issue, ws, repo, branch, base)
     own = served(ws, repo)[1]
-    if last is not None and unchecked:
-        last = unchecked[-1][0]
-    for task, commit in unchecked:
+    if last is not None and unfinished:
+        last = unfinished[-1][0]
+    for task, commit in unfinished:
         assert issue is not None
         missing = f", and {branch} of {own} has no PR" if task == last else ""
         print(
-            f"{issue.reference}: task {task} is on {branch} as {commit[:12]} and its line is unchecked{missing}; "
+            f"{issue.reference}: task {task} is on {branch} as {commit[:12]} and its line names no commit{missing}; "
             f"run `{finish_command(task, branch)}`",
             flush=True,
         )
-    if last is not None and last not in dict(unchecked):
+    if last is not None and last not in dict(unfinished):
         print(f"{branch} of {own} has no PR; run `{finish_command(last, branch)}`", flush=True)
     return failed
 

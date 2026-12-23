@@ -34,6 +34,7 @@ from . import commit_message
 from . import config
 from . import conflicts
 from . import environment
+from . import fields
 from . import hooks
 from . import items
 from . import launcher
@@ -1694,23 +1695,18 @@ def replan(ws: layout.Workspace, repo: str, feature: str, task: str) -> None:
 
     def planned(text: str) -> str:
         lines, newline = body.lines_of(text)
-        held = tracking.task_entries(lines).get(task)
+        held = tracking.task_lines(lines).get(task)
         owner[:] = [tracking.other_owner(session, text)]
-        if (
-            held is None
-            or held[2] != tracking.STARTED
-            or held[3].startswith("Blocked by ")
-            or owner[0]
-        ):
+        if held is None or held[1].rank != fields.STARTED or held[1].blocked or owner[0]:
             return text
-        lines[held[0]] = tracking.render(task, held[1], tracking.PLANNED, "Planned")
+        lines[held[0]] = fields.TaskLine(task, held[1].title, fields.PLANNED_STATUS).text()
         return newline.join(lines)
 
     try:
         session, issue, _ = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
         reference = issue.reference
         if session.edit_body(issue.repo, issue.number, planned):
-            print(f"{reference} task {task}: Planned", flush=True)
+            print(f"{reference} task {task}: {fields.PLANNED_STATUS}", flush=True)
         elif owner and owner[0]:
             print(
                 f"epc: {reference}: task {task}'s line stays as it is: {owner[0]} owns {feature}",

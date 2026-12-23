@@ -104,7 +104,7 @@ TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
 from the head of the branch its issue's title names, its line In progress.
-A Planned task waits until each task its section's `- **Waits for**:` names has a checked line
+A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
 With the agents' app, start refuses a feature whose Owner line names another bot
 and a task In progress whose task branch the workspace lacks.
@@ -113,7 +113,7 @@ TASK_FINISH = """Fast-forward the branch to origin's and commit the task
 as one checked commit with `Task: <task>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
 Finish pushes the commit to origin's branch before the local branch moves,
-then checks the task's line, opens the feature's draft PR and removes the task folder.
+then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
@@ -132,7 +132,7 @@ A patch's `<repo>#0.1` takes its <branch>.
 Cancelling a patch drops it and comments the reason on its PR, closed unmerged."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
 range since its last review round, rulings and Decisions of its feature and epic.
-For a checked task, print its commit.
+For a finished task, print its commit.
 For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
@@ -230,7 +230,7 @@ Before any post, refuse each file that can't be posted, naming the file and the 
 a branch is `<type>/<slug>`.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
-its task `<repo>#<n>.1` checked at the PR's commit, holding the PR's Decisions;
+its task `<repo>#<n>.1` finished at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),

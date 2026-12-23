@@ -210,7 +210,7 @@ class TaskEditTest(TaskCase):
             "repo#12.1",
             "--title",
             "Other",
-            said=f"repo#12.1 is checked, finished as {COMMIT}; a finished task stays: for more work, run "
+            said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
             "`epc task add owner/repo#12 --title <title>`",
         )
 
@@ -237,7 +237,7 @@ class TaskBlockTest(TaskCase):
             "block",
             "repo#12.1",
             "30",
-            said=f"repo#12.1 is checked, finished as {COMMIT}; a finished task stays: for more work, run "
+            said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
             "`epc task add 12 --title <title>`",
         )
         self.refused(
@@ -361,6 +361,12 @@ class TaskTextTest(unittest.TestCase):
             (BODY.replace(LINES, lines + "\n- [ ] repo#12.3 Fix x: Planned"), "repo#12.3"),
         )
 
+    def test_added_numbers_past_a_section_without_its_line_and_keeps_its_text(self) -> None:
+        orphan = BODY + "\n## repo#12.3 Third\n\nThe third.\n"
+        text, task = self.added(orphan, section=["Fix the x."])
+        self.assertEqual(task, "repo#12.4")
+        self.assertIn("## repo#12.3 Third\n\nThe third.\n", text)
+
     def test_added_refuses_an_after_task_the_body_lacks(self) -> None:
         self.refused(
             lambda: self.added(BODY, after="repo#12.9"),
@@ -385,25 +391,12 @@ class TaskTextTest(unittest.TestCase):
         text = BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered")
         self.refused(
             lambda: self.edited(text, "repo#12.1", "Other"),
-            f"repo#12.1 is checked, finished as {COMMIT}; a finished task stays: for more work, run "
+            f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
             "`epc task add 12 --title <title>`",
         )
         self.refused(
             lambda: self.edited(text, "repo#12.3", "Other"),
             "repo#12.3 is Cancelled: covered; nothing to edit: for its work, run "
-            "`epc task add 12 --title <title>`",
-        )
-
-    def test_edited_reads_a_checked_or_struck_line_without_a_status_by_its_rank(self) -> None:
-        text = BODY.replace(LINES, LINES + "\n- [x] repo#12.3 Third\n- ~~repo#12.4 Fourth~~:")
-        self.refused(
-            lambda: self.edited(text, "repo#12.3", "Other"),
-            "repo#12.3 is checked; a finished task stays: for more work, run "
-            "`epc task add 12 --title <title>`",
-        )
-        self.refused(
-            lambda: self.edited(text, "repo#12.4", "Other"),
-            "repo#12.4 is cancelled; nothing to edit: for its work, run "
             "`epc task add 12 --title <title>`",
         )
 
@@ -525,14 +518,15 @@ class TaskStartTest(TaskStartCase):
         lines = BODY.replace(
             LINES,
             LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
-            "- [ ] repo#12.4 Fourth: Blocked by #30",
+            "- [ ] repo#12.4 Fourth: Blocked by #30\n"
+            "- [ ] repo#12.5 Fifth: Blocked by the user",
         )
         holding(lines)
         with self.subTest("a checked task"):
             refused(
                 lines,
                 "repo#12.1",
-                said=f"repo#12.1 is checked, finished as {COMMIT}; a finished task stays: for more work, run "
+                said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
                 "`epc task add 12 --title <title>`",
             )
         with self.subTest("a cancelled task"):
@@ -547,6 +541,12 @@ class TaskStartTest(TaskStartCase):
                 lines,
                 "repo#12.4",
                 said="repo#12.4 is Blocked by #30; once it clears, run `epc task unblock repo#12.4`",
+            )
+        with self.subTest("a blocked task naming no item"):
+            refused(
+                lines,
+                "repo#12.5",
+                said="repo#12.5 is Blocked by the user; once it clears, run `epc task unblock repo#12.5`",
             )
         patch = BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Third: Blocked by #30")
         holding(patch)
@@ -803,7 +803,7 @@ class TaskTakeTest(TaskStartCase):
             (run.returncode, run.stderr),
             (
                 1,
-                f"epc task start: repo#12.1 is checked, finished as {COMMIT}; a finished task stays: for more "
+                f"epc task start: repo#12.1 is finished as {COMMIT} and stays: for more "
                 "work, run `epc task add 12 --title <title>`\n",
             ),
         )
@@ -928,6 +928,13 @@ class TaskFinishTest(TaskStartCase):
             BODY.replace("- [ ] repo#12.2 Second: Planned", f"- [x] repo#12.2 Second: {commit}"),
         )
         self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_epc_task_finish_of_a_task_ticked_by_hand_writes_its_commit(self) -> None:
+        feature = self.committed_task()
+        self.host.edit(REPO, 12, body=self.body(ISSUE).replace("- [ ]", "- [x]"))
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        commit = git("rev-parse", "HEAD", cwd=feature)[:12]
+        self.assertIn(f"- [x] repo#12.2 Second: {commit}", self.body(ISSUE))
 
     def committed_task(self) -> Path:
         feature = self.started()
@@ -1529,7 +1536,7 @@ class TaskCancelTest(TaskStartCase):
                 "repo#12.1",
                 "--reason",
                 "x",
-                said=f"repo#12.1 is checked, finished as {COMMIT}; a finished task stays: to undo the task, run "
+                said=f"repo#12.1 is finished as {COMMIT} and stays: to undo the task, run "
                 f"`git revert {COMMIT}` in a task of its own",
             )
             unchanged(STARTED)
@@ -1993,20 +2000,6 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(
             self.view("repo#12.2")[3],
             "worktree: none; once it clears, run `epc task unblock repo#12.2`",
-        )
-
-    def test_epc_task_view_of_a_checked_task_whose_line_holds_no_commit_prints_commit_none_recorded(
-        self,
-    ) -> None:
-        self.feature(BODY.replace(f"First: {COMMIT}", "First"))
-        self.assertEqual(
-            self.view("repo#12.1")[:4],
-            [
-                "- [x] repo#12.1 First",
-                "feature: owner/repo#12, feat/x",
-                "base: main",
-                "commit: none recorded",
-            ],
         )
 
     def test_epc_task_view_reads_a_closed_feature_issue(self) -> None:

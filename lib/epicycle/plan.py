@@ -17,6 +17,7 @@ from epicycle import body
 from epicycle import commit_message
 from epicycle import config
 from epicycle import epic
+from epicycle import fields
 from epicycle import items
 from epicycle import layout
 from epicycle import membership
@@ -518,9 +519,9 @@ def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: 
 
 
 def made_from(issue: provider.Details, name: str, commit: str) -> bool:
-    entries = tracking.task_entries(body.lines_of(issue.body)[0])
+    entries = tracking.task_lines(body.lines_of(issue.body)[0])
     return any(
-        entries[task][2:] == (tracking.DONE, commit)
+        entries[task][1].status == commit
         for task in (f"{name}#{issue.number}.1", f"{name}#N.1")
         if task in entries
     )
@@ -642,7 +643,7 @@ def patch_plan(patch: Patch) -> Plan:
             "",
             f"## {tracking.TASKS}",
             "",
-            f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
+            fields.TaskLine(f"{patch.name}#N.1", summary, patch.commit).text(),
             *(["", f"## {body.DECISIONS}", "", *held] if held else []),
             "",
         ]

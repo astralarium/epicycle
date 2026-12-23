@@ -688,10 +688,10 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(posted.startswith("- Epic: #33\n- Base: `main`\n"))
         self.assertEqual(
             {
-                task: (title, rank)
-                for task, (_, title, rank) in tracking.task_lines(posted.split("\n")).items()
+                task: (line.title, line.status)
+                for task, (_, line) in tracking.task_lines(posted.split("\n")).items()
             },
-            {"repo#34.1": ("The first", tracking.PLANNED)},
+            {"repo#34.1": ("The first", "Planned")},
         )
         self.assertIsNone(body.pending(posted))
 

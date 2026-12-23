@@ -123,6 +123,13 @@ class TaskStartWaitsTest(TaskWaitsCase):
                 f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
                 "they finish"
             )
+        with self.subTest("a box ticked without a commit"):
+            body = feature_body("repo#12.2", second=second)
+            self.host.edit(REPO, 12, body=body.replace("- [ ] repo#12.2", "- [x] repo#12.2"))
+            self.refuses(
+                f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
+                "they finish"
+            )
         with self.subTest("a task of another feature"):
             self.host.edit(REPO, 12, body=feature_body("repo#12.1, repo#14.1"))
             self.refuses(
