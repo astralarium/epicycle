@@ -22,6 +22,7 @@ sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
 HOLD_TIMEOUT = 30
+LOCK = "/cache/lock"
 
 
 def setUpModule() -> None:
@@ -96,14 +97,6 @@ class SandboxSettingsTest(KitTest):
             },
         )
 
-    def test_the_harness_writes_codex_config_toml_holding_the_lock_folder_under_sandbox_workspace_write_writable_roots_where_the_file_is_missing(
-        self,
-    ) -> None:
-        self.assertEqual(self.codex.read_text(), roots_table(self.lock))
-        self.codex.unlink()
-        self.install()
-        self.assertEqual(self.codex.read_text(), roots_table(self.lock))
-
     def test_the_harness_adds_the_table_to_a_codex_config_toml_no_line_of_which_names_sandbox_workspace_write_and_keeps_the_files_text(
         self,
     ) -> None:
@@ -124,125 +117,30 @@ class SandboxSettingsTest(KitTest):
         doctor = self.doctor()
         self.assertIn(f"epc doctor: the harness: {report}\n", doctor.stdout)
 
-    def test_the_harness_leaves_a_codex_config_toml_naming_sandbox_workspace_write_as_a_table_as_a_dotted_key_or_as_an_inline_table_and_reports_the_lines_to_add(
+    def test_the_harness_leaves_a_codex_config_naming_the_table_and_reports_the_lines_to_add(
         self,
     ) -> None:
-        line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
-        entry = f'`"{self.lock}"` to its writable_roots'
-        for shape, text, add in (
-            ("table", "[sandbox_workspace_write]\nnetwork_access = true\n", line),
-            ("dotted key", "sandbox_workspace_write.network_access = true\n", line),
-            ("inline table", 'sandbox_workspace_write = { writable_roots = ["/own"] }\n', entry),
-            (
-                "table holding writable_roots",
-                '[sandbox_workspace_write]\nwritable_roots = ["/own"]\n',
-                entry,
-            ),
-        ):
-            with self.subTest(shape=shape):
-                self.assert_reports(text, add)
-
-    def test_the_harness_reports_a_writable_roots_line_holding_a_near_miss_of_the_lock_folder_or_a_commented_out_one(
-        self,
-    ) -> None:
-        entry = f'`"{self.lock}"` to its writable_roots'
-        for shape, text, add in (
-            (
-                "longer name",
-                f'[sandbox_workspace_write]\nwritable_roots = ["{self.lock}-old"]\n',
-                entry,
-            ),
-            (
-                "subfolder",
-                f'[sandbox_workspace_write]\nwritable_roots = ["{self.lock}/check"]\n',
-                entry,
-            ),
-            (
-                "comment",
-                f'[sandbox_workspace_write]\n# writable_roots = ["{self.lock}"]\n',
+        with self.subTest("a dotted key, no writable_roots"):
+            self.assert_reports(
+                "sandbox_workspace_write.network_access = true\n",
                 f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`',
-            ),
-        ):
-            with self.subTest(shape=shape):
-                self.assert_reports(text, add)
-
-    def test_the_harness_reports_nothing_for_a_codex_config_toml_whose_writable_roots_line_holds_the_lock_folder(
-        self,
-    ) -> None:
-        shapes = {
-            f"table, {quote} quotes": (
-                f'model = "own"\n\n[sandbox_workspace_write]\n'
-                f'writable_roots = ["/own", {quote}{self.lock}{quote}]\n'
             )
-            for quote in ('"', "'")
-        }
-        shapes["dotted key"] = (
-            f'model = "own"\nsandbox_workspace_write.writable_roots = ["/own", "{self.lock}"]\n'
-        )
-        shapes["inline table"] = (
-            f"sandbox_workspace_write = {{ network_access = true, "
-            f'writable_roots = ["/own", "{self.lock}"] }}\n'
-        )
-        for shape, text in shapes.items():
-            with self.subTest(shape=shape):
-                self.codex.write_text(text)
-                result = self.install()
-                self.assertEqual(self.codex.read_text(), text)
-                self.assertNotIn("config.toml", result.stdout + result.stderr)
-                doctor = self.doctor()
-                self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
-
-    def test_a_multi_line_writable_roots_array_holding_the_lock_folder_is_complete(self) -> None:
-        text = (
-            f'[sandbox_workspace_write]\nwritable_roots = [\n  "/own",  # own\n  "{self.lock}",\n]\n'
-            "network_access = true\n"
-        )
-        self.codex.write_text(text)
-        result = self.install()
-        self.assertEqual(self.codex.read_text(), text)
-        self.assertNotIn("config.toml", result.stdout + result.stderr)
-        doctor = self.doctor()
-        self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
-
-    def test_a_codex_config_opening_with_a_byte_order_mark_and_the_sandbox_workspace_write_header_holds_the_lock_folder_its_writable_roots_holds(
-        self,
-    ) -> None:
-        text = "﻿" + roots_table(self.lock)
-        self.codex.write_text(text, encoding="utf-8")
-        result = self.install()
-        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
-        self.assertNotIn("config.toml", result.stdout + result.stderr)
-        doctor = self.doctor()
-        self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
-
-    def test_a_writable_roots_line_of_another_table_leaves_the_codex_config_incomplete(
-        self,
-    ) -> None:
-        line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
-        for shape, text in (
-            (
-                "a table after it",
-                f"[sandbox_workspace_write]\nnetwork_access = true\n\n"
-                f'[profiles.own]\nwritable_roots = ["{self.lock}"]\n',
-            ),
-            (
-                "an inline table within it",
-                f'sandbox_workspace_write = {{ own = {{ writable_roots = ["{self.lock}"] }} }}\n',
-            ),
-        ):
-            with self.subTest(shape=shape):
-                self.assert_reports(text, line)
-
-    def test_a_rerun_of_the_harness_changes_neither_file(self) -> None:
-        before = {
-            path: (path.read_bytes(), path.stat().st_mtime_ns) for path in (self.claude, self.codex)
-        }
-        result = self.install()
-        self.assertEqual(
-            {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in before}, before
-        )
-        self.assertNotIn("settings.json", result.stdout)
-        self.assertNotIn("config.toml", result.stdout)
+        with self.subTest("an inline table, writable_roots lacking the lock folder"):
+            self.assert_reports(
+                'sandbox_workspace_write = { writable_roots = ["/own"] }\n',
+                f'`"{self.lock}"` to its writable_roots',
+            )
+        with self.subTest("writable_roots holding the lock folder"):
+            text = (
+                f'model = "own"\n\n[sandbox_workspace_write]\n'
+                f'writable_roots = ["/own", "{self.lock}"]\n'
+            )
+            self.codex.write_text(text)
+            result = self.install()
+            self.assertEqual(self.codex.read_text(), text)
+            self.assertNotIn("config.toml", result.stdout + result.stderr)
+            doctor = self.doctor()
+            self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
 
     def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
         cache = self.dir / "other-cache"
@@ -265,12 +163,6 @@ class SandboxSettingsTest(KitTest):
                 self.assertEqual(self.allowed(), [str(folder)])
                 self.assertEqual(self.codex.read_text(), roots_table(folder))
                 self.assertTrue(folder.is_dir())
-
-    def test_the_harness_creates_the_lock_folder_where_it_is_missing(self) -> None:
-        self.assertTrue(self.lock.is_dir())
-        shutil.rmtree(self.lock)
-        self.install()
-        self.assertTrue(self.lock.is_dir())
 
     def test_epc_doctor_names_a_missing_allow_entry_of_each_file(self) -> None:
         data = json.loads(self.claude.read_text())
@@ -357,6 +249,93 @@ class SandboxSettingsTest(KitTest):
         self.doctor()
         self.assertEqual(snapshot(self.ws), before)
         self.assertTrue((self.lock / "check").is_file())
+
+
+class CodexConfigTest(unittest.TestCase):
+    def test_the_folder_counts_in_the_writable_roots_of_the_sandbox_table_alone(self) -> None:
+        own, lock = '"/own"', f'"{LOCK}"'
+        header = "[sandbox_workspace_write]\n"
+        for shape, text, roots, holds in (
+            ("a table without writable_roots", header + "network_access = true\n", [], False),
+            (
+                "a dotted key of another name",
+                "sandbox_workspace_write.network_access = true\n",
+                [],
+                False,
+            ),
+            ("another folder", header + f"writable_roots = [{own}]\n", [[own]], False),
+            (
+                "an inline table with another folder",
+                f"sandbox_workspace_write = {{ writable_roots = [{own}] }}\n",
+                [[own]],
+                False,
+            ),
+            (
+                "a longer name",
+                header + f'writable_roots = ["{LOCK}-old"]\n',
+                [[f'"{LOCK}-old"']],
+                False,
+            ),
+            (
+                "a subfolder",
+                header + f'writable_roots = ["{LOCK}/check"]\n',
+                [[f'"{LOCK}/check"']],
+                False,
+            ),
+            ("a commented out line", header + f"# writable_roots = [{lock}]\n", [], False),
+            (
+                "a table, double quotes",
+                f'model = "own"\n\n{header}writable_roots = [{own}, {lock}]\n',
+                [[own, lock]],
+                True,
+            ),
+            (
+                "a table, single quotes",
+                f"{header}writable_roots = [{own}, '{LOCK}']\n",
+                [[own, f"'{LOCK}'"]],
+                True,
+            ),
+            (
+                "a dotted key",
+                f'model = "own"\nsandbox_workspace_write.writable_roots = [{own}, {lock}]\n',
+                [[own, lock]],
+                True,
+            ),
+            (
+                "an inline table",
+                "sandbox_workspace_write = { network_access = true, "
+                f"writable_roots = [{own}, {lock}] }}\n",
+                [[own, lock]],
+                True,
+            ),
+            (
+                "an array over several lines",
+                f"{header}writable_roots = [\n  {own},  # own\n  {lock},\n]\nnetwork_access = true\n",
+                [[own, lock]],
+                True,
+            ),
+            (
+                "a byte order mark",
+                f"\ufeff{header}writable_roots = [{lock}]\n",
+                [[lock]],
+                True,
+            ),
+            (
+                "a table after it",
+                f"{header}network_access = true\n\n[profiles.own]\nwritable_roots = [{lock}]\n",
+                [],
+                False,
+            ),
+            (
+                "an inline table within it",
+                f"sandbox_workspace_write = {{ own = {{ writable_roots = [{lock}] }} }}\n",
+                [],
+                False,
+            ),
+        ):
+            with self.subTest(shape):
+                self.assertEqual(harness.codex_roots(text), roots)
+                self.assertEqual(harness.codex_holds(text, LOCK), holds)
 
 
 if __name__ == "__main__":

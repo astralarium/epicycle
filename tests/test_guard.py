@@ -640,7 +640,7 @@ def setUpModule() -> None:
         WS / ".tasks" / "epic-01-data" / "1" / "lib",
     )
     PLAIN = TMP / "plain"
-    PLACES = {"main": MAIN, "feature": FEATURE, "task": TASK, "plain": PLAIN}
+    PLACES = {"main": MAIN, "feature": FEATURE, "task": TASK, "plain": PLAIN, "ws": WS}
     WS.mkdir()
     (WS / "epicycle.json").write_text(
         json.dumps(
@@ -667,6 +667,8 @@ def setUpModule() -> None:
     peer(LIB, FEATURE_PEER)
     peer(LIB, TASK_PEER)
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
+    # An .epicycle folder makes a checkout no workspace.
+    (PLAIN / ".epicycle").mkdir()
     MANAGED = TMP / "managed"
     git("init", "-q", "-b", "main", MANAGED, cwd=TMP)
     (MANAGED / "epicycle.json").write_text("{}")
@@ -733,6 +735,7 @@ class VerdictTest(unittest.TestCase):
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
         result = codex("git reset --hard", MAIN)
         self.assertEqual(result.returncode, 2)
+        self.assertEqual(cwd_judged("git reset --hard", MAIN).stderr, result.stderr)
         self.assertEqual(
             result.stderr.strip(),
             "Blocked by epc guard: git reset --hard discards uncommitted "
@@ -2184,7 +2187,9 @@ class RuleTest(unittest.TestCase):
         )
 
     def test_a_command_in_a_checkout_outside_a_workspace_passes(self) -> None:
-        cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD]
+        commands = BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD
+        cases = [(0, "plain", command) for command in commands]
+        cases += [(0, "ws", f"cd {PLAIN} && {command}") for command in commands]
         failures = [
             failure
             for form in (claude_form, codex_form, cwd_args)
