@@ -473,6 +473,25 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertTrue((ws / ".tasks" / "feat/x" / "app-1.1" / "app").is_dir())
 
+    def test_epc_worktree_add_and_remove_name_the_move_of_a_feature_worktree_that_convert_then_makes(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        feature, elsewhere = ws / "feat/x" / "app", ws / "odd" / "app"
+        elsewhere.parent.mkdir()
+        git("worktree", "move", feature, elsewhere, cwd=ws / "main" / "app")
+        self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws)
+        self.assertFalse(feature.exists())
+        for action, args in (("add", ("--repo", "app")), ("remove", ())):
+            with self.subTest(action=action):
+                stderr = self.refused("feat/x", *args, cwd=ws, action=action)
+                self.assertIn(str(elsewhere), stderr)
+                self.assertIn("`epc convert --worktrees`", stderr)
+        self.assertTrue((ws / "feat/x" / "lib").is_dir())
+        self.epc("convert", "--worktrees", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+
     def test_epc_task_start_names_the_switch_of_a_task_worktree_holding_the_feature(
         self,
     ) -> None:
@@ -612,10 +631,9 @@ class WorktreeAddTest(WorktreeTestCase):
             "feat/x",
             cwd=lib,
         )
-        self.assertEqual(
-            self.refused("feat/x", "--repo", "app", "--repo", "lib", cwd=ws),
-            f"epc worktree add: feat/x of lib is checked out in {ws / 'feat/y' / 'lib'}\n",
-        )
+        stderr = self.refused("feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
+        self.assertIn(f"feat/x of lib has its worktree at {ws / 'feat/y' / 'lib'}", stderr)
+        self.assertIn("`epc convert --worktrees`", stderr)
         self.assertFalse((ws / "feat/x").exists())
 
     def test_epc_worktree_add_of_an_existing_branch_writes_a_base_it_lacks_and_refuses_another_base(

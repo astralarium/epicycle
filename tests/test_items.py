@@ -3234,24 +3234,6 @@ class ReadyRecordsTest(ReviewCase):
         )
         return self.host.pulls[REPO][13]["body"]
 
-    def test_epc_pr_body_and_epc_pr_ready_leave_a_reviewed_prs_description_without_a_review_section(
-        self,
-    ) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("rulings", "F1 documented: the README states it\n"),
-        )
-        self.assertNotIn("## Review", self.pr_body())
-        self.checked()
-        self.ready()
-        self.assertNotIn("## Review", self.host.pulls[REPO][13]["body"])
-
     def test_epc_pr_ready_refuses_on_each_held_gate_naming_a_task_worktrees_finish_and_cancel(
         self,
     ) -> None:

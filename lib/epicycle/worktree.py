@@ -423,11 +423,14 @@ def peer_repos(ws: layout.Workspace, choice: str | None) -> list[str]:
 
 def feature_peers(ws: layout.Workspace, branch: str, repos: Iterable[str]) -> list[Plan]:
     """A peer of each repo, at origin's default branch after a fetch.
-    Skips a repo without a primary checkout."""
+    Skips a repo without a primary checkout
+    and one where git records branch in a linked worktree outside its folder."""
     out = []
     for repo in repos:
         primary, target = layout.path(ws, repo), layout.path(ws, repo, branch)
         if not (primary / ".git").is_dir() or target.exists() or target.is_symlink():
+            continue
+        if held_elsewhere(primary, branch, target):
             continue
         git("fetch", "-q", "--prune", "origin", cwd=primary)
         default, ref = default_base(primary, repo)
@@ -568,6 +571,7 @@ def feature_plan(
             raise Failure(refusal)
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
+        check_moved(ws, repo, branch)
         plan = existing(ws, repo, branch, name, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
@@ -1038,28 +1042,34 @@ def switch_by_user(at: str | Path, branch: str) -> str:
     return f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
 
 
+def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
+    """Refuses a feature git records in a linked worktree outside its folder,
+    naming the command for that worktree."""
+    at = layout.path(ws, repo, feature)
+    held = held_elsewhere(layout.path(ws, repo), feature, at)
+    if not held:
+        return
+    check_gone(ws, repo, held)
+    real, root = Path(os.path.realpath(held)), Path(os.path.realpath(ws.root))
+    parts = real.relative_to(root).parts if root in real.parents else ()
+    laid, folder, task = layout.laid_out(ws, parts)
+    if laid == repo and folder is not None and task is not None:
+        back = task_branch(folder, task)
+        raise Failure(
+            f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
+        )
+    raise Failure(
+        f"{feature} of {repo} has its worktree at {held}, not {at}; run `epc convert --worktrees`"
+    )
+
+
 def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, fix: str) -> None:
     """Refuses a feature worktree that is missing, detached or on another branch.
-    Where git records the feature in another worktree, the refusal names the command for that one;
-    where no worktree has the feature checked out, fix."""
+    A feature in another linked worktree is refused as by check_moved;
+    where no worktree has the feature checked out, the refusal names fix."""
     at = layout.path(ws, repo, feature)
     if not (at / ".git").exists():
-        held = held_elsewhere(layout.path(ws, repo), feature, at)
-        if held:
-            check_gone(ws, repo, held)
-            real, root = Path(os.path.realpath(held)), Path(os.path.realpath(ws.root))
-            parts = real.relative_to(root).parts if root in real.parents else ()
-            laid, folder, task = layout.laid_out(ws, parts)
-            if laid == repo and folder is not None and task is not None:
-                back = task_branch(folder, task)
-                raise Failure(
-                    f"{held} has {feature} checked out in place of {back}; "
-                    f"{switch_by_user(held, back)}"
-                )
-            raise Failure(
-                f"{feature} of {repo} has its worktree at {held}, not {at}; run "
-                "`epc convert --worktrees`"
-            )
+        check_moved(ws, repo, feature)
     if not (at / ".git").exists() or is_peer(at):
         raise Failure(f"{feature} of {repo} has no feature worktree at {at}; run `{fix}`")
     switch = switch_by_user(at, feature)
@@ -1111,8 +1121,6 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
         except Failure as error:
             failed.append(str(error))
             continue
-        if task is None:
-            plans = [p for p in plans if not held_elsewhere(p.primary, folder, p.target)]
         failed += add_all(ws, [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)])
     return failed
 
@@ -1824,6 +1832,8 @@ def folder_removals(
     for repo in listed:
         try:
             found = removal(ws, repo, branch, task, listed[repo], squashed=squashed, closed=closed)
+            if found is None and task is None:
+                check_moved(ws, repo, branch)
         except Failure as error:
             refusals.append(str(error))
             continue
