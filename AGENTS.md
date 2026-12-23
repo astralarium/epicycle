@@ -163,6 +163,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
   - `--assign`: hand the open items to the user
   - `--done <name> [<answer>]`: check an item, the answer its Decision
 - `epc issue decide`: record a Decision
+- `epc issue edit`: replace a passage of an issue's text
 - `epc plan add`: post feature issues
 - `epc pr ready`: mark a PR ready to merge
 - `epc next`: the workspace's due steps

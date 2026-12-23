@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
+"""epc pr and issue commands: view, needs, decide, edit, body, ready, reply and draft."""
 
 from __future__ import annotations
 
@@ -231,15 +231,20 @@ def one_line(value: str | None, flag: str, what: str) -> str:
     return held
 
 
-def file_text(path: str | Path, what: str) -> str:
-    """Refuses an unreadable or blank file. what: what the file holds."""
+def read_file(path: str | Path, flag: str) -> str:
+    """Refuses an unreadable file. flag: the option that takes path, after any refusal prefix."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise Failure(
-            f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
+            f"{flag} {path} went unread: {getattr(error, 'strerror', None) or error}; "
             "pass a readable text file"
         ) from None
+
+
+def file_text(path: str | Path, what: str) -> str:
+    """Refuses an unreadable or blank file. what: what the file holds."""
+    text = read_file(path, "--file")
     if not text.strip():
         raise Failure(f"--file {path} is empty; write {what} into {path}")
     return text
@@ -554,6 +559,37 @@ def decide(
         )
     except provider.HostError as error:
         raise Failure(str(error)) from None
+    return 0
+
+
+def edit(
+    item: str,
+    old_path: str | Path,
+    new_path: str | Path,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    host, repo, number = resolve(item, repo_option, cwd)
+    reference = f"{repo}#{number}"
+    old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
+    new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
+    if body.normalised(old) == body.normalised(new):
+        raise Failure(
+            f"{reference}: --old and --new differ at most in trailing whitespace; "
+            "change the text of --new"
+        )
+
+    def on_pr(pull: provider.Details) -> str:
+        return f"run `epc pr body {fix_item(pull, cwd)} --file <sections>`"
+
+    try:
+        session = provider.session_of(host, cwd)
+        details = opened(session, "issue", repo, number, "edit", cwd, on_pr)
+        session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    print(f"{details.reference} edited", file=out)
     return 0
 
 

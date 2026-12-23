@@ -57,6 +57,46 @@ def lines_of(body: str) -> tuple[list[str], str]:
     return body.replace("\r\n", "\n").split("\n"), newline
 
 
+def replaced(body: str, old: str, new: str) -> str:
+    """body with its one passage old replaced by new, in body's line endings; old and new hold \\n.
+    An empty old gives a body without text new.
+    An empty new drops old, joining the blank lines on both sides.
+    Raises ValueError for an empty old on a body with text,
+    where new contains old and body holds new,
+    and where body holds old other than once, overlapping copies counted."""
+    lines, newline = lines_of(body)
+    text = "\n".join(lines)
+    if not old:
+        if text.strip():
+            raise ValueError("the body holds text; copy the passage from the body into --old")
+        return new.replace("\n", newline)
+    if old in new and new in text:
+        raise ValueError(
+            "the body holds the --new passage; read the body again, "
+            "or give more of the text around it in --old and --new"
+        )
+    found = [match.start() for match in re.finditer(f"(?={re.escape(old)})", text)]
+    if not found:
+        raise ValueError(
+            "the body lacks the --old passage; read the body again and make --old from it"
+        )
+    if len(found) > 1:
+        raise ValueError(
+            f"the body holds the --old passage {len(found)} times; "
+            "give more of the text around it in --old and --new"
+        )
+    head, tail = text[: found[0]], text[found[0] + len(old) :]
+    if new:
+        out = head + new + tail
+    else:
+        above, below = head.rstrip("\n"), tail.lstrip("\n")
+        if above and below:
+            out = above + "\n" * max(len(head) - len(above), len(tail) - len(below)) + below
+        else:
+            out = below or above + ("\n" if above and text.endswith("\n") else "")
+    return out.replace("\n", newline)
+
+
 def normalised(body: str) -> str:
     """body with \\n line endings and no trailing whitespace,
     so bodies compare equal after the host's round trip."""

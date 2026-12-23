@@ -1640,6 +1640,102 @@ def span(start: str, end: str) -> list[dict[str, str]]:
     return [{"repo": REPO, "from": start * 40, "to": end * 40}]
 
 
+class EditTest(WriteCase):
+    def edit(
+        self, old: str | None, new: str | None, item: str = f"{REPO}#7", ok: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """A None passage leaves its file missing."""
+        files: list[str] = []
+        for flag, text in (("--old", old), ("--new", new)):
+            path = self.scratch / f"{flag[2:]}.md"
+            path.unlink(missing_ok=True)
+            if text is not None:
+                path.write_text(text)
+            files += [flag, str(path)]
+        run = self.epc("issue", "edit", item, *files, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        return run
+
+    def written(self) -> int:
+        return sum(path == ISSUE for path, _ in self.host.writes)
+
+    def test_epc_issue_edit_that_drops_a_decision_keeps_one_written_since_the_read(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="## Decisions\n\n- **A.** One.\n- **B.** Two.")
+        self.host.between(
+            ISSUE,
+            lambda: self.host.edit(
+                REPO, 7, editor="other[bot]", body=self.body(ISSUE) + "\n- **C.** Three."
+            ),
+        )
+        run = self.edit("- **A.** One.\n", "")
+        self.assertEqual(self.body(ISSUE), "## Decisions\n\n- **B.** Two.\n- **C.** Three.")
+        self.assertEqual(run.stdout, "owner/repo#7 edited\n")
+
+    def test_a_rerun_of_an_insertion_by_epc_issue_edit_refuses_writing_nothing(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Ship 0.1.\nEnd.")
+        self.edit("End.\n", "Then 0.2.\nEnd.\n")
+        run = self.edit("End.\n", "Then 0.2.\nEnd.\n", ok=False)
+        self.assertEqual(self.body(ISSUE), "Ship 0.1.\nThen 0.2.\nEnd.")
+        self.assertEqual(self.written(), 1)
+        self.assertIn(f"{REPO}#7", run.stderr)
+        self.assertIn("--new", run.stderr)
+
+    def test_an_insertion_another_writer_made_since_epc_issue_edit_read_stays_one_copy(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="- a")
+        theirs = "- a\n- b\n- c"
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 7, editor="other[bot]", body=theirs))
+        self.edit("- a", "- a\n- b", ok=False)
+        self.assertEqual(self.body(ISSUE), theirs)
+
+    def test_epc_issue_edit_with_an_empty_old_file_writes_the_body_of_an_issue_without_text(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="")
+        self.edit("", "New text.\n")
+        self.assertEqual(self.body(ISSUE), "New text.")
+
+    def test_epc_issue_edit_whose_old_passage_is_gone_refuses_though_the_new_one_stands(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="- a\n- c")
+        run = self.edit("- a\n- b\n", "- a\n", ok=False)
+        self.assertIn(f"{REPO}#7", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_edit_of_a_passage_another_writer_changed_refuses_leaving_the_body(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="Status: open\nNotes: done")
+        theirs = "Status: blocked\nNotes: done"
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 7, editor="other[bot]", body=theirs))
+        run = self.edit("Status: open", "done", ok=False)
+        self.assertEqual(self.body(ISSUE), theirs)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"{REPO}#7", run.stderr)
+
+    def test_epc_issue_edit_refuses_a_pr_and_an_empty_missing_or_equal_file_writing_nothing(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.pull(REPO, 8, "alice", body="Text.")
+        for item, old, new, named in (
+            (f"{REPO}#8", "Text.", "New.", "epc pr body"),
+            (f"{REPO}#7", "\n", "New.", "--old"),
+            (f"{REPO}#7", "Text.\n", "Text.", f"{REPO}#7"),
+            (f"{REPO}#7", "Text.", "Text.  \n\n", f"{REPO}#7"),
+            (f"{REPO}#7", None, "New.", f"{REPO}#7: --old"),
+            (f"{REPO}#7", "Text.", None, f"{REPO}#7: --new"),
+        ):
+            with self.subTest(item=item, old=old, new=new):
+                run = self.edit(old, new, item=item, ok=False)
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertIn(named, run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+
 class PrBodyTest(WriteCase):
     def write(
         self, text: str, *args: str, item: str = f"{REPO}#8", ok: bool = True
