@@ -256,7 +256,12 @@ def feature_folders(
                 )
         elif not worktree.has_branch(layout.path(ws, place.repo), place.folder):
             out[place.folder] = no_branch(place.folder)
-    out.update({folder: "; ".join(reasons) for folder, reasons in others.items()})
+    out.update(
+        {
+            folder: "; ".join([*reasons, "run `epc convert --worktrees`"])
+            for folder, reasons in others.items()
+        }
+    )
     return dict(sorted(out.items()))
 
 

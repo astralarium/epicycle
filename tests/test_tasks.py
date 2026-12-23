@@ -599,6 +599,13 @@ class TaskStartTest(TaskStartCase):
             said=f"feat/x of repo has no feature worktree at {self.ws / 'feat/x' / 'repo'}; run "
             "`epc worktree add 12`",
         )
+        git("switch", "-q", "-c", "feat/x", cwd=self.ws / "main" / "repo")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said=f"feat/x of repo has no feature worktree at {self.ws / 'feat/x' / 'repo'}; run "
+            "`epc worktree add 12`",
+        )
         self.no_task()
         self.unwritten()
 

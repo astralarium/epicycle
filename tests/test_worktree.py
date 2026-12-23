@@ -456,6 +456,48 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertTrue((ws / "main" / "app" / ".git" / "worktrees" / "feat-x-app-5.1").is_dir())
 
+    def test_epc_task_start_names_the_move_of_a_feature_worktree_in_another_folder(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        elsewhere = ws / "odd" / "app"
+        elsewhere.parent.mkdir()
+        git("worktree", "move", feature, elsewhere, cwd=ws / "main" / "app")
+        refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn(str(elsewhere), refused.stderr)
+        self.assertIn("`epc convert --worktrees`", refused.stderr)
+        self.assertFalse((ws / ".tasks").exists())
+        self.epc("convert", "--worktrees", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        self.assertTrue((ws / ".tasks" / "feat/x" / "app-1.1" / "app").is_dir())
+
+    def test_epc_task_start_names_the_switch_of_a_task_worktree_holding_the_feature(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
+        git("worktree", "remove", feature, cwd=ws / "main" / "app")
+        git("switch", "-q", "feat/x", cwd=checkout)
+        refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn(f"git -C {checkout} switch task/feat/x/app-1.2`", refused.stderr)
+
+    def test_epc_task_start_names_the_repair_or_removal_of_a_deleted_folder_elsewhere(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        elsewhere = ws / "odd" / "app"
+        elsewhere.parent.mkdir()
+        git("worktree", "move", feature, elsewhere, cwd=ws / "main" / "app")
+        shutil.rmtree(elsewhere)
+        refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("worktree repair", refused.stderr)
+        self.assertIn(f"worktree remove {elsewhere}`", refused.stderr)
+
     def test_epc_worktree_add_writes_the_features_base_and_start_commit_to_its_branch_config(
         self,
     ) -> None:
@@ -3834,7 +3876,10 @@ class WorktreeListTest(WorktreeTestCase):
         for name in ("elsewhere", "stray", "odd"):
             self.assertNotIn(name, out)
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
-        self.assertEqual(self.row(out, "feat/y"), "feat/y/app holds feat/other, of another folder")
+        self.assertEqual(
+            self.row(out, "feat/y"),
+            "feat/y/app holds feat/other, of another folder; run `epc convert --worktrees`",
+        )
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
     def test_epc_worktree_list_shows_no_task_for_a_signed_commit_under_log_show_signature(
@@ -4063,9 +4108,9 @@ class WorktreeListTest(WorktreeTestCase):
 
         git("branch", "-m", "feat/x", "feat/renamed", cwd=feature)
         rows = trouble()
-        self.assertEqual(
-            rows[0].split(None, 1), ["feat/x", "feat/x/app holds feat/renamed, of another folder"]
-        )
+        folder, reason = rows[0].split(None, 1)
+        self.assertEqual(folder, "feat/x")
+        self.assertIn("feat/x/app holds feat/renamed", reason)
         self.assertEqual(rows[1].split(), [".tasks/feat/x/app-1.1/app", "task/feat/x/app-1.1"])
 
         git("switch", "-q", "--detach", cwd=feature)
@@ -4538,8 +4583,23 @@ class SyncTest(WorktreeTestCase):
         feature = self.merged_feature()
         git("switch", "-q", "-c", "feat/z", cwd=feature)
         out = self.sync().stdout
-        self.assertIn(f"epc: kept {ws / 'feat/x'}: {feature} holds feat/z, of another folder", out)
+        kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
+        self.assertIn(f"{feature} holds feat/z", kept)
+        self.assertIn("`epc convert --worktrees`", kept)
         self.assertTrue(feature.is_dir())
+
+    def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
+        elsewhere = ws / "odd" / "app"
+        elsewhere.parent.mkdir()
+        git("worktree", "move", ws / "feat/x" / "app", elsewhere, cwd=ws / "main" / "app")
+        self.sync()
+        self.assertFalse((ws / "feat/x" / "app").exists())
+        self.epc("convert", "--worktrees", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "app"), "feat/x")
 
     def test_epc_sync_reports_once_a_folder_whose_branch_the_repo_lacks(self) -> None:
         ws, feature = self.feature()

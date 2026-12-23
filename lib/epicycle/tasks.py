@@ -791,9 +791,7 @@ def start(
     else:
         assert branch is not None  # a patch's is derived; start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
-    worktree.check_feature_folder(
-        repo, branch, layout.path(ws, repo, branch), f"epc worktree add {fix}"
-    )
+    worktree.check_feature_folder(ws, repo, branch, f"epc worktree add {fix}")
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
         try:
