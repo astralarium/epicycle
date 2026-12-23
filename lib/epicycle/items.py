@@ -593,9 +593,8 @@ def edit(
     return 0
 
 
-# The PR body sections an agent writes, in order; epc writes Needs attention and Review.
+# The PR body sections an agent writes, in order; epc writes Needs attention.
 WRITTEN = ("Delivers", "Verification", body.DECISIONS)
-REVIEW = "Review"
 
 
 class Sections:
@@ -618,7 +617,7 @@ class Sections:
         self.sections = {}
         for at, start in enumerate(starts):
             name = lines[start].lstrip("#").strip()
-            if name in (body.NEEDS_ATTENTION, REVIEW):
+            if name == body.NEEDS_ATTENTION:
                 raise Failure(
                     f"{flag} holds the section {name}, which epc writes; drop the section"
                 )
@@ -649,10 +648,10 @@ class Sections:
                 "- **<name>.** <text>"
             )
 
-    def __call__(self, text: str, review: list[str] | None = None, topic: str | None = None) -> str:
+    def __call__(self, text: str, topic: str | None = None) -> str:
         """text with these sections, and Needs attention where text lacks one.
-        These Decisions replace those of their names; a new one goes in the topic group topic names.
-        review, where given, becomes the Review."""
+        These Decisions replace those of their names;
+        a new one goes in the topic group topic names."""
         if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         for name in WRITTEN[:2]:
@@ -660,25 +659,13 @@ class Sections:
                 text = body.with_section(text, name, self.sections[name])
         for name, held in self.decisions.items():
             text = body.put_decision(text, name, held, topic)
-        return text if review is None else body.with_section(text, REVIEW, review)
+        return text
 
     def names(self) -> list[str]:
         return [
             *(name for name in WRITTEN[:2] if name in self.sections),
             *(f"Decision {name}" for name in self.decisions),
         ]
-
-
-def review_lines(rounds: list[dict[str, Any]], documented: Sequence[str] = ()) -> list[str]:
-    """The lines of a PR's Review: the feature review's rounds with each ruling and reason,
-    then documented, the findings ruled documented, from review.documented."""
-    from epicycle import review
-
-    return review.round_lines(rounds, item="- ") + list(documented)
-
-
-def review_words(rounds: Sequence[dict[str, Any]]) -> str:
-    return f"Review of {plural(len(rounds), 'round')}" if rounds else "no Review"
 
 
 def pr_body(
@@ -689,8 +676,7 @@ def pr_body(
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
-    """Refuses Decisions for a feature's PR; its issue holds them.
-    The Review comes from the feature review's record."""
+    """Refuses Decisions for a feature's PR; its issue holds them."""
     sections = Sections(path)
     host, repo, number = resolve(item, repo_option, cwd)
     try:
@@ -711,11 +697,7 @@ def pr_body(
                 f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
                 "<name> --file <file>` for each"
             )
-        from epicycle import review
-
-        rounds = review.feature_rounds(session, pull)
-        lines = review_lines(rounds, review.documented(session, pull, rounds, cwd))
-        written = session.edit_body(repo, number, Edit(pull.reference, sections, lines, topic))
+        written = session.edit_body(repo, number, Edit(pull.reference, sections, topic))
     except provider.HostError as error:
         again = shlex.join(
             [
@@ -730,9 +712,10 @@ def pr_body(
             ]
         )
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
-    parts = [*sections.names(), review_words(rounds)]
     print(
-        f"{pull.reference} {'wrote' if written else 'already holds'}: {', '.join(parts)}", file=out
+        f"{pull.reference} {'wrote' if written else 'already holds'}: "
+        f"{', '.join(sections.names()) or 'no section'}",
+        file=out,
     )
     return 0
 
@@ -765,9 +748,9 @@ def unopened_base(session: provider.Session, pull: provider.Details) -> str:
 
 def held(
     session: provider.Session, pull: provider.Details, cwd: str | Path
-) -> tuple[list[str], list[dict[str, Any]], provider.Checks]:
-    """(gates, rounds, checks): the gates epc pr ready refuses pull on, each naming its fix,
-    the feature review's rounds they read and pull's head checks.
+) -> tuple[list[str], provider.Checks]:
+    """(gates, checks): the gates epc pr ready refuses pull on, each naming its fix,
+    and pull's head checks.
     The gates: review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
     no unchecked item in Needs attention;
@@ -776,8 +759,7 @@ def held(
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
 
-    gates, rounds = review.ready_gates(session, pull, cwd)
-    gates = gates + task_gates(pull, cwd)
+    gates = review.ready_gates(session, pull, cwd) + task_gates(pull, cwd)
     base, default = base_pull(session, pull), session.default_branch(pull.repo)
     if base is None and default and pull.base != default:
         gates.append(unopened_base(session, pull))
@@ -795,7 +777,7 @@ def held(
         gates.append(f"checks failed: {provider.listed(failed)}")
     if pull.conflicts or checks.verdict == "conflicting":
         gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
-    return gates, rounds, checks
+    return gates, checks
 
 
 def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
@@ -839,8 +821,8 @@ def ready(
     """Marks the PR named item ready.
     Needs: a body passing tracking.owned_body and the gates held names.
     Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit ends Needs attention with body.ready_line, naming the base PR,
-    and writes Review of the rounds the gates read; the user is unassigned;
+    one body edit ends Needs attention with body.ready_line, naming the base PR;
+    the user is unassigned;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -857,13 +839,12 @@ def ready(
                 f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                 "outside the core trust level; epc writes nothing there"
             )
-        from epicycle import review
         from epicycle import tracking
 
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        gates, rounds, checks = held(session, details, cwd)
+        gates, checks = held(session, details, cwd)
         base = base_pull(session, details)
         if gates:
             again = shlex.join(
@@ -889,14 +870,8 @@ def ready(
         )
         user = session.user
         line = body.ready_line(base.number if base else None, approves(details, user))
-        lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
-        edit = Edit(details.reference, readied, line, lines)
-        if session.edit_body(repo, number, edit):
-            needs, reviewed = edit.result
-            if needs:
-                print(f"{details.reference} needs attention: {line}", file=out)
-            if reviewed:
-                print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
+        if session.edit_body(repo, number, Edit(details.reference, body.put_ready, line)):
+            print(f"{details.reference} needs attention: {body.unmarked(line)}", file=out)
         if user is None:
             print(
                 f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
@@ -934,14 +909,6 @@ def request_review(
             f"{pull.reference} is ready; its review request of {user} failed: {error}; run `{rerun}` again"
         ) from None
     print(f"{pull.reference} requested the review of {user}", file=out)
-
-
-def readied(text: str, attention: str, lines: list[str]) -> tuple[str, bool, bool]:
-    """(text with Needs attention set to attention and Review to lines, whether Needs attention
-    changed, whether Review changed)."""
-    marked = body.put_ready(text, attention)
-    reviewed = body.with_section(marked, REVIEW, lines)
-    return reviewed, marked != text, reviewed != marked
 
 
 def approves(pull: provider.Details, user: str | None) -> bool:
@@ -1046,7 +1013,8 @@ def draft(
         if session.edit_body(
             repo, number, Edit(details.reference, body.put_ready, body.EMPTY_NEEDS)
         ):
-            print(f"{details.reference} needs attention: {body.EMPTY_NEEDS}", file=out)
+            shown = body.unmarked(body.EMPTY_NEEDS)
+            print(f"{details.reference} needs attention: {shown}", file=out)
         user = session.user
         if user is None:
             print(

@@ -423,11 +423,14 @@ def peer_repos(ws: layout.Workspace, choice: str | None) -> list[str]:
 
 def feature_peers(ws: layout.Workspace, branch: str, repos: Iterable[str]) -> list[Plan]:
     """A peer of each repo, at origin's default branch after a fetch.
-    Skips a repo without a primary checkout."""
+    Skips a repo without a primary checkout
+    and one where git records branch in a linked worktree outside its folder."""
     out = []
     for repo in repos:
         primary, target = layout.path(ws, repo), layout.path(ws, repo, branch)
         if not (primary / ".git").is_dir() or target.exists() or target.is_symlink():
+            continue
+        if held_elsewhere(primary, branch, target):
             continue
         git("fetch", "-q", "--prune", "origin", cwd=primary)
         default, ref = default_base(primary, repo)
@@ -568,6 +571,7 @@ def feature_plan(
             raise Failure(refusal)
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
+        check_moved(ws, repo, branch)
         plan = existing(ws, repo, branch, name, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
@@ -647,7 +651,7 @@ def forward_of(ws: layout.Workspace, repo: str, branch: str) -> tuple[Path | Non
     primary = layout.path(ws, repo)
     held = checked_out(primary, branch)
     held = Path(held) if held is not None else None
-    remote = behind_origin(repo, primary, branch, held)
+    remote = behind_origin(ws, repo, primary, branch, held)
     return (held, remote) if remote is not None else None
 
 
@@ -1026,12 +1030,49 @@ def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[s
     return add_all(ws, plans + peer_plans, feature)
 
 
-def check_feature_folder(repo: str, feature: str, at: Path, fix: str) -> None:
-    """Refuses a feature worktree that is missing (the refusal names fix),
-    detached or on another branch."""
+def held_elsewhere(primary: Path, branch: str, at: Path) -> str | None:
+    """The linked worktree, outside at, where git records branch; None where there is none."""
+    held = checked_out(primary, branch)
+    if held is None or os.path.realpath(held) in map(os.path.realpath, (primary, at)):
+        return None
+    return held
+
+
+def switch_by_user(at: str | Path, branch: str) -> str:
+    return f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
+
+
+def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
+    """Refuses a feature git records in a linked worktree outside its folder,
+    naming the command for that worktree."""
+    at = layout.path(ws, repo, feature)
+    held = held_elsewhere(layout.path(ws, repo), feature, at)
+    if not held:
+        return
+    check_gone(ws, repo, held)
+    real, root = Path(os.path.realpath(held)), Path(os.path.realpath(ws.root))
+    parts = real.relative_to(root).parts if root in real.parents else ()
+    laid, folder, task = layout.laid_out(ws, parts)
+    if laid == repo and folder is not None and task is not None:
+        back = task_branch(folder, task)
+        raise Failure(
+            f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
+        )
+    raise Failure(
+        f"{feature} of {repo} has its worktree at {held}, not {at}; run `epc convert --worktrees`"
+    )
+
+
+def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, fix: str) -> None:
+    """Refuses a feature worktree that is missing, detached or on another branch.
+    A feature in another linked worktree is refused as by check_moved;
+    where no worktree has the feature checked out, the refusal names fix."""
+    at = layout.path(ws, repo, feature)
+    if not (at / ".git").exists():
+        check_moved(ws, repo, feature)
     if not (at / ".git").exists() or is_peer(at):
         raise Failure(f"{feature} of {repo} has no feature worktree at {at}; run `{fix}`")
-    switch = f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(feature)}`"
+    switch = switch_by_user(at, feature)
     if is_detached(at):
         raise Failure(f"the feature worktree {at} is detached; {switch}")
     held = git("branch", "--show-current", cwd=at)
@@ -1791,6 +1832,8 @@ def folder_removals(
     for repo in listed:
         try:
             found = removal(ws, repo, branch, task, listed[repo], squashed=squashed, closed=closed)
+            if found is None and task is None:
+                check_moved(ws, repo, branch)
         except Failure as error:
             refusals.append(str(error))
             continue
@@ -2274,16 +2317,17 @@ def went(checkout: Path, rerun: str) -> str:
     return f"the task of {checkout} finished or was removed during the wait; run `{rerun}` again"
 
 
-def check_worktrees(repo: str, feature: str, checkout: Path, feature_at: Path) -> None:
-    check_feature_worktree(repo, feature, feature_at)
+def check_worktrees(ws: layout.Workspace, repo: str, feature: str, checkout: Path) -> None:
+    check_feature_worktree(ws, repo, feature)
     if git("status", "--porcelain", cwd=checkout):
         raise Failure(uncommitted(checkout, "task"))
 
 
-def check_feature_worktree(repo: str, feature: str, feature_at: Path) -> None:
+def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> None:
     check_feature_folder(
-        repo, feature, feature_at, shlex.join(["epc", "worktree", "add", feature, "--repo", repo])
+        ws, repo, feature, shlex.join(["epc", "worktree", "add", feature, "--repo", repo])
     )
+    feature_at = layout.path(ws, repo, feature)
     if git("status", "--porcelain", cwd=feature_at):
         raise Failure(uncommitted(feature_at, "feature"))
 
@@ -2513,7 +2557,12 @@ def diverged(primary: Path, feature: str, at: Path | None) -> str:
 
 
 def follow_origin(
-    repo: str, primary: Path, feature: str, feature_at: Path | None, rerun: str
+    ws: layout.Workspace,
+    repo: str,
+    primary: Path,
+    feature: str,
+    feature_at: Path | None,
+    rerun: str,
 ) -> None:
     """Fetches origin and fast-forwards feature in its feature worktree at feature_at
     where origin's feature is ahead; refuses a feature diverged from origin's.
@@ -2525,12 +2574,14 @@ def follow_origin(
         raise Failure(
             f"{one_line(error)}; {feature} stays as it is: run `{rerun}` again once origin answers"
         ) from None
-    remote = behind_origin(repo, primary, feature, feature_at)
+    remote = behind_origin(ws, repo, primary, feature, feature_at)
     if remote is not None:
         move_to(primary, feature, feature_at, remote)
 
 
-def behind_origin(repo: str, primary: Path, feature: str, at: Path | None) -> str | None:
+def behind_origin(
+    ws: layout.Workspace, repo: str, primary: Path, feature: str, at: Path | None
+) -> str | None:
     """Origin's ref of feature where origin's branch is ahead of the local one;
     None where either lacks the branch or the local one is level or ahead.
     Refuses a feature diverged from origin's,
@@ -2545,7 +2596,7 @@ def behind_origin(repo: str, primary: Path, feature: str, at: Path | None) -> st
     if not is_ancestor(primary, local, remote):
         raise Failure(diverged(primary, feature, at))
     if at is not None:
-        check_feature_worktree(repo, feature, at)
+        check_feature_worktree(ws, repo, feature)
     return remote
 
 
@@ -2692,7 +2743,7 @@ def squash_task(
     Prints each git command that changes a ref, the index or a worktree."""
     repo = task_repo(ws, feature, task)
     primary = layout.path(ws, repo)
-    checkout, feature_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
+    checkout = layout.path(ws, repo, feature, task)
     branch = task_branch(feature, task)
     rerun = tracking.finish_command(
         task,
@@ -2711,7 +2762,7 @@ def squash_task(
         raise Failure(f"the commit message fails its check: {'; '.join(errors)}")
     if not has_ref(primary, f"refs/heads/{branch}"):
         raise Failure(f"{repo} holds no branch {branch}")
-    check_worktrees(repo, feature, checkout, feature_at)
+    check_worktrees(ws, repo, feature, checkout)
     if not git(
         "diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary
     ):
@@ -2780,13 +2831,13 @@ def finish_steps(
     # The finish ahead removes the task folder after its turn.
     if task_commit(ws, repo, feature, task):
         raise Failure(went(checkout, rerun))
-    check_worktrees(repo, feature, checkout, feature_at)
+    check_worktrees(ws, repo, feature, checkout)
     check_draft(open_pulls(ws, repo, feature), rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     for rebuild in (False, True):
         if remote:
-            follow_origin(repo, primary, feature, feature_at, rerun)
+            follow_origin(ws, repo, primary, feature, feature_at, rerun)
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
         report.note(dirty=True, commit=None)
         try:
@@ -2886,7 +2937,7 @@ def finish_squashed(
     )
     writer = writer_of(ws, repo, rerun)
     if has_origin(primary) and not writer.waiting:
-        follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
+        follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     checkout, branch = layout.path(ws, repo, feature, task), task_branch(feature, task)
     if (
         (checkout / ".git").exists()
@@ -3182,7 +3233,7 @@ def merge_base_steps(
     check_draft(pulls, rerun)
     author = writer_of(ws, repo, rerun)
     if has_origin(primary) and not author.waiting:
-        follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
+        follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     name, ref = merge_base_of(ws, repo, primary, feature, base, pulls)
@@ -3208,7 +3259,7 @@ def merge_base_steps(
                 f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
                 f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`"
             )
-    check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
+    check_feature_worktree(ws, repo, feature)
     failed = add_task(ws, repo, feature, MERGE_TASK)
     checkout = layout.path(ws, repo, feature, MERGE_TASK)
     if failed:
@@ -3305,7 +3356,7 @@ def check_continue(ws: layout.Workspace, repo: str, feature: str) -> str:
             f"{checkout} holds a merge under way; resolve the merge, then run "
             f"`git -C {shlex.quote(str(checkout))} commit --no-edit`"
         )
-    check_worktrees(repo, feature, checkout, layout.path(ws, repo, feature))
+    check_worktrees(ws, repo, feature, checkout)
     branch = task_branch(feature, MERGE_TASK)
     base = branch_config(layout.path(ws, repo), branch, BASE_KEY)
     if base is None:
@@ -3357,7 +3408,7 @@ def commit_merge(
     ref = branch_config(primary, branch, BASE_COMMIT_KEY) or base_of(primary, repo, base)[1]
     remote = has_origin(primary) and not writer.waiting
     if remote and not checked:
-        follow_origin(repo, primary, feature, feature_at, continue_command(feature))
+        follow_origin(ws, repo, primary, feature, feature_at, continue_command(feature))
     held = git("rev-list", "--parents", "-n", "1", f"refs/heads/{branch}", cwd=primary).split()
     if (
         len(held) == 3
@@ -3405,7 +3456,7 @@ def commit_merge(
                 f"run `{continue_command(feature)}` again"
             )
         if error and origin_moved(primary, feature, feature_head):
-            follow_origin(repo, primary, feature, feature_at, continue_command(feature))
+            follow_origin(ws, repo, primary, feature, feature_at, continue_command(feature))
             raise Failure(
                 f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "
                 + merge_redo(checkout, base, feature, ref)
@@ -3524,7 +3575,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         fix = shlex.join(["epc", "worktree", "add", feature, "--repo", repo])
         if not has_ref(layout.path(ws, repo), f"refs/heads/{feature}"):
             raise Failure(f"{repo} holds no branch {feature}; run `{fix}`")
-        check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
+        check_feature_worktree(ws, repo, feature)
     for repo in chosen:
         at = layout.path(ws, repo, feature)
         head = git("rev-parse", "HEAD", cwd=at)

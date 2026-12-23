@@ -599,6 +599,13 @@ class TaskStartTest(TaskStartCase):
             said=f"feat/x of repo has no feature worktree at {self.ws / 'feat/x' / 'repo'}; run "
             "`epc worktree add 12`",
         )
+        git("switch", "-q", "-c", "feat/x", cwd=self.ws / "main" / "repo")
+        self.refused(
+            "start",
+            "repo#12.2",
+            said=f"feat/x of repo has no feature worktree at {self.ws / 'feat/x' / 'repo'}; run "
+            "`epc worktree add 12`",
+        )
         self.no_task()
         self.unwritten()
 
@@ -1170,7 +1177,7 @@ class PatchFeatureTest(TaskStartCase):
         self.assertNotIn(f"#{pull['number']}", self.body(f"/repos/{REPO}/issues/33"))
         self.assertEqual(
             pull["body"],
-            "- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.\n\n"
+            "- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working\n\n"
             "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
             "## Decisions\n\n- **Scope.** The parser alone.",
         )

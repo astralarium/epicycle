@@ -158,14 +158,8 @@ class DecisionTest(unittest.TestCase):
 
     def test_a_new_decision_replaces_the_empty_section_line(self) -> None:
         self.assertEqual(
-            body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Review\n\nx", "a", "A"),
-            f"{DECISIONS}- **a.** A\n\n## Review\n\nx",
-        )
-
-    def test_a_new_section_goes_ahead_of_a_prs_review(self) -> None:
-        self.assertEqual(
-            body.put_decision("## Verification\n\n- ok\n\n## Review\n\n- clean\n", "a", "A"),
-            f"## Verification\n\n- ok\n\n{DECISIONS}- **a.** A\n\n## Review\n\n- clean\n",
+            body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Notes\n\nx", "a", "A"),
+            f"{DECISIONS}- **a.** A\n\n## Notes\n\nx",
         )
 
     def test_a_decision_after_a_table_follows_a_blank_line(self) -> None:

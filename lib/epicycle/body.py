@@ -19,12 +19,13 @@ FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-EMPTY_NEEDS = "Nothing: agents are working."
-EMPTY_READY = "Nothing: ready to merge."
+# List items: the host shows the title and state of a PR a list item names.
+EMPTY_NEEDS = "- Nothing: agents are working"
+EMPTY_READY = "- Nothing: ready to merge"
+EMPTY_APPROVE = "- Nothing: ready to approve and merge"
 # {} takes the number of the PR whose branch the PR merges into.
-AFTER = "Nothing: ready to merge after #{}."
-EMPTY_APPROVE = "Nothing: ready to approve and merge."
-APPROVE_AFTER = "Nothing: ready to approve and merge after #{}."
+AFTER = EMPTY_READY + " (after #{})"
+APPROVE_AFTER = EMPTY_APPROVE + " (after #{})"
 EMPTY_AFTER = re.compile(
     "|".join(r"\d+".join(map(re.escape, line.split("{}"))) for line in (AFTER, APPROVE_AFTER))
 )
@@ -32,7 +33,7 @@ EMPTY_AFTER = re.compile(
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
+PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions")
 EMPTY = re.compile(
     "|".join(
         [
@@ -310,7 +311,7 @@ def put_need(text: str, name: str, item: str) -> str:
     span = section(lines, NEEDS_ATTENTION)
     assert span is not None
     held = any(
-        index in free and EMPTY.fullmatch(lines[index].strip())
+        index in free and EMPTY.fullmatch(lines[index].rstrip())
         for index in range(span[0] + 1, span[1])
     )
     return put_first(newline.join(lines), []) if held else newline.join(lines)
@@ -346,7 +347,7 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
         [
             line
             for index, line in enumerate(lines[start + 1 : end], start + 1)
-            if index not in free or not EMPTY.fullmatch(line.strip())
+            if index not in free or not EMPTY.fullmatch(line.rstrip())
         ]
     )
     part = [lines[start], "", *blocks(first, rest, last), *([""] if end < len(lines) else [])]
@@ -402,8 +403,6 @@ GROUP_END = re.compile(r"</details>\s*")
 DECISION = re.compile(r"[-*+]\s+(.*)")
 # An ordered list entry, which no Decision opens.
 ORDERED = re.compile(r"\d+[.)]\s+.*")
-# A new Decisions section goes before the first task heading or this one.
-REVIEW_HEADING = re.compile(r"##\s+Review\s*")
 
 
 def decision_lines(name: str, text: str) -> list[str]:
@@ -500,11 +499,7 @@ def put_decision(text: str, name: str, held: str, topic: str | None = None) -> s
     if span is None and topic is not None:
         raise ValueError("the Decisions hold no topic group; drop --topic")
     if span is None:
-        heads = [
-            index
-            for index in unfenced(lines)
-            if fields.heading_task(lines[index]) or REVIEW_HEADING.fullmatch(lines[index])
-        ]
+        heads = [index for index in unfenced(lines) if fields.heading_task(lines[index])]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
         return (

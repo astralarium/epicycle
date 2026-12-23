@@ -39,7 +39,7 @@ def section(task: str = "repo#N.1", title: str = "The first") -> str:
 def written(*lines: str) -> str:
     """The sections epc writes into a body, given its task lines."""
     held = "".join(f"{line}\n" for line in lines)
-    return f"## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\n{held}\n"
+    return f"## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\n{held}\n"
 
 
 def one_task(number: int = 34, head: str = f"- Epic: #33\n{BASE}", repo: str = "repo") -> str:
@@ -824,8 +824,8 @@ class PlanAddTest(unittest.TestCase):
 
 
 PULL = f"/repos/{REPO}/issues/40"
-PULL_HEAD = "- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.\n\n"
-PULL_TAIL = "## Review\n\n- none\n"
+PULL_HEAD = "- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working\n\n"
+PULL_TAIL = "## Notes\n\n- none\n"
 PULL_BODY = PULL_HEAD + "## Decisions\n\n- **one.** A Decision.\n  Its second line.\n\n" + PULL_TAIL
 
 
@@ -1115,7 +1115,7 @@ class PlanAddPullTest(HostCase):
         self.host.refuse(PULL)
         self.add(ok=False)
         self.host.refuse(PULL, None)
-        gained = PULL_BODY.replace("\n\n## Review", "\n- **two.** Another.\n\n## Review")
+        gained = PULL_BODY.replace("\n\n## Notes", "\n- **two.** Another.\n\n## Notes")
         self.host.edit(REPO, 40, body=gained)
         self.add()
         self.assertTrue(
@@ -1145,7 +1145,7 @@ class PlanAddPullTest(HostCase):
             )
             self.assertEqual(self.body(PULL), self.pulled)
         with self.subTest("the PR gained an unnamed one"):
-            self.pulled = PULL_BODY.replace("\n\n## Review", "\n- An unnamed note.\n\n## Review")
+            self.pulled = PULL_BODY.replace("\n\n## Notes", "\n- An unnamed note.\n\n## Notes")
             self.host.edit(REPO, 40, body=self.pulled)
             run = self.add(ok=False)
             self.assertEqual(

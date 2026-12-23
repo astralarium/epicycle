@@ -1139,7 +1139,7 @@ class BaseLineTest(unittest.TestCase):
 
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
 PATCH_BODY = (
-    "## Needs attention\n\nNothing: agents are working.\n\n## Delivers\n\n- The fix.\n\n## Verification\n\n"
+    "## Needs attention\n\n- Nothing: agents are working\n\n## Delivers\n\n- The fix.\n\n## Verification\n\n"
     "- `./check`: passes"
 )
 
@@ -1201,7 +1201,7 @@ class FeaturePullTest(HostCase):
         run = self.finish_task()
         pull = self.made()
         self.assertEqual(
-            pull["body"], "- Closes #18\n\n## Needs attention\n\nNothing: agents are working."
+            pull["body"], "- Closes #18\n\n## Needs attention\n\n- Nothing: agents are working"
         )
         self.assertTrue(pull["draft"])
         self.assertEqual(pull["head"]["ref"], "feat/x")
@@ -1269,7 +1269,7 @@ class FeaturePullTest(HostCase):
         self.assertTrue(pull["draft"])
         self.assertEqual(
             pull["body"],
-            "- Closes #12\n- Epic: #33\n\n## Needs attention\n\nNothing: agents are working.",
+            "- Closes #12\n- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
         )
 
     def test_a_features_pr_in_a_public_repo_whose_epic_is_private_holds_no_epic_line(self) -> None:
@@ -1279,7 +1279,7 @@ class FeaturePullTest(HostCase):
         self.finish_task(number=12)
         self.assertEqual(
             self.made()["body"],
-            "- Closes #12\n\n## Needs attention\n\nNothing: agents are working.",
+            "- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working",
         )
 
     def test_a_features_pr_names_a_public_epic_of_another_repo_by_its_owner_and_repo(self) -> None:
@@ -1886,7 +1886,7 @@ class FeaturePullTest(HostCase):
         self.finish_task("1")
         self.assertEqual(
             self.made()["body"],
-            "- Closes #18\n\n## Needs attention\n\nNothing: agents are working.",
+            "- Closes #18\n\n## Needs attention\n\n- Nothing: agents are working",
         )
 
     def test_epc_sync_after_a_patch_merges_names_no_issue_to_open_for_it(self) -> None:
@@ -2776,7 +2776,7 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.feature_issue(
-            body="## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\n"
+            body="## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\n"
             "- [ ] repo#18.1 First: Planned"
         )
         self.task()
@@ -2787,7 +2787,7 @@ class BodyCheckTest(HostCase):
                 18,
                 editor="other[bot]",
                 body=self.body().replace(
-                    "Nothing: agents are working.", "- [ ] **release.** Which version ships?"
+                    "- Nothing: agents are working", "- [ ] **release.** Which version ships?"
                 ),
             ),
         )

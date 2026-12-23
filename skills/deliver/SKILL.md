@@ -351,8 +351,7 @@ A required CLA is the user's item too.
 2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.
 3. Make the PR body final: `epc pr body <pr> --file <sections>`,
    its sections as `templates/pr.md.tmpl` orders them.
-   `epc` writes the Closes and Epic lines, the Needs attention boxes and Review,
-   each ruling with its reason.
+   `epc` writes the Closes and Epic lines and the Needs attention boxes.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.
 4. `epc pr ready <pr>` marks the PR ready while its checks run; where it refuses,
    run the fix each gate names.
@@ -370,7 +369,7 @@ A required CLA is the user's item too.
    round 1 by an xl-size and an lg-size `reviewer` at high effort over the epic's merged range;
    its defects become patches or features;
    round 2 is one fix review by an xl-size `reviewer` at medium effort over the merged fixes.
-   A defect left is ruled `documented`, its reason naming the PR that states it,
+   A defect left is ruled `documented` where the docs state the ruling,
    else goes on the epic through `epc issue needs`.
 
 ## Resuming

@@ -247,6 +247,84 @@ class SelfConsumptionTest(unittest.TestCase):
         passed = self.commit("feat(hooks): change a hook")
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
+    def behind_origin(
+        self, path: str, old: str, new: str, repos: dict[str, str] | None = None
+    ) -> Path:
+        """Gives the kit an origin one commit ahead, replacing old with new in path,
+        and lists repos, name -> origin, in the workspace; returns the workspace."""
+        ws = self.kit.parent.parent
+        origin, ahead = self.dir / "origin.git", self.dir / "ahead"
+        run("git", "clone", "-q", "--bare", self.kit, origin, cwd=self.dir)
+        git("remote", "add", "origin", origin, cwd=self.kit)
+        git("fetch", "-q", "origin", cwd=self.kit)
+        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=self.kit)
+        run("git", "clone", "-q", origin, ahead, cwd=self.dir)
+        text = (ahead / path).read_text()
+        self.assertEqual(text.count(old), 1, old)
+        (ahead / path).write_text(text.replace(old, new))
+        commit(ahead, "feat: change the kit")
+        git("push", "-q", "origin", "main", cwd=ahead)
+        config = json.loads((ws / "epicycle.json").read_text())
+        for name, url in {"kit": str(origin), **(repos or {})}.items():
+            config["repos"][name] = {"remotes": {"origin": url}}
+        (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        return ws
+
+    def new_sync_code(self, repos: dict[str, str] | None = None) -> Path:
+        """behind_origin, the commit ahead having sync print a line of its own."""
+        def_line = "def unlisted_checkouts(ws: layout.Workspace) -> None:\n"
+        added = f'{def_line}    print("epc: by the new code")\n'
+        return self.behind_origin("lib/epicycle/sync.py", def_line, added, repos)
+
+    def test_the_sync_that_fast_forwards_the_kit_finishes_on_the_code_it_brought(self) -> None:
+        ws = self.new_sync_code()
+        result = self.epc("sync", cwd=ws)
+        self.assert_ok(result)
+        self.assertLess(
+            result.stdout.index(f"epc: fast-forwarded {self.kit} to origin/main"),
+            result.stdout.index("epc: by the new code"),
+        )
+
+    def test_a_sync_restarted_on_new_code_exits_1_naming_a_clones_failed_setup(self) -> None:
+        app = self.dir / "app"
+        run("git", "init", "-q", "-b", "main", app, cwd=self.dir)
+        (app / "epicycle.json").write_text(json.dumps({"checkout": {"setup": "exit 7"}}) + "\n")
+        commit(app, "chore: start")
+        ws = self.new_sync_code({"app": str(app)})
+        result = self.epc("sync", cwd=ws)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("epc: by the new code", result.stdout)
+        self.assertIn("exit 7", result.stderr)
+
+    def test_a_refused_fast_forward_of_the_kit_is_named_once_and_leaves_the_checkout(self) -> None:
+        readme = (self.kit / "README.md").read_text()
+        first = readme.splitlines(keepends=True)[0]
+        ws = self.behind_origin("README.md", readme, readme.replace(first, "# Ahead\n", 1))
+        (self.kit / "README.md").write_text("uncommitted\n")
+        head = git("rev-parse", "HEAD", cwd=self.kit)
+        result = self.epc("sync", cwd=ws)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        self.assertEqual(output.count(f"cannot fast-forward {self.kit}"), 1, output)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
+        self.assertEqual((self.kit / "README.md").read_text(), "uncommitted\n")
+
+    def test_a_sync_whose_merge_leaves_head_in_place_does_not_start_again(self) -> None:
+        ws = self.new_sync_code()
+        git("config", "branch.main.mergeoptions", "--squash", cwd=self.kit)
+        head = git("rev-parse", "HEAD", cwd=self.kit)
+        # A sync that starts itself again without end fails here on the timeout.
+        result = subprocess.run(
+            [self.kit / "bin" / "epc", "sync"],
+            cwd=ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertNotIn("epc: by the new code", result.stdout)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
+
     def test_a_commit_in_the_kit_runs_the_hooks_of_its_working_tree(self) -> None:
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         hook = self.kit / "hooks" / "pre-commit"
