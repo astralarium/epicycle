@@ -47,7 +47,7 @@ FD_FOLDERS = ("/dev/fd", "/proc/self/fd")
 
 
 class Refusal(Exception):
-    """A take that cannot lock; the message is the one line printed on stderr."""
+    """A request that cannot lock; the message is the one line printed on stderr."""
 
 
 def lock_paths() -> tuple[Path, Path, Path]:

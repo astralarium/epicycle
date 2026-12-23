@@ -1375,7 +1375,7 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
         found = host.item_page(text.strip())
         if found:
             return (host, *found)
-    raise ValueError(f"{text!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
+    raise ValueError(f"{text!r} names no issue or PR: give <n>, <owner>/<repo>#<n> or its URL")
 
 
 class Session:
@@ -1856,9 +1856,9 @@ class Session:
     ) -> bool:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
-        a peer's body written in between takes edit and is written again,
+        another writer's body written in between takes edit and is written again,
         at most WRITES writes in all, past which a warning names the item.
-        Where edit refuses, the peer's body is written back and the error raised.
+        Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
@@ -1875,41 +1875,41 @@ class Session:
             raise tracking.Owned(refusal)
         for count in range(1, WRITES + 1):
             self.get(url, "PATCH", {"body": written})
-            peer = self.peer_body(repo, number, before, written)
-            if peer is None:
+            other = self.other_body(repo, number, before, written)
+            if other is None:
                 break
             if count == WRITES:
                 print(
-                    f"epc: {item.reference}: a peer's last change stands overwritten after {WRITES} writes; "
+                    f"epc: {item.reference}: another writer's last change stands overwritten after {WRITES} writes; "
                     f"check {item.reference}",
                     flush=True,
                 )
                 break
             try:
-                refusal = None if claim else tracking.owned_body(self, replace(item, body=peer))
+                refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
                 if refusal:
                     raise tracking.Owned(refusal)
-                repaired = edit(peer)
+                repaired = edit(other)
             except Exception:
-                self.write_back(url, item.reference, peer)
+                self.write_back(url, item.reference, other)
                 raise
             if normalised(repaired) == normalised(written):
                 break
             before, written = written, repaired
         return True
 
-    def write_back(self, url: str, reference: str, peer: str) -> None:
+    def write_back(self, url: str, reference: str, other: str) -> None:
         try:
-            self.get(url, "PATCH", {"body": peer})
+            self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
-                f"epc: {reference}: a peer's change stands overwritten: its write-back failed: {error}; "
+                f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
                 f"check {reference}",
                 flush=True,
             )
 
-    def peer_body(self, repo: str, number: int, before: str, written: str) -> str | None:
-        """The body a peer wrote ahead of the write of written over before;
+    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
+        """The body another writer wrote ahead of the write of written over before;
         None where the edit history holds none, or goes unread."""
         reference = f"{repo}#{number}"
         try:
@@ -1932,7 +1932,7 @@ class Session:
             return None
         if newest > 0:
             print(
-                f"epc: {reference}: a peer's change may be lost: it fell between this edit's read and its "
+                f"epc: {reference}: another writer's change may be lost: it fell between this edit's read and its "
                 f"write, and a newer edit follows; check {reference}",
                 flush=True,
             )

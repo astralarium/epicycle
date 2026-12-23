@@ -84,7 +84,7 @@ class InstallScaffoldTest(unittest.TestCase):
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         return self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
 
-    def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_task_start_epc_install_and_epc_task_finish(
+    def test_a_repo_takes_epicycle_json_agents_md_and_claude_md_through_epc_install_and_a_task_finish(
         self,
     ) -> None:
         checkout = self.task(check="true")

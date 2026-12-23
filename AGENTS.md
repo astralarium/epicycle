@@ -157,7 +157,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
 - `epc check [--pr]`: `check.feature` or `check.pr` alone
 - `epc worktree check <branch>`: `check.pr` on a feature's head
 - `epc lock -- <command>`: a suite-wide run, in the check turn
-- `epc pr view`, `epc issue view`: an item with its comments
+- `epc pr view`, `epc issue view`: a PR or an issue with its comments
 - `epc pr needs`, `epc issue needs`: items for the user
   - `--ask <name> <text>`: raise an item
   - `--assign`: hand the open items to the user
@@ -223,7 +223,7 @@ where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
 A test fails only when behaviour breaks.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.
-A test of a message checks the values its reader acts on: an item, a path, the command to run.
+A test of a message checks the values its reader acts on: an issue, a path, the command to run.
 Unit tests call functions of `lib/epicycle` and hold the cases of each rule;
 end-to-end tests run `bin/epc`, a hook or git
 where the exit status, output, hooks, environment or git are the behaviour,
