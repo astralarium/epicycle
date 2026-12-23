@@ -217,7 +217,7 @@ A feature's task reviews go in one comment on its feature issue, each task's lin
 A task's record moves to a further comment where it would pass the host's limit.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task.
 --round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
-A ruling is fixed, disputed, stands, refuted, documented, answered or confirmed.
+A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
 --check records a task's round of a tool's check on its head, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.

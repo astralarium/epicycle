@@ -24,14 +24,11 @@ and scratch files go in a `mktemp -d` folder.
   its current text, range, rulings and Decisions are the plan.
   A patch's brief carries its plan: its goal and acceptance tests.
 - Explore the code yourself; trust only what you verify.
-  Run the verify skill's Quick runs direct, falling back to the tests the range touches,
-  to substantiate a finding; run each suite-wide run under `epc check` or `epc lock`,
-  and leave the whole check to the finish.
-  For a fork PR, read only and run nothing: a fork PR's code runs only in CI.
+  To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,
   `<ws>/.notes/unmanaged/<repo>.md`,
-  leaving out sign-off and the CLA, which the deliver skill's The host covers.
+  leaving out sign-off and the CLA, which are the user's items.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
 - A fix review checks the fixes: each defect fixed, nothing regressed.

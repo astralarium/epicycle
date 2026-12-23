@@ -2929,8 +2929,8 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.assertIn(
             "round 1 of the feature review holds defects F1 unruled: review the fixes in a round: "
-            "run `epc review record 13 --lg <file>`, or record its ruling, a dispute's "
-            "refuted, the docs' documented or an answered item's answered: run `epc review record 13 --round 1 --file <rulings>`;",
+            "run `epc review record 13 --lg <file>`, or record its ruling, refuted by "
+            "evidence, documented in the docs or answered by the user: run `epc review record 13 --round 1 --file <rulings>`;",
             self.ready_refused(),
         )
 
@@ -2946,8 +2946,8 @@ class ReadyRecordsTest(ReviewCase):
         with self.subTest("the round and the commands that settle it"):
             self.assertIn(
                 "round 1 of the feature review holds defects F1 ruled fixed: review the fixes in a round: "
-                "run `epc review record 13 --lg <file>`, or record its ruling, a dispute's "
-                "refuted, the docs' documented or an answered item's answered: run `epc review record 13 --round 1 --file <rulings>`;",
+                "run `epc review record 13 --lg <file>`, or record its ruling, refuted by "
+                "evidence, documented in the docs or answered by the user: run `epc review record 13 --round 1 --file <rulings>`;",
                 refused,
             )
         with self.subTest("the ruling's command once"):
@@ -3047,7 +3047,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertIn(
             f"commits past round 1 of the feature review: {second[:12]} (repo#12.2, its task review "
             f"unrecorded), {third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled, "
-            "or record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
+            "or record its ruling, refuted by evidence, documented in the docs or answered by the user: "
             "run `epc review record repo#12.3 --round 1 --file <rulings>`): "
             "run `epc review record 13 --md <file>`;",
             self.ready_refused(),
