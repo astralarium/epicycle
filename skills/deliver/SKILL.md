@@ -375,7 +375,7 @@ A required CLA is the user's item too.
 
 Run `epc sync` first each session, then the fix each mismatch or failure names,
 a line opening with an issue, a PR, a branch or `epc sync:`; a choice of fixes is the user's item.
-`epc:` lines report local work.
+`epc:` lines report the work done.
 Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`),
 then read the epic's Decisions, its items and its Open items,
 the open items on the PRs and issues you own, the feature issues' task lists,

@@ -22,6 +22,7 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
+from epicycle import branches  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -278,6 +279,91 @@ class SyncWorkTest(StepsCase):
             sync.sync(self.ws)
         self.assertEqual(git("rev-parse", "main", cwd=self.primary), before)
         self.assertTrue((self.ws / "feat-x").exists())
+
+
+class StaleBaseTest(StepsCase):
+    PULL = "/repos/owner/repo/pulls/13"
+
+    def stale(self, owner: str | None = None) -> str:
+        """An owned feature whose PR holds a commit that main took after the PR recorded its base.
+        Returns the recorded base."""
+        self.host.git_remote("owner/repo", self.origin())
+        checkout, other = self.make("feat/x", 12, owner=owner)
+        head = self.commit(checkout, "feat: own", name="own.txt")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        self.pr("feat/x", 12, 13, True, head, owner=owner)
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
+        git("merge", "-q", "--no-ff", "-m", "Merge", other, cwd=scratch)
+        git("push", "-q", "origin", "main", cwd=scratch)
+        return self.host.answers[self.PULL]["base"]["sha"]
+
+    def writes(self) -> list[tuple[str, object]]:
+        return [write for write in self.host.writes if write[0] == self.PULL]
+
+    def test_a_recorded_base_is_stale_only_once_commits_of_the_head_merged_since(self) -> None:
+        recorded = self.stale()
+        git("fetch", "-q", "origin", cwd=self.primary)
+        head = git("rev-parse", "origin/feat/x", cwd=self.primary)
+        merged = git("rev-parse", "origin/main", cwd=self.primary)
+        own = git(
+            "commit-tree", f"{recorded}^{{tree}}", "-p", recorded, "-m", "own", cwd=self.primary
+        )
+        cases = (
+            ("another PR's commits merged", head, recorded, True),
+            ("refreshed", head, merged, False),
+            ("the base moved only", own, recorded, False),
+            ("a recorded base the primary lacks", head, "b" * 40, False),
+            ("a head the primary lacks", "c" * 40, recorded, False),
+        )
+        for name, tip, base_sha, stale in cases:
+            with self.subTest(name):
+                self.assertEqual(branches.stale_base(self.primary, tip, "main", base_sha), stale)
+
+    def test_epc_next_names_epc_sync_for_a_stale_pr_base(self) -> None:
+        self.stale()
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        lines = self.next()
+        self.assertIn("epc sync", self.commands(lines))
+        self.assertIn("owner/repo#13", lines[0])
+        self.assertEqual(self.writes(), [])
+
+    def test_epc_sync_sets_a_stale_pr_base_again_once(self) -> None:
+        recorded = self.stale()
+        self.assertIn("owner/repo#13", self.epc("sync").stdout)
+        self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
+        self.assertNotEqual(self.host.answers[self.PULL]["base"]["sha"], recorded)
+        self.epc("sync")
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_epc_sync_leaves_the_stale_base_of_another_owners_pr(self) -> None:
+        self.host.app(installed=True)
+        self.stale(owner="other[bot]")
+        self.epc("sync", env=self.host.app_env())
+        self.assertEqual(self.writes(), [])
+
+    def test_epc_sync_notes_a_refused_base_write_with_its_fix_and_exits_0(self) -> None:
+        self.stale()
+        fix = "`gh pr edit 13 -R owner/repo --base main`"
+        with self.subTest("an agent session without the app"):
+            self.host.stored = "token"
+            env = {
+                "EPICYCLE_AGENT": "1",
+                "PATH": self.host.cli(Path(tempfile.mkdtemp(dir=self.ws))),
+            }
+            self.assertIn(fix, self.epc("sync", env=env).stdout)
+        with self.subTest("the host refuses"):
+            self.host.refuse(self.PULL, 403)
+            self.assertIn(fix, self.epc("sync").stdout)
+
+    def test_epc_sync_sets_a_stale_pr_base_beside_a_feature_two_issues_name(self) -> None:
+        self.stale()
+        self.make("fix/a", 20)
+        self.host.feature("owner/repo", 21, "fix/a")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.stderr.count("each titled for fix/a"), 1, run.stderr)
+        self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
 
 
 class EpicStepTest(StepsCase):
