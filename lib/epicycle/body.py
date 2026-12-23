@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 HEADING = re.compile(r"#{1,2}\s")
+COMMENT = re.compile(r"<!--.*-->\s*")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
@@ -276,6 +277,11 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
     if span is None:
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
+        # put_marked rewrites a marked part: the section goes above one that opens the body.
+        above = next((index for index in reversed(range(cut)) if lines[index].strip()), None)
+        if above is not None and COMMENT.fullmatch(lines[above]):
+            if lines[:above].count(lines[above]) == 0:
+                cut = above
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
         return (
             newline.join(
