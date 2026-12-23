@@ -27,7 +27,7 @@ def base_ref(primary: Path, repo: str, branch: str) -> tuple[str, str]:
     if base is not None:
         with contextlib.suppress(Failure):
             return worktree.base_of(primary, repo, base)
-    name, ref, _ = worktree.landing(primary, repo)
+    name, ref, _ = worktree.target_branch(primary, repo)
     return name, ref
 
 
@@ -60,8 +60,8 @@ def feature_fields(primary: Path, repo: str, branch: str) -> list[str]:
     try:
         name, ref = base_ref(primary, repo, branch)
         found = last_task(primary, ref, branch)
-        landed = f"task {found[0]}: {found[1]}" if found else "no task landed"
-        return [landed, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
+        newest = f"task {found[0]}: {found[1]}" if found else "no task finished"
+        return [newest, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
     except Failure as error:
         return [str(error)]
 

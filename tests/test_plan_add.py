@@ -228,7 +228,7 @@ class PlanAddTest(unittest.TestCase):
             (
                 ("a.md",),
                 "epc plan add: name the epic, or pass --backlog: epc plan add (<epic> "
-                "[--before <item>] | --backlog) (<file>... | --pr <pr>)\n",
+                "[--before <issue>] | --backlog) (<file>... | --pr <pr>)\n",
             ),
         ):
             with self.subTest(args=args):
@@ -426,7 +426,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
         self.assertEqual(self.subs(), [12, 13, 34, 35, 36])
 
-    def test_epc_plan_add_of_a_feature_a_peer_takes_between_its_post_and_its_task_ids_prints_the_owner_refusal_alone(
+    def test_epc_plan_add_of_a_feature_another_bot_takes_mid_post_prints_the_owner_refusal_alone(
         self,
     ) -> None:
         self.host.app(installed=True)
@@ -712,7 +712,7 @@ class PlanAddPullTest(HostCase):
         self.epc("worktree", "add", "fix/y")
         self.feature = self.ws / "fix-y" / "repo"
 
-    def landed_patch(self, **fields: Any) -> str:
+    def finished_patch(self, **fields: Any) -> str:
         """Returns the task commit."""
         commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
@@ -755,7 +755,7 @@ class PlanAddPullTest(HostCase):
         )
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_plan_add_of_a_file_whose_branch_holds_a_landed_patch_task_names_epc_plan_add_pr_and_posts_nothing(
+    def test_epc_plan_add_of_a_branch_holding_a_finished_patch_task_names_epc_plan_add_pr_and_posts_nothing(
         self,
     ) -> None:
         self.epc("task", "start", "repo#0.1", "fix/y")
@@ -775,7 +775,7 @@ class PlanAddPullTest(HostCase):
                     (run.returncode, run.stderr),
                     (
                         1,
-                        f"epc plan add: {path}: fix/y holds the landed patch task repo#0.1; run "
+                        f"epc plan add: {path}: fix/y holds the patch task repo#0.1; run "
                         f"`epc plan add {args[0]} --pr {pull}`\n",
                     ),
                 )
@@ -785,13 +785,13 @@ class PlanAddPullTest(HostCase):
         )
         self.epc("plan", "add", "33", "--pr", str(pull))
         issue = max(self.host.issues[REPO])
-        landed = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")[:12]
-        self.assertIn(f"- [x] repo#{issue}.1 y: {landed}", self.host.issues[REPO][issue]["body"])
+        commit = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")[:12]
+        self.assertIn(f"- [x] repo#{issue}.1 y: {commit}", self.host.issues[REPO][issue]["body"])
 
-    def test_epc_plan_add_33_pr_40_opens_the_feature_issue_of_the_prs_branch_its_task_line_checked_at_the_landed_commit(
+    def test_epc_plan_add_33_pr_40_opens_the_prs_feature_issue_its_line_checked_at_the_task_commit(
         self,
     ) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         out = self.add().stdout
         issue = self.host.issues[REPO][41]
         self.assertEqual(issue["title"], "`fix/y`: y")
@@ -809,7 +809,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_with_an_app_writes_the_owner_line_on_the_feature_issue_it_opens(
         self,
     ) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         self.host.app(installed=True)
         self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
         self.assertEqual(
@@ -822,7 +822,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(
         self,
     ) -> None:
-        self.landed_patch()
+        self.finished_patch()
         primary = self.ws / "main" / "repo"
         git("worktree", "remove", str(self.feature), cwd=primary)
         git("branch", "-D", "fix/y", cwd=primary)
@@ -837,7 +837,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_whose_agents_bot_goes_unread_warns_naming_epc_worktree_add_and_opens_the_issue(
         self,
     ) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.host.app(installed=True)
         app = self.host.answers["/app"]
 
@@ -859,7 +859,7 @@ class PlanAddPullTest(HostCase):
         )
 
     def test_epc_plan_add_pr_rerun_after_a_failed_pr_edit_adds_closes_n(self) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.host.refuse(PULL)
         run = self.add(ok=False)
         self.assertEqual(run.returncode, 1)
@@ -876,7 +876,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_rerun_after_a_failed_task_id_step_finishes_the_issue_and_the_pr(
         self,
     ) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         self.host.refuse(f"/repos/{REPO}/issues/41")
         self.add(ok=False)
         self.host.refuse(f"/repos/{REPO}/issues/41", None)
@@ -886,7 +886,7 @@ class PlanAddPullTest(HostCase):
         self.assertTrue(self.body(PULL).startswith("- Closes #41\n"))
 
     def test_epc_plan_add_pr_refuses_a_pr_it_cannot_open_a_feature_issue_from(self) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         self.pulled = PULL_BODY
         self.host.issue(
             REPO,
@@ -961,7 +961,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_refuses_a_pr_an_author_outside_the_core_trust_level_opened(
         self,
     ) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         self.host.permission(REPO, "bob", "read")
         self.pull(commit, author="bob")
         self.pulled = PULL_BODY
@@ -972,7 +972,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_rerun_moves_a_decision_the_pr_gained_since_the_failed_run(
         self,
     ) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.host.refuse(PULL)
         self.add(ok=False)
         self.host.refuse(PULL, None)
@@ -987,7 +987,7 @@ class PlanAddPullTest(HostCase):
         self.assertEqual(self.body(PULL), "- Closes #41\n" + PULL_HEAD + PULL_TAIL)
 
     def test_epc_plan_add_pr_rerun_refuses_a_decision_it_cannot_move(self) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.host.refuse(PULL)
         self.add(ok=False)
         self.host.refuse(PULL, None)
@@ -1024,7 +1024,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_keeps_a_task_id_of_a_prs_decision_as_written_and_a_rerun_passes(
         self,
     ) -> None:
-        commit = self.landed_patch(
+        commit = self.finished_patch(
             body=PULL_BODY.replace("Its second line.", "Its second line.\n- **two.** After N.2.")
         )
         self.add()
@@ -1039,7 +1039,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_rerun_refuses_an_issue_whose_epic_line_and_milestone_disagree_naming_the_fix(
         self,
     ) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.add()
         self.host.edit(
             REPO, 41, body=self.host.issues[REPO][41]["body"].replace("- Epic: #33\n", "")
@@ -1059,7 +1059,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_rerun_into_another_place_refuses_naming_the_rerun_of_its_own_place(
         self,
     ) -> None:
-        self.landed_patch()
+        self.finished_patch()
         self.add()
         self.host.milestone(REPO, 2, "02 Next", f"Epic: {REPO}#34")
         self.host.issue(REPO, 34, "alice", title="The next epic", milestone="02 Next")
@@ -1078,7 +1078,7 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_backlog_pr_opens_the_feature_issue_outside_an_epic_dropping_the_prs_epic_line(
         self,
     ) -> None:
-        commit = self.landed_patch()
+        commit = self.finished_patch()
         self.epc("plan", "add", "--backlog", "--pr", "40")
         issue = self.host.issues[REPO][41]
         self.assertEqual(
@@ -1101,13 +1101,13 @@ class PlanAddPullTest(HostCase):
     def test_epc_plan_add_pr_into_another_epic_sets_the_prs_epic_line_to_the_issues_epic(
         self,
     ) -> None:
-        self.landed_patch(body=PULL_BODY.replace("- Epic: #33", "- Epic: #30"))
+        self.finished_patch(body=PULL_BODY.replace("- Epic: #33", "- Epic: #30"))
         self.add()
         self.assertTrue(
             self.body(PULL).startswith("- Closes #41\n- Epic: #33\n\n## Needs attention")
         )
 
-    def test_epc_plan_add_pr_checks_the_task_at_the_newest_of_two_landings(self) -> None:
+    def test_epc_plan_add_pr_checks_the_task_at_the_newest_of_two_commits(self) -> None:
         self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         newest = self.commit(self.feature, "fix: y again\n\nTask: repo#0.1", name="again.txt")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
@@ -1115,7 +1115,7 @@ class PlanAddPullTest(HostCase):
         self.add()
         self.assertIn(f"- [x] repo#41.1 y: {newest[:12]}\n", self.host.issues[REPO][41]["body"])
 
-    def test_epc_plan_add_pr_refuses_a_patch_whose_task_never_landed_naming_epc_task_finish(
+    def test_epc_plan_add_pr_refuses_a_patch_whose_task_is_unfinished_naming_epc_task_finish(
         self,
     ) -> None:
         self.pull(self.commit(self.feature, "fix: y"))

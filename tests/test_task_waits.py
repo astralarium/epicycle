@@ -76,7 +76,7 @@ class TaskWaitsCase(TaskStartCase):
         self.epc("worktree", "add", branch, "--base", base)
         return self.ws / branch.replace("/", "-") / "repo"
 
-    def landed_commit(self, checkout: Path, name: str) -> str:
+    def short_commit(self, checkout: Path, name: str) -> str:
         """Returns the commit's twelve-digit name."""
         return self.commit(checkout, f"feat: {name}", name=f"{name}.txt")[:12]
 
@@ -114,20 +114,20 @@ class WaitsTest(unittest.TestCase):
 
 
 class TaskStartWaitsTest(TaskWaitsCase):
-    def test_epc_task_start_refuses_a_task_waiting_on_a_task_not_landed(self) -> None:
+    def test_epc_task_start_refuses_a_task_waiting_on_an_unfinished_task(self) -> None:
         second = "In progress (`task/feat/x/repo-12.2`)"
         self.waiting("repo#12.2", second=second)
         self.issue_of(14, "- [ ] repo#14.1 Other: Planned")
         with self.subTest("a task of its own feature"):
             self.refuses(
                 f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
-                "they land"
+                "they finish"
             )
         with self.subTest("a task of another feature"):
             self.host.edit(REPO, 12, body=feature_body("repo#12.1, repo#14.1"))
             self.refuses(
                 "repo#12.3 waits for repo#14.1 (Planned); run `epc task start repo#12.3` once "
-                "they land"
+                "they finish"
             )
         with self.subTest("a cancelled task"):
             lines = "- ~~repo#12.4 Fourth~~: Cancelled: covered\n"
@@ -141,7 +141,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(14, f"- [x] repo#14.1 Other: {COMMIT}")
         self.starts()
 
-    def test_epc_task_start_starts_a_task_whose_waits_for_names_a_landed_task_of_a_feature_in_another_repo(
+    def test_epc_task_start_starts_a_task_waiting_on_a_finished_task_of_another_repos_feature(
         self,
     ) -> None:
         self.workspace("repo", "lib")
@@ -164,8 +164,8 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(17, "- [ ] repo#17.1 Base work: Planned")
         base = self.worktree("feat/w", "main")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed_commit(base, "base work")
-        self.host.edit(REPO, 17, body=f"## Tasks\n\n- [x] repo#17.1 Base work: {landed}\n")
+        commit = self.short_commit(base, "base work")
+        self.host.edit(REPO, 17, body=f"## Tasks\n\n- [x] repo#17.1 Base work: {commit}\n")
         self.refuses(
             "feat/x lacks the work of repo#17.1, which repo#12.3 waits for and feat/w holds; run "
             "`epc worktree merge feat/x feat/w`"
@@ -185,8 +185,8 @@ class TaskStartWaitsTest(TaskWaitsCase):
         lowest = self.worktree("feat/v", "main")
         self.worktree("feat/w", "feat/v")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed_commit(lowest, "lowest work")
-        self.host.edit(REPO, 16, body=f"## Tasks\n\n- [x] repo#16.1 Lowest work: {landed}\n")
+        commit = self.short_commit(lowest, "lowest work")
+        self.host.edit(REPO, 16, body=f"## Tasks\n\n- [x] repo#16.1 Lowest work: {commit}\n")
         self.refuses(
             "feat/x lacks the work of repo#16.1, which repo#12.3 waits for and feat/v holds; run "
             "`epc worktree merge feat/w feat/v`, then `epc worktree merge feat/x feat/w`"
@@ -200,13 +200,13 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(17, "- [ ] repo#17.1 Base work: Planned")
         base = self.worktree("feat/w", "main")
         self.worktree("feat/x", "feat/w")
-        landed = self.landed_commit(base, "base work")
+        commit = self.short_commit(base, "base work")
         git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat-x" / "repo")
         source = self.ws / ".remotes" / "repo-source"
         squash = self.commit(source, "feat: base work", name="squash.txt")
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
         self.host.edit(
-            REPO, 17, body=f"## Tasks\n\n- [x] repo#17.1 Base work: {landed}\n", state="closed"
+            REPO, 17, body=f"## Tasks\n\n- [x] repo#17.1 Base work: {commit}\n", state="closed"
         )
         self.host.pull(
             REPO, 18, "alice", head="feat/w", merged=True, body="- Closes #17", merge_commit=squash
@@ -227,9 +227,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         if held:
             git("fetch", "-q", "origin", cwd=self.primary())
             git("merge", "-q", "--no-edit", "origin/main", cwd=self.ws / "feat-x" / "repo")
-        landed = self.landed_commit(source, "later work")
+        commit = self.short_commit(source, "later work")
         git("push", "-q", remote, "main", cwd=source)
-        self.issue_of(14, f"- [x] repo#14.1 Other: {landed}", state="closed")
+        self.issue_of(14, f"- [x] repo#14.1 Other: {commit}", state="closed")
         self.host.pull(
             REPO, 15, "alice", head="feat/w", merged=True, body="- Closes #14", merge_commit=squash
         )
@@ -263,7 +263,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.no_task()
         self.unwritten()
 
-    def test_epc_task_start_of_a_task_waiting_on_landed_tasks_of_its_own_feature_alone_fetches_nothing(
+    def test_epc_task_start_of_a_task_waiting_on_finished_tasks_of_its_feature_alone_fetches_nothing(
         self,
     ) -> None:
         self.waiting("repo#12.1")
@@ -322,7 +322,7 @@ class TaskViewWaitsTest(TaskWaitsCase):
                 "- [ ] repo#12.3 Third: Planned",
                 "feature: owner/repo#12, feat/x",
                 "base: main",
-                f"waits for: repo#12.1 (landed as {COMMIT}), repo#14.1 (Blocked by #30), repo#12.4 (Cancelled: covered), "
+                f"waits for: repo#12.1 (finished as {COMMIT}), repo#14.1 (Blocked by #30), repo#12.4 (Cancelled: covered), "
                 "repo#12.9 (owner/repo#12 holds no line for repo#12.9)",
             ],
         )

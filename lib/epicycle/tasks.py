@@ -136,9 +136,9 @@ def open_entry(
     """Refuses a checked task, naming its commit, and a cancelled task."""
     found = entry(text, reference, task, item)
     if found[2] == tracking.DONE:
-        landed = "" if found[3] == "checked" else f", landed as {found[3]}"
+        finished_as = "" if found[3] == "checked" else f", finished as {found[3]}"
         raise ValueError(
-            f"{task} is checked{landed}; a landed task stays: for more work, run "
+            f"{task} is checked{finished_as}; a finished task stays: for more work, run "
             f"`epc task add {item} --title <title>`"
         )
     if found[2] == tracking.CANCELLED:
@@ -242,7 +242,7 @@ def patch_refusal(ws: layout.Workspace, repo: str, task: str) -> str:
     elif found:
         fix = tracking.patch_fix(ws, repo, held=True)
     else:
-        patches, features = tracking.landed_patches(ws, repo)
+        patches, features = tracking.squashed_patches(ws, repo)
         if not patches and features:
             adds = "run " + ", or ".join(
                 f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
@@ -251,18 +251,18 @@ def patch_refusal(ws: layout.Workspace, repo: str, task: str) -> str:
             if len(features) == 1:
                 branch, issue = features[0]
                 return (
-                    f"{task} of {branch} is {repo}#{issue.number}.1 of {issue.reference}, landed; for more work, "
+                    f"{task} of {branch} is {repo}#{issue.number}.1 of {issue.reference}, finished; for more work, "
                     + adds
                 )
             held = ", ".join(
                 f"{branch} as {repo}#{issue.number}.1 of {issue.reference}"
                 for branch, issue in features
             )
-            return f"{task} landed on the features {held}; for more work, {adds}"
+            return f"{task} is finished on the features {held}; for more work, {adds}"
         fix = (
-            tracking.patch_fix(ws, repo, patches[0], landed=True, held=False)
+            tracking.patch_fix(ws, repo, patches[0], squashed=True, held=False)
             if len(patches) == 1
-            else tracking.patch_fix(ws, repo, landed=bool(patches) or None, held=False)
+            else tracking.patch_fix(ws, repo, squashed=bool(patches) or None, held=False)
         )
     return f"{task} is a patch's task, which has no line; {fix}"
 
@@ -386,7 +386,7 @@ def blocker(item: str, task: str, issue: provider.Details) -> str:
     """Refuses the feature issue of task as its blocker."""
     named = item_of(item)
     if named is None:
-        raise Failure(f"{item!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
+        raise Failure(f"{item!r} names no issue or PR: give <n>, <owner>/<repo>#<n> or its URL")
     _, own, number = named
     if own is None or own.lower() == issue.repo.lower():
         if number == issue.number:
@@ -553,7 +553,7 @@ def read_wait(
 
 def wait_status(rank: int, status: str) -> str:
     if rank == tracking.DONE:
-        return "landed" if status in ("", "checked") else f"landed as {status}"
+        return "finished" if status in ("", "checked") else f"finished as {status}"
     return tracking.status_of(rank, status)
 
 
@@ -605,7 +605,7 @@ def hold_waits(
     if unmet:
         shown = ", ".join(f"{named} ({wait_status(rank, status)})" for named, rank, status in unmet)
         struck = any(rank == tracking.CANCELLED for _, rank, _ in unmet)
-        fix = replan if struck else f"run `{rerun}` once they land"
+        fix = replan if struck else f"run `{rerun}` once they finish"
         raise Failure(f"{task} waits for {shown}; {fix}")
     primary = layout.path(ws, repo)
     feature = f"refs/heads/{branch}"
@@ -855,7 +855,7 @@ def finish(
     cwd: str | Path | None = None,
 ) -> int:
     """A task whose trailer the branch or origin holds is not committed again
-    (worktree.finish_landed).
+    (worktree.finish_squashed).
     A patch's first task commit opens its PR, writing into it the sections of the file at path
     and the epic epic_name names (opening).
     Refuses a message holding a Task: trailer, path or epic_name for a feature's task,
@@ -866,8 +866,8 @@ def finish(
     patch = layout.task_issue(task) == 0
     if not patch and (path is not None or epic_name is not None):
         raise Failure(
-            f"--file and --epic write a patch's PR; {task} lands on a feature, whose PR takes its sections; "
-            "run `epc pr body <n> --file <sections>`"
+            f"--file and --epic write a patch's PR; {task} is a task of a feature, whose PR takes its sections; "
+            "run `epc pr body <pr> --file <sections>`"
         )
     sections = items.Sections(path) if path is not None else None
     usage = tracking.finish_command(task, tracking.BRANCH, tracking.MESSAGE)
@@ -895,9 +895,13 @@ def finish(
             )
         if held is not None:
             blocked(task, held[3])
-    commit = worktree.landed_commit(ws, repo, branch, task)
+    commit = worktree.task_commit(ws, repo, branch, task)
     if unread is not None:
-        then = f"{task} lands on {branch}" if commit is None else f"{task} on {branch} stays"
+        then = (
+            f"the finish of {task} on {branch} goes on"
+            if commit is None
+            else f"{task} on {branch} stays"
+        )
         print(unread_note(unread, task, then, tracking.finish_command(task, branch)), flush=True)
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         if issue is None and patch:
@@ -905,18 +909,17 @@ def finish(
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
     if commit is None and message is None:
         raise Failure(
-            f"{task} has yet to land; run "
-            f"`{tracking.finish_command(task, branch, tracking.MESSAGE)}`"
+            f"{task} is unfinished; run `{tracking.finish_command(task, branch, tracking.MESSAGE)}`"
         )
     found = (
-        opening(ws, repo, task, branch, sections, epic_name, landed=commit is not None)
+        opening(ws, repo, task, branch, sections, epic_name, squashed=commit is not None)
         if patch
         else None
     )
     if commit is not None:
-        return worktree.finish_landed(ws, repo, task, branch, commit, found)
-    assert message is not None  # refused above where the task has yet to land
-    return worktree.land_task(ws, task, message, branch, found)
+        return worktree.finish_squashed(ws, repo, task, branch, commit, found)
+    assert message is not None  # refused above where the task is unfinished
+    return worktree.squash_task(ws, task, message, branch, found)
 
 
 def opening(
@@ -926,10 +929,10 @@ def opening(
     branch: str,
     sections: items.Sections | None,
     epic_name: str | None,
-    landed: bool = False,
+    squashed: bool = False,
 ) -> tracking.Opening | None:
     """Returns the tracking.Opening of the patch PR of branch that finishing task opens,
-    or that its finish completes where landed; None where no PR opens.
+    or that its finish completes where squashed; None where no PR opens.
     Refuses a PR to open without sections, sections or epic_name where no PR opens,
     an epic no open milestone names, a private repo's epic for a public repo's PR,
     and unread items."""
@@ -944,9 +947,9 @@ def opening(
         return None
     primary = layout.path(ws, repo)
     rerun = tracking.finish_command(
-        task, branch, None if landed else tracking.MESSAGE, epic=epic_name
+        task, branch, None if squashed else tracking.MESSAGE, epic=epic_name
     )
-    waits = "" if landed else "nothing landed: "
+    waits = "" if squashed else "nothing committed: "
     named = None
     if epic_name is not None:
         named = membership.reference(epic_name, own)
@@ -971,20 +974,20 @@ def opening(
     held = issue or pull
     if held is not None and given:
         what, item = (
-            ("the feature issue", "<n>")
+            ("the feature issue", "<pr>")
             if issue is not None
             else ("the PR", tracking.fix_item(ws, held))
         )
         raise Failure(
-            f"{branch} has {what} {held.reference}, so the landing opens no PR; drop --file and --epic, then "
+            f"{branch} has {what} {held.reference}, so the finish opens no PR; drop --file and --epic, then "
             f"run `epc pr body {item} --file <sections>`"
         )
     if held is not None:
         return None
     if sections is None:
         raise Failure(
-            f"the landing of {task} opens the PR of {branch}; run `{rerun}"
-            + (" [--epic <n>]" if epic_name is None else "")
+            f"the finish of {task} opens the PR of {branch}; run `{rerun}"
+            + (" [--epic <epic>]" if epic_name is None else "")
             + "`"
         )
     if named is None:
@@ -1016,7 +1019,7 @@ def struck(text: str, reference: str, task: str, item: str, status: str) -> str:
     if rank == tracking.DONE:
         commit = "<commit>" if held == "checked" else held
         raise ValueError(
-            f"{task} is checked, landed as {commit}; a landed task stays: to undo the task, run "
+            f"{task} is checked, finished as {commit}; a finished task stays: to undo the task, run "
             f"`git revert {commit}` in a task of its own"
         )
     if rank == tracking.CANCELLED:
@@ -1115,7 +1118,7 @@ def patch_pull(
         )
     if pull is not None and pull.state == "merged":
         raise Failure(
-            f"{pull.reference}, the PR of {branch}, merged; a landed task stays: run "
+            f"{pull.reference}, the PR of {branch}, merged; a finished task stays: run "
             f"`epc worktree remove {shlex.quote(branch)}`"
         )
     return session, pull
@@ -1253,10 +1256,10 @@ def patch_view(ws: layout.Workspace, repo: str, task: str, branch: str | None) -
     out.append(f"pr: {pull.reference}" if pull else "pr: none")
 
     def missing() -> str:
-        if session is not None and tracking.patch_landed(
+        if session is not None and tracking.patch_squashed(
             tracking.Issues(session, [own]), ws, repo, branch
         ):
-            return f"{task} landed; {tracking.patch_fix(ws, repo, branch, landed=True, held=False)}"
+            return f"{task} is on {branch}; {tracking.patch_fix(ws, repo, branch, squashed=True, held=False)}"
         return f"run `{shlex.join(['epc', 'task', 'start', task, branch])}`"
 
     out += checkout_lines(ws, repo, branch, task, None, missing)

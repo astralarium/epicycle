@@ -614,17 +614,17 @@ def patch_refusal(task: str, branch: str | None) -> str:
     finish = tracking.finish_command(task, branch, tracking.MESSAGE)
     return (
         f"{task} is a patch's task, whose review needs no record; once `{finish}` opens its PR, run "
-        "`epc review record <n>` for that PR"
+        "`epc review record <pr>` for that PR"
     )
 
 
-def landed_refusal(ws: layout.Workspace, review: Review) -> str:
+def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
     else the feature review on the feature's PR, else the merged PR's refusal."""
     _, data, _ = held_record(review)
     if data and data["rounds"]:
         return (
-            f"{review.task} landed; its task review takes only rulings: run `epc review record {review.task} "
+            f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(data['rounds'])} --file <rulings>`"
         )
     pulls = epic.feature_pulls(review.session, review.holder)
@@ -632,15 +632,15 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     merged = [pull for pull in pulls if pull.state == "merged"]
     if not held and merged:
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
-    named = tracking.fix_item(ws, held[0]) if held else "<n>"
+    named = tracking.fix_item(ws, held[0]) if held else "<pr>"
     rounds = feature_rounds(review.session, held[0]) if held else []
     return (
-        f"{review.task} landed without a task review round; its feature review covers the task: "
+        f"{review.task} is finished without a task review round; its feature review covers the task: "
         f"run `epc review record {named} {flags('feature', rounds)}`"
     )
 
 
-def landed(review: Review) -> bool:
+def finished(review: Review) -> bool:
     """review: a task review."""
     assert review.task is not None and review.fix is not None
     try:
@@ -684,8 +684,8 @@ def task_review(
     )
     if not ranged:
         return review
-    if landed(review):
-        raise Failure(landed_refusal(ws, review))
+    if finished(review):
+        raise Failure(finished_refusal(ws, review))
     try:
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
@@ -717,7 +717,7 @@ def feature_review(
     if pull.fork:
         raise Failure(
             f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
-            f"run `epc review {command} <n>`, naming its feature issue"
+            f"run `epc review {command} <issue>`, naming its feature issue"
         )
     review = Review(session, pull, "feature", item, sources=[issue or pull])
     if not ranged:
@@ -867,7 +867,7 @@ def item_review(
         shown = "pr (fork)" if held.fork else held.kind
         raise Failure(
             f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
-            f"core trust level; epc reads no review there: run `epc review {command} <n>`, "
+            f"core trust level; epc reads no review there: run `epc review {command} (<pr> | <epic>)`, "
             f"naming a feature issue, PR or epic you or a writer opened"
         )
     rounds = command == "record" and ranged
@@ -894,7 +894,7 @@ def item_review(
         if not pulls:
             raise Failure(
                 f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
-                f"its first landing: run `{tracking.finish_command('<task>', message=tracking.MESSAGE)}`"
+                f"its first finish: run `{tracking.finish_command('<task>', message=tracking.MESSAGE)}`"
             )
         return feature_review(
             ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged
@@ -904,7 +904,7 @@ def item_review(
         return Review(session, held, "epic", item, spans, sources=[held])
     raise Failure(
         f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"an open milestone's Epic line names; run `epc review {command} <n>`, naming a feature issue, "
+        f"an open milestone's Epic line names; run `epc review {command} (<pr> | <epic>)`, naming a feature issue, "
         "its PR or an epic"
     )
 
@@ -1194,8 +1194,8 @@ def rule(
     ruled: dict[int, tuple[str, str]],
 ) -> None:
     if not 1 <= number <= len(rounds):
-        if not rounds and review.task and landed(review):
-            raise Failure(landed_refusal(ws, review))
+        if not rounds and review.task and finished(review):
+            raise Failure(finished_refusal(ws, review))
         if not rounds:
             raise Failure(
                 f"--round {number} names no round of the {review.label}, which records none; run "
@@ -1347,13 +1347,13 @@ def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
 
-def landed_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str | None:
+def finished_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str | None:
     """Why the finished task of pull's feature fails the gate of epc pr ready:
     its task review is unrecorded or its last round holds a defect ruled outside PASSING;
     the reason names the fix.
     None where it passes."""
     if layout.task_issue(task) == 0:
-        return f"{task}, a patch's landing past the feature review"
+        return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
     except workspace.Failure:
@@ -1378,7 +1378,7 @@ def unreviewed(
     ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
     """A description of each first-parent commit of start..the head of pull,
-    except a finished task of its feature that landed_task passes
+    except a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes."""
     try:
         base = worktree.base_of(primary, pull.repo, pull.base)[1]
@@ -1404,11 +1404,11 @@ def unreviewed(
             elif not clean_merge(primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
-            why = landed_task(ws, pull, named[0])
+            why = finished_task(ws, pull, named[0])
             if why:
                 out.append(f"{short(commit)} ({why})")
         else:
-            out.append(f"{short(commit)} (neither a landed task nor a merge of {pull.base})")
+            out.append(f"{short(commit)} (neither a task commit nor a merge of {pull.base})")
     return out
 
 

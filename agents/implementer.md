@@ -44,7 +44,8 @@ Where the repo names no check, report that under Open.
   Leave `epc task finish` to the orchestrator.
 - Return with each step committed and the runs above passed.
 - Answer each finding by its ID: `F<n>`,
-  or `<item> R<n>F<n>` for a brief's findings from another review.
+  or `<task> R<n>F<n>`, `<pr> R<n>F<n>` or `<epic> R<n>F<n>`
+  for a brief's findings from another review.
   Mark a defect *fixed* (what changed) or *disputed* with spec text, a test or a measurement.
   Mark a suggestion *fixed* or *disputed* with a reason.
   Change only what the findings require.

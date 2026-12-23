@@ -626,15 +626,15 @@ def report(problems: list[str], notices: list[str], ok: str) -> int:
     return 1 if problems else 0
 
 
-# Seconds doctor's take of the check turn runs: a take still waiting then has a working lock.
+# Seconds doctor's request for the check turn runs; one still waiting then has a working lock.
 LOCK_WAIT = 2
 
 
 def lock_problems(directory: Path) -> list[str]:
-    """No problem for a take that runs,
+    """No problem for a request that runs,
     or that still waits after LOCK_WAIT seconds, which doctor ends."""
     try:
-        take = subprocess.Popen(
+        request = subprocess.Popen(
             ["epc", "lock", "--", "true"],
             cwd=directory,
             stdin=subprocess.DEVNULL,
@@ -649,19 +649,19 @@ def lock_problems(directory: Path) -> list[str]:
             f"the check lock: cannot run epc from PATH: {error.strerror or error}; run `{kit_hooks.INSTALL}`"
         ]
     try:
-        err = take.communicate(timeout=LOCK_WAIT)[1]
+        err = request.communicate(timeout=LOCK_WAIT)[1]
     except subprocess.TimeoutExpired:
         return []
     finally:
-        if take.poll() is None:
+        if request.poll() is None:
             with contextlib.suppress(OSError):
-                os.killpg(take.pid, signal.SIGTERM)
-            take.communicate()
-    if take.returncode == 0:
+                os.killpg(request.pid, signal.SIGTERM)
+            request.communicate()
+    if request.returncode == 0:
         return []
     lines = [line.strip() for line in err.splitlines() if line.strip()]
     return [
-        f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {take.returncode}'}"
+        f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {request.returncode}'}"
     ]
 
 

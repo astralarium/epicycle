@@ -599,8 +599,7 @@ class PlanCancelTest(InProcessCase):
             "13",
             "--reason",
             "x",
-            said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: run `gh issue close 13 "
-            f"-R {REPO}`",
+            said=f"{REPO}#40, the PR of feat/y, merged: run `gh issue close 13 -R {REPO}`",
         )
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
@@ -628,7 +627,7 @@ class PlanCancelTest(InProcessCase):
             "13",
             "--reason",
             "x",
-            said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: run "
+            said=f"{REPO}#40, the PR of feat/y, merged: run "
             f"`epc issue needs 13 --done <name>`, then `gh issue close 13 -R {REPO}`",
         )
         self.assertEqual(self.entry(13)["state"], "open")

@@ -359,7 +359,7 @@ class Watch:
             what
             for what, writer, time in changes
             if not self.own(writer)
-            and (not self.peer(details, writer) or self.followed(details, time))
+            and (not self.other_bot(details, writer) or self.followed(details, time))
         ]
 
     def compared(
@@ -448,7 +448,7 @@ class Watch:
                 then = named
         return [(f"owner {owner or 'none'}", editor)] if owned and not self.own(owner) else []
 
-    def peer(self, details: provider.Details, writer: str | None) -> bool:
+    def other_bot(self, details: provider.Details, writer: str | None) -> bool:
         return (
             self.bot is not None
             and writer is not None
@@ -598,7 +598,7 @@ class Watch:
             self.pushers[key] = (
                 (data.get("author") if isinstance(data, dict) else None) or {}
             ).get("login")
-        return not self.peer(details, self.pushers[key]) or self.followed(
+        return not self.other_bot(details, self.pushers[key]) or self.followed(
             details, checks.finished or None
         )
 

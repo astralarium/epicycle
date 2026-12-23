@@ -482,7 +482,7 @@ class ItemsTest(HostCase):
     def test_epc_pr_view_refuses_a_command_with_no_item(self) -> None:
         run = self.epc("pr", "view")
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("item", run.stderr)
+        self.assertIn("<pr>", run.stderr)
         self.assertEqual(self.host.requests, [])
 
     def test_epc_asks_the_host_once_per_author_and_repo_in_a_run(self) -> None:
@@ -1171,7 +1171,9 @@ class BodyCheckTest(WriteCase):
             path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"
         ]
 
-    def peer(self, path: str, change: Callable[[str], str], editor: str = "other[bot]") -> None:
+    def other_writes(
+        self, path: str, change: Callable[[str], str], editor: str = "other[bot]"
+    ) -> None:
         number = int(path.rpartition("/")[2])
         self.host.between(
             path,
@@ -1215,22 +1217,22 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(len(self.patches()), 1)
         self.assertNotIn("unchecked", run.stdout)
 
-    def test_a_body_edit_writes_its_change_again_onto_a_peers_body_written_between_its_read_and_its_write_keeping_both_changes(
+    def test_a_body_edit_writes_its_change_again_onto_another_writers_body_written_between_its_read_and_its_write_keeping_both_changes(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.peer(ISSUE, lambda held: held + "\n\nThe peer's line.")
+        self.other_writes(ISSUE, lambda held: held + "\n\nThe peer's line.")
         self.ask()
         self.assertEqual(
             self.body(ISSUE), f"Text.\n\nThe peer's line.\n\n{NEEDS}- [ ] **name.** Choose the name"
         )
         self.assertEqual(len(self.patches()), 2)
 
-    def test_epc_pr_needs_keeps_a_task_line_a_peer_checks_between_its_read_and_its_write(
+    def test_epc_pr_needs_keeps_a_task_line_another_writer_checks_between_its_read_and_its_write(
         self,
     ) -> None:
         self.feature()
-        self.peer(
+        self.other_writes(
             self.FEATURE,
             lambda held: held.replace(
                 "- [ ] repo#18.1 First: Planned", "- [x] repo#18.1 First: 0123456789ab"
@@ -1262,11 +1264,11 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(len(self.patches()), 1)
         self.assertNotIn("unchecked", run.stdout)
 
-    def test_a_body_edit_warns_that_a_peers_change_may_be_lost_where_a_newer_edit_follows_its_own_over_a_peers_write(
+    def test_a_body_edit_warns_that_another_writers_change_may_be_lost_where_a_newer_edit_follows_its_own_over_another_writers_write(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.peer(ISSUE, lambda held: held + "\n\nPeer one.")
+        self.other_writes(ISSUE, lambda held: held + "\n\nPeer one.")
 
         def followed(data: Json) -> Reply:
             self.host.patch(ISSUE, data)
@@ -1280,16 +1282,16 @@ class BodyCheckTest(WriteCase):
         )
         self.assertEqual(len(self.patches()), 1)
         self.assertIn(
-            f"epc: {REPO}#7: a peer's change may be lost: it fell between this edit's read and its write, "
+            f"epc: {REPO}#7: another writer's change may be lost: it fell between this edit's read and its write, "
             f"and a newer edit follows; check {REPO}#7\n",
             run.stdout,
         )
 
-    def test_a_body_edit_repairs_a_peers_write_below_a_second_peers_write_of_its_own_body_keeping_both_changes(
+    def test_a_body_edit_repairs_another_writers_write_below_a_second_writers_write_of_its_own_body_keeping_both_changes(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.peer(ISSUE, lambda held: held + "\n\nPeer one.")
+        self.other_writes(ISSUE, lambda held: held + "\n\nPeer one.")
 
         def repeated(data: Json) -> Reply:
             self.host.patch(ISSUE, data)
@@ -1315,7 +1317,7 @@ class BodyCheckTest(WriteCase):
 
     def test_a_repair_that_changes_nothing_writes_nothing(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.peer(ISSUE, lambda held: f"{held}\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.other_writes(ISSUE, lambda held: f"{held}\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.ask()
         self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(len(self.patches()), 1)
@@ -1413,13 +1415,13 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(self.assignees(), [])
         self.assertEqual(self.item_writes(), [])
 
-    def test_a_body_edit_writes_back_the_body_of_a_peers_take_between_its_read_and_its_write_and_refuses_naming_take(
+    def test_a_body_edit_writes_back_the_body_of_another_writers_take_between_its_read_and_its_write_and_refuses_naming_take(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
         self.feature(owner="agents[bot]")
         taken = self.host.answers[self.FEATURE]["body"].replace("agents[bot]", "other[bot]")
-        self.peer(self.FEATURE, lambda held: taken)
+        self.other_writes(self.FEATURE, lambda held: taken)
         run = self.epc(
             "issue",
             "needs",
@@ -1582,14 +1584,14 @@ class DecideTest(WriteCase):
                 "A",
                 "owner/repo#8 is a PR; epc issue decide takes an issue; run "
                 "`epc plan add <epic> --pr owner/repo#8`, then "
-                f"`epc issue decide <n> a --file {path}`",
+                f"`epc issue decide <issue> a --file {path}`",
             ),
             (f"{REPO}#7", "a", " \n", "is empty; write the Decision's text into"),
             (
                 f"{REPO}#7",
                 " ",
                 "A",
-                "epc issue decide: <name> takes a name; pass epc issue decide <n> <name> "
+                "epc issue decide: <name> takes a name; pass epc issue decide <issue> <name> "
                 "--file <file>\n",
             ),
         ):
@@ -1813,7 +1815,7 @@ class PrBodyTest(WriteCase):
         run = self.write(SECTIONS, item="7", ok=False)
         self.assertEqual(
             run.stderr,
-            f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: run `epc pr body <n> "
+            f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: run `epc pr body <pr> "
             f"--file {path}`\n",
         )
         self.assertEqual(self.host.writes, [])
@@ -2184,7 +2186,7 @@ class ReadyTest(WriteCase):
         run = self.ready("41", "-R", REPO, ok=False)
         self.assertEqual(
             run.stderr,
-            "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: land "
+            "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: finish "
             "a task of owner/repo#12 to open the PR of feat/a; run `epc pr ready 41 -R owner/repo` again once these clear\n",
         )
         self.assertTrue(self.host.pulls[REPO][41]["draft"])
@@ -2739,7 +2741,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertTrue(self.host.pulls[REPO][13]["draft"])
         return stderr
 
-    def land(self, k: int | str, output: str | None = None) -> str:
+    def finish_task(self, k: int | str, output: str | None = None) -> str:
         """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
@@ -2933,12 +2935,12 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_passes_a_landed_task_whose_review_passed_in_a_comment_of_its_own(
+    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_a_comment_of_its_own(
         self,
     ) -> None:
         self.round()
         start = self.head("feat/x")
-        self.land("2")
+        self.finish_task("2")
         data = {
             "review": "repo#12.2",
             "rounds": [
@@ -2959,12 +2961,12 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_passes_a_landed_task_whose_review_passed_in_the_features_record_comment(
+    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_the_features_record_comment(
         self,
     ) -> None:
         self.round()
-        self.land("2", CLEAN)
-        self.land("3", FINDINGS)
+        self.finish_task("2", CLEAN)
+        self.finish_task("3", FINDINGS)
         self.epc(
             "review",
             "record",
@@ -2985,12 +2987,12 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_refuses_a_landed_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_defect(
+    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_defect(
         self,
     ) -> None:
         self.round()
-        second = self.land("2")
-        third = self.land("3", FINDINGS)
+        second = self.finish_task("2")
+        third = self.finish_task("3", FINDINGS)
         self.checked()
         self.assertIn(
             f"commits past round 1 of the feature review: {second[:12]} (repo#12.2, its task review "
@@ -3071,14 +3073,14 @@ class ReadyRecordsTest(ReviewCase):
             self.ready_refused(),
         )
 
-    def test_epc_pr_ready_refuses_a_commit_past_the_reviewed_range_that_is_neither_a_landed_task_nor_a_merge_of_the_base(
+    def test_epc_pr_ready_refuses_a_commit_past_the_reviewed_range_that_is_neither_a_task_commit_nor_a_merge_of_the_base(
         self,
     ) -> None:
         self.round()
         head = self.commit(self.feature, "feat: more", name="more.txt")
         self.checked()
         self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (neither a landed task nor a merge of "
+            f"commits past round 1 of the feature review: {head[:12]} (neither a task commit nor a merge of "
             "main): run `epc review record 13",
             self.ready_refused(),
         )
@@ -3674,10 +3676,10 @@ class GateTest(unittest.TestCase):
         self.assertFalse(items.approves(pull, "ALICE"))
         self.assertTrue(items.approves(pull, "bob"))
 
-    def test_a_patchs_landing_past_the_feature_review_is_named_as_one(self) -> None:
+    def test_a_patchs_task_commit_past_the_feature_review_is_named_as_one(self) -> None:
         self.assertEqual(
-            review.landed_task(mock.Mock(), mock.Mock(), "repo#0.1"),
-            "repo#0.1, a patch's landing past the feature review",
+            review.finished_task(mock.Mock(), mock.Mock(), "repo#0.1"),
+            "repo#0.1, a patch's task commit past the feature review",
         )
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(

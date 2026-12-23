@@ -414,7 +414,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertNotIn("Traceback", err.read_text())
         return int(started.read_text())
 
-    def ended_before_the_next_take(self, pid: int) -> None:
+    def ended_before_the_next_request(self, pid: int) -> None:
         result = subprocess.run(
             [str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
             cwd=self.dir,
@@ -567,7 +567,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
             ),
             line,
         )
-        self.assertNotIn("land a fix", line)
+        self.assertNotIn("finish a fix task", line)
         self.assertEqual(
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
         )
@@ -751,7 +751,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertEqual(
             process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
         )
-        self.ended_before_the_next_take(int(started.read_text()))
+        self.ended_before_the_next_request(int(started.read_text()))
         self.assertEqual(log.read_text().splitlines()[-1], "exit")
         self.assertEqual(self.head("HEAD", feature), head)
 
@@ -838,7 +838,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), second)
 
-    def test_a_finish_refuses_in_one_line_a_task_that_landed_during_its_wait_and_its_rerun_passes(
+    def test_a_finish_refuses_in_one_line_a_task_finished_during_its_wait_and_its_rerun_passes(
         self,
     ) -> None:
         feature, checkout = self.plain(check="true")
@@ -854,10 +854,10 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         # The refused finish builds nothing.
         self.assertEqual(sum(out.count("switch -q --detach") for _, out in results), 1, results)
-        landed = self.head("HEAD", feature)
+        finished = self.head("HEAD", feature)
         git("worktree", "unlock", str(checkout), cwd=feature)
         self.finish("plain#1.1")
-        self.assertEqual(self.head("HEAD", feature), landed)
+        self.assertEqual(self.head("HEAD", feature), finished)
 
     def test_a_finish_rebuilds_and_checks_once_more_in_the_same_turn_where_origins_branch_moved(
         self,
@@ -963,7 +963,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
             started,
             signal.SIGHUP,
         )
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
         self.kept(feature, checkout, "app#1.1", head)
 
     def test_a_finish_naming_check_commit_alone_ended_during_it_ends_it_and_commits_nothing(
@@ -975,10 +975,10 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         pid = self.ended_while_running(
             self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws, started
         )
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
         self.kept(feature, checkout, "app#1.1", head)
 
-    def test_after_a_kill_of_a_finishs_group_the_next_take_waits_for_the_job_its_check_left(
+    def test_after_a_kill_of_a_finishs_group_the_next_request_waits_for_the_job_its_check_left(
         self,
     ) -> None:
         started, release = self.dir / "job-started", self.dir / "job-release"
@@ -996,13 +996,13 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.addCleanup(self.end, pid)
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=TIMEOUT)
-        next_take, next_out, next_err = self.start(
+        next_request, next_out, next_err = self.start(
             [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED, pid]
         )
-        self.until(lambda: "waiting for" in next_err.read_text(), "the next take's waiting line")
-        self.assertIsNone(next_take.poll())
+        self.until(lambda: "waiting for" in next_err.read_text(), "the next request's waiting line")
+        self.assertIsNone(next_request.poll())
         release.touch()
-        self.assertEqual(next_take.wait(timeout=TIMEOUT), 0, next_err.read_text())
+        self.assertEqual(next_request.wait(timeout=TIMEOUT), 0, next_err.read_text())
         self.assertEqual(next_out.read_text(), "ended\n")
 
     def test_epc_task_finish_whose_check_commit_fails_leaves_both_branches_as_they_were(
@@ -1023,19 +1023,19 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.unchanged(feature, checkout, "app#1.1", head, failed.stderr)
         self.assertEqual(self.head("HEAD", checkout), task)
 
-    def test_a_landing_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(
+    def test_a_finish_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(
         self,
     ) -> None:
         feature, checkout = self.plain()
         head = self.head("HEAD", feature)
         self.hold()
-        # A landing that takes no turn needs no epc on PATH.
+        # A finish that takes no turn needs no epc on PATH.
         env = dict(self.env, PATH=restricted_path(self.dir / "tools"))
         result = self.finish("plain#1.1", env=env)
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_whose_check_fails_or_exits_75_refuses_keeping_the_feature_branch_and_frees_the_turn(
+    def test_a_finish_whose_check_fails_or_exits_75_keeps_the_feature_branch_and_frees_the_turn(
         self,
     ) -> None:
         feature, checkout = self.plain(check="exit 3")
@@ -1058,7 +1058,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
                 self.assertEqual(git("branch", "--list", cwd=self.dir / "plain.git"), "* main")
                 self.free()
 
-    def test_a_landing_the_lock_refuses_keeps_the_feature_branch_and_names_the_lock_and_the_rerun_in_one_line(
+    def test_a_finish_the_lock_refuses_keeps_the_feature_branch_and_names_lock_and_rerun_in_one_line(
         self,
     ) -> None:
         feature, checkout = self.plain(check=self.probe())
@@ -1122,12 +1122,12 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         pid = self.ended_while_running(
             self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), self.ws, started
         )
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
         self.releases[-1].touch()
         self.kept(feature, checkout, "plain#1.1", head)
         self.assertFalse((checkout / late).exists())
 
-    def test_where_epc_is_missing_from_path_a_landing_refuses_naming_pipx_install_epicycle(
+    def test_where_epc_is_missing_from_path_a_finish_refuses_naming_pipx_install_epicycle(
         self,
     ) -> None:
         feature, checkout = self.plain(check=self.probe())
@@ -1144,7 +1144,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
-    def test_a_process_a_check_leaves_running_holds_no_landing(self) -> None:
+    def test_a_process_a_check_leaves_running_holds_no_finish(self) -> None:
         started, release = self.dir / "left-started", self.dir / "left-release"
         left = shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release)])
         feature, checkout = self.plain(check=f"{left} >/dev/null & echo started")
@@ -1212,15 +1212,15 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
 
 class CheckTurnTest(TurnCase):
-    def test_epc_check_interrupted_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
+    def test_epc_check_interrupted_in_its_turn_ends_the_check_before_another_request_gets_the_turn(
         self,
     ) -> None:
         check, started = self.running()
         checkout = self.standalone({"check": check})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started, signal.SIGINT)
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
 
-    def test_epc_check_ended_while_its_check_forks_a_stream_of_processes_ends_each_before_another_take_gets_the_turn(
+    def test_epc_check_ended_as_its_check_forks_processes_ends_each_before_another_request_runs(
         self,
     ) -> None:
         started, head = self.dir / "stream-started", str(self.dir / "stre")
@@ -1280,14 +1280,14 @@ class CheckTurnTest(TurnCase):
         self.until(started.exists, "the running check")
         os.killpg(process.pid, signum)
         self.assertEqual(process.wait(timeout=TIMEOUT), -signum, out.read_text() + err.read_text())
-        self.ended_before_the_next_take(int(started.read_text()))
+        self.ended_before_the_next_request(int(started.read_text()))
 
-    def test_epc_check_killed_with_its_process_group_by_sigkill_leaves_no_check_running_when_the_next_take_gets_the_turn(
+    def test_epc_check_group_sent_sigkill_leaves_no_check_running_when_the_next_request_gets_the_turn(
         self,
     ) -> None:
         self.killed_with_its_group(signal.SIGKILL)
 
-    def test_epc_check_sent_sigusr1_with_its_process_group_leaves_no_check_running_when_the_next_take_gets_the_turn(
+    def test_epc_check_group_sent_sigusr1_leaves_no_check_running_when_the_next_request_gets_the_turn(
         self,
     ) -> None:
         self.killed_with_its_group(signal.SIGUSR1)
@@ -1306,7 +1306,7 @@ class CheckTurnTest(TurnCase):
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=TIMEOUT)
         pid = int(started.read_text())
-        next_take, next_out, next_err = self.start(
+        next_request, next_out, next_err = self.start(
             [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED, pid]
         )
         self.until(
@@ -1314,11 +1314,11 @@ class CheckTurnTest(TurnCase):
                 WAITING in next_err.read_text()
                 or "waiting for another check" in next_err.read_text()
             ),
-            "the next take's waiting line",
+            "the next request's waiting line",
         )
-        self.assertIsNone(next_take.poll())
+        self.assertIsNone(next_request.poll())
         release.touch()
-        self.assertEqual(next_take.wait(timeout=TIMEOUT), 0, next_err.read_text())
+        self.assertEqual(next_request.wait(timeout=TIMEOUT), 0, next_err.read_text())
         self.assertEqual(next_out.read_text(), "ended\n")
 
     def test_the_check_runs_in_epcs_process_group(self) -> None:
@@ -1381,7 +1381,7 @@ class CheckTurnTest(TurnCase):
             process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
         )
         self.assertLess(time.monotonic() - begun, 20)
-        self.ended_before_the_next_take(int(started.read_text()))
+        self.ended_before_the_next_request(int(started.read_text()))
 
     def test_a_second_termination_of_epc_check_kills_its_check_at_once(self) -> None:
         check, started = self.script("ignoring", IGNORING)
@@ -1397,7 +1397,7 @@ class CheckTurnTest(TurnCase):
             process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text()
         )
         self.assertLess(time.monotonic() - begun, 5)
-        self.ended_before_the_next_take(int(started.read_text()))
+        self.ended_before_the_next_request(int(started.read_text()))
 
     def cleaned_up_when_its_group_is_signalled(self, signum: int) -> None:
         log = self.dir / "group-cleanup-log"
@@ -1409,7 +1409,7 @@ class CheckTurnTest(TurnCase):
         self.assertEqual(
             process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text()
         )
-        self.ended_before_the_next_take(int(started.read_text()))
+        self.ended_before_the_next_request(int(started.read_text()))
         self.assertEqual(log.read_text().splitlines()[-1], "exit")
 
     def test_a_termination_sent_to_epcs_process_group_lets_the_checks_cleanup_run_to_its_end(
@@ -1429,17 +1429,17 @@ class CheckTurnTest(TurnCase):
         check, started = self.script("cleanup", CLEANUP, log, 1)
         checkout = self.standalone({"check": check})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
         self.assertEqual(log.read_text(), "TERM\nexit\n")
 
-    def test_epc_check_ended_while_its_checks_child_outlives_its_parent_ends_the_child_before_another_take_gets_the_turn(
+    def test_epc_check_ended_ends_its_checks_orphaned_child_before_another_request_gets_the_turn(
         self,
     ) -> None:
         log = self.dir / "outliving-log"
         check, started = self.script("outliving", CLEANUP, log, 2)
         checkout = self.standalone({"check": check + "; true"})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
-        self.ended_before_the_next_take(pid)
+        self.ended_before_the_next_request(pid)
         self.assertEqual(log.read_text(), "TERM\nexit\n")
 
     def tagged(self, head: str) -> int:

@@ -94,7 +94,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
 - `epc check [--pr]`: `check.feature` or `check.pr` alone
 - `epc worktree check <branch>`: `check.pr` on a feature's head
 - `epc lock -- <command>`: a suite-wide run, in the check turn
-- `epc pr view`, `epc issue view`: an item with its comments
+- `epc pr view`, `epc issue view`: a PR or an issue with its comments
 - `epc pr needs`, `epc issue needs`: items for the user
   - `--ask <name> <text>`: raise an item
   - `--assign`: hand the open items to the user
