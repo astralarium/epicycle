@@ -45,7 +45,7 @@ JWT_LIFE = 600
 RENEW = 300
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
+SETUP = "run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
 READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion"}
@@ -926,10 +926,6 @@ def setup(name: str | None) -> int:
         entry = json.dumps({"app": number, "key": str(key)})
         print(f"Your default app stays the one in {path}.")
         print(f'To use this app in a workspace, add "agent": {entry} to its epicycle.json.')
-        print(
-            f"To use this app in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
-            "to the key's text."
-        )
     else:
         print(f"Set as your default app in {path}.")
     import webbrowser

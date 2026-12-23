@@ -248,10 +248,10 @@ EPIC_REFRESH = """Rewrite the epic's lists
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
-<user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment.
+<user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
 Where no agent.json exists, setup writes it, naming the app;
-else setup prints its ID and key path for a workspace's agent field or the cloud secrets.
+else setup prints its ID and key path for a workspace's agent field.
 Setup opens the app's install page last: install the app on the workspace's repos.
 The user runs it; the guard blocks agents."""
 AGENT_TOKEN = """Print the token of the agents' app for the repo (default: the checkout's origin,
@@ -827,7 +827,7 @@ def parser() -> Root:
     repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
     add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(
-        "name", nargs="?", metavar="<name>", help="another workspace or a cloud environment"
+        "name", nargs="?", metavar="<name>", help="another workspace"
     )
     repo_option(
         add_command(actions, "token", "Print the token of the agents' app", AGENT_TOKEN),

@@ -349,7 +349,7 @@ class CacheFolderTest(AgentCase):
 
 
 class RefusalTest(AgentCase):
-    def test_epc_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_cloud_secrets_in_one_line(
+    def test_epc_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_variables_in_one_line(
         self,
     ) -> None:
         run = self.epc("-R", REPO, ok=False)
@@ -1201,11 +1201,6 @@ class SetupTest(AgentCase):
         self.assertIn(f"Your default app stays the one in {self.user_config / 'agent.json'}.", out)
         self.assertIn(
             f'To use this app in a workspace, add "agent": {{"app": 9, "key": "{key}"}} to its epicycle.json.',
-            out,
-        )
-        self.assertIn(
-            "To use this app in a cloud environment, set the secrets EPICYCLE_APP=9 and EPICYCLE_APP_KEY to the "
-            "key's text.",
             out,
         )
         self.assertNotIn("Set as your default app", out)

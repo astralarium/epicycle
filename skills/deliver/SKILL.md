@@ -107,8 +107,7 @@ recorded as a round after the fix review, then `epc pr ready <n>` again.
 
 ## Ownership
 
-An orchestrator is the sessions of one workspace or of one cloud environment,
-each place with its own app; sessions sharing a workspace are one orchestrator.
+An orchestrator is the sessions of one workspace, each workspace with its own app.
 One orchestrator owns a feature: its branch, its tasks and their numbers,
 its task finishes, its feature review, its PR body and its items.
 The feature issue's Owner line names the owner's bot; `epc worktree add <branch>` writes it.
