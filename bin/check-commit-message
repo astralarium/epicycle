@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks a commit message against the conventional-commit rules (lib/epicycle/commit_message.py).
 
-Usage: check-commit-message <message file>   (the commit-msg hook)
+Usage: check-commit-message <message file>
 """
 
 from __future__ import annotations

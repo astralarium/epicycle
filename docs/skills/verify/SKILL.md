@@ -61,14 +61,14 @@ Run from the checkout root; `epicycle.json` names them.
   the lint (`tests/lint`),
   the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
   and the distribution into fixture consumers (`tests/test-distribution`).
-  Run it alone through `epc check`; 295 s on a 12-core Mac.
+  Run it alone through `epc check`, in the background: it takes several minutes.
 - `./check --full`, `check.pr`,
   which `epc worktree check` runs in the check turn before a PR is marked ready:
   `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
-  (the build venv: `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
+  (the build venv: `DEVELOPMENT.md`, Tests), in the background.
 - `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat, Vale, ShellCheck and actionlint alone
   (the tools: `DEVELOPMENT.md`, Setup).
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone.
