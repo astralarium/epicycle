@@ -57,28 +57,25 @@ def lines_of(body: str) -> tuple[list[str], str]:
     return body.replace("\r\n", "\n").split("\n"), newline
 
 
-def starts(text: str, passage: str) -> list[int]:
-    """Each index of text where passage stands, overlapping ones included."""
-    return [found.start() for found in re.finditer(f"(?={re.escape(passage)})", text)]
-
-
 def replaced(body: str, old: str, new: str) -> str:
     """body with its one passage old replaced by new, in body's line endings; old and new hold \\n.
-    Where new contains old, an old inside a copy of new does not count,
-    and a body holding new and no other old returns unchanged.
-    An empty new drops old.
-    Dropping whole lines also drops their line break and spare blank lines.
-    Raises ValueError for any other count of old than one."""
+    An empty old gives a body without text new.
+    An empty new drops old, joining the blank lines on both sides.
+    Raises ValueError for an empty old on a body with text,
+    where new contains old and body holds new,
+    and where body holds old other than once, overlapping copies counted."""
     lines, newline = lines_of(body)
     text = "\n".join(lines)
-    copies = starts(text, new) if old in new else []
-    found = [
-        at
-        for at in starts(text, old)
-        if not any(copy <= at and at + len(old) <= copy + len(new) for copy in copies)
-    ]
-    if not found and copies:
-        return body
+    if not old:
+        if text.strip():
+            raise ValueError("the body holds text; copy the passage from the body into --old")
+        return new.replace("\n", newline)
+    if old in new and new in text:
+        raise ValueError(
+            "the body holds the --new passage; read the body again, "
+            "or give more of the text around it in --old and --new"
+        )
+    found = [match.start() for match in re.finditer(f"(?={re.escape(old)})", text)]
     if not found:
         raise ValueError(
             "the body lacks the --old passage; read the body again and make --old from it"
@@ -89,10 +86,7 @@ def replaced(body: str, old: str, new: str) -> str:
             "give more of the text around it in --old and --new"
         )
     head, tail = text[: found[0]], text[found[0] + len(old) :]
-    whole = (not head or head.endswith("\n")) and (
-        not tail or tail.startswith("\n") or old.endswith("\n")
-    )
-    if new or not whole:
+    if new:
         out = head + new + tail
     else:
         above, below = head.rstrip("\n"), tail.lstrip("\n")

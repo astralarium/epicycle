@@ -35,12 +35,23 @@ class BodyTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     body.replaced(text, old, new)
 
-    def test_an_insertion_made_twice_leaves_one_copy(self) -> None:
+    def test_an_insertion_whose_new_passage_the_body_holds_raises(self) -> None:
         for new in ("- a\n- b", "- b\n- a"):
             with self.subTest(new=new):
                 once = body.replaced("- a\nEnd.", "- a", new)
                 self.assertEqual(once, f"{new}\nEnd.")
-                self.assertEqual(body.replaced(once, "- a", new), once)
+                with self.assertRaisesRegex(ValueError, "--new"):
+                    body.replaced(once, "- a", new)
+        with self.assertRaisesRegex(ValueError, "--new"):
+            body.replaced("- #3\n- #12", "- #3", "- #3\n- #1")
+
+    def test_an_empty_old_passage_gives_a_body_without_text_the_new_one(self) -> None:
+        for text in ("", "\n\n"):
+            with self.subTest(text=text):
+                self.assertEqual(body.replaced(text, "", "New."), "New.")
+        self.assertEqual(body.replaced("\r\n", "", "a\nb"), "a\r\nb")
+        with self.assertRaisesRegex(ValueError, "--old"):
+            body.replaced("Text.", "", "New.")
 
     def test_a_shortened_passage_is_replaced(self) -> None:
         self.assertEqual(body.replaced("One. Two.\nEnd.", "One. Two.", "One."), "One.\nEnd.")
@@ -54,6 +65,7 @@ class BodyTest(unittest.TestCase):
             ("Top.\n\n## A\n\na\n\n## B", "## A\n\na\n", "Top.\n\n## B"),
             ("## A\n\na\n\n## B", "## A\n\na", "## B"),
             ("Top.\n\n## A\n", "## A", "Top.\n"),
+            ("Top.\n\n## A", "## A", "Top."),
             ("One two three.", " two", "One three."),
         ):
             with self.subTest(text=text, old=old):

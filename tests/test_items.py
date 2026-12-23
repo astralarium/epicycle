@@ -1672,15 +1672,30 @@ class EditTest(WriteCase):
         self.assertEqual(self.body(ISSUE), "## Decisions\n\n- **B.** Two.\n- **C.** Three.")
         self.assertEqual(run.stdout, "owner/repo#7 edited\n")
 
-    def test_a_rerun_of_an_insertion_by_epc_issue_edit_writes_nothing_and_says_the_edit_is_made(
-        self,
-    ) -> None:
+    def test_a_rerun_of_an_insertion_by_epc_issue_edit_refuses_writing_nothing(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Ship 0.1.\nEnd.")
         self.edit("End.\n", "Then 0.2.\nEnd.\n")
-        run = self.edit("End.\n", "Then 0.2.\nEnd.\n")
+        run = self.edit("End.\n", "Then 0.2.\nEnd.\n", ok=False)
         self.assertEqual(self.body(ISSUE), "Ship 0.1.\nThen 0.2.\nEnd.")
         self.assertEqual(self.written(), 1)
-        self.assertEqual(run.stdout, "owner/repo#7 already holds the edit\n")
+        self.assertIn(f"{REPO}#7", run.stderr)
+        self.assertIn("--new", run.stderr)
+
+    def test_an_insertion_another_writer_made_since_epc_issue_edit_read_stays_one_copy(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="- a")
+        theirs = "- a\n- b\n- c"
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 7, editor="other[bot]", body=theirs))
+        self.edit("- a", "- a\n- b", ok=False)
+        self.assertEqual(self.body(ISSUE), theirs)
+
+    def test_epc_issue_edit_with_an_empty_old_file_writes_the_body_of_an_issue_without_text(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="")
+        self.edit("", "New text.\n")
+        self.assertEqual(self.body(ISSUE), "New text.")
 
     def test_epc_issue_edit_whose_old_passage_is_gone_refuses_though_the_new_one_stands(
         self,
@@ -1708,8 +1723,9 @@ class EditTest(WriteCase):
         self.host.pull(REPO, 8, "alice", body="Text.")
         for item, old, new, named in (
             (f"{REPO}#8", "Text.", "New.", "epc pr body"),
-            (f"{REPO}#7", "\n", "New.", f"{REPO}#7"),
+            (f"{REPO}#7", "\n", "New.", "--old"),
             (f"{REPO}#7", "Text.\n", "Text.", f"{REPO}#7"),
+            (f"{REPO}#7", "Text.", "Text.  \n\n", f"{REPO}#7"),
             (f"{REPO}#7", None, "New.", f"{REPO}#7: --old"),
             (f"{REPO}#7", "Text.", None, f"{REPO}#7: --new"),
         ):

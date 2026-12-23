@@ -574,12 +574,11 @@ def edit(
     reference = f"{repo}#{number}"
     old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
     new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
-    if not old:
+    if body.normalised(old) == body.normalised(new):
         raise Failure(
-            f"{reference}: --old {old_path} is empty; copy the passage from the body into it"
+            f"{reference}: --old and --new differ at most in trailing whitespace; "
+            "change the text of --new"
         )
-    if old == new:
-        raise Failure(f"{reference}: --old and --new hold the same text; change the text of --new")
 
     def on_pr(pull: provider.Details) -> str:
         return f"run `epc pr body {fix_item(pull, cwd)} --file <sections>`"
@@ -587,10 +586,10 @@ def edit(
     try:
         session = provider.session_of(host, cwd)
         details = opened(session, "issue", repo, number, "edit", cwd, on_pr)
-        written = session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
+        session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
     except provider.HostError as error:
         raise Failure(str(error)) from None
-    print(f"{details.reference} {'edited' if written else 'already holds the edit'}", file=out)
+    print(f"{details.reference} edited", file=out)
     return 0
 
 

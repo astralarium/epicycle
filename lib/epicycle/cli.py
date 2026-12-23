@@ -204,9 +204,12 @@ The ids are those `epc pr view` prints; an id naming no review comment of the PR
 A reply to a reply goes to the thread's first comment."""
 EDIT = """Replace one passage of the issue's body: the text of --old with that of --new.
 Read the body with `gh issue view <issue> --json body --jq .body` and copy --old from it.
-The body must hold --old once; a copy of it inside --new does not count.
+The body must hold --old once.
+Where --new contains --old, a body already holding --new refuses, a rerun included.
+An empty --old gives --new to an issue without text.
 An empty --new drops the passage.
 Each file's final newline is left out.
+Files differing only in trailing whitespace refuse.
 A PR takes `epc pr body`."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
