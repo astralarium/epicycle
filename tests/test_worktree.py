@@ -43,6 +43,7 @@ from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import listing  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
@@ -1586,6 +1587,34 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.epc("worktree", "remove", "feat/deep/a", cwd=ws)
         self.assertFalse((ws / "feat" / "deep").exists())
         self.assertTrue((ws / "feat" / "b" / "app" / ".git").is_file())
+
+    def test_epc_worktree_remove_of_a_feature_deleted_by_hand_removes_the_folders_left_empty(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        shutil.rmtree(feature.parent)
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        self.assertFalse((ws / "feat").exists())
+
+    def test_a_folder_holding_only_finders_file_counts_as_empty_on_macos_only(self) -> None:
+        for platform, others, gone in (
+            ("darwin", (), True),
+            ("darwin", ("notes.md",), False),
+            ("linux", (), False),
+        ):
+            with (
+                self.subTest(platform=platform, others=others),
+                tempfile.TemporaryDirectory() as root,
+                mock.patch.object(workspace.sys, "platform", platform),
+            ):
+                folder = Path(root) / "feat"
+                folder.mkdir()
+                names = {".DS_Store", *others}
+                for name in names:
+                    (folder / name).touch()
+                self.assertEqual(workspace.drop_folder(folder), gone)
+                if not gone:
+                    self.assertEqual({entry.name for entry in folder.iterdir()}, names)
 
     def test_epc_worktree_remove_refuses_a_feature_whose_task_folder_was_deleted_by_hand_after_a_task_start_on_another_feature(
         self,
