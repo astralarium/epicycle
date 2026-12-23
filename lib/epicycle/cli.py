@@ -223,7 +223,7 @@ A round on the head of the last round, with one defect ruled fixed and each othe
 confirms the fixes."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
-as a feature issue of the repo its task ids <repo>#N.<k> name, else the epic's repo,
+as a feature issue of the repo its task ids <repo>#N.<k> name,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
 A body holds its Base line, its Decisions and a section ## <repo>#N.<k> <title> for each task;

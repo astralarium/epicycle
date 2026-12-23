@@ -47,7 +47,7 @@ TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 TASK_REPO = re.compile(rf"(?<![\w.-])({layout.REPO_PATTERN})#N\.(?=[0-9])")
 BACKTICKS = re.compile(r"`+")
 # A Markdown heading of any level.
-HEADED = re.compile(r"#{1,6}\s")
+HEADED = re.compile(r" {0,3}#{1,6}\s")
 SECTION = "## <repo>#N.<k> <title>"
 
 
@@ -77,14 +77,15 @@ def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slu
 
 def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[int, str, str]]:
     """Returns (index, task, title) of each task section's heading.
-    Refuses another heading naming a task id, and a second section of one task.
+    Refuses another heading whose first word is a task id, and a second section of one task.
     first: the file's line number of lines[0]."""
     out, seen = [], set()
     for index in body.unfenced(lines):
         line = lines[index]
-        if not HEADED.match(line) or not (TASK_ID.search(line) or layout.TASK.search(line)):
-            continue
         words = line.split(None, 2)
+        first_word = words[1].strip("`") if HEADED.match(line) and len(words) > 1 else ""
+        if not (TASK_ID.search(first_word) or layout.TASK.search(first_word)):
+            continue
         task = fields.heading_task(TASK_ID.sub("1.", line))
         if not (
             task
@@ -227,7 +228,7 @@ def task_repos(text: str) -> list[str]:
 def placed_in(
     plans: list[Plan], names: dict[str, str | None] | None, repo: str | None, host: provider.GitHub
 ) -> list[Plan]:
-    """Places each plan in the repo its task ids name, else in repo (None: the backlog)."""
+    """Places each plan in the repo its task ids name."""
     placed = []
     for plan in plans:
         own = (
@@ -693,9 +694,12 @@ def patch_of(
     if issue is not None and not made_from(issue, name, commit):
         finish = f"`{tracking.finish_command(task, pull.head, None, None)}`"
         if not has_ref(layout.path(ws, name), f"refs/heads/{pull.head}"):
-            finish = f"`{shlex.join(add_command(ws, name, pull.head))}`, then {finish}"
+            take = shlex.join([*add_command(ws, name, pull.head), "--take"])
+            fix = f"at the user's word run `{take}`, then {finish}"
+        else:
+            fix = f"run {finish}"
         raise items.Failure(
-            f"{pull.head} has the feature issue {issue.reference}; run {finish}, which writes "
+            f"{pull.head} has the feature issue {issue.reference}; {fix}, which writes "
             f"{pull.reference}'s Closes line"
         )
     return Patch(pull, name, commit, issue, decisions)
@@ -747,6 +751,8 @@ def patch_plan(patch: Patch) -> Plan:
         else pull.title
     )
     summary = tracking.summary(title)
+    if fields.holds_status(summary):
+        raise items.Failure(f"{pull.reference}: the title {summary!r} {tasks.STATUS_IN_TITLE}")
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
     held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
