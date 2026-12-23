@@ -365,7 +365,7 @@ def ready_ahead(
 def moves(
     ws: layout.Workspace, feature: Feature, ahead: list[provider.Details], left: Container[str] = ()
 ) -> list[Move]:
-    """The moved heads the feature takes,
+    """The moved heads the feature lacks,
     its base first then the PRs of ahead whose head the primary holds:
     each head holding commits the feature lacks, with the paths it conflicts in.
     A base or a head that names no ref in the primary, or whose branch is in left, is left out."""
@@ -424,7 +424,7 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
 
 
 def takes_clean(feature: Feature, epics: list[Epic]) -> bool:
-    """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
+    """Whether the feature takes clean moves: its feature worktree is clean and on its branch,
     no finish is under way, and it is at its start (no PR, no task branch)
     or its draft PR is next to merge."""
     root = feature.root
@@ -504,7 +504,16 @@ def merges(
         for move in found
         if move.paths
     ]
-    clean = [move for move in found if not move.paths] if not out else []
+    # A move with no argument is the base's, the one clean move a draft PR takes.
+    clean = (
+        [
+            move
+            for move in found
+            if not move.paths and (feature.pull is None or move.argument is None)
+        ]
+        if not out
+        else []
+    )
     if clean and takes_clean(feature, epics):
         out += [
             Step(

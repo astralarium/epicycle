@@ -81,9 +81,10 @@ Wait only when the records leave work only the user can do.
 
 **Deferred checks.** A ready PR counts as merged for the work after it.
 The PR next to merge is the first draft of its repo in the epic's Open PRs list.
-The autopilot takes that PR's clean moves, with the check each merge runs:
-its base's new commits and the head of each ready PR ahead of it.
-A new feature takes its clean moves at its start:
+The autopilot merges its base's new commits into it where they merge cleanly,
+with the check each merge runs.
+A new feature takes its clean moves at its start,
+its base's new commits and the head of each ready PR ahead of the feature:
 after `epc worktree add <issue>`,
 run the first step `epc next` prints, then `epc next` again, until it prints none,
 before the first `epc task start`,
@@ -282,7 +283,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
   a gate stops passing or its base conflicts with it,
   names each conflict of a feature you own whose PR is a draft or unopened,
   with its base or with a ready PR ahead of it,
-  and takes the clean moves into a feature at its start and into the PR next to merge.
+  and takes the clean moves into a feature at its start,
+  and into the PR next to merge those of its base.
   At each exit, act on its lines: a change to a PR or an issue you own, a step it leaves,
   a step that failed, a mismatch;
   then arm it again from its last line, `since <time>`.

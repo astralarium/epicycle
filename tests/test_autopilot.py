@@ -197,23 +197,17 @@ class RunTest(PilotCase):
             self.assertEqual((second.ran(), second.lines), ([], []))
             self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
-    def test_epc_autopilot_takes_a_clean_base_move_and_the_head_of_a_ready_pr_ahead_into_the_owned_draft_pr_next_to_merge_one_merge_at_a_time(
+    def test_epc_autopilot_takes_the_clean_base_move_and_no_ready_head_into_the_owned_draft_pr_next_to_merge(
         self,
     ) -> None:
         _, ahead = self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15)
         self.epic(("repo", 12), ("repo", 14))
         base = self.advance()
-        self.assertEqual(len(self.merges()), 2)
         run = self.pilot()
-        self.assertEqual(
-            run.ran(),
-            [
-                "epc worktree merge --clean-only feat/y",
-                "epc worktree merge --clean-only feat/y feat/x",
-            ],
-        )
-        self.assertTrue(self.contains("feat/y", base) and self.contains("feat/y", ahead))
+        self.assertEqual(run.ran(), ["epc worktree merge --clean-only feat/y"])
+        self.assertTrue(self.contains("feat/y", base))
+        self.assertFalse(self.contains("feat/y", ahead))
 
     def test_epc_autopilot_takes_the_clean_moves_into_an_owned_feature_holding_no_pr_and_no_task_branch_and_none_once_the_feature_holds_a_task_branch(
         self,
@@ -277,7 +271,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
-        self.make("feat/y", 14, pull=15)
+        self.make("feat/y", 14)
         self.epic(("repo", 12), ("repo", 14))
         self.advance()
         marker, release = self.ws / "stepped", self.ws / "released"
@@ -294,7 +288,7 @@ class ExitTest(PilotCase):
                 while not marker.exists() and time.monotonic() < deadline:
                     time.sleep(0.05)
                 self.host.now = at(0.2)
-                self.host.edit(REPO, 15, assignees=["alice"])
+                self.host.edit(REPO, 13, assignees=["alice"])
                 self.host.now = at(0.4)
             finally:
                 release.write_text("")
@@ -303,8 +297,8 @@ class ExitTest(PilotCase):
         run = self.pilot(epc=epc)
         self.assertEqual((run.status, run.ran()), (0, ["epc worktree merge --clean-only feat/y"]))
         self.assertEqual(
-            [line for line in run.lines if line.startswith("owner/repo#15 ")],
-            ["owner/repo#15 pr draft: assignees alice"],
+            [line for line in run.lines if line.startswith("owner/repo#13 ")],
+            ["owner/repo#13 pr open: assignees alice"],
         )
 
     def test_epc_autopilot_exits_once_a_step_is_left_that_its_first_pass_did_not_hold(self) -> None:

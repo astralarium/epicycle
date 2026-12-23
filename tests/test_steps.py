@@ -506,16 +506,18 @@ class MergeStepTest(StepsCase):
         self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
 
     def test_epc_next_names_no_merge_of_a_ready_child_ahead_in_the_epic_into_its_base(self) -> None:
-        self.make("feat/x", 12, pull=13)
+        self.make("feat/x", 12)
         self.make("feat/c", 14, pull=15, draft=False)
         self.host.answers["/repos/owner/repo/pulls/15"]["base"]["ref"] = "feat/x"
         self.epic(("repo", 14), ("repo", 12))
+        # Without the child's feature worktree, no step returns its PR to draft.
+        git("worktree", "remove", str(self.ws / "feat/c" / "repo"), cwd=self.primary)
         self.assertEqual(self.merges(), [])
 
     def test_epc_next_names_no_merge_of_a_ready_patch_stacked_on_a_features_branch_into_it(
         self,
     ) -> None:
-        self.make("feat/x", 12, pull=13)
+        self.make("feat/x", 12)
         self.patch("fix/q", 19, draft=False, base="feat/x")
         self.patch("fix/p", 20, draft=False, base="fix/q")
         self.epic(("repo", 12))
@@ -537,12 +539,22 @@ class MergeStepTest(StepsCase):
         self.assertEqual(self.commands(lines), ["epc worktree merge feat/y feat/x"])
         self.assertIn("feat-x.txt", lines[0])
 
-    def test_epc_next_names_a_merge_for_each_of_two_ready_prs_ahead_of_a_feature_in_the_merge_order(
+    def test_epc_next_names_the_clean_merge_of_its_base_and_none_of_a_ready_prs_head_for_a_draft_pr_next_to_merge(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.make("feat/y", 14, pull=15)
+        self.epic(("repo", 12), ("repo", 14))
+        self.assertEqual(self.merges(), [])
+        self.advance()
+        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/y"])
+
+    def test_epc_next_names_a_merge_for_each_of_two_ready_prs_ahead_of_a_feature_at_its_start(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/w", 16, pull=17, draft=False)
-        self.make("feat/y", 14, pull=15)
+        self.make("feat/y", 14)
         self.epic(("repo", 12), ("repo", 16), ("repo", 14))
         self.assertEqual(
             self.merges(),
@@ -569,7 +581,7 @@ class MergeStepTest(StepsCase):
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/w", 16, pull=17, draft=False)
-        checkout, _ = self.make("feat/y", 14, pull=15)
+        checkout, _ = self.make("feat/y", 14)
         self.epic(("repo", 12), ("repo", 16), ("repo", 14))
         git("merge", "-q", "--no-edit", "feat/x", "feat/w", cwd=checkout)
         self.assertEqual(self.merges(), [])
@@ -610,13 +622,13 @@ class PlanHoldsTest(StepsCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
-        self.make("feat/y", 14, pull=15)
+        self.make("feat/y", 14, name="feat-x.txt")
         self.epic(("repo", 12), ("repo", 14))
         self.epc("task", "start", "repo#12.1", "feat/x")
         with self.subTest("no merge of the ready PR's head"):
             self.assertEqual(self.commands(), ["epc pr draft 13"])
         self.advance()
-        with self.subTest("no clean move of a draft PR in the repo"):
+        with self.subTest("no clean move of a feature in the repo"):
             self.assertEqual(self.commands(), ["epc pr draft 13"])
 
     def test_epc_next_names_no_clean_move_of_a_feature_where_it_names_that_features_conflict(
@@ -934,8 +946,11 @@ class TwoReposTest(StepsCase):
 
     def test_epc_next_names_no_merge_of_the_head_of_a_ready_pr_of_another_repo(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
-        self.make("feat/y", 14, pull=15, repo="lib")
+        self.make("feat/y", 14, repo="lib")
         self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/lib", 14))
+        # lib holds the head's commit and branch too, so only the PR's repo leaves it out.
+        primary, other = self.ws / "main" / "lib", self.ws / "main" / "repo"
+        git("fetch", "-q", str(other), "feat/x:feat/x", cwd=primary)
         self.assertEqual(self.merges(), [])
 
     def test_epc_next_prints_its_steps_beside_a_worktree_in_a_folder_named_for_another_repo(
