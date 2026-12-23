@@ -121,7 +121,7 @@ class BlockCase(KitTest, HostedCase):
         return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
 
     def feature(self) -> Path:
-        path = self.ws / "feat-x" / "consumer"
+        path = self.ws / "feat/x" / "consumer"
         git(
             "-c",
             "core.hooksPath=/dev/null",

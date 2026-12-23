@@ -117,8 +117,8 @@ CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
-# The depth of a checkout below the workspace root: <folder>/<repo>.
-SCAN_DEPTH = 2
+# The depth below the workspace root of a feature worktree: <type>/<slug>/<repo>.
+SCAN_DEPTH = 3
 # The folder of conventions notes, <repo>.md each: what deliver learned of an unmanaged repo.
 CONVENTIONS_NOTES = ".notes/unmanaged"
 

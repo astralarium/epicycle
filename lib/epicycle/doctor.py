@@ -577,6 +577,10 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             if released and pinned and pinned != workspace.version:
                 notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
         problems += moved_worktrees(workspace, repo, rel)
+        problems += [
+            f"{rel}: {layout.gone_line(primary, record)}"
+            for record in layout.missed_worktrees(workspace, repo)
+        ]
         gh_default = gh_default_problem(primary)
         if gh_default:
             problems.append(f"{rel}: {gh_default}")

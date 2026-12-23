@@ -395,14 +395,14 @@ class RequestTest(LockTest):
         self,
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assert_waiting_line(f"feat/data in {ws}", cwd=ws / "feat-data" / "app" / "src")
+        self.assert_waiting_line(f"feat/data in {ws}", cwd=ws / "feat/data" / "app" / "src")
 
     def test_a_waiting_request_names_a_detached_holder_by_its_checkouts_path_within_the_workspace(
         self,
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        git("checkout", "-q", "--detach", cwd=ws / "feat-data" / "app")
-        self.assert_waiting_line(f"feat-data/app in {ws}", cwd=ws / "feat-data" / "app" / "src")
+        git("checkout", "-q", "--detach", cwd=ws / "feat/data" / "app")
+        self.assert_waiting_line(f"feat/data/app in {ws}", cwd=ws / "feat/data" / "app" / "src")
 
     def test_a_waiting_request_names_a_holder_outside_a_workspace_by_its_checkouts_root(
         self,

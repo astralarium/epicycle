@@ -210,13 +210,12 @@ class Reading:
             primary = layout.path(self.ws, place.repo)
             if host is None or not (primary / ".git").is_dir():
                 continue
-            branch = worktree.folder_branch(primary, place.folder)
-            if branch is not None:
+            if worktree.has_branch(primary, place.folder):
                 yield Feature(
                     self.ws,
                     place.repo,
                     own,
-                    branch,
+                    place.folder,
                     place.root,
                     self.session(host),
                     tasks.get((place.repo, place.folder), []),

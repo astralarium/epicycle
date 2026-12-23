@@ -208,7 +208,7 @@ class ShimTest(unittest.TestCase):
         self,
     ) -> None:
         ws = self.workspace(pin="v1.0.0")
-        main, feature = ws / "main" / "app", ws / "feat-data" / "app"
+        main, feature = ws / "main" / "app", ws / "feat/data" / "app"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
         self.pin(feature, "v2.0.0")
@@ -235,7 +235,7 @@ class ShimTest(unittest.TestCase):
         self,
     ) -> None:
         ws = self.workspace(pin="v1.0.0")
-        main, feature = ws / "main" / "app", ws / "feat-data" / "app"
+        main, feature = ws / "main" / "app", ws / "feat/data" / "app"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
         self.assertEqual(self.logged(), [f"v1.0.0 post-checkout {feature}"])
