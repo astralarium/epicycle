@@ -1212,6 +1212,19 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
 
 class CheckTurnTest(TurnCase):
+    def test_a_core_hookspath_the_check_sets_is_unset_whether_the_check_passes_or_fails(
+        self,
+    ) -> None:
+        checkout = self.standalone({"check": "true"})
+        for status in (0, 1):
+            with self.subTest(status=status):
+                check = f"git config core.hooksPath .husky/_; exit {status}"
+                (checkout / "epicycle.json").write_text(json.dumps({"check": check}))
+                result = self.epc("check", cwd=checkout, check=False)
+                self.assertEqual(result.returncode != 0, bool(status), result.stderr)
+                self.assertIn(".husky/_", result.stdout)
+                self.assertEqual(self.branch_config("core.hooksPath", checkout), "")
+
     def test_epc_check_interrupted_in_its_turn_ends_the_check_before_another_request_gets_the_turn(
         self,
     ) -> None:

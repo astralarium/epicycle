@@ -434,15 +434,35 @@ class ShimTest(unittest.TestCase):
             self.assertEqual(problems(), [])
         (hooks / "post-merge").unlink()
         (hooks / "commit-msg").write_text((hooks / "commit-msg").read_text() + "# edited\n")
-        self.git("config", "core.hooksPath", hooks, cwd=main)
+        self.git("config", "core.hooksPath", ".git/hooks", cwd=main)
         self.assertEqual(
             problems(),
             [
                 f"the shim {hooks / 'commit-msg'} differs from this kit version's; {fix}",
                 f"the shim {hooks / 'post-merge'} is missing; {fix}",
-                f"core.hooksPath is {hooks}, which turns the shims aside; {fix}",
+                f"core.hooksPath is .git/hooks, which turns the shims aside; {fix}",
             ],
         )
+
+    def test_a_users_core_hookspath_is_named_with_the_command_that_overrides_it(self) -> None:
+        main = self.workspace() / "main" / "app"
+        self.write_shims(main)
+        personal = self.dir / "gitconfig"
+        personal.write_text("[core]\n\thooksPath = /elsewhere\n")
+        env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
+
+        def problems() -> list[str]:
+            with mock.patch.dict(os.environ, env, clear=True):
+                return kit_hooks.shim_problems(main)
+
+        named = problems()
+        self.assertEqual(len(named), 1, named)
+        self.assertIn("/elsewhere", named[0])
+        command = named[0].partition("run `")[2].rstrip("`")
+        subprocess.run(command, shell=True, check=True, env=env)
+        self.assertEqual(problems(), [])
+        self.write_shims(main)
+        self.assertEqual(problems(), [])
 
 
 if __name__ == "__main__":

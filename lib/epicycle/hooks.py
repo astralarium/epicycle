@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -234,8 +235,37 @@ def own_hook(root: str | Path) -> Path | None:
     return None
 
 
+def turned_aside(root: str | Path, *scope: str) -> str | None:
+    """The core.hooksPath git reads in root, of any scope unless one is given,
+    where it turns the shims aside.
+    Only an absolute path to the hooks folder leaves them on:
+    a relative one names another folder in a linked worktree."""
+    held = git_output(root, "config", *scope, "--get", "core.hooksPath")
+    if held is None or Path(held).is_absolute() and Path(held).resolve() == hooks_dir(root):
+        return None
+    return held
+
+
+def unset_hooks_path(root: str | Path) -> None:
+    """Unsets the repo's own core.hooksPath where it turns the shims aside, printing its value."""
+    held = turned_aside(root, "--local")
+    if held is None:
+        return
+    if git_output(root, "config", "--local", "--unset-all", "core.hooksPath") is None:
+        raise config.ConfigError(f"cannot unset core.hooksPath ({held})")
+    print(f"unset core.hooksPath, which held {held}", flush=True)
+
+
+def keep_shims(root: str | Path) -> None:
+    """unset_hooks_path after a command of the repo's run in root, which can set one,
+    as husky's prepare script does.
+    A checkout holding no epicycle.json keeps its hooks."""
+    if (Path(root) / config.CONFIG).is_file():
+        unset_hooks_path(root)
+
+
 def write_shims(root: str | Path) -> None:
-    """Unsets the repo's core.hooksPath, printing its value, and replaces Git LFS's own hook files.
+    """Unsets a core.hooksPath as unset_hooks_path does, and replaces Git LFS's own hook files.
     A hook file of other content stops the call before any change."""
     own = own_hook(root)
     if own:
@@ -243,11 +273,7 @@ def write_shims(root: str | Path) -> None:
             f"{own} is a hook of the repo's own; move it aside, then write the shims again"
         )
     folder = hooks_dir(root)
-    held = git_output(root, "config", "--local", "--get", "core.hooksPath")
-    if held is not None:
-        if git_output(root, "config", "--local", "--unset-all", "core.hooksPath") is None:
-            raise config.ConfigError(f"cannot unset core.hooksPath ({held})")
-        print(f"unset core.hooksPath, which held {held}")
+    unset_hooks_path(root)
     folder.mkdir(parents=True, exist_ok=True)
     umask = os.umask(0)
     os.umask(umask)
@@ -279,7 +305,11 @@ def shim_problems(root: str | Path) -> list[str]:
             out.append(f"the shim {path} is missing; {fix}")
         elif not is_shim(path, name):
             out.append(f"the shim {path} differs from this kit version's; {fix}")
-    held = git_output(root, "config", "--local", "--get", "core.hooksPath")
+    held = turned_aside(root)
     if held is not None:
+        if git_output(root, "config", "--local", "--get", "core.hooksPath") is None:
+            # The repo's own value overrides a user's or a system's.
+            command = shlex.join(["git", "-C", str(root), "config", "core.hooksPath", str(folder)])
+            fix = f"run `{command}`"
         out.append(f"core.hooksPath is {held}, which turns the shims aside; {fix}")
     return out

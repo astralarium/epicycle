@@ -2126,7 +2126,10 @@ def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
     A failing check raises CheckFailed.
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
     argv = ["sh", "-c", CHECK_SHELL, "sh", command]
-    status, line, seen = run_passing(argv, checkout, check_env(kind, checkout))
+    try:
+        status, line, seen = run_passing(argv, checkout, check_env(kind, checkout))
+    finally:
+        hooks.keep_shims(checkout)
     if status == lock.REFUSED:
         raise refused(f"the check `{command}`", line, seen)
     if status != 0:

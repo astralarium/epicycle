@@ -154,7 +154,11 @@ def run_checkout(
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key)
     if command:
-        run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+        try:
+            run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+        finally:
+            if key == "setup":
+                hooks.keep_shims(root)
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
     return commands
