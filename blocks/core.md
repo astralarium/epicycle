@@ -38,7 +38,10 @@ A task reaches its feature as one squashed commit with a `Task: <repo>#<n>.<k>` 
 A patch, a branch without a feature issue, has one task, `<repo>#0.1`.
 A base's new commits reach a feature as one merge commit.
 Commit in a task worktree.
-Leave uncommitted work in a feature worktree or a peer to the user.
+Leave uncommitted edits in the primary checkout, a feature worktree or a peer
+unless the user asks for a change to them.
+Copy edits the user made to show an idea into a task worktree and commit them there;
+discard the originals once the user agrees.
 Commit each step whose check passes.
 A commit runs the repo's `check.commit`; a failure refuses the commit.
 `epc task finish` and a base merge run its `check.feature`, `epc worktree check` its `check.pr`.

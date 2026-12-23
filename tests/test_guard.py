@@ -176,21 +176,13 @@ BLOCKED_EVERYWHERE = [
 
 # Blocked in the primary checkout and a feature worktree; they pass in a task worktree.
 BLOCKED_FAST_FORWARD = [
-    "git reset --hard",
-    "git reset --hard origin/main",
-    "git reset -q --hard HEAD~1",
-    "git clean -f",
-    "git clean -fdx",
-    "git clean -dxf",
-    "git clean --force -d",
-    "git checkout -f",
     "git checkout --force epic/02-x",
     "git switch -f epic/02-x",
     "git switch --discard-changes epic/02-x",
-    "time git reset --hard",
-    "git status && git reset --hard",
-    "bash -c 'git reset --hard'",
-    "(git clean -fd)",
+    "time git rebase main",
+    "git status && git rebase main",
+    "bash -c 'git rebase main'",
+    "(git rebase main)",
     "git commit",
     "git revert HEAD",
     "git cherry-pick abc",
@@ -240,21 +232,6 @@ BLOCKED_FAST_FORWARD = [
     "git checkout -B main",
     'git checkout -b "$branch" main',
     "git checkout -b ${BRANCH} main",
-    # the whole tree
-    "git restore .",
-    "git restore ./",
-    "git restore :/",
-    "git restore '*'",
-    "git restore -- .",
-    "git restore --source=main .",
-    "git restore -s main .",
-    "git restore --staged --worktree .",
-    "git restore -SW .",
-    "git checkout .",
-    "git checkout -- .",
-    "git checkout -- ./",
-    "git checkout HEAD -- :/",
-    "git checkout main *",
 ]
 
 # Pass in every checkout.
@@ -273,7 +250,7 @@ ALLOWED = [
     "echo $((1<<4)) && git status",
     "n=$((1<<4)); x=$(git status)",
     "cat <<< 'git commit -n'",
-    "cat <<'EOF'\ngit reset --hard\nEOF",
+    "cat <<'EOF'\ngit stash\nEOF",
     "git reset HEAD~1",
     "git reset --soft HEAD~1",
     "gh pr view 12",
@@ -311,9 +288,14 @@ ALLOWED = [
     "git worktree add ../main epic/02-x",
     "git worktree list",
     "git clean -n",
-    "git clean -nd",
-    "git clean -n -e build",
-    "git clean -n -e -f",
+    "git clean -fd",
+    "git reset --hard",
+    "git checkout -f",
+    "git checkout -- .",
+    "git checkout :/",
+    "git checkout '*'",
+    "git checkout main *",
+    "git restore .",
     "git stash list",
     "git stash list --oneline",
     "git stash show -p stash@{1}",
@@ -321,10 +303,6 @@ ALLOWED = [
     "git stash --help",
     "git restore docs/SPEC.md",
     "git restore --staged .",
-    "git restore -S :/",
-    "git restore -p .",
-    "git checkout --patch -- .",
-    "git restore docs/.",
     "git -c core.hooksPath=/dev/null status",
     "git restore --source=main docs/SPEC.md",
     "git checkout -- docs/SPEC.md",
@@ -356,7 +334,7 @@ ALLOWED = [
     "git show main:.epicycle/hooks/pre-push",
     "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
-    "echo git reset --hard",
+    "echo git stash",
     "cat .epicycle/v0.1.0/bin/epc .claude/settings.json .codex/hooks.json",
     "cd build/scratch && git rm -q .epicycle/v0.1.0/bin/epc",
     # main: the remote's ruleset decides
@@ -732,17 +710,16 @@ class VerdictTest(unittest.TestCase):
     def test_epc_guard_judges_a_command_with_a_git_below_2_39_on_path(self) -> None:
         env = git_reporting(TMP / "old-git", ENV)
         self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.38.1\n")
-        self.assertEqual(cwd_form("git reset --hard", MAIN, env).returncode, 2)
-        self.assertEqual(cwd_form("git reset --hard", TASK, env).returncode, 0)
+        self.assertEqual(cwd_form("git rebase main", MAIN, env).returncode, 2)
+        self.assertEqual(cwd_form("git rebase main", TASK, env).returncode, 0)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
-        result = codex("git reset --hard", MAIN)
+        result = codex("git revert HEAD", MAIN)
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(cwd_judged("git reset --hard", MAIN).stderr, result.stderr)
+        self.assertEqual(cwd_judged("git revert HEAD", MAIN).stderr, result.stderr)
         self.assertEqual(
             result.stderr.strip(),
-            "Blocked by epc guard: git reset --hard discards uncommitted "
-            "work in the primary checkout; commit work in a task worktree: "
+            "Blocked by epc guard: git revert adds a commit in the primary checkout; "
             "run `epc task start <task>`.",
         )
 
@@ -775,13 +752,13 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts(
             [
                 (0, "pushd ../../.tasks/epic-01-data/1/app && git commit -m x && popd", MAIN),
-                (0, f"pushd {TASK}; git reset --hard; popd", MAIN),
+                (0, f"pushd {TASK}; git rebase main; popd", MAIN),
                 (
                     2,
                     "pushd ../../.tasks/epic-01-data/1/app && git commit -m x && popd && git commit -m y",
                     MAIN,
                 ),
-                (2, "popd; git reset --hard", MAIN),
+                (2, "popd; git rebase main", MAIN),
                 (2, f"(pushd {TASK}); git commit -m x", MAIN),
                 (0, 'pushd "$wt" && git commit -m x', MAIN),
                 (0, f"pushd {PLAIN}; git stash; popd", MAIN),
@@ -823,7 +800,7 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts(
             [
                 (0, "env GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
-                (0, "env -i GIT_WORK_TREE=. git reset --hard", MAIN),
+                (0, "env -i GIT_WORK_TREE=. git rebase main", MAIN),
             ]
         )
 
@@ -833,7 +810,7 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts(
             [
                 (0, "git init scratch && cd scratch && git commit -m x", MAIN),
-                (0, "git init -b main scratch && cd scratch/src && git reset --hard", MAIN),
+                (0, "git init -b main scratch && cd scratch/src && git rebase main", MAIN),
                 (0, "git init -q scratch && git -C scratch commit -m x", MAIN),
             ]
         )
@@ -854,14 +831,14 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_blocks_git_init_dot_then_git_reset_hard_in_the_primary_checkout(
+    def test_the_guard_blocks_git_init_dot_then_git_rebase_in_the_primary_checkout(
         self,
     ) -> None:
         (MAIN / "docs").mkdir(exist_ok=True)
         self.assert_verdicts(
             [
-                (2, "git init . && git reset --hard", MAIN),
-                (2, "git init -q && git reset --hard", MAIN),
+                (2, "git init . && git rebase main", MAIN),
+                (2, "git init -q && git rebase main", MAIN),
                 (2, "git init .. && git commit -m x", MAIN / "docs"),
                 (2, "git init .. && git commit -m x", MAIN),
                 (0, "git init docs/scratch && cd docs/scratch && git commit -m x", MAIN),
@@ -897,7 +874,7 @@ class RuleTest(unittest.TestCase):
                     "gh pr merge -h",
                     "git stash --help",
                     "git commit -n --help",
-                    "git reset --hard -h",
+                    "git rebase main -h",
                 )
             ]
         )
@@ -989,11 +966,6 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_reset_hard_is_blocked_in_a_feature_worktree_and_passes_in_a_task_worktree(
-        self,
-    ) -> None:
-        self.assert_verdicts([(2, "git reset --hard", FEATURE), (0, "git reset --hard", TASK)])
-
     def test_git_commit_is_blocked_in_a_peer_of_a_feature_folder_and_of_a_task_folder_and_passes_in_the_task_worktree_beside_that_peer(
         self,
     ) -> None:
@@ -1027,7 +999,7 @@ class RuleTest(unittest.TestCase):
         outside = TMP / "outside-worktree"
         git("worktree", "add", "-q", "-b", "fix/outside", outside, cwd=MAIN)
         self.assertEqual(cwd_judged("git commit -m x", outside).returncode, 0)
-        self.assertEqual(cwd_judged("git reset --hard", outside).returncode, 0)
+        self.assertEqual(cwd_judged("git rebase main", outside).returncode, 0)
         self.assertEqual(cwd_judged("git commit -n -m x", outside).returncode, 2)
 
     def test_git_c_a_feature_worktree_merge_ff_only_from_a_task_worktree_passes(self) -> None:
@@ -1045,24 +1017,12 @@ class RuleTest(unittest.TestCase):
             [
                 (2, "git commit -m x", LIB),
                 (2, "git commit -m x", feature),
-                (2, "git reset --hard", feature),
+                (2, "git rebase main", feature),
                 (0, "git commit -m x", task),
-                (0, "git reset --hard", task),
+                (0, "git rebase main", task),
                 (2, "git commit -m x", WS / ".tasks" / "fix/lib" / "1" / "app"),
                 (2, "git commit -n -m x", task),
                 (2, "git stash", task),
-            ]
-        )
-
-    def test_git_clean_f_and_git_switch_f_are_blocked_in_the_primary_checkout_and_pass_in_a_task_worktree(
-        self,
-    ) -> None:
-        self.assert_verdicts(
-            [
-                (2, "git clean -f", MAIN),
-                (2, "git switch -f epic/02-x", MAIN),
-                (0, "git clean -f", TASK),
-                (0, "git switch -f epic/02-x", TASK),
             ]
         )
 
@@ -1082,15 +1042,6 @@ class RuleTest(unittest.TestCase):
     def test_a_stash_message_naming_list_or_show_is_blocked(self) -> None:
         self.assert_verdicts(
             [(2, "git stash -m list", MAIN), (2, "git stash --message show", TASK)]
-        )
-
-    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_primary_checkout(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, "git clean -nfd", MAIN),
-                (0, "git clean --dry-run -fd", MAIN),
-                (2, "git clean -fd", MAIN),
-            ]
         )
 
     def test_gh_pr_merge_is_blocked_in_every_checkout(self) -> None:
@@ -1639,44 +1590,11 @@ class RuleTest(unittest.TestCase):
             "git stash", TASK, "in a task worktree; commit work in progress on its branch"
         )
 
-    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_feature_worktree_leaving_the_work_to_the_user(
+    def test_the_guard_blocks_git_stash_in_a_feature_worktree_leaving_the_work_to_the_user(
         self,
     ) -> None:
-        for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
-            with self.subTest(command=command):
-                self.assert_blocked_naming(command, FEATURE, "in a feature worktree")
-
-    def test_a_whole_tree_restore_leaves_the_work_to_the_user_in_a_feature_worktree_and_a_peer(
-        self,
-    ) -> None:
-        for cwd in (FEATURE, FEATURE_PEER):
-            for command in ("git restore .", "git checkout ."):
-                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
-                    self.assert_blocked_naming(
-                        command,
-                        cwd,
-                        f"{command} discards",
-                        "leave its uncommitted work to the user",
-                    )
-        self.assert_blocked_naming("git restore .", MAIN, "run `epc task start <task>`")
-
-    def test_the_guard_blocks_git_clean_f_in_a_peer_and_in_a_feature_worktree_leaving_the_files_to_the_user(
-        self,
-    ) -> None:
-        for cwd, kind in (
-            (FEATURE, "a feature worktree"),
-            (FEATURE_PEER, "a peer"),
-            (TASK_PEER, "a peer"),
-        ):
-            for command in ("git clean -f", "git clean -fdx"):
-                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
-                    self.assert_blocked_naming(
-                        command, cwd, f"git clean -f deletes untracked files in {kind}"
-                    )
-
-    def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self) -> None:
         self.assert_blocked_naming(
-            "git clean -f", MAIN, "in the primary checkout; run `git clean -n` to list the files"
+            "git stash", FEATURE, "in a feature worktree; leave its uncommitted work to the user"
         )
 
     def test_the_guard_blocks_git_stash_in_a_peer_leaving_the_peers_uncommitted_work_to_the_user(
@@ -1689,14 +1607,6 @@ class RuleTest(unittest.TestCase):
                     peer,
                     "git stash uses the one stash list every worktree shares in a peer",
                 )
-
-    def test_the_guard_blocks_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_leaving_the_peers_uncommitted_work_to_the_user(
-        self,
-    ) -> None:
-        for peer in (FEATURE_PEER, TASK_PEER):
-            for command in ("git reset --hard", "git checkout -f", "git switch -f"):
-                with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
-                    self.assert_blocked_naming(command, peer, "in a peer")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(
         self,
@@ -1720,7 +1630,7 @@ class RuleTest(unittest.TestCase):
             ("git stash", TASK, "a task worktree"),
             ("git stash", WS, "a folder outside the layout's checkouts"),
             ('git -C "$wt" stash', MAIN, "a checkout the guard cannot resolve"),
-            ("git reset --hard", FEATURE_PEER, "a peer"),
+            ("git rebase main", FEATURE_PEER, "a peer"),
             ("git switch main", FEATURE, "a feature worktree"),
         ]
         for command, cwd, kind in cases:
@@ -1829,70 +1739,70 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_cd_into_a_task_worktree_then_git_reset_hard_passes_git_c_the_primary_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(
+    def test_cd_into_a_task_worktree_then_git_rebase_passes_git_c_the_primary_checkout_rebase_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(
         self,
     ) -> None:
         (MAIN / "docs").mkdir(exist_ok=True)
         task = "../../.tasks/epic-01-data/1/app"
         self.assert_verdicts(
             [
-                (0, f"cd {task} && git reset --hard", MAIN),
-                (0, f"cd {TASK} && git reset --hard", MAIN),
-                (0, f"(cd {task} && git status); cd {task}; git reset --hard", MAIN),
-                (2, f"(cd {task} && git status); git reset --hard", MAIN),
-                (2, "git -C ../../../../main/app reset --hard", TASK),
-                (2, f"git -C {MAIN} reset --hard", PLAIN),
-                (0, f"git -C {task} reset --hard", MAIN),
-                (2, "git -C ../../epic-01-data/app reset --hard", MAIN),
-                (2, f"cd {MAIN} && git reset --hard", PLAIN),
-                (0, f"cd {PLAIN} && git reset --hard", MAIN),
+                (0, f"cd {task} && git rebase main", MAIN),
+                (0, f"cd {TASK} && git rebase main", MAIN),
+                (0, f"(cd {task} && git status); cd {task}; git rebase main", MAIN),
+                (2, f"(cd {task} && git status); git rebase main", MAIN),
+                (2, "git -C ../../../../main/app rebase main", TASK),
+                (2, f"git -C {MAIN} rebase main", PLAIN),
+                (0, f"git -C {task} rebase main", MAIN),
+                (2, "git -C ../../epic-01-data/app rebase main", MAIN),
+                (2, f"cd {MAIN} && git rebase main", PLAIN),
+                (0, f"cd {PLAIN} && git rebase main", MAIN),
                 # A cd in a pipeline or a background job runs in a subshell.
-                (2, f"cd {task} | git reset --hard", MAIN),
-                (2, f"git status | cd {task}; git reset --hard", MAIN),
-                (2, f"cd {task} & git reset --hard", MAIN),
-                (2, f"cd {task} |& cat; git reset --hard", MAIN),
+                (2, f"cd {task} | git rebase main", MAIN),
+                (2, f"git status | cd {task}; git rebase main", MAIN),
+                (2, f"cd {task} & git rebase main", MAIN),
+                (2, f"cd {task} |& cat; git rebase main", MAIN),
             ]
         )
         # The hook runs in the task worktree; the payload's cwd is main/app/docs.
-        self.assertEqual(claude(TASK, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
-        self.assertEqual(cwd_form("cd .. && git reset --hard", MAIN / "docs").returncode, 2)
+        self.assertEqual(claude(TASK, "cd .. && git rebase main", MAIN / "docs").returncode, 2)
+        self.assertEqual(cwd_form("cd .. && git rebase main", MAIN / "docs").returncode, 2)
 
-    def test_cd_into_a_directory_that_does_not_exist_yet_then_git_reset_hard_passes(self) -> None:
+    def test_cd_into_a_directory_that_does_not_exist_yet_then_git_rebase_passes(self) -> None:
         self.assert_verdicts(
-            [(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git reset --hard", MAIN)]
+            [(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git rebase main", MAIN)]
         )
 
-    def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_primary_checkout(
+    def test_cd_wt_then_git_rebase_passes_in_a_session_rooted_in_the_primary_checkout(
         self,
     ) -> None:
         self.assert_verdicts(
             [
-                (0, 'wt=../../.tasks/epic-01-data/1/app; cd "$wt" && git reset --hard', MAIN),
-                (0, 'git -C "$wt" reset --hard', MAIN),
+                (0, 'wt=../../.tasks/epic-01-data/1/app; cd "$wt" && git rebase main', MAIN),
+                (0, 'git -C "$wt" rebase main', MAIN),
             ]
         )
 
-    def test_a_heredoc_body_naming_git_reset_hard_passes(self) -> None:
+    def test_a_heredoc_body_naming_git_rebase_passes(self) -> None:
         self.assert_verdicts(
             [
-                (0, "cat > notes.md <<'EOF'\ngit reset --hard\nEOF", MAIN),
-                (2, "cat > notes.md <<'EOF'\nnotes\nEOF\ngit reset --hard", MAIN),
+                (0, "cat > notes.md <<'EOF'\ngit rebase main\nEOF", MAIN),
+                (2, "cat > notes.md <<'EOF'\nnotes\nEOF\ngit rebase main", MAIN),
             ]
         )
 
     def test_bash_c_with_a_blocked_command_is_blocked(self) -> None:
         self.assert_verdicts(
             [
-                (2, "bash -c 'git reset --hard'", MAIN),
+                (2, "bash -c 'git rebase main'", MAIN),
                 (2, "bash -lc 'git stash drop'", TASK),
-                (0, "bash -c 'git reset --hard'", TASK),
+                (0, "bash -c 'git rebase main'", TASK),
             ]
         )
 
     def test_unbalanced_quotes_pass(self) -> None:
         self.assert_verdicts(
             [
-                (0, 'git reset --hard "unclosed', MAIN),
+                (0, 'git rebase main "unclosed', MAIN),
                 (0, "git commit -n -m 'oops", FEATURE),
                 (0, "echo \"it's", MAIN),
                 (0, "echo $(git stash drop", MAIN),
@@ -1926,15 +1836,15 @@ class RuleTest(unittest.TestCase):
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
             primary = ws / "main" / "app"
             with self.subTest(shape):
-                self.assertEqual(cwd_judged("git reset --hard", worktree / "src").returncode, 2)
+                self.assertEqual(cwd_judged("git rebase main", worktree / "src").returncode, 2)
                 self.assertEqual(cwd_judged("git commit -m x", worktree).returncode, 2)
-                self.assertEqual(cwd_judged("git reset --hard", primary).returncode, 2)
+                self.assertEqual(cwd_judged("git rebase main", primary).returncode, 2)
 
     def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self) -> None:
         clone = WS / "tmp" / "foo"
         if not clone.exists():
             git("clone", "-q", MAIN, clone, cwd=TMP)
-        self.assertEqual(cwd_judged("git reset --hard", clone).returncode, 0)
+        self.assertEqual(cwd_judged("git rebase main", clone).returncode, 0)
         self.assertEqual(cwd_judged("git commit -m x", clone).returncode, 0)
         self.assertEqual(cwd_judged("git stash", clone).returncode, 2)
 
@@ -1986,7 +1896,7 @@ class RuleTest(unittest.TestCase):
         missing = WS / "missing"
         for command in ("git stash", "git commit -n", "git -c core.hooksPath=x push"):
             self.assertEqual(judged(command, missing).returncode, 2, command)
-        self.assertEqual(judged("git reset --hard", missing).returncode, 0)
+        self.assertEqual(judged("git rebase main", missing).returncode, 0)
 
 
 class FailureTest(unittest.TestCase):

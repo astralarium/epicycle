@@ -68,24 +68,11 @@ def options_named(found: list[tuple[str, str]], names: Container[str]) -> str | 
     return next((option for option, _ in found if option in names), None)
 
 
-def whole_tree(
-    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
-) -> str | None:
-    """The path of a `git restore` or `git checkout` naming the whole tree;
-    one of the index alone, or asking per hunk, passes."""
-    staged = options_named(found, ("-S", "--staged"))
-    if staged and not options_named(found, ("-W", "--worktree")):
-        return None
-    if options_named(found, ("-p", "--patch")):
-        return None
-    return next((path for path in arguments if path in WHOLE_TREE), None)
-
-
 def changes_branch(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
     """A `git checkout` carrying -b, -B, --orphan or --detach,
-    or one argument, no `--`, naming no existing path from the target;
+    or one argument, no `--`, that can name a branch and names no existing path from the target;
     `-p` and `--patch` leave the branch."""
     if options_named(found, ("-p", "--patch")):
         return None
@@ -93,6 +80,9 @@ def changes_branch(
     if flag:
         return flag
     if options_named(found, ("--",)) or len(arguments) != 1:
+        return None
+    # A pathspec such as `:/` or `*`: git refuses these characters in a branch name.
+    if any(character in arguments[0] for character in ":*?["):
         return None
     if target is not None and os.path.lexists(os.path.join(target, arguments[0])):
         return None
@@ -139,8 +129,6 @@ def rebasing(
 
 
 HELP = {"-h", "--help"}
-# The paths naming every file of a checkout.
-WHOLE_TREE = (".", "./", ":/", "*")
 # The git commands running a hook.
 HOOK_COMMANDS = {
     f"git {name}"
@@ -165,14 +153,12 @@ RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-cu
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
 TASK_FIX = "run `epc task start <task>`"
-DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
 USER_WORK = "leave its uncommitted work to the user"
-DISCARD_FIXES = {"feature": USER_WORK, "peer": USER_WORK, OTHERWISE: DISCARD_FIX}
-USER_FILES = "leave the files to the user"
-CLEAN_FIXES = {
-    "feature": USER_FILES,
-    "peer": USER_FILES,
-    OTHERWISE: "run `git clean -n` to list the files",
+STASH_FIXES = {
+    "feature": USER_WORK,
+    "peer": USER_WORK,
+    "task": "commit work in progress on its branch",
+    OTHERWISE: "commit work in a task worktree: run `epc task start <task>`",
 }
 WORKTREE_FIX = "run `epc worktree add <branch>`"
 CHECKOUT_FIX = (
@@ -207,7 +193,7 @@ RULES = (
         (),
         EVERY,
         "uses the one stash list every worktree shares",
-        {**DISCARD_FIXES, "task": "commit work in progress on its branch"},
+        STASH_FIXES,
         allow=("list", "show"),
     ),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
@@ -254,36 +240,6 @@ RULES = (
         "discards the removed checkout's uncommitted work",
         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
         match=removes_checkout,
-    ),
-    Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES),
-    Rule(
-        "git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work", DISCARD_FIXES
-    ),
-    Rule(
-        "git switch",
-        ("-f", "--force", "--discard-changes"),
-        FAST_FORWARD,
-        "discards uncommitted work",
-        DISCARD_FIXES,
-    ),
-    Rule(
-        "git clean",
-        ("-f", "--force"),
-        FAST_FORWARD,
-        "deletes untracked files",
-        CLEAN_FIXES,
-        unless=("-n", "--dry-run"),
-    ),
-    *(
-        Rule(
-            command,
-            (),
-            FAST_FORWARD,
-            "discards uncommitted work",
-            DISCARD_FIXES,
-            match=whole_tree,
-        )
-        for command in ("git restore", "git checkout")
     ),
     Rule("git commit", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=DRY_RUN),
     Rule("git revert", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
@@ -409,8 +365,6 @@ SUBCOMMAND_OPTIONS = {
         short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})
     ),
     "git checkout": Options(short="bB", long=frozenset({"--orphan", "--pathspec-from-file"})),
-    "git restore": Options(short="s", long=frozenset({"--source", "--pathspec-from-file"})),
-    "git clean": Options(short="e", long=frozenset({"--exclude"})),
     "git init": Options(
         short="b",
         long=frozenset(
