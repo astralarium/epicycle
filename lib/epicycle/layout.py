@@ -24,8 +24,10 @@ REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})#(?P<number>[0-9]+\.[0-9]+)")
 TASK_FORM = "<repo>#<n>.<k>"
 VERSIONS = ".epicycle"
-# The lock reason of a peer: `git worktree add --detach --lock --reason "epicycle peer"`.
+# The lock reason of a peer.
 PEER_LOCK = "epicycle peer"
+# The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.
+UNFINISHED = "epicycle unfinished"
 
 
 def cache_folder() -> Path:
@@ -212,11 +214,26 @@ def common_dir(gitdir: Path) -> Path:
     return (gitdir / text).resolve()
 
 
-def locked_as_peer(gitdir: Path) -> bool:
+def lock_reason(gitdir: Path) -> str:
+    """Empty for no lock, or one without a reason."""
     try:
-        return (gitdir / "locked").read_text(encoding="utf-8").strip() == PEER_LOCK
+        return (gitdir / "locked").read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
-        return False
+        return ""
+
+
+def peer_lock(reason: str, detached: bool) -> bool:
+    """Whether reason locks a peer, finished or not."""
+    return reason == PEER_LOCK or detached and reason.startswith(UNFINISHED)
+
+
+def locked_as_peer(gitdir: Path) -> bool:
+    reason = lock_reason(gitdir)
+    try:
+        detached = not (gitdir / "HEAD").read_text(encoding="utf-8").startswith("ref:")
+    except (OSError, ValueError):
+        detached = False
+    return peer_lock(reason, detached)
 
 
 def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:
@@ -307,7 +324,9 @@ class Record:
 
     @property
     def user_locked(self) -> bool:
-        return (self.admin / "locked").exists() and not locked_as_peer(self.admin)
+        return (self.admin / "locked").exists() and not lock_reason(self.admin).startswith(
+            (PEER_LOCK, UNFINISHED)
+        )
 
 
 def moved_to(root: Path, admin: Path, recorded: Path) -> Path:

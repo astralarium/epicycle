@@ -45,17 +45,24 @@ class Failure(Exception):
 
 
 def git(*args: str, cwd: str | Path) -> str:
-    """git's stdout; a failing git raises Failure with its stderr."""
-    run = subprocess.run(
+    """git's stdout; a failing git raises Failure with its stderr.
+    An interrupt waits for git, which clears a half-made worktree before it ends."""
+    run = subprocess.Popen(
         ["git", *config.bare_args(cwd), *args],
         cwd=cwd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env=config.project_env(),
     )
+    try:
+        out, err = run.communicate()
+    except KeyboardInterrupt:
+        run.communicate()
+        raise
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
-    return run.stdout.strip()
+        raise Failure(f"git {' '.join(args)}: {err.strip()}")
+    return out.strip()
 
 
 def repo_name(url: str) -> str:
