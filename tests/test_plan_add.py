@@ -343,9 +343,8 @@ class PlanAddTest(unittest.TestCase):
         self.post(
             self.file("a.md", "`feat/a`: one", base="- Epic: #<n>\n- Base: `main`"),
             self.file("b.md", "`feat/b`: two"),
-            self.file("c.md", "`feat/c`: three", base="Epic: #<n>\n- Base: `main`"),
         )
-        for number in (34, 35, 36):
+        for number in (34, 35):
             with self.subTest(number=number):
                 self.assertEqual(
                     self.entry(number)["body"].splitlines()[:2], ["- Epic: #33", "- Base: `main`"]
@@ -357,12 +356,10 @@ class PlanAddTest(unittest.TestCase):
         self.post(
             self.file("a.md", "`feat/a`: one"),
             self.file("b.md", "`feat/b`: two", base="- Base: `feat/a`"),
-            self.file("c.md", "`feat/c`: three", base="- Base: feat/b (merge order)"),
+            self.file("c.md", "`feat/c`: three", base="- Base: feat/b"),
         )
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
-        self.assertTrue(
-            self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35 (merge order)\n")
-        )
+        self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
 
     def test_epc_plan_add_refreshes_the_epics_lists(self) -> None:
         out = self.post(self.file("a.md", "`feat/a`: one")).stdout
@@ -897,9 +894,25 @@ class PlanAddPullTest(HostCase):
         )
         with self.subTest("its branch has an open feature issue"):
             self.refused(
-                f"fix/y has the feature issue {REPO}#20; add the line - Closes #20 to {REPO}#40's "
-                f"body: run `gh pr edit 40 -R {REPO} --body-file <file>`"
+                f"fix/y has the feature issue {REPO}#20; run `epc task finish repo#0.1 fix/y`, which "
+                f"writes {REPO}#40's Closes line"
             )
+            self.epc("task", "finish", "repo#0.1", "fix/y")
+            self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
+        with self.subTest("its Closes line names another issue than its branch's"):
+            self.pull(commit, body="- Closes #15\n" + PULL_BODY)
+            run = self.add(ok=False)
+            self.assertIn("#15 in its Closes line; drop its Closes line", run.stderr)
+        with self.subTest("the workspace lacks its branch"):
+            self.pull(commit)
+            primary = self.ws / "main" / "repo"
+            git("worktree", "remove", "--force", self.feature, cwd=primary)
+            git("branch", "-q", "-D", "fix/y", cwd=primary)
+            run = self.add(ok=False)
+            self.assertIn("run `epc worktree add fix/y`, then `epc task finish", run.stderr)
+            self.epc("worktree", "add", "fix/y", "--take")
+            self.epc("task", "finish", "repo#0.1", "fix/y")
+            self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
         self.host.edit(REPO, 20, state="closed")
         with self.subTest("its Closes line names a closed feature issue"):
             self.pull(commit, body="- Closes #20\n" + PULL_BODY)

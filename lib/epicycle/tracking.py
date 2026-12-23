@@ -32,8 +32,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = "Tasks"
-BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
-OWNER_LINE = re.compile(r"\s*-\s+Owner:\s*`([^`\s]+)`\s*")
 TOP_ITEM = re.compile(r"- \S")
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
@@ -583,17 +581,16 @@ def base_named(
     Returns None without a Base line.
     Refuses a named issue of another repo, and a named item that is no feature issue."""
     lines = body.lines_of(issue.body)[0]
-    for index in body.unfenced(lines):
-        match = BASE_LINE.fullmatch(lines[index])
-        if not match:
+    for index in body.preamble(lines):
+        written = fields.base_in(lines[index])
+        if written is None:
             continue
-        ref = membership.reference(match.group(1), issue.repo)
+        ref = membership.reference(written, issue.repo)
         if ref is None:
-            branch = match.group(1).strip("`")
-            return branch, issues.feature(branch, issue.repo)
+            return written, issues.feature(written, issue.repo)
         if ref[0].lower() != issue.repo.lower():
             raise Failure(
-                f"the Base line of {issue.reference} names {match.group(1)}, an issue of another repo; "
+                f"the Base line of {issue.reference} names {written}, an issue of another repo; "
                 f"name a branch or an issue of {issue.repo}"
             )
         found = issues.session.details(*ref)
@@ -622,14 +619,8 @@ def owner(ws: layout.Workspace, repo: str, branch: str) -> str | None:
 
 def owner_of(text: str) -> str | None:
     lines = body.lines_of(text)[0]
-    return next(
-        (
-            match.group(1)
-            for match in (OWNER_LINE.fullmatch(lines[index]) for index in body.unfenced(lines))
-            if match
-        ),
-        None,
-    )
+    found = (fields.owner_in(lines[index]) for index in body.preamble(lines))
+    return next((held for held in found if held is not None), None)
 
 
 def other_owner(session: provider.Session, text: str) -> str | None:
@@ -644,23 +635,23 @@ def with_owner(text: str, login: str) -> str:
     """Replaces an Owner line text holds, else adds it as with_line does.
     A closing newline stays."""
     lines, newline = body.lines_of(text)
-    line = f"- Owner: `{login}`"
+    line = fields.owner_line(login)
     held = next(
-        (index for index in body.unfenced(lines) if OWNER_LINE.fullmatch(lines[index])), None
+        (index for index in body.preamble(lines) if fields.OWNER.fullmatch(lines[index])), None
     )
     if held is not None:
         lines[held] = line
         return newline.join(lines)
-    out = with_line(text, OWNER_LINE, line)
+    out = with_line(text, fields.OWNER, line)
     return out + newline if text.endswith(newline) and not out.endswith(newline) else out
 
 
 def with_base(text: str, line: str) -> str:
     lines, newline = body.lines_of(text)
-    free = body.unfenced(lines)
-    held = next((index for index in free if OWNER_LINE.fullmatch(lines[index])), None)
-    if held is None or any(BASE_LINE.fullmatch(lines[index]) for index in free):
-        return with_line(text, BASE_LINE, line)
+    head = body.preamble(lines)
+    held = next((index for index in head if fields.OWNER.fullmatch(lines[index])), None)
+    if held is None or any(fields.BASE.fullmatch(lines[index]) for index in head):
+        return with_line(text, fields.BASE, line)
     lines.insert(held, line)
     return newline.join(lines)
 
@@ -793,9 +784,10 @@ def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
 def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = False) -> str:
     """Puts line after the list opening text, or where first ahead of that list,
     else ahead of the text.
-    Text already holding a line the pattern matches stays unchanged."""
+    Text already holding a line the pattern matches, ahead of its first heading
+    or where first as its first line, stays unchanged."""
     lines, newline = body.lines_of(text)
-    scanned = [0] if first else body.unfenced(lines)
+    scanned = [0] if first else body.preamble(lines)
     if any(pattern.fullmatch(lines[index]) for index in scanned):
         return text
     if lines and TOP_ITEM.match(lines[0]):
@@ -816,10 +808,10 @@ def epic_line(session: provider.Session, repo: str, epic: tuple[str, int] | None
     if epic is None:
         return []
     if epic[0].lower() == repo.lower():
-        return [f"- Epic: #{epic[1]}"]
+        return [fields.epic_line(f"#{epic[1]}")]
     if session.public(repo) and not session.public(epic[0]):
         return []
-    return [f"- Epic: {epic[0]}#{epic[1]}"]
+    return [fields.epic_line(f"{epic[0]}#{epic[1]}")]
 
 
 class Based:
@@ -895,15 +887,14 @@ class Based:
                 found = issues.feature(base, issue.repo)
             except Failure:
                 found = None
-            text = f"#{found.number}" if found else f"`{base}`"
-            line = f"- Base: {text}"
+            line = fields.base_line(found.number if found else base)
             if issues.session.edit_body(
                 issue.repo, issue.number, lambda held: with_base(held, line), claim=self.take
             ):
-                print(f"{issue.reference} Base: {text}", flush=True)
+                print(f"{issue.reference} {line[2:]}", flush=True)
         except provider.HostError as error:
             print(
-                f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`",
+                f"{issue.reference}: its Base line went unwritten: {error}; add {fields.base_line(base)}",
                 flush=True,
             )
 
@@ -996,11 +987,11 @@ def open_pull(
     patch = membership.patch_pull(session, lineless, head)
     if patch is not None:
         if issue is not None and patch.state in ("open", "draft"):
-            line = f"- Closes #{issue.number}"
+            line = fields.closes_line(issue.number)
             if session.edit_body(
                 own,
                 patch.number,
-                lambda text: with_line(text, membership.CLOSES_LINE, line, first=True),
+                lambda text: with_line(text, fields.CLOSES, line, first=True),
             ):
                 print(f"{patch.reference} Closes #{issue.number}", flush=True)
         return None
@@ -1023,7 +1014,7 @@ def open_pull(
     title = f"{branch.partition('/')[0]}: {title}"
     found = epic_of(session, issue) if issue is not None else (opening.epic if opening else None)
     lines = [
-        *([f"- Closes #{issue.number}"] if issue is not None else []),
+        *([fields.closes_line(issue.number)] if issue is not None else []),
         *epic_line(session, own, found),
     ]
     milestone = next(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import textwrap
 
@@ -81,6 +82,11 @@ def unfenced(lines: list[str]) -> list[int]:
         else:
             out.append(index)
     return out
+
+
+def preamble(lines: list[str]) -> list[int]:
+    """The indexes of the lines outside a fence ahead of the first # or ## heading."""
+    return list(itertools.takewhile(lambda index: not HEADING.match(lines[index]), unfenced(lines)))
 
 
 def sections(lines: list[str]) -> list[int]:

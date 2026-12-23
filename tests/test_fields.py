@@ -100,5 +100,35 @@ class WaitsForTest(unittest.TestCase):
         self.assertEqual(fields.waits_for(lines), ["", "none", "`repo#12.1`"])
 
 
+class HeaderLineTest(unittest.TestCase):
+    def test_each_header_line_reads_back_what_wrote_it(self) -> None:
+        for line, found, value in (
+            (fields.owner_line("agents[bot]"), fields.owner_in, "agents[bot]"),
+            (fields.base_line("feat/x"), fields.base_in, "feat/x"),
+            (fields.base_line(17), fields.base_in, "#17"),
+            (fields.closes_line(17), fields.closes_in, "#17"),
+            (fields.epic_line("owner/repo#17"), fields.epic_in, "owner/repo#17"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(found(line), value)
+
+    def test_a_base_value_bare_or_outside_its_form_reads_as_written(self) -> None:
+        for value in ("main", "#17", "main, after #12", "`main` (merge order)", ""):
+            with self.subTest(value=value):
+                self.assertEqual(fields.base_in(f"- Base: {value}"), value)
+
+    def test_an_owner_of_a_login_and_a_session_reads_whole(self) -> None:
+        self.assertEqual(fields.owner_in("- Owner: `agents[bot]/7`"), "agents[bot]/7")
+
+    def test_an_indented_line_is_no_header_line(self) -> None:
+        for line, found in (
+            ("  - Owner: `x`", fields.owner_in),
+            ("  - Base: main", fields.base_in),
+            ("  - Epic: #17", fields.epic_in),
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(found(line))
+
+
 if __name__ == "__main__":
     unittest.main()

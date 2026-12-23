@@ -121,3 +121,58 @@ def waits_for(lines: list[str]) -> list[str]:
             value.append(further.strip())
         entries += [entry.strip() for entry in " ".join(value).split(",")]
     return entries
+
+
+# Header lines, read ahead of a body's first heading (body.preamble).
+OWNER = re.compile(r"-\s+Owner:\s*`([^`\s]+)`\s*")
+# A value outside its form is read whole, so its reader names it as no branch.
+BASE = re.compile(r"-\s+Base:\s*(.*?)\s*")
+EPIC = re.compile(r"-\s+Epic:\s*(\S+)\s*")
+# A PR body's first line.
+CLOSES = re.compile(r"- Closes (#[0-9]+)\s*")
+# A line anywhere in a milestone's description.
+MILESTONE_EPIC = re.compile(r"Epic:\s*(\S+)\s*")
+
+
+def value_of(pattern: re.Pattern[str], line: str) -> str | None:
+    found = pattern.fullmatch(line)
+    return found[1] if found else None
+
+
+def owner_line(owner: str) -> str:
+    return f"- Owner: `{owner}`"
+
+
+def owner_in(line: str) -> str | None:
+    return value_of(OWNER, line)
+
+
+def base_line(named: str | int) -> str:
+    """named: a feature issue's number, else a branch."""
+    return f"- Base: #{named}" if isinstance(named, int) else f"- Base: `{named}`"
+
+
+def base_in(line: str) -> str | None:
+    """Returns the branch or item as written, without the backticks around the value."""
+    value = value_of(BASE, line)
+    return None if value is None else re.sub(r"^`([^`]*)`$", r"\1", value)
+
+
+def closes_line(number: int) -> str:
+    return f"- Closes #{number}"
+
+
+def closes_in(line: str) -> str | None:
+    return value_of(CLOSES, line)
+
+
+def epic_line(item: str) -> str:
+    return f"- Epic: {item}"
+
+
+def epic_in(line: str) -> str | None:
+    return value_of(EPIC, line)
+
+
+def milestone_epic_in(line: str) -> str | None:
+    return value_of(MILESTONE_EPIC, line)

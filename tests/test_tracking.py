@@ -31,6 +31,7 @@ from hoststub import Reply  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import fields  # noqa: E402
+from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
@@ -1113,21 +1114,27 @@ class TrackingTest(HostCase):
 class BaseLineTest(unittest.TestCase):
     def test_a_base_line_follows_the_list_opening_the_body(self) -> None:
         self.assertEqual(
-            tracking.with_line("- Epic: #33\n\n## Tasks", tracking.BASE_LINE, "- Base: #17"),
+            tracking.with_line("- Epic: #33\n\n## Tasks", fields.BASE, "- Base: #17"),
             "- Epic: #33\n- Base: #17\n\n## Tasks",
         )
 
     def test_a_base_line_opens_a_body_without_a_list(self) -> None:
         self.assertEqual(
-            tracking.with_line("## Tasks\n", tracking.BASE_LINE, "- Base: `feat/x`"),
+            tracking.with_line("## Tasks\n", fields.BASE, "- Base: `feat/x`"),
             "- Base: `feat/x`\n\n## Tasks",
         )
 
     def test_a_body_holding_a_base_line_stays(self) -> None:
         self.assertEqual(
-            tracking.with_line("## Tasks\n\n- Base: #3", tracking.BASE_LINE, "- Base: #17"),
-            "## Tasks\n\n- Base: #3",
+            tracking.with_line("- Base: #3\n\n## Tasks", fields.BASE, "- Base: #17"),
+            "- Base: #3\n\n## Tasks",
         )
+
+    def test_an_owner_or_base_line_under_a_heading_is_text(self) -> None:
+        text = "## repo#18.1 First\n\n- Owner: `x`\n- Base: feat/w"
+        self.assertIsNone(tracking.owner_of(text))
+        self.assertIsNone(plan.base_index(text))
+        self.assertEqual(tracking.with_base(text, "- Base: `main`"), f"- Base: `main`\n\n{text}")
 
 
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
@@ -2506,6 +2513,30 @@ class OwnerLineTest(HostCase):
         self.assertFalse((self.ws / "feat/x").exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=self.primary), "")
         self.assertEqual(self.body(), self.OWNED)
+
+    def test_epc_worktree_add_take_writes_the_owner_line_ahead_of_a_task_section_holding_its_own(
+        self,
+    ) -> None:
+        body = "## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n## repo#18.1 First\n\n- Owner: `x`"
+        self.feature_issue(body=body)
+        self.published()
+        self.add("--take")
+        self.assertEqual(self.body(), "- Owner: `agents[bot]`\n\n" + body)
+
+    def test_epc_worktree_add_takes_a_login_and_session_for_another_owner_than_the_login(
+        self,
+    ) -> None:
+        self.feature_issue(body=self.OWNED.replace("other[bot]", "agents[bot]/7"))
+        run = self.add(ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owned by agents[bot]/7,", run.stderr)
+
+    def test_epc_worktree_add_refuses_a_base_value_outside_its_form_as_no_branch(self) -> None:
+        self.feature_issue(body="- Base: main, after #12\n\n## Tasks")
+        run = self.add(app=False, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("the base main, after #12 names no branch", run.stderr)
+        self.assertFalse((self.ws / "feat/x").exists())
 
     def test_epc_worktree_add_take_rewrites_the_owner_line_to_the_agents_bot(self) -> None:
         self.feature_issue(body=self.OWNED)

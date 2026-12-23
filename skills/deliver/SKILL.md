@@ -29,8 +29,8 @@ A result a subagent reports counts once you, or `epc task finish`, rerun its che
 
 The plan skill sizes scope.
 A patch is a feature of one task, `<repo>#0.1`, and opens no feature issue:
-its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
-`Epic: <owner>/<repo>#<n>` for an epic in another repo.
+its PR is its record, with an `- Epic: #<n>` line where it belongs to an epic,
+`- Epic: <owner>/<repo>#<n>` for an epic in another repo.
 A second task opens its issue with `epc plan add <epic> --pr <pr>`,
 or `epc plan add --backlog --pr <pr>` outside an epic: `<repo>#0.1` becomes `<repo>#<n>.1`,
 finished at its task commit; the next task comes through `epc task add`.
