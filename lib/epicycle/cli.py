@@ -188,7 +188,6 @@ fetched where the workspace lacks it,
 no feature review, or a last round with a defect not ruled
 refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.
-{review}
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 Needs attention ends with `- Nothing: agents are working` and keeps its items,
@@ -211,10 +210,7 @@ An empty --new drops the passage.
 Each file's final newline is left out.
 Files differing only in trailing whitespace refuse.
 A PR takes `epc pr body`."""
-BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
-{review}"""
-REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
-the feature review's, its tasks' reviews' and the epic review's whose reason names the PR."""
+BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
 A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
@@ -222,8 +218,7 @@ A task's record moves to a further comment where it would pass the host's limit.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task.
 --round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
 A ruling is fixed, disputed, stands, refuted, documented, answered or confirmed.
-Documented takes a reason, an epic review's naming a PR; confirmed takes the test or command
-that confirms the fix.
+Documented takes a reason; confirmed takes the test or command that confirms the fix.
 --check records a task's round of a tool's check on its head, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.
 A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
@@ -772,18 +767,14 @@ def parser() -> Root:
         "--new", required=True, metavar="<file>", help="a file with the text in its place"
     )
     repo_option(command, "the issue's repo")
-    command = add_command(
-        pr, "body", "Write a PR's sections", BODY.format(review=REVIEW_FROM_RECORDS)
-    )
+    command = add_command(pr, "body", "Write a PR's sections", BODY)
     command.argument("item", metavar="<pr>", help="the PR")
     command.argument(
         "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
     )
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
-    command = add_command(
-        pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS)
-    )
+    command = add_command(pr, "ready", "Mark a PR ready to merge", READY)
     command.argument("item", metavar="<pr>", help="the PR")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "reply", "Reply to a review comment", REPLY)

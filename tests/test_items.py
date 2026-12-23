@@ -969,13 +969,13 @@ class NeedsTest(WriteCase):
             head="fix/y",
             draft=True,
             body=f"{NEEDS}- [ ] **release.** Which version ships?\n\n## Decisions\n\n- **old.** Kept\n\n"
-            "## Review\n\n- Clean.",
+            "## Notes\n\n- Clean.",
         )
         self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2")
         self.assertEqual(
             self.body(),
             f"{NEEDS}- [x] **release.** Which version ships?\n\n## Decisions\n\n"
-            "- **old.** Kept\n- **release.** Ship 0.2\n\n## Review\n\n- Clean.",
+            "- **old.** Kept\n- **release.** Ship 0.2\n\n## Notes\n\n- Clean.",
         )
 
     def test_epc_pr_needs_refuses_topic_without_an_answer(self) -> None:
@@ -1756,7 +1756,7 @@ class PrBodyTest(WriteCase):
             self.body(),
             OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n",
         )
-        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, no Review\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification\n")
 
     def test_epc_pr_body_writes_a_section_holding_an_epic_or_a_closes_line(self) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
@@ -1777,7 +1777,7 @@ class PrBodyTest(WriteCase):
         )
         self.host.writes.clear()
         run = self.write("## Delivers\n\n- The fix, named.\n")
-        self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers, no Review\n")
+        self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers\n")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_body_keeps_a_decision_an_answered_item_wrote_on_a_rerun_whose_file_omits_it(
@@ -1804,61 +1804,14 @@ class PrBodyTest(WriteCase):
             "## Decisions\n\n- **Scope.** The parser and its tests.\n- **name.** Two words\n",
         )
 
-    def test_epc_pr_body_writes_review_from_the_feature_reviews_rounds_with_each_ruling(
-        self,
-    ) -> None:
-        self.host.pull(
-            REPO, 8, "alice", draft=True, body=OPENING + "\n## Review\n\n- Written by hand.\n"
-        )
-        rounds = [
-            {
-                "ranges": span("a", "b"),
-                "findings": [
-                    {"kind": "defect", "ruling": "fixed", "reason": "the parser checks it"},
-                    {"kind": "suggestion", "ruling": "disputed", "reason": "out of scope"},
-                ],
-            },
-            {
-                "ranges": span("b", "c"),
-                "findings": [
-                    {
-                        "kind": "suggestion",
-                        "size": "lg",
-                        "own": 1,
-                        "at": "lib/a.py:3",
-                        "ruling": "answered",
-                        "reason": "left to the user",
-                    }
-                ],
-            },
-        ]
-        self.host.comment(REPO, 8, "alice", record(*rounds), T1)
-        self.host.comment(
-            REPO, 8, "mallory", record({"ranges": span("c", "d"), "findings": []}), T2
-        )
-        run = self.write(SECTIONS)
-        self.assertEqual(
-            self.body(),
-            OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
-            "## Review\n\n"
-            f"- round 1 (`{'a' * 12}..{'b' * 12}`):\n"
-            "  - F1 defect: fixed: the parser checks it\n"
-            "  - F2 suggestion: disputed: out of scope\n"
-            f"- round 2 (`{'b' * 12}..{'c' * 12}`):\n"
-            "  - F1 suggestion lib/a.py:3: answered: left to the user\n",
-        )
-        self.assertEqual(
-            run.stdout, "owner/repo#8 wrote: Delivers, Verification, Review of 2 rounds\n"
-        )
-
     def test_epc_pr_body_refuses_a_file_holding_a_section_epc_writes_writing_nothing(
         self,
     ) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
-        run = self.write(SECTIONS + "\n## Review\n\n- none\n", ok=False)
+        run = self.write(SECTIONS + "\n## Needs attention\n\n- [ ] x\n", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(f"epc pr body: --file {self.scratch / 'sections.md'} ", run.stderr)
-        self.assertIn("section Review", run.stderr)
+        self.assertIn("section Needs attention", run.stderr)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_body_puts_a_new_decision_into_the_topic_group_topic_names(self) -> None:
@@ -1956,9 +1909,6 @@ class ReadyTest(WriteCase):
             T1,
         )
 
-    def review(self) -> str:
-        return f"\n\n## Review\n\n- round 1 (`{self.sha[:12]}..{self.sha[:12]}`): no findings"
-
     def ready(self, *args: str, ok: bool = True, **env: str) -> subprocess.CompletedProcess[str]:
         run = self.epc("pr", "ready", *args, env={"PATH": self.path, **env})
         if ok:
@@ -2043,9 +1993,7 @@ class ReadyTest(WriteCase):
         self.host.status(REPO, self.sha, "deploy", "success", T1)
         run = self.ready("8", "-R", REPO)
         self.assertFalse(self.draft())
-        self.assertEqual(
-            self.body(), f"{NEEDS}- [x] Choose the name\n\n- Nothing: ready to merge{self.review()}"
-        )
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name\n\n- Nothing: ready to merge")
         self.assertEqual(
             run.stdout.splitlines()[:2],
             ["owner/repo#8 checks passed (build success, deploy success)", "owner/repo#8 ready"],
@@ -2174,12 +2122,10 @@ class ReadyTest(WriteCase):
         self.pull(9, draft=True, body="- Closes #18\n\n## Notes\n\nText.")
         self.ready(f"{REPO}#8")
         self.ready(f"{REPO}#9")
-        self.assertEqual(
-            self.body(), f"- Closes #18\n\n{NEEDS}- Nothing: ready to merge{self.review()}\n"
-        )
+        self.assertEqual(self.body(), f"- Closes #18\n\n{NEEDS}- Nothing: ready to merge\n")
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/9"),
-            f"- Closes #18\n\n{NEEDS}- Nothing: ready to merge\n\n## Notes\n\nText.{self.review()}",
+            f"- Closes #18\n\n{NEEDS}- Nothing: ready to merge\n\n## Notes\n\nText.",
         )
 
     def test_epc_pr_ready_of_a_stacked_pr_names_its_base_pr_in_the_ready_line(self) -> None:
@@ -2202,7 +2148,7 @@ class ReadyTest(WriteCase):
                 self.assertFalse(self.host.pulls[REPO][number]["draft"])
                 self.assertEqual(
                     self.body(f"/repos/{REPO}/issues/{number}"),
-                    f"{NEEDS}{line}{self.review()}\n",
+                    f"{NEEDS}{line}\n",
                 )
                 self.assertIn(
                     f"owner/repo#{number} needs attention: {body.unmarked(line)}\n", run.stdout
@@ -2222,9 +2168,7 @@ class ReadyTest(WriteCase):
         for args in (("--ask", "q", "Which?"), ("--done", "q")):
             run = self.epc("pr", "needs", "41", "-R", REPO, *args, env={"PATH": self.path})
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        ready = (
-            f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: ready to merge (after #40){self.review()}\n"
-        )
+        ready = f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: ready to merge (after #40)\n"
         self.ready("41", "-R", REPO)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
         run = self.ready("41", "-R", REPO)
@@ -2234,7 +2178,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/41"),
-            f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: agents are working{self.review()}\n",
+            f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: agents are working\n",
         )
         run = self.epc(
             "pr", "needs", "41", "-R", REPO, "--ask", "r", "Another", env={"PATH": self.path}
@@ -2242,7 +2186,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/41"),
-            f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another{self.review()}\n",
+            f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n",
         )
 
     def test_epc_pr_ready_of_a_pr_into_main_writes_nothing_ready_to_merge(self) -> None:
@@ -2251,14 +2195,14 @@ class ReadyTest(WriteCase):
         self.ready("41", "-R", REPO)
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/41"),
-            f"{NEEDS}- Nothing: ready to merge{self.review()}\n",
+            f"{NEEDS}- Nothing: ready to merge\n",
         )
 
     def test_epc_pr_ready_writes_the_approval_line_once_on_a_pr_another_account_opened(
         self,
     ) -> None:
         self.pull(8, author="bob", draft=True, body=f"{NEEDS}- Nothing: agents are working\n")
-        approval = f"{NEEDS}- Nothing: ready to approve and merge{self.review()}\n"
+        approval = f"{NEEDS}- Nothing: ready to approve and merge\n"
         run = self.ready(f"{REPO}#8")
         with self.subTest("the line is written and printed"):
             self.assertEqual(self.body(), approval)
@@ -2273,14 +2217,14 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_writes_nothing_ready_to_merge_on_a_pr_the_user_opened(self) -> None:
         self.pull(8, draft=True, body=f"{NEEDS}- Nothing: agents are working\n")
         run = self.ready(f"{REPO}#8")
-        self.assertEqual(self.body(), f"{NEEDS}- Nothing: ready to merge{self.review()}\n")
+        self.assertEqual(self.body(), f"{NEEDS}- Nothing: ready to merge\n")
         self.assertIn("owner/repo#8 needs attention: Nothing: ready to merge\n", run.stdout)
 
     def test_epc_pr_ready_writes_nothing_ready_to_merge_where_the_user_goes_unread(self) -> None:
         self.host.login = "ci[bot]"
         self.pull(8, author="bob", draft=True, body=f"{NEEDS}- Nothing: agents are working\n")
         self.ready(f"{REPO}#8")
-        self.assertEqual(self.body(), f"{NEEDS}- Nothing: ready to merge{self.review()}\n")
+        self.assertEqual(self.body(), f"{NEEDS}- Nothing: ready to merge\n")
 
     def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(
         self,
@@ -3228,16 +3172,9 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
-        self.assertIn("- #13 R1F1: the README states it", self.host.pulls[REPO][13]["body"])
 
-    def test_epc_pr_ready_reads_no_review_section_an_agent_wrote(self) -> None:
+    def test_epc_pr_ready_reads_no_review_record_of_an_author_outside_core(self) -> None:
         head = self.checked()
-        self.host.edit(
-            REPO,
-            13,
-            body=f"- Closes #12\n\n{NEEDS}Nothing.\n\n## Review\n\n"
-            f"- round 1 (`{self.start[:12]}..{head[:12]}`): no findings\n",
-        )
         data = {
             "review": "feature",
             "rounds": [
@@ -3297,16 +3234,10 @@ class ReadyRecordsTest(ReviewCase):
         )
         return self.host.pulls[REPO][13]["body"]
 
-    def body_writes(self) -> list[dict[str, Any]]:
-        return [
-            data
-            for path, data in self.host.writes
-            if path == f"/repos/{REPO}/issues/13" and "body" in data
-        ]
-
-    def test_epc_pr_ready_writes_review_with_a_ruling_recorded_after_epc_pr_body(self) -> None:
+    def test_epc_pr_body_and_epc_pr_ready_leave_a_reviewed_prs_description_without_a_review_section(
+        self,
+    ) -> None:
         self.round(("lg", FINDINGS))
-        self.assertIn("  - F1 defect lib/x.py:3\n", self.pr_body())
         self.epc(
             "review",
             "record",
@@ -3314,64 +3245,12 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 answered: kept\n"),
+            self.file("rulings", "F1 documented: the README states it\n"),
         )
+        self.assertNotIn("## Review", self.pr_body())
         self.checked()
-        self.host.writes.clear()
-        run = self.ready()
-        self.assertEqual(len(self.body_writes()), 1)
-        written = self.host.pulls[REPO][13]["body"]
-        self.assertIn("  - F1 defect lib/x.py:3: answered: kept\n", written)
-        self.assertNotIn("  - F1 defect lib/x.py:3\n", written)
-        self.assertIn(f"{NEEDS}- Nothing: ready to merge\n", written)
-        self.assertIn("owner/repo#13 wrote: Review of 1 round\n", run.stdout)
-
-    def test_epc_pr_ready_writes_review_with_a_round_recorded_after_epc_pr_body(self) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n")
-        )
-        self.assertNotIn("- round 2", self.pr_body())
-        first = self.head("feat/x")
-        fix = self.commit(self.feature, "fix: x", name="fix.txt")
-        self.round()
-        self.checked()
-        self.host.writes.clear()
-        run = self.ready()
-        self.assertEqual(len(self.body_writes()), 1)
-        self.assertIn(
-            f"- round 2 (`{first[:12]}..{fix[:12]}`): no findings\n",
-            self.host.pulls[REPO][13]["body"],
-        )
-        self.assertIn("owner/repo#13 wrote: Review of 2 rounds\n", run.stdout)
-
-    def test_epc_pr_ready_reads_the_feature_reviews_record_once_for_its_gates_and_its_review(
-        self,
-    ) -> None:
-        self.round()
-        self.checked()
-        self.host.requests.clear()
         self.ready()
-        self.assertEqual(
-            sum(
-                path.startswith(f"/repos/{REPO}/issues/13/comments") for path in self.host.requests
-            ),
-            1,
-        )
-
-    def test_epc_pr_ready_keeps_a_review_that_already_matches_the_records_writing_only_the_ready_line(
-        self,
-    ) -> None:
-        self.round()
-        held = self.pr_body()
-        self.checked()
-        self.host.writes.clear()
-        run = self.ready()
-        self.assertEqual(
-            self.body_writes(),
-            [{"body": held.replace("- Nothing: agents are working", "- Nothing: ready to merge")}],
-        )
-        self.assertNotIn("wrote: Review", run.stdout)
+        self.assertNotIn("## Review", self.host.pulls[REPO][13]["body"])
 
     def test_epc_pr_ready_refuses_on_each_held_gate_naming_a_task_worktrees_finish_and_cancel(
         self,
@@ -3383,7 +3262,7 @@ class ReadyRecordsTest(ReviewCase):
         details = self.host.pulls[REPO][13]
         with mock.patch.dict(os.environ, self.host.env()):
             session = provider.session_of(provider.PROVIDERS[0], self.ws)
-            gates, _, _ = items.held(session, session.details(REPO, 13), self.ws)
+            gates, _ = items.held(session, session.details(REPO, 13), self.ws)
         stderr = self.ready_refused()
         with self.subTest("the refusal holds the gates items.held names and no other"):
             self.assertEqual(len(gates), 2, gates)
@@ -3726,10 +3605,6 @@ class SectionsTest(unittest.TestCase):
                 (
                     SECTIONS + "\n## Needs attention\n\n- [ ] x\n",
                     " holds the section Needs attention, which epc writes; drop the section",
-                ),
-                (
-                    SECTIONS + "\n## Review\n\n- none\n",
-                    " holds the section Review, which epc writes; drop the section",
                 ),
                 (
                     "- Epic: #33\n\n" + SECTIONS,

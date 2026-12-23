@@ -33,7 +33,7 @@ EMPTY_AFTER = re.compile(
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
+PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions")
 EMPTY = re.compile(
     "|".join(
         [
@@ -403,8 +403,6 @@ GROUP_END = re.compile(r"</details>\s*")
 DECISION = re.compile(r"[-*+]\s+(.*)")
 # An ordered list entry, which no Decision opens.
 ORDERED = re.compile(r"\d+[.)]\s+.*")
-# A new Decisions section goes before the first task heading or this one.
-REVIEW_HEADING = re.compile(r"##\s+Review\s*")
 
 
 def decision_lines(name: str, text: str) -> list[str]:
@@ -501,11 +499,7 @@ def put_decision(text: str, name: str, held: str, topic: str | None = None) -> s
     if span is None and topic is not None:
         raise ValueError("the Decisions hold no topic group; drop --topic")
     if span is None:
-        heads = [
-            index
-            for index in unfenced(lines)
-            if fields.heading_task(lines[index]) or REVIEW_HEADING.fullmatch(lines[index])
-        ]
+        heads = [index for index in unfenced(lines) if fields.heading_task(lines[index])]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
         return (

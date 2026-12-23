@@ -39,7 +39,6 @@ from .layout import TASK
 from .workspace import git
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from collections.abc import Generator
     from collections.abc import Iterator
     from collections.abc import Sequence
@@ -62,12 +61,6 @@ RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
-# A PR named in a ruling's reason: <owner>/<repo>#<n>, #<n> or a pull URL.
-# A bare #<n> follows no word character and precedes no task id's `.<k>`.
-PULL_NAME = re.compile(
-    r"(?:([\w.-]+/[\w.-]+)#|(?<![\w.-])#)([0-9]+)(?![0-9]|\.[0-9])"
-    r"|https?://[^\s/]+/([\w.-]+/[\w.-]+)/pull/([0-9]+)"
-)
 # The longest comment the host takes, in characters.
 LIMIT = 65536
 SHEET = "### Task reviews"
@@ -1179,14 +1172,6 @@ def unchanged(
     )
 
 
-def names_pulls(reason: str) -> list[tuple[str | None, int]]:
-    """The PRs reason names, each (owner/repo lowered or None for a bare #<n>, number)."""
-    return [
-        ((own or other or "").lower() or None, int(number or other_number))
-        for own, number, other, other_number in PULL_NAME.findall(reason)
-    ]
-
-
 def rule(
     ws: layout.Workspace,
     review: Review,
@@ -1219,11 +1204,6 @@ def rule(
                 f"round {number} of the {review.label} holds {listed}, no F{finding}; run "
                 f"`epc review record {review.item} --round {number} --file <rulings>`"
             )
-        if ruling == "documented" and review.key == "epic" and not names_pulls(reason):
-            raise Failure(
-                f"--file: F{finding} documented names no PR in its reason; an epic review's documented "
-                "ruling names the PR that states the ruling: write F<n> documented: <reason naming #<n>>"
-            )
         held[finding - 1].update(ruling=ruling, reason=reason)
 
 
@@ -1249,16 +1229,15 @@ def epic_decisions(session: provider.Session, item: provider.Details) -> list[st
         return ["", str(error)]
 
 
-def round_lines(rounds: list[dict[str, Any]], text: str | None = None, item: str = "") -> list[str]:
+def round_lines(rounds: list[dict[str, Any]], text: str | None = None) -> list[str]:
     """A line per round of a review, each finding and its ruling indented under it.
-    text, the record's comment, adds the last round's finding text.
-    item opens each line: a list marker, then the ranges in backticks."""
+    text, the record's comment, adds the last round's finding text."""
     texts = last_texts(text, rounds) if rounds and text is not None else []
     out = []
     for number, held in enumerate(rounds, 1):
-        spans = ranges(held) if item else ranges(held).replace("`", "")
+        spans = ranges(held).replace("`", "")
         out.append(
-            f"{item}round {number} ({spans}):"
+            f"round {number} ({spans}):"
             + (
                 f" check `{held['check']}`"
                 if held.get("check")
@@ -1268,7 +1247,7 @@ def round_lines(rounds: list[dict[str, Any]], text: str | None = None, item: str
             )
         )
         for at, finding in enumerate(held["findings"], 1):
-            out.append(f"  {item}{finding_line(at, finding)}")
+            out.append(f"  {finding_line(at, finding)}")
             if texts and number == len(rounds):
                 out += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
     return out
@@ -1413,57 +1392,6 @@ def unreviewed(
     return out
 
 
-def documented(
-    session: provider.Session, pull: provider.Details, rounds: list[dict[str, Any]], cwd: str | Path
-) -> list[str]:
-    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`;
-    item is `#<n>`, or `<owner>/<repo>#<n>` in another repo.
-    The findings come from the feature review (rounds), its task reviews,
-    and the epic review where the reason names the PR."""
-    out = []
-
-    def named(held: provider.Details) -> str:
-        return f"#{held.number}" if held.repo.lower() == pull.repo.lower() else held.reference
-
-    def listed(
-        item: str, rounds: list[dict[str, Any]], names: Callable[[str], bool] | None = None
-    ) -> None:
-        for number, held in enumerate(rounds, 1):
-            for at, finding in enumerate(held["findings"], 1):
-                reason = finding.get("reason") or ""
-                if finding.get("ruling") == "documented" and (names is None or names(reason)):
-                    out.append(f"- {item} R{number}F{at}: {reason}")
-
-    listed(named(pull), rounds)
-    holder = items.decision_holder(session, pull)
-    if holder is not pull:
-        records = {}
-        for comment, data in comments(Review(session, holder, "feature", "")):
-            held = sheet_of(data, comment.get("body") or "")
-            if held:
-                records.update(held[0])
-            elif valid(data) and TASK.fullmatch(str(data.get("review"))):
-                records[data["review"]] = data
-        for task in sorted(records, key=task_order):
-            listed(task, records[task]["rounds"])
-    found = tracking.epic_of(session, holder)
-    if found:
-        try:
-            issue = epic.epic_issue(session, *found)
-        except epic.Misdirected:
-            return out
-        _, data, _ = held_record(Review(session, issue, "epic", ""))
-
-        def names(reason: str) -> bool:
-            return any(
-                number == pull.number and (own or issue.repo.lower()) == pull.repo.lower()
-                for own, number in names_pulls(reason)
-            )
-
-        listed(named(issue), data["rounds"] if data else [], names)
-    return out
-
-
 def feature_rounds(session: provider.Session, pull: provider.Details) -> list[dict[str, Any]]:
     _, data, _ = held_record(Review(session, pull, "feature", pull.reference))
     return data["rounds"] if data else []
@@ -1505,11 +1433,8 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
 
 
-def ready_gates(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """(gates, rounds): the unmet gates of epc pr ready on pull, each naming its fix,
-    and the feature review's rounds they read.
+def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Path) -> list[str]:
+    """The unmet gates of epc pr ready on pull, each naming its fix.
     The gates read epc's records and pull's head commit:
     marked blocks as the kit holds them (block_gate); check.pr passed on the head;
     the feature review's last round holds no defect ruled outside PASSING;
@@ -1582,7 +1507,7 @@ def ready_gates(
     if not rounds:
         return held + [
             f"no feature review round: run `epc review record {item} {flags('feature')}`"
-        ], rounds
+        ]
     record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review"
     left = defects_left(rounds)
@@ -1604,4 +1529,4 @@ def ready_gates(
         found = unreviewed(ws, pull, primary, reviewed)
         if found:
             held.append(f"commits past {last}: {', '.join(found)}: run `{record}`")
-    return held, rounds
+    return held
