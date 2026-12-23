@@ -95,7 +95,8 @@ each title's form and a feature's fields.
 - Issue types Epic and Feature where the host offers them;
   else the epic's title opens with `Epic <nn>:`.
 
-- An open question is an issue in the milestone, from `templates/question.md.tmpl`.
+- An open question is an issue from `templates/question.md.tmpl`,
+  in the milestone of its epic where it has one.
 
 - A decision lives in the narrowest issue it governs.
   It holds its outcome, reason, evidence and alternatives.
@@ -105,7 +106,8 @@ each title's form and a feature's fields.
 
 1. Make a new epic's issue from the planner's epic file,
    and its milestone in each repo the epic changes, with `gh`.
-   Post each question file in its repo's milestone of the epic with `gh issue create`.
+   Post each question file with `gh issue create`,
+   in its repo's milestone of the epic where the question belongs to one.
 2. `epc plan add <epic> <file>...` posts the feature files in merge order,
    each in the repo its task ids name, in that repo's milestone of the epic,
    as its sub-issues; `--before <item>` places them ahead of a sub-issue.

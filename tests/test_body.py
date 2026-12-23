@@ -50,6 +50,18 @@ class BodyTest(unittest.TestCase):
             body.put_marked(text, MARK, "new"), f"```\n{MARK}\n```\n{MARK}\nnew\n{MARK}"
         )
 
+    def test_an_item_on_a_body_opening_with_a_marked_part_stays_once_the_part_is_replaced(
+        self,
+    ) -> None:
+        for gap in ("", "\n"):
+            with self.subTest(gap=gap):
+                held = body.put_need(f"{MARK}\n{gap}## A\n\na\n{MARK}\n\n## B\n", "N", "text")
+                self.assertEqual(
+                    body.put_marked(held, MARK, "## A\n\nnew"),
+                    "## Needs attention\n\n- [ ] **N.** text\n\n"
+                    f"{MARK}\n## A\n\nnew\n{MARK}\n\n## B\n",
+                )
+
     def test_an_empty_body_gains_the_marked_text_alone(self) -> None:
         self.assertEqual(body.put_marked("", MARK, "x"), f"{MARK}\nx\n{MARK}")
 
