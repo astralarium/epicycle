@@ -193,7 +193,7 @@ HELD = (
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
 # Seconds the last complete line of epc lock's stderr waits before it shows.
-# A refusal's line, from a launcher that exits at once, then shows in the failure alone.
+# A refusal's line, from a launcher that exits at once, then shows only in the failure.
 HOLD = 0.2
 DRAIN = 1.0
 # Maps each signal that ends epc while it runs epc lock
@@ -1219,7 +1219,7 @@ def landed_refs(
     """(the refs holding the commits of a finished worktree, how to name them):
     for a task its feature branch; for a feature the branch it merges into and its base,
     where an unset base reads as the default branch.
-    remote_base: the base as origin alone holds it, in a repo with an origin."""
+    remote_base: the base only as held on origin, in a repo with an origin."""
     if task is not None:
         if not has_ref(primary, f"refs/heads/{feature}"):
             raise Failure(f"{repo} holds no branch {feature}, the feature of task {task}")
@@ -1500,7 +1500,7 @@ def ending(
     Covers each task folder holding a worktree of repo other than a peer, with its peers,
     and repo's feature worktree, with the feature folder's peers
     where no other repo's feature worktree stays there.
-    With task, covers that task's folder alone.
+    With task, covers only that task's folder.
     Refuses a worktree of repo, or of one of those task folders other than a peer,
     holding another branch than its own.
     rerun: the command to run again."""
@@ -2152,7 +2152,7 @@ def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Confi
 
 def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> None:
     """Runs check.<kind>, "feature" or "pr", in the machine's check turn.
-    Warns where the checkout holds no check, and names a check.pr it alone lacks.
+    Warns where the checkout holds no check, or, for "pr", holds others and no check.pr.
     A failing check raises CheckFailed."""
     commands = commands_at(ws, repo, checkout)
     command = commands.check_pr if kind == "pr" else commands.check_feature
@@ -2380,7 +2380,7 @@ class Writer:
     def push_env(self, cwd: str | Path) -> dict[str, str]:
         """Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
         the URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it;
-        the token, its helper alone among the credential helpers of the URL's host;
+        the token, through the only credential helper left for the URL's host;
         the URL's extra headers, emptied.
         Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first,
         then one whose token goes unread."""
@@ -3114,7 +3114,7 @@ def merge(
         raise Failure("--clean-only takes a new merge, not --continue or --abort")
     if resume or abort:
         if base is not None or repos:
-            raise Failure(f"--{'continue' if resume else 'abort'} takes the feature branch alone")
+            raise Failure(f"--{'continue' if resume else 'abort'} takes only the feature branch")
         if abort:
             return abort_merge(ws, feature)
         repo = task_repo(ws, feature, MERGE_TASK)
@@ -3432,7 +3432,7 @@ def land_merge(
     if len(commits) > 1:
         assert merged is not None
         raise Failure(
-            f"{branch} holds {len(commits)} commits on {feature}, which takes the merge commit alone; run "
+            f"{branch} holds {len(commits)} commits on {feature}, which takes only the merge commit; run "
             f"`git -C {shlex.quote(str(checkout))} reset --soft {merged[:12]} && "
             f"git -C {shlex.quote(str(checkout))} commit --amend --no-edit`"
         )

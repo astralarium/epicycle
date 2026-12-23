@@ -3,7 +3,7 @@
 # --full adds package tests.
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
 # marked blocks and lint on those paths, and no test.
-# Deletions alone lint the whole kit.
+# A commit that only deletes files lints the whole kit.
 # The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
 # Beside staged paths, it names the tracked files whose changes the commit leaves out.
@@ -52,7 +52,7 @@ report() {
   fi
 }
 
-# git diff through the index of the commit. GIT_INDEX_FILE is set for this command alone:
+# git diff through the index of the commit. GIT_INDEX_FILE is set only for this command:
 # a git command in another repository would write into that index.
 index_diff() {
   if [ -n "$index" ]; then

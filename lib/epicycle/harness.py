@@ -633,19 +633,19 @@ class Harness:
         self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
 
-    def holds_conventions(self) -> bool:
+    def holds_core(self) -> bool:
         for _, primary in self.primaries():
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
             except config.ConfigError:
                 continue
-            if any(block.name == check.CONVENTIONS for block in found):
+            if any(block.name == check.CORE for block in found):
                 return True
         return False
 
     def block_text(self, held: set[str], current: set[str]) -> str:
         """The workspace block: the kit's text,
-        then an import of the kit tree's conventions block
+        then an import of the kit tree's core block
         where no repo's primary AGENTS.md holds it, then an import of each repo's primary AGENTS.md,
         present or not, each unmanaged repo's followed by its conventions note, present or not.
         A repo whose primary checkout is missing keeps the note import the block holds;
@@ -655,12 +655,8 @@ class Harness:
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
             encoding="utf-8"
         )
-        conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
-        imports = (
-            [f"@{self.rel(conventions)}"]
-            if conventions.is_file() and not self.holds_conventions()
-            else []
-        )
+        core = self.tree / "blocks" / f"{check.CORE}.md"
+        imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             imports.append(f"@{self.rel(primary / AGENTS_MD)}")

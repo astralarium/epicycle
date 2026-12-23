@@ -23,8 +23,10 @@ and write a research report or a plan to a file in the session scratchpad.
 A plan holds, in order:
 
 1. Its research, in the parts of a research report.
-2. Foundational changes, each marked "before the next release"
-   where it is a `!` change to the consumer interface, else "after".
+2. Foundational changes, each marked `!`
+   where it breaks an interface others depend on, as `AGENTS.md` defines `!`.
+   Where `AGENTS.md` names the project's releases,
+   a `!` change is also marked "before the next release", and any other "after".
 3. Features with tasks.
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
@@ -71,7 +73,7 @@ A plan holds, in order:
 
    - Another orchestrator's `epc task edit` shows in no state the host holds:
      weigh that when you pick a point in a feature another orchestrator owns.
-4. Open questions: the user's decisions alone, each with a recommendation.
+4. Open questions: only the user's decisions, each with a recommendation.
 
 ## Issue files
 
@@ -80,10 +82,9 @@ write one file per issue to the folder the brief names: the title line, a blank 
 
 - A body stands alone: it names no plan file or section.
 - A feature file is one repo; it numbers its tasks `<repo>#N.1`, `<repo>#N.2` and on.
-- A task carrying a foundational change holds its mark,
-  before or after the next release, in its Interface field.
+- A task carrying a foundational change holds the change's marks in its Interface field.
 - A Base naming a sibling feature names it by its branch.
-- A feature file holds its `Depends on`, an entry naming a sibling feature by its branch alone.
+- A feature file holds its `Depends on`, an entry naming a sibling feature only by its branch.
 - A feature file names a task of a sibling feature
   planned in the same pass `` `<branch>` task <k> ``.
 - Each of the user's answers is a Decision on the narrowest issue it governs,
@@ -93,7 +94,7 @@ write one file per issue to the folder the brief names: the title line, a blank 
 ## Re-judgement
 
 Given a feature, its `Depends on` and a change to a feature it names,
-write the Decision's text alone to the file the brief names,
+write only the Decision's text to the file the brief names,
 each entry confirmed or changed and judged through the named feature's last task.
 Return each task of the feature the change makes wrong.
 

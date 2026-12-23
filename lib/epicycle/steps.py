@@ -122,8 +122,7 @@ class Feature:
 class Epic:
     """An open epic: its issue, its sub-issues and its open PRs in merge order.
 
-    found    sub-issue key -> the PRs of its feature
-    patches  the open PRs naming the epic that no feature claims
+    places  the merge order in the parts epic.places returns
     """
 
     def __init__(
@@ -134,14 +133,9 @@ class Epic:
         found: dict[tuple[str, int], list[provider.Details]],
         patches: list[provider.Details],
     ) -> None:
-        self.session, self.issue, self.subs, self.found, self.patches = (
-            session,
-            issue,
-            subs,
-            found,
-            patches,
-        )
-        self.pulls = epic.ordered(found, subs, patches)
+        self.session, self.issue, self.subs = session, issue, subs
+        self.places = epic.places(session, found, subs, patches)
+        self.pulls = [pull for part in self.places for pull in part]
 
     def contains(self, pull: provider.Details) -> bool:
         return any(held.key == pull.key for held in self.pulls)
@@ -218,7 +212,7 @@ class Reading:
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         With the agents' app, a feature issue's Owner line names the bot,
-        a patch's PR alone holds it;
+        and only an open PR holds a patch;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
         pulls = sorted(
@@ -299,12 +293,12 @@ class Reading:
         return Epic(session, issue, subs, found, patches)
 
 
-def listed_merges(text: str) -> list[str]:
-    """The entries of the Merge next list in the lists of an epic's body."""
+def listed_pulls(text: str) -> list[str]:
+    """The entries of the Open PRs list in the lists of an epic's body."""
     out, inside = [], False
     for line in (body.marked(text, epic.MARKER) or "").replace("\r\n", "\n").split("\n"):
         if body.HEADING.match(line):
-            inside = line.lstrip("#").strip() == "Merge next"
+            inside = line.lstrip("#").strip() == "Open PRs"
         elif inside and line.startswith("- "):
             out.append(line[2:].strip())
     return out
@@ -315,11 +309,11 @@ def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
         Step(
             REFRESH,
             held.issue.reference,
-            "its Merge next list differs from its open PRs",
+            "its Open PRs list differs from its open PRs",
             ["epic", "refresh", items.fix_item(held.issue, ws.root)],
         )
         for held in epics
-        if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)
+        if listed_pulls(held.issue.body) != epic.open_pr_lines(held.session, held.issue, held.pulls)
     ]
 
 
@@ -331,7 +325,8 @@ def ready_ahead(
     feature: Feature, epics: list[Epic], pulls: list[provider.Details]
 ) -> list[provider.Details]:
     """The ready PRs of the feature's repo ahead of it in the merge order of its epic:
-    for a PR its place in the order, else its feature issue's place among the epic's sub-issues."""
+    for a PR its place in the order, else its feature issue's place.
+    A PR based on the feature's branch is left out: sub-issue order may hold a child first."""
     for held in epics:
         if feature.pull is not None and held.contains(feature.pull):
             at = [pull.key for pull in held.pulls].index(feature.pull.key)
@@ -342,13 +337,15 @@ def ready_ahead(
             and feature.issue.key in (sub.key for sub in held.subs)
         ):
             place = [sub.key for sub in held.subs].index(feature.issue.key)
-            before = [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
+            before = [pull for part in held.places[: place + 1] for pull in part]
         else:
             continue
         return [
             pull
             for pull in before
-            if pull.state == READY and pull.repo.lower() == feature.own.lower()
+            if pull.state == READY
+            and pull.repo.lower() == feature.own.lower()
+            and pull.base != feature.branch
         ]
     return []
 

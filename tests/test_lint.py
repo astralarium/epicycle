@@ -753,7 +753,6 @@ class ToolVersionTest(unittest.TestCase):
                 "test_lint.ToolTest",
                 "test_lint.TypeTest",
                 "test_lint.ProseTest",
-                "test_lint.KitLintTest",
             ],
             cwd=ROOT / "tests",
             env=env,
@@ -764,17 +763,6 @@ class ToolVersionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped 'KIT_LINT=skip'", result.stderr)
         self.assertNotIn("... ok", result.stderr)
-
-
-@unittest.skipIf(SKIPPED, "KIT_LINT=skip")
-class KitLintTest(unittest.TestCase):
-    def test_the_lint_passes_the_kit(self) -> None:
-        result = subprocess.run(
-            [sys.executable, "-B", str(LINT)], cwd=ROOT, capture_output=True, text=True, timeout=300
-        )
-        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
-        for line in result.stdout.splitlines():
-            self.assertTrue(line.startswith("suggestion: "), line)
 
 
 if __name__ == "__main__":

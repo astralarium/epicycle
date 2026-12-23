@@ -23,7 +23,7 @@ and scratch files go in a `mktemp -d` folder.
   a feature or an epic through `epc review view <n>`:
   its current text, range, rulings and Decisions are the plan.
   A patch's brief carries its plan: its goal and acceptance tests.
-- Explore the code alone; trust only what you verify.
+- Explore the code yourself; trust only what you verify.
   Run the verify skill's Quick runs direct, falling back to the tests the range touches,
   to substantiate a finding; run each suite-wide run under `epc check` or `epc lock`,
   and leave the whole check to the finish.
@@ -36,7 +36,7 @@ and scratch files go in a `mktemp -d` folder.
   viewed as the verify skill's Golden file at a revision sets out.
 - A fix review checks the fixes: each defect fixed, nothing regressed.
   It raises nothing new.
-- A resolution review reviews the conflict resolutions alone.
+- A resolution review reviews only the conflict resolutions.
 - Raise no nits.
 
 ## Findings
@@ -79,7 +79,7 @@ but consider if simpler fixes are better.
 
 Given an epic's feature issues in place of a commit range,
 review them against the code at their base, the host's API and the epic's Decisions.
-Read the host's API through `gh api` GET requests alone; write nothing to the host.
+Read the host's API only through `gh api` GET requests; write nothing to the host.
 These findings take the place of the Findings lists, and the review runs no check.
 
 **Defects**:
@@ -91,9 +91,10 @@ These findings take the place of the Findings lists, and the review runs no chec
   or the absence of a removed flag, command, output line or write,
   except for user data a command now keeps;
 - a task that needs files outside its list, or work a later task holds;
-- a change to the consumer interface without `!`,
-  or a `!` on a change that leaves the interface alone;
-- a foundational change whose task's Interface field doesn't say
+- a breaking change to an interface others depend on without `!`,
+  or a `!` on a change that breaks none, as `AGENTS.md` defines `!`;
+- where `AGENTS.md` names the project's releases,
+  a foundational change whose task's Interface field doesn't say
   whether it lands before or after the next release;
 - a `Depends on` that misses an open feature whose work the feature uses or would redo;
 - a `Depends on` entry that sets a wait without giving the reason;

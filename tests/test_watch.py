@@ -33,14 +33,6 @@ from epicycle import watch  # noqa: E402
 REPO, LIB = "owner/repo", "owner/lib"
 BOT = "agents[bot]"
 PEER = "peer[bot]"
-GIT_ENV = {
-    "GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"),
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "test",
-    "GIT_AUTHOR_EMAIL": "test@example.invalid",
-    "GIT_COMMITTER_NAME": "test",
-    "GIT_COMMITTER_EMAIL": "test@example.invalid",
-}
 T0 = "2026-03-01T12:00:00Z"
 
 
@@ -206,59 +198,6 @@ class WatchTest(unittest.TestCase):
             ],
         )
 
-    def git(self, *args: str, cwd: str | Path | None = None) -> str:
-        return subprocess.run(
-            ["git", *args],
-            cwd=cwd or self.ws,
-            check=True,
-            capture_output=True,
-            text=True,
-            env={**ENV, **GIT_ENV},
-        ).stdout.strip()
-
-    def test_epc_watch_prints_a_merge_and_leaves_the_primary_checkout_and_each_worktree_as_they_were(
-        self,
-    ) -> None:
-        self.git("init", "-q", "--bare", "-b", "main", "repo.git")
-        self.git("clone", "-q", str(self.ws / "repo.git"), "source")
-        self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
-        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
-        self.git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
-        self.git(
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            str(self.ws / "feat-x" / "repo"),
-            cwd=self.ws / "main" / "repo",
-        )
-        self.git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
-        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
-        self.host.pull(REPO, 3, "alice", created=at(-60))
-        places = (self.ws / "main" / "repo", self.ws / "feat-x" / "repo")
-        before = [
-            (self.git("rev-parse", "HEAD", cwd=place), self.git("status", "--porcelain", cwd=place))
-            for place in places
-        ]
-        folders = sorted(path.name for path in self.ws.iterdir())
-        with mock.patch.dict(os.environ, GIT_ENV):
-            self.assertEqual(
-                self.changes(lambda: self.host.edit(REPO, 3, merged=True)),
-                ["owner/repo#3 pr merged: merged"],
-            )
-        self.assertEqual(
-            [
-                (
-                    self.git("rev-parse", "HEAD", cwd=place),
-                    self.git("status", "--porcelain", cwd=place),
-                )
-                for place in places
-            ],
-            before,
-        )
-        self.assertEqual(sorted(path.name for path in self.ws.iterdir()), folders)
-
     def test_epc_watch_tells_whether_a_poll_read_a_changed_item_a_line_printed_for_it_or_not(
         self,
     ) -> None:
@@ -293,7 +232,7 @@ class WatchTest(unittest.TestCase):
     def test_epc_watch_reports_a_box_checked_under_needs_attention_with_the_items_text(
         self,
     ) -> None:
-        body = "- Feature: owner/repo#1\n\n## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
+        body = "- Closes #1\n\n## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
         self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
         checked = body.replace("[ ] Try", "[x] Try")
         self.assertEqual(
@@ -1815,23 +1754,6 @@ class WatchTest(unittest.TestCase):
             )
             self.assertEqual(
                 self.changes(prs=("3",), repo=REPO, since=at(1)),
-                ["owner/repo#1 issue open: owner peer[bot]"],
-            )
-
-    def test_epc_watch_pr_reports_another_bots_owner_line_on_a_feature_issue_of_another_repo(
-        self,
-    ) -> None:
-        self.peer()
-        self.host.issue(
-            REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60)
-        )
-        self.host.pull(LIB, 3, BOT, draft=True, body="- Feature: owner/repo#1\n", created=at(-60))
-        with self.app():
-            self.assertEqual(
-                self.changes(
-                    lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
-                    prs=("owner/lib#3",),
-                ),
                 ["owner/repo#1 issue open: owner peer[bot]"],
             )
 

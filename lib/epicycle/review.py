@@ -46,26 +46,18 @@ if TYPE_CHECKING:
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A finding's opening line: number, kind, location.
 OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
-EARLIER_OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+.*)?")
-# A line reading like an opener of another kind.
-PROSE = re.compile(r"F[0-9]+\s+\S.*")
+# A line reading like an opener: number, word, then nothing, a location,
+# or a location with a line number and any text.
+BARE = re.compile(
+    r"(F[0-9]+)\s+([A-Za-z-]+):?"
+    r"(?:\s+\S+:[0-9].*|\s+(?:\S*(?:/|\.[A-Za-z])\S*|#[0-9]+(?:\s+\S+)?)(?:\s+Claim:.*)?)?"
+)
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
-EARLIER_COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings line: finding number, ruling, reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
 RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
-EARLIER = {
-    "senior": "lg",
-    "worker": "md",
-    "blocking": "defect",
-    "advisory": "suggestion",
-    "declined": "disputed",
-    "upheld": "stands",
-    "overruled": "refuted",
-    "the user's": "answered",
-}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
@@ -150,21 +142,6 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
-    wrong = []
-    for index in outside:
-        text = lines[index].strip()
-        match = EARLIER_OPENER.fullmatch(text)
-        if match:
-            wrong.append(
-                f"`{text}` opens a finding of no kind; open it F{match.group(1)} defect or "
-                f"F{match.group(1)} suggestion"
-            )
-        elif EARLIER_COUNTS.fullmatch(text):
-            wrong.append(
-                f"`{text}` is no closing line; end the output `Defects: n, suggestions: m`"
-            )
-    if wrong:
-        raise Failure(f"{flag}: {'; '.join(wrong)}")
     ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
     if not ends:
         inside = [
@@ -180,6 +157,16 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     end = ends[-1]
     openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
     openers = [(index, match) for index, match in openers if match]
+    first = openers[0][0] if openers else end
+    for index in outside:
+        stray = lines[index].strip()
+        match = BARE.fullmatch(stray)
+        if index < first and match and match.group(2) not in KINDS + RULINGS:
+            number = match.group(1)
+            raise Failure(
+                f"{flag}: `{stray}` opens a finding of no kind; open it {number} defect or "
+                f"{number} suggestion"
+            )
     out = []
     for at, (start, match) in enumerate(openers):
         number = int(match.group(1))
@@ -226,19 +213,9 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
             for count, kind in zip(held, KINDS)
         ):
             raise fenced(flag, lines, inside[0][0])
-        opened = {index for index, _ in openers}
-        stray = next(
-            (
-                lines[index].strip()
-                for index in outside
-                if index < end and index not in opened and PROSE.fullmatch(lines[index].strip())
-            ),
-            None,
-        )
-        named = f"; `{stray}` opens no finding" if stray else ""
         raise Failure(
             f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and holds {held[0]} and "
-            f"{held[1]}{named}; open each finding F<n> defect or F<n> suggestion"
+            f"{held[1]}; open each finding F<n> defect or F<n> suggestion"
         )
     return out
 
@@ -304,38 +281,10 @@ def valid(data: object) -> bool:
             for span in held["ranges"]
         )
         and all(
-            isinstance(found, dict)
-            and isinstance(found.get("kind"), str)
-            and (found["kind"] in KINDS or EARLIER.get(found["kind"]) in KINDS)
-            for found in held["findings"]
+            isinstance(found, dict) and found.get("kind") in KINDS for found in held["findings"]
         )
         for held in rounds
     )
-
-
-def modern(data: object) -> object:
-    """Returns data with the old finding words and the tier field rewritten to the current
-    ones; other fields stay."""
-
-    def word(value: object) -> object:
-        return EARLIER.get(value, value) if isinstance(value, str) else value
-
-    def current(record: object) -> None:
-        if isinstance(record, dict) and isinstance(record.get("rounds"), list) and valid(record):
-            for held in record["rounds"]:
-                for found in held["findings"]:
-                    found["kind"] = word(found["kind"])
-                    if "ruling" in found:
-                        found["ruling"] = word(found["ruling"])
-                    if "tier" in found:
-                        found["size"] = word(found.pop("tier"))
-
-    if isinstance(data, dict):
-        current(data)
-        if isinstance(data.get("tasks"), dict):
-            for record in data["tasks"].values():
-                current(record)
-    return data
 
 
 @dataclass
@@ -378,7 +327,7 @@ def comments(review: Review) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
         try:
-            data = modern(json.loads(match.group(1)))
+            data = json.loads(match.group(1))
         except ValueError:
             continue
         if isinstance(data, dict):
@@ -438,15 +387,9 @@ def last_texts(text: str, rounds: list[dict[str, Any]]) -> list[str]:
     outside = body.unfenced(lines)
     out = []
     for number, finding in enumerate(rounds[-1]["findings"], 1):
-        openers = tuple(
-            f"**F{number} {word}**"
-            for word in (
-                finding["kind"],
-                *(old for old, new in EARLIER.items() if new == finding["kind"]),
-            )
-        )
+        opener = f"**F{number} {finding['kind']}**"
         at = next(
-            (index for index in outside if index > at and lines[index].startswith(openers)),
+            (index for index in outside if index > at and lines[index].startswith(opener)),
             len(lines),
         )
         index = at + 1
@@ -557,7 +500,7 @@ def shown(title: str, rounds: list[dict[str, Any]], texts: list[str]) -> str:
 
 
 def bounded(review: Review, text: str, paths: Sequence[str | Path], rerun: str) -> str:
-    """text, a comment holding review's record alone.
+    """text, a comment holding only review's record.
     Refuses text past the host's LIMIT; names the files at paths and the command to run again."""
     if len(text) > LIMIT:
         raise Failure(
@@ -603,7 +546,7 @@ def placed(
     The record goes into home, the Sheet holding it; else the newest Sheet past index at with room;
     else a new comment.
     Each other Sheet drops it.
-    Refuses a record past the host's LIMIT alone; names the files at paths."""
+    Refuses a record that by itself passes the host's LIMIT; names the files at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
     alone = bounded(review, sheet_text({key: record}, {key: part}), paths, rerun)
@@ -681,7 +624,7 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     _, data, _ = held_record(review)
     if data and data["rounds"]:
         return (
-            f"{review.task} landed; its task review takes rulings alone: run `epc review record {review.task} "
+            f"{review.task} landed; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(data['rounds'])} --file <rulings>`"
         )
     pulls = epic.feature_pulls(review.session, review.holder)
@@ -991,7 +934,7 @@ def located(
         return task_review(ws, item, branch, ranged, again)
     if branch is not None:
         raise Failure(
-            f"<branch> names a patch's task alone; run "
+            f"<branch> names only a patch's task; run "
             f"`epc review record {item} {item_flags(ws, item, cwd)}`"
         )
     return item_review(ws, item, cwd, "record", ranged)
@@ -1038,7 +981,8 @@ def record(
     if check_file is not None:
         if outputs or files or round_number is not None:
             raise Failure(
-                "--check records a round alone: run `epc review record <task> --check <file>`"
+                "--check takes no reviewer output, --file or --round: "
+                "run `epc review record <task> --check <file>`"
             )
         if not TASK.fullmatch(item):
             raise Failure(
@@ -1047,7 +991,7 @@ def record(
             )
     if round_number is not None and (outputs or not files):
         raise Failure(
-            f"--round takes the rulings alone: run `epc review record {item} --round {round_number} "
+            f"--round takes only the rulings: run `epc review record {item} --round {round_number} "
             "--file <rulings>`"
         )
     if round_number is None and check_file is None and (files or not outputs):

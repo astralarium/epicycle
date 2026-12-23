@@ -431,7 +431,7 @@ class GitHub:
     # The line of a default branch without an approval rule;
     # {bypass} words the bypass list it asks for.
     AGENT_LIMITS = (
-        "holds no rule requiring an approval of a PR's last push that the repository admin role alone "
+        "holds no rule requiring an approval of a PR's last push that only the repository admin role "
         "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
         "unattributed changes off, by a ruleset "
         "{bypass} in " + RULESETS
@@ -520,7 +520,7 @@ class GitHub:
 
     def merged_ruleset(self, existing: dict[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
         """The branch rules' ruleset gets an empty bypass list;
-        the agent limits' keeps an empty one or the repository admin role alone,
+        the agent limits' keeps an empty one or one holding only the repository admin role,
         else takes wanted's."""
         merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
         merged.update(enforcement="active", target="branch")
@@ -645,7 +645,7 @@ class GitHub:
         named: dict[str, dict[str, Any]] | None = None,
         limited: bool | Unread = True,
     ) -> Settings:
-        """The Settings of a repo answer data; a fork's Settings are FORK_SETTINGS alone.
+        """The Settings of a repo answer data; a fork takes only FORK_SETTINGS.
         rulesets: BRANCH_RULES type -> True, False or an Unread,
         whether each ruleset giving it holds a bypass list.
         protection: {} where unprotected.
@@ -653,7 +653,7 @@ class GitHub:
         reported, required, rulesets and protection are an Unread where unread.
         named: the repo's rulesets of the kit's names, name -> answer.
         limited: True, False or an Unread,
-        whether a ruleset with an empty or admin-alone bypass list gives an approval rule."""
+        whether a ruleset with an empty or admin-only bypass list gives an approval rule."""
         named = named or {}
         if data.get("fork") is True:
             differs, unread, changes = self.repo_fields(repo, data, self.FORK_SETTINGS)
@@ -761,7 +761,7 @@ class GitHub:
                 + self.AGENT_LIMITS.format(
                     bypass="whose bypass list is empty"
                     if unbypassed
-                    else "the repository admin role alone bypasses"
+                    else "only the repository admin role bypasses"
                 )
             )
             changes.append(
@@ -887,7 +887,7 @@ class GitHub:
         reach = "a branch or tag besides " + branch if environment else "any branch"
         return (
             f"{repo}'s Actions secret {name}{where} is readable by a workflow on {reach}; move the secret to an "
-            f"environment deploying from {branch} alone"
+            f"environment deploying only from {branch}"
         )
 
     def secret_names(self, secrets: list[Any]) -> list[str] | None:
@@ -1589,7 +1589,7 @@ class Session:
 
     def settings(self, repo: str, unmanaged: bool = False) -> Settings:
         """Reads only.
-        A fork and an unmanaged repo take FORK_SETTINGS alone.
+        A fork and an unmanaged repo take only FORK_SETTINGS.
         Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]

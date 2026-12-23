@@ -449,7 +449,7 @@ def needs(
         details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(
-                f"{details.reference} is {details.state}; epc lists items on open ones alone"
+                f"{details.reference} is {details.state}; epc lists items only on open ones"
             )
         refusal = tracking.owned_body(session, details)
         if refusal:
@@ -583,7 +583,6 @@ class Sections:
                 pattern.fullmatch(line)
                 for pattern in (
                     membership.CLOSES_LINE,
-                    membership.FEATURE_LINE,
                     epic.PULL_EPIC_LINE,
                 )
             ):
@@ -831,7 +830,7 @@ def ready(
         if details.kind != "pr":
             raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")
         if details.state not in ("open", "draft"):
-            raise Failure(f"{details.reference} is {details.state}; epc marks open PRs ready alone")
+            raise Failure(f"{details.reference} is {details.state}; epc marks only open PRs ready")
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(
@@ -933,7 +932,7 @@ def approves(pull: provider.Details, user: str | None) -> bool:
 
 
 def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
-    """The feature issue of pull: the one its Closes or Feature line names,
+    """The feature issue of pull: the one its Closes line names,
     else its branch's in its repo;
     None for a patch's PR."""
     from epicycle import membership
@@ -1007,7 +1006,7 @@ def draft(
             raise Failure(f"{details.reference} is an issue; epc pr draft takes a PR")
         if details.state not in ("open", "draft"):
             raise Failure(
-                f"{details.reference} is {details.state}; epc returns open PRs to draft alone"
+                f"{details.reference} is {details.state}; epc returns only open PRs to draft"
             )
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind

@@ -1,49 +1,4 @@
-## Writing
-
-### Prose
-
-State what is, and negate where the negative is the fact.
-Cut words that add nothing.
-Write the plain way.
-Models: "List commands with `epc`; print usage with `epc <command> -h`." for an instruction,
-"decisions with reasons, evidence, and alternatives" for a list.
-Keep a clause, a parenthetical or the words after a colon only where the reader needs the fact.
-Be clear and direct; avoid convoluted language.
-Give each list item one condition and a plain verb.
-Repeat the noun where "it" or "one" leaves the reader guessing.
-Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
-Deliverables describe the current state; history lives in git.
-That covers names, comments and output labels too: name things for what they are now,
-with no draft numbers, review rounds or "old"/"candidate" variants.
-Guides and skills say what to do and where to look;
-how a mechanism works lives in its code.
-Help, usage text, messages, docs and plans give the essentials for use.
-An error message is one line: what failed and the fix.
-
-Write committed prose in semantic lines: each sentence starts a line.
-A sentence past 100 columns, its indentation included, breaks after a clause.
-An edit rebreaks its own sentence alone.
-Front matter, between its opening `---` lines,
-keeps each field on one line: the harness reads a field from its one line.
-The rule covers Markdown outside fenced blocks and tables, and doc comments.
-
-### Comments
-
-Most functions take no doc comment: the name, the signature and the body say what one does.
-A doc comment states what a caller reads in none of them:
-a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
-A fact the code states is dropped, never moved to another comment.
-A file's top doc is its one-line essence;
-a script run as a command adds its usage and environment,
-or names the command that prints one the code generates.
-
-Comments follow the prose rules.
-Be concrete, not aphoristic.
-Comment the code it's attached to, not consumers elsewhere.
-
-Never address the reviewer: no edit justifications, no debugging history.
-
-### Notes
+## Notes
 
 | Kind | Home | Ends when |
 | -- | -- | -- |
@@ -60,6 +15,12 @@ where no issue or PR holds it.
 `<ws>` is the workspace folder holding the checkouts; its `.notes/` is untracked.
 Committed docs, issues and PRs name no workspace location, path or note,
 except the `<ws>/…` placeholders.
+
+Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
+Deliverables describe the current state; history lives in git.
+That covers names, comments and output labels too: name things for what they are now,
+with no draft numbers, review rounds or "old"/"candidate" variants.
+Never address the reviewer: no edit justifications, no debugging history.
 
 ## Git
 
@@ -89,7 +50,7 @@ Run a suite-wide run in the check turn, and a run scoped to the code a change to
 Stage by path, commit with a plain `git commit`,
 and run nothing in that worktree until the commit returns.
 Undo with `git revert`.
-Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
+Never merge to the default branch, force-push, rewrite pushed history, or skip hooks.
 
 ### The host
 
@@ -101,6 +62,7 @@ A ready PR with the user's review requested is ready to merge,
 after its base PR where its Needs attention names one.
 A ready PR returns to draft once work starts on its feature,
 a ready gate refuses it or its base conflicts with it.
+The user merges only ready PRs, so a draft needs no request to hold its merge.
 An issue assigned to the user holds an item due after the merge.
 That item goes on the epic or a question issue, since the feature issue closes at the merge.
 The user's step before a merge is approval; the host's own names stay, as its review request.
@@ -155,6 +117,8 @@ The deliver skill's table gives each role its size and effort.
 The orchestrator runs on the session's model
 and launches each agent on the model `EPICYCLE_MODELS` maps its size to.
 A size the map leaves out launches with no model named.
+Where the harness refuses an xl-size agent's model,
+or reports running the agent on another model, relaunch the agent at lg size.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
 

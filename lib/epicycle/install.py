@@ -21,7 +21,7 @@ from . import workspace
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
 from .check import CLAUDE_MD
-from .check import CONVENTIONS
+from .check import CORE
 from .check import find_blocks
 from .check import outside_code
 from .check import read_lines
@@ -40,7 +40,7 @@ MARKER_TEXT = "<!-- epicycle:"
 INSTALLER = "bin/epc"
 
 # Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
-# update lay the checkout out or write the workspace's harness, doctor examines the checkout alone.
+# update lay the checkout out or write the workspace's harness, doctor examines only the checkout.
 HANDED_OFF = launcher.INSTALLER
 
 
@@ -167,8 +167,8 @@ def filled(lines: list[str], found: list[kit_check.Block], texts: dict[str, str]
     return out + lines[at:]
 
 
-def with_conventions(lines: list[str], text: str) -> list[str]:
-    return kit_check.with_block(lines, CONVENTIONS, text)
+def with_core(lines: list[str], text: str) -> list[str]:
+    return kit_check.with_block(lines, CORE, text)
 
 
 def is_kit(root: Path) -> bool:
@@ -212,7 +212,7 @@ def install(
             return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
     done = install_checkout(place, requested, update, in_setup)
-    # A primary's AGENTS.md decides the harness's conventions import.
+    # A primary's AGENTS.md decides the harness's import of the core block.
     if done == 0 and place.kind == "primary" and environment.INSTALLER.read() != "1":
         failed = sync.write_harness(place.workspace)
         if failed:
@@ -269,7 +269,7 @@ def install_checkout(
     if newest and update:
         if pinned == [version, commit]:
             print(f"epc: already on the newest release {version} ({short(commit)})")
-            return 0
+            update = False  # go on as epc install at this pin
         since, last = release_order(pinned[0]), release_order(version)
         if since > last:
             raise Failure(
@@ -361,16 +361,16 @@ def lay_out(
         if new != lines:
             edits[(root / rel).resolve()] = new
     done = []  # what install did to AGENTS.md and CLAUDE.md
-    if CONVENTIONS in texts:
+    if CORE in texts:
         agents_path = (root / AGENTS_MD).resolve()
         agents = edits.get(agents_path) or read_lines(root, AGENTS_MD)
-        if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
+        if not any(b.name == CORE for b in find_blocks(AGENTS_MD, agents)):
             done.append(
-                f"added the conventions block to {AGENTS_MD}"
+                f"added the core block to {AGENTS_MD}"
                 if (root / AGENTS_MD).exists()
-                else f"created {AGENTS_MD} holding the conventions block"
+                else f"created {AGENTS_MD} holding the core block"
             )
-            edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
+            edits[agents_path] = with_core(agents, texts[CORE])
     claude_path = (root / CLAUDE_MD).resolve()
     claude = with_claude_import(root, edits.get(claude_path) or read_lines(root, CLAUDE_MD))
     if claude is not None:

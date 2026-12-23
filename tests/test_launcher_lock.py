@@ -440,7 +440,7 @@ class LauncherLockTest(unittest.TestCase):
         (line,) = result.stderr.splitlines()
         self.assertRegex(line, r"^pre-commit: .*epicycle\.json")
 
-    def test_the_kits_bin_epc_lock_refuses_in_one_line_naming_pipx_upgrade_epicycle_with_exit_status_75(
+    def test_the_kits_bin_epc_lock_names_epc_lock_with_exit_status_75_and_runs_nothing(
         self,
     ) -> None:
         made = self.dir / "made"
@@ -453,10 +453,8 @@ class LauncherLockTest(unittest.TestCase):
             timeout=TIMEOUT,
         )
         self.assertEqual(result.returncode, 75)
-        self.assertEqual(
-            result.stderr,
-            "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`\n",
-        )
+        (line,) = result.stderr.splitlines()
+        self.assertIn("run `epc lock`", line)
         self.assertFalse(made.exists())
 
     def test_tests_bin_epc_lock_runs_its_command_in_a_turn_of_the_working_trees_launcher(

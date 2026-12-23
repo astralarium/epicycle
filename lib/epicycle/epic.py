@@ -1,4 +1,4 @@
-"""Refreshes an epic issue's Merge next, Features and Open items lists."""
+"""Refreshes an epic issue's Open PRs, Features and Open items lists."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 GONE = (404, 410)
 STARTED = ("In progress", "In review", "Done")
 OPEN = ("open", "draft")
-EMPTY_MERGE = "Nothing to merge."
+EMPTY_PULLS = "None open."
 ENDED = ("Done", "Not planned", "Duplicate")
 
 
@@ -194,10 +194,10 @@ def item_name(item: provider.Details, repo: str) -> str:
     return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
 
 
-def merge_lines(
+def open_pr_lines(
     session: provider.Session, epic: provider.Details, pulls: Iterable[provider.Details]
 ) -> list[str]:
-    """The Merge next list of the epic's open PRs in merge order."""
+    """The Open PRs list of the epic's open PRs in merge order."""
     return [item_name(pull, epic.repo) for pull in pulls if listable(session, epic.repo, pull.repo)]
 
 
@@ -218,26 +218,45 @@ def gather(
     return subs, pulls, patches
 
 
+def places(
+    session: provider.Session,
+    pulls: dict[tuple[str, int], list[provider.Details]],
+    subs: list[provider.Details],
+    patches: list[provider.Details],
+) -> list[list[provider.Details]]:
+    """The epic's merge order in parts: the patches ahead of every feature,
+    then for each sub-issue the open PRs of its feature and the patches that follow them.
+    A patch follows a feature where its base, or that of the patches it stacks on,
+    is the branch of a sub-issue that is open or holds an open PR."""
+    opened = [[pull for pull in pulls[sub.key] if pull.state in OPEN] for sub in subs]
+    features = {}
+    for place, (sub, found) in enumerate(zip(subs, opened), 1):
+        branch = feature_head(session, sub)
+        if branch and (found or sub.state == "open"):
+            features.setdefault((sub.repo.lower(), branch), place)
+    stacked = {(patch.repo.lower(), patch.head): patch.base for patch in patches}
+    parts = [[], *opened]
+    for patch in sorted(patches, key=lambda pull: pull.number):
+        repo, base, seen = patch.repo.lower(), patch.base, set()
+        while (repo, base) in stacked and base not in seen:
+            seen.add(base)
+            base = stacked[repo, base]
+        parts[features.get((repo, base), 0)].append(patch)
+    return parts
+
+
 def ordered(
+    session: provider.Session,
     pulls: dict[tuple[str, int], list[provider.Details]],
     subs: list[provider.Details],
     patches: list[provider.Details],
 ) -> list[provider.Details]:
-    opened = [pull for sub in subs for pull in pulls[sub.key] if pull.state in OPEN]
-    return opened + sorted(patches, key=lambda pull: pull.number)
-
-
-def merge_order(
-    session: provider.Session, epic: provider.Details, repos: Iterable[str]
-) -> list[provider.Details]:
-    """Returns the open PRs of the epic's features in sub-issue order,
-    then its open patches by number."""
-    subs, pulls, patches = gather(session, epic, repos)
-    return ordered(pulls, subs, patches)
+    """The epic's open PRs and patches in merge order."""
+    return [pull for part in places(session, pulls, subs, patches) for pull in part]
 
 
 class Refresh:
-    """The epic's Merge next, Features and Open items lists.
+    """The epic's Open PRs, Features and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue.
     A public epic lists no item of a private repo."""
@@ -256,7 +275,7 @@ class Refresh:
         self.claimed = {pull for pulls in self.pulls.values() for pull in pulls}
         self.patches = [pull.key for pull in patches]
         self.remember(patches)
-        self.merge_next = [pull.key for pull in ordered(found, subs, patches)]
+        self.open_prs = [pull.key for pull in ordered(session, found, subs, patches)]
         self.open_items = []
         for repo in repos:
             for milestone in session.milestones(repo):
@@ -442,16 +461,16 @@ class Refresh:
         return out
 
     def edit(self, text: str) -> str:
-        """An empty list reads `Nothing to merge.`, `Nothing yet.` or `Nothing open.`."""
+        """An empty list reads `None open.`, `Nothing yet.` or `Nothing open.`."""
         try:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            merge = ["- " + self.line(ref) for ref in self.merge_next if self.shown(ref)]
+            pulls = ["- " + self.line(ref) for ref in self.open_prs if self.shown(ref)]
             lists = [
-                "## Merge next",
+                "## Open PRs",
                 "",
-                *(merge or [EMPTY_MERGE]),
+                *(pulls or [EMPTY_PULLS]),
                 "",
                 "## Features",
                 "",

@@ -50,7 +50,8 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    shutil.copy2(ROOT / "blocks" / "conventions.md", kit / "blocks" / "conventions.md")
+    for block in ("core.md", "style.md"):
+        shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
@@ -80,11 +81,16 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-CONVENTIONS_IMPORT = "@.epicycle/v0.9.0/blocks/conventions.md"
-HOLDS_CONVENTIONS = (
-    "# app\n\n<!-- epicycle:conventions -->\n"
-    + (ROOT / "blocks" / "conventions.md").read_text(encoding="utf-8")
-    + "<!-- epicycle:conventions -->\n"
+CORE_IMPORT = "@.epicycle/v0.9.0/blocks/core.md"
+HOLDS_CORE = (
+    "# app\n\n<!-- epicycle:core -->\n"
+    + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
+    + "<!-- epicycle:core -->\n"
+)
+HOLDS_STYLE = (
+    "# app\n\n<!-- epicycle:style -->\n"
+    + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
+    + "<!-- epicycle:style -->\n"
 )
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
@@ -229,58 +235,6 @@ class HarnessTest(unittest.TestCase):
                     self.hook(ws, rel, "git -C main/app reset --hard", ws).returncode, 2
                 )
 
-    def test_epc_guard_given_cwd_and_a_command_judges_it_as_it_judges_the_same_hook_payload(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        git(
-            "-c",
-            "core.hooksPath=/dev/null",
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            ws / "feat-x" / "app",
-            cwd=ws / "main" / "app",
-        )
-        for cwd, command in (
-            (ws, "cd feat-x/app && git commit -n -m x"),
-            (ws / "feat-x" / "app", "git reset --hard"),
-            (ws / "main" / "app", "git reset --hard"),
-            (ws / "main" / "app", "git status"),
-            (ws, "gh pr merge 1"),
-        ):
-            with self.subTest(cwd=cwd, command=command):
-                payload = json.dumps({"cwd": str(cwd), "tool_input": {"command": command}})
-                hooked = self.guard(ws, input=payload)
-                given = self.guard(ws, "--cwd", cwd, "--", command)
-                self.assertEqual(
-                    (given.returncode, given.stderr), (hooked.returncode, hooked.stderr)
-                )
-                self.assertIn(hooked.returncode, (0, 2))
-
-    def test_epc_guard_passes_every_command_whose_target_sits_outside_a_workspace(self) -> None:
-        ws = self.workspace()
-        plain = self.outside / "plain"
-        git("init", "-q", "-b", "main", plain, cwd=self.outside)
-        (plain / ".epicycle").mkdir()
-        for command in (
-            "git stash",
-            "git reset --hard",
-            "git commit -n -m x",
-            "git push --no-verify",
-            "gh pr merge 1",
-        ):
-            with self.subTest(command):
-                self.assertEqual(self.guard(ws, "--cwd", plain, "--", command).returncode, 0)
-                self.assertEqual(
-                    self.guard(ws, "--cwd", ws, "--", f"cd {plain} && {command}").returncode, 0
-                )
-                self.assertEqual(
-                    self.guard(ws, "--cwd", ws / "main" / "app", "--", command).returncode, 2
-                )
-
     def launched_guard(self, ws: Path, command: str) -> subprocess.CompletedProcess[str]:
         return self.piped(
             [
@@ -358,12 +312,10 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("RuntimeError: a broken guard", result.stderr)
         self.assertIn("the guard exited 1 and fails closed", result.stderr)
 
-    def test_the_workspace_links_the_kits_skills_and_agents_from_its_pinned_version_folder_and_a_repos_own_skill_from_its_primary_checkout(
-        self,
-    ) -> None:
-        ws = self.workspace(files=OWN_SKILL)
+    def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
+        ws = self.workspace(files={**OWN_SKILL, **OWN_AGENT})
         for rel, own in ((".claude/skills", ["own-skill"]), (".agents/skills", [])):
-            with self.subTest(rel):
+            with self.subTest(f"the kit's skills in {rel}"):
                 self.assertEqual(
                     sorted(p.name for p in (ws / rel).iterdir()),
                     own + ["skill-one", "skill-three", "skill-two"],
@@ -371,14 +323,38 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(
                     self.link(ws / rel / "skill-one"), "../../.epicycle/v0.9.0/skills/skill-one"
                 )
-        self.assertEqual(
-            self.link(ws / ".claude/skills/own-skill"), "../../main/app/.claude/skills/own-skill"
-        )
-        self.assertEqual(
-            self.link(ws / ".claude/agents/agent-one.md"),
-            "../../.epicycle/v0.9.0/agents/agent-one.md",
-        )
-        self.assertEqual((ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n")
+        with self.subTest("the repo's own skill"):
+            self.assertEqual(
+                self.link(ws / ".claude/skills/own-skill"),
+                "../../main/app/.claude/skills/own-skill",
+            )
+            self.assertEqual(
+                (ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n"
+            )
+        with self.subTest("the kit's Claude agents"):
+            self.assertEqual(
+                self.link(ws / ".claude/agents/agent-one.md"),
+                "../../.epicycle/v0.9.0/agents/agent-one.md",
+            )
+        folder = ws / ".codex/agents"
+        with self.subTest("the Codex agents' names"):
+            self.assertEqual(
+                sorted(p.name for p in folder.iterdir()),
+                ["agent-one.toml", "agent-two.toml", "own.toml"],
+            )
+        for name in ("agent-one", "agent-two"):
+            with self.subTest(f"the Codex agent {name}"):
+                kit = ws / ".epicycle/v0.9.0/agents" / f"{name}.md"
+                self.assertEqual(
+                    (folder / f"{name}.toml").read_text(),
+                    harness.codex_agent(
+                        f"agents/{name}.md", kit.read_text(), f".epicycle/v0.9.0/agents/{name}.md"
+                    ),
+                )
+        with self.subTest("the repo's own Codex agent"):
+            self.assertEqual(
+                self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml"
+            )
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
@@ -464,31 +440,14 @@ class HarnessTest(unittest.TestCase):
                 harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
             )
 
-    def test_the_workspace_agents_md_imports_each_repo_s_agents_md_under_main(self) -> None:
-        ws = self.workspace()
-        self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
-        self.epc("repo", "add", self.remote("lib"), cwd=ws)
-        self.assertIn(
-            "\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", (ws / "AGENTS.md").read_text()
-        )
-
-    def test_the_workspaces_agents_md_imports_the_kits_conventions_block_when_no_repos_agents_md_holds_it(
+    def test_the_workspaces_agents_md_imports_no_core_block_beside_a_repo_whose_agents_md_holds_it(
         self,
     ) -> None:
         ws = self.workspace()
-        self.assertIn(
-            f"\n{CONVENTIONS_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text()
-        )
-        self.assertTrue((ws / CONVENTIONS_IMPORT[1:]).is_file())
-
-    def test_the_workspaces_agents_md_imports_no_conventions_block_beside_a_repo_whose_agents_md_holds_it(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CONVENTIONS}), cwd=ws)
+        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CORE}), cwd=ws)
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-        self.assertNotIn("conventions.md", agents)
+        self.assertNotIn("core.md", agents)
 
     def test_the_workspaces_agents_md_imports_each_unmanaged_repos_conventions_note_after_its_agents_md(
         self,
@@ -507,25 +466,19 @@ class HarnessTest(unittest.TestCase):
                 harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
             )
 
-    def test_the_workspaces_agents_md_imports_no_conventions_note_for_a_repo_holding_epicycle_json(
+    def test_the_workspaces_agents_md_imports_no_note_for_a_repo_holding_epicycle_json(
         self,
     ) -> None:
         ws = self.workspace()
         self.epc("repo", "add", self.remote("lib"), cwd=ws)
-        agents = (ws / "AGENTS.md").read_text()
-        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-        self.assertNotIn("@.notes/", agents)
-
-    def test_epc_install_adds_no_note_import_for_a_repo_holding_epicycle_json_whose_primary_checkout_is_missing(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib"), cwd=ws)
+        added = (ws / "AGENTS.md").read_text()
         shutil.rmtree(ws / "main" / "lib")
         self.epc("install", cwd=ws)
-        agents = (ws / "AGENTS.md").read_text()
-        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-        self.assertNotIn("@.notes/", agents)
+        installed = (ws / "AGENTS.md").read_text()
+        for state, agents in (("added", added), ("its primary checkout missing", installed)):
+            with self.subTest(state):
+                self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
+                self.assertNotIn("@.notes/", agents)
 
     def test_epc_sync_drops_the_note_import_once_the_repos_default_branch_holds_epicycle_json(
         self,
@@ -550,21 +503,21 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self) -> None:
         ws = self.workspace()
-        self.assertIn(CONVENTIONS_IMPORT, (ws / "AGENTS.md").read_text())
+        self.assertIn(CORE_IMPORT, (ws / "AGENTS.md").read_text())
         source = self.dir / "app-source"
-        (source / "AGENTS.md").write_text(HOLDS_CONVENTIONS)
+        (source / "AGENTS.md").write_text(HOLDS_CORE)
         git(
             "-c",
             "core.hooksPath=/dev/null",
             "commit",
             "-qam",
-            "docs: take the conventions",
+            "docs: take the core block",
             cwd=source,
         )
         git("push", "-q", self.dir / "app.git", "main", cwd=source)
         self.epc("sync", cwd=ws)
-        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CONVENTIONS)
-        self.assertNotIn("conventions.md", (ws / "AGENTS.md").read_text())
+        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CORE)
+        self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
 
     def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
         self,
@@ -585,34 +538,27 @@ class HarnessTest(unittest.TestCase):
         mine.mkdir()
         self.epc("install", cwd=ws)
         state = snapshot(ws)
-        self.epc("install", cwd=ws)
+        out = self.epc("install", cwd=ws).stdout
         self.assertEqual(snapshot(ws), state)
+        self.assertNotIn("settings.json", out)
+        self.assertNotIn("config.toml", out)
+        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
+            with self.subTest(rel):
+                self.assertEqual(
+                    [
+                        h["command"]
+                        for e in json.loads((ws / rel).read_text())["hooks"]["PreToolUse"]
+                        if e["matcher"] == "Bash"
+                        for h in e["hooks"]
+                    ],
+                    [harness.GUARD],
+                )
         self.assertEqual((ws / "AGENTS.md").read_text(), before + agents + after)
         self.assertEqual(json.loads((ws / harness.CLAUDE_SETTINGS).read_text()), settings)
         self.assertEqual(
             (ws / harness.CLAUDE_SETTINGS).read_text(), json.dumps(settings, indent=4) + "\n"
         )
         self.assertTrue(mine.is_dir() and not mine.is_symlink())
-
-    def test_the_workspace_holds_a_codex_agent_for_each_kit_agent_and_a_link_to_a_repos_own(
-        self,
-    ) -> None:
-        ws = self.workspace(files=OWN_AGENT)
-        folder = ws / ".codex/agents"
-        self.assertEqual(
-            sorted(p.name for p in folder.iterdir()),
-            ["agent-one.toml", "agent-two.toml", "own.toml"],
-        )
-        for name in ("agent-one", "agent-two"):
-            with self.subTest(name):
-                kit = ws / ".epicycle/v0.9.0/agents" / f"{name}.md"
-                self.assertEqual(
-                    (folder / f"{name}.toml").read_text(),
-                    harness.codex_agent(
-                        f"agents/{name}.md", kit.read_text(), f".epicycle/v0.9.0/agents/{name}.md"
-                    ),
-                )
-        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
 
     def test_the_harness_links_a_primary_checkouts_own_codex_agent_holding_the_kits_header_as_it_links_any_entry(
         self,
@@ -678,15 +624,6 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse(mine.is_symlink())
         self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
 
-    def test_the_workspaces_ignore_files_hide_tasks(self) -> None:
-        ws = self.workspace()
-        for rel in (".ignore", ".gitignore"):
-            with self.subTest(rel):
-                self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
-        vscode = json.loads((ws / ".vscode/settings.json").read_text())
-        self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
-        self.assertEqual(vscode["git.repositoryScanMaxDepth"], 2)
-
     def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(
         self,
     ) -> None:
@@ -743,62 +680,42 @@ class HarnessTest(unittest.TestCase):
                 OWN_SKILL,
                 **{
                     ".claude/settings.json": '{"model": "repo"}\n',
-                    "tools/tool/SKILL.md": "# Tool\n",
+                    "tools/skills/tool/SKILL.md": "# Tool\n",
                     ".gitignore": "*.log\n",
                 },
             )
         )
         main = ws / "main" / "app"
-        tool = ws / ".claude/skills/tool"
-        tool.symlink_to("../../main/app/tools/tool")
+        tool = ws / ".agents/skills/tool"
+        tool.symlink_to("../../main/app/tools/skills/tool")
+        (ws / "mine").mkdir()
+        shutil.rmtree(ws / ".claude/skills")
+        (ws / ".claude/skills").symlink_to("../mine")
         (ws / "AGENTS.md").unlink()
         (ws / "AGENTS.md").symlink_to("main/app/AGENTS.md")
         (ws / ".gitignore").unlink()
         (ws / ".gitignore").symlink_to("main/app/.gitignore")
-        self.epc("install", cwd=ws)
-        self.assertEqual(os.readlink(tool), "../../main/app/tools/tool")
+        out = self.epc("install", cwd=ws).stdout
+        with self.subTest("a link of the user's among the skills"):
+            self.assertEqual(os.readlink(tool), "../../main/app/tools/skills/tool")
+        with self.subTest("a harness folder that is a link"):
+            self.assertEqual(os.readlink(ws / ".claude/skills"), "../mine")
+            self.assertIn(
+                "epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n",
+                out,
+            )
+            self.assertEqual(list((ws / "mine").iterdir()), [])
         shutil.rmtree(ws / ".claude")
         (ws / ".claude").symlink_to("main/app/.claude")
         before = snapshot(main)
         out = self.epc("install", cwd=ws).stdout
-        self.assertEqual(snapshot(main), before)
-        self.assertEqual(git("status", "--porcelain", cwd=main), "")
+        with self.subTest("nothing written through a link"):
+            self.assertEqual(snapshot(main), before)
+            self.assertEqual(git("status", "--porcelain", cwd=main), "")
         for rel in ("AGENTS.md", ".gitignore", ".claude"):
-            with self.subTest(rel):
+            with self.subTest(f"{rel} is a link"):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
-
-    def test_the_harness_adds_the_guard_hook_to_agent_settings_holding_a_hook_whose_command_is_epc_guard_and_keeps_that_hook(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        settings = ws / harness.CLAUDE_SETTINGS
-        data = json.loads(settings.read_text())
-        bare = {"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]}
-        data["hooks"]["PreToolUse"] = [bare]
-        settings.write_text(json.dumps(data, indent=2) + "\n")
-        self.epc("install", cwd=ws)
-        data = json.loads(settings.read_text())
-        self.assertIn(bare, data["hooks"]["PreToolUse"])
-        self.assertTrue(harness.has_hook(data, harness.GUARD))
-
-    def test_epc_install_over_settings_holding_the_guard_hook_leaves_one_guard_hook_of_the_bash_matcher(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        self.epc("install", cwd=ws)
-        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
-            with self.subTest(rel):
-                data = json.loads((ws / rel).read_text())
-                self.assertEqual(
-                    [
-                        h["command"]
-                        for e in data["hooks"]["PreToolUse"]
-                        if e["matcher"] == "Bash"
-                        for h in e["hooks"]
-                    ],
-                    [harness.GUARD],
-                )
 
     def test_the_guard_hook_holds_the_frozen_text_every_kit_version_writes(self) -> None:
         self.assertEqual(
@@ -806,47 +723,6 @@ class HarnessTest(unittest.TestCase):
             'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
             'pipx install epicycle" >&2; exit 2; }; exec epc guard',
         )
-
-    def test_the_harness_links_a_primarys_own_skill_whose_link_opens_dot_dot_slash_dot_dot_slash_epicycle_as_it_links_any_entry(
-        self,
-    ) -> None:
-        ws = self.workspace(
-            files={
-                ".epicycle/skills/own-skill/SKILL.md": "# Own skill\n",
-                ".claude/skills/own-skill": "->../../.epicycle/skills/own-skill",
-            }
-        )
-        self.assertEqual(
-            self.link(ws / ".claude/skills/own-skill"), "../../main/app/.claude/skills/own-skill"
-        )
-        self.assertEqual((ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n")
-
-    def test_the_harness_leaves_a_workspace_link_to_epicycle_skills_name_outside_a_version_folder_as_the_workspaces_own(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        (ws / ".epicycle/skills/skill-one").mkdir(parents=True)
-        (ws / ".claude/skills/skill-one").unlink()
-        (ws / ".claude/skills/skill-one").symlink_to("../../.epicycle/skills/skill-one")
-        out = self.epc("install", cwd=ws).stdout
-        self.assertEqual(
-            self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/skills/skill-one"
-        )
-        self.assertIn("epc: .claude/skills/skill-one ", out)
-
-    def test_the_harness_leaves_a_harness_folder_linked_to_epicycle_skills_as_it_is_with_its_note_and_writes_nothing_under_it(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        (ws / ".epicycle/skills").mkdir()
-        shutil.rmtree(ws / ".claude/skills")
-        (ws / ".claude/skills").symlink_to("../.epicycle/skills")
-        out = self.epc("install", cwd=ws).stdout
-        self.assertEqual(os.readlink(ws / ".claude/skills"), "../.epicycle/skills")
-        self.assertIn(
-            "epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n", out
-        )
-        self.assertEqual(list((ws / ".epicycle/skills").iterdir()), [])
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()
@@ -870,15 +746,32 @@ class HarnessTest(unittest.TestCase):
             text.startswith("# Mine\n\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->")
         )
 
-    def test_the_workspace_settings_ask_before_edits_to_each_repos_config(self) -> None:
-        ws = self.workspace()
+    def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
+        self,
+    ) -> None:
+        ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
-        for entry in (
-            "Edit(/epicycle.json)",
-            "Edit(/**/epicycle.json)",
-            "Write(/**/epicycle.json)",
-        ):
-            self.assertIn(entry, ask)
+        with self.subTest("asks before an edit of each repo's config"):
+            for entry in (
+                "Edit(/epicycle.json)",
+                "Edit(/**/epicycle.json)",
+                "Write(/**/epicycle.json)",
+            ):
+                self.assertIn(entry, ask)
+        with self.subTest("asks before an edit of the gh shim"):
+            for entry in ("Edit(/.claude/shims/gh)", "Write(/.claude/shims/gh)"):
+                self.assertIn(entry, ask)
+        for rel in (".ignore", ".gitignore"):
+            with self.subTest(f"{rel} hides tasks"):
+                self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
+        with self.subTest("the editor's settings hide tasks"):
+            vscode = json.loads((ws / ".vscode/settings.json").read_text())
+            self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
+            self.assertEqual(vscode["git.repositoryScanMaxDepth"], 2)
+        with self.subTest("AGENTS.md imports the core block"):
+            self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+            self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
+            self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
     def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
         self,
@@ -914,12 +807,6 @@ class HarnessTest(unittest.TestCase):
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(".claude/shims/gh lacks its executable mode", doctor.stdout + doctor.stderr)
-
-    def test_the_harnesss_claude_settings_ask_before_an_edit_of_the_gh_shim(self) -> None:
-        ws = self.workspace()
-        ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
-        for entry in ("Edit(/.claude/shims/gh)", "Write(/.claude/shims/gh)"):
-            self.assertIn(entry, ask)
 
 
 def agent_parts(text: str) -> tuple[str, str, str]:

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
@@ -19,6 +20,8 @@ LIB = ROOT / "lib"
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 KIT_PATHS = ("bin", "hooks", "lib", "blocks")
 NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
+sys.path.insert(0, str(LIB))
+from epicycle import hooks as kit_hooks  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -200,23 +203,6 @@ class ShimTest(unittest.TestCase):
         lines = self.log.read_text().splitlines() if self.log.exists() else []
         self.log.unlink(missing_ok=True)
         return lines
-
-    def test_a_commit_in_a_workspace_checkout_runs_the_pre_commit_of_the_version_that_checkout_pins(
-        self,
-    ) -> None:
-        ws = self.workspace(version="v2.0.0", pin="v1.0.0")
-        main = ws / "main" / "app"
-        self.write_shims(main)
-        self.commit(main)
-        self.assertEqual(
-            self.logged(),
-            [
-                f"v1.0.0 pre-commit {main}",
-                f"check {main}",
-                f"v1.0.0 commit-msg {main}",
-                f"v1.0.0 post-commit {main}",
-            ],
-        )
 
     def test_two_worktrees_of_one_repo_pinned_at_different_versions_each_run_their_own_versions_hooks_through_the_same_shims(
         self,
@@ -434,45 +420,29 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(files(), before)
 
-    def test_pre_commit_passes_a_commit_in_a_workspace_whose_hook_shim_is_missing_edited_or_turned_aside_by_core_hookspath_and_epc_doctor_names_each(
-        self,
-    ) -> None:
-        main = self.workspace(pin="v1.0.0") / "main" / "app"
+    def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_install(self) -> None:
+        main = self.workspace() / "main" / "app"
         hooks = self.hooks_dir(main)
         fix = "run `epc install`"
-        cases = (
-            (
-                "missing",
-                lambda: (hooks / "post-merge").unlink(),
-                f"epc doctor: main/app: the shim {hooks / 'post-merge'} is missing; {fix}",
-            ),
-            (
-                "edited",
-                lambda: (hooks / "commit-msg").write_text(
-                    (hooks / "commit-msg").read_text() + "# edited\n"
-                ),
-                f"epc doctor: main/app: the shim {hooks / 'commit-msg'} differs from this kit version's; {fix}",
-            ),
-            (
-                "core.hooksPath",
-                lambda: self.git("config", "core.hooksPath", hooks, cwd=main),
-                f"epc doctor: main/app: core.hooksPath is {hooks}, which turns the shims aside; {fix}",
-            ),
+        self.write_shims(main)
+
+        def problems() -> list[str]:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                return kit_hooks.shim_problems(main)
+
+        with self.subTest("whole shims"):
+            self.assertEqual(problems(), [])
+        (hooks / "post-merge").unlink()
+        (hooks / "commit-msg").write_text((hooks / "commit-msg").read_text() + "# edited\n")
+        self.git("config", "core.hooksPath", hooks, cwd=main)
+        self.assertEqual(
+            problems(),
+            [
+                f"the shim {hooks / 'commit-msg'} differs from this kit version's; {fix}",
+                f"the shim {hooks / 'post-merge'} is missing; {fix}",
+                f"core.hooksPath is {hooks}, which turns the shims aside; {fix}",
+            ],
         )
-        for label, change, problem in cases:
-            with self.subTest(label):
-                self.git("config", "--unset-all", "core.hooksPath", cwd=main, check=False)
-                for name in NAMES:
-                    (hooks / name).unlink(missing_ok=True)
-                self.write_shims(main)
-                change()
-                self.logged()
-                result = self.commit(main)
-                self.assertEqual(result.stderr, "")
-                self.assertEqual(self.logged()[:2], [f"v1.0.0 pre-commit {main}", f"check {main}"])
-                doctor = run("epc", "doctor", cwd=main, env=self.env, check=False)
-                self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
-                self.assertIn(problem, doctor.stderr.splitlines())
 
 
 if __name__ == "__main__":

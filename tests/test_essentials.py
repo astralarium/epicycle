@@ -58,22 +58,18 @@ class EssentialsTest(KitTest):
             with self.subTest(line=line):
                 self.assertRegex(line, r"^epc [a-z]+( [a-z]+)? +\S")
 
-    def test_epc_host_setup_is_refused_as_an_unknown_command(self) -> None:
-        def refusal(word: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                [sys.executable, "-B", str(EPC), word, "setup"],
-                cwd=self.dir,
-                env=self.env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-
-        host, bogus = refusal("host"), refusal("bogus")
-        self.assertEqual((host.returncode, host.stdout), (2, ""))
-        self.assertIn("invalid choice: 'host'", host.stderr)
-        self.assertEqual(len(host.stderr.splitlines()), 1, host.stderr)
-        self.assertEqual(host.stderr, bogus.stderr.replace("'bogus'", "'host'"))
+    def test_epc_refuses_an_unknown_command_in_one_line(self) -> None:
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "bogus", "setup"],
+            cwd=self.dir,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""))
+        self.assertIn("invalid choice: 'bogus'", run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
 
 
 if __name__ == "__main__":

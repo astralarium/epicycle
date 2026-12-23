@@ -651,7 +651,7 @@ def rmdir_made(folder: Path) -> None:
 
 def git_at(path: str | Path) -> str:
     """The git option naming the repo at path in a printed command: --git-dir for a bare repo,
-    which safe.bareRepository=explicit reads through it alone, else -C."""
+    which safe.bareRepository=explicit reads only through that option, else -C."""
     return (
         f"--git-dir={shlex.quote(str(path))}"
         if config.bare_args(path)

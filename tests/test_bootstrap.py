@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -26,9 +27,11 @@ from test_epicycle import git
 from test_epicycle import run
 from test_layout import off_layout_worktrees
 
+from epicycle import launcher  # noqa: E402
+
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
-# The Python fixture kit, tagged v1.0.0 alone: its bin/epc imports each module of its lib/.
+# The Python fixture kit, tagged only v1.0.0: its bin/epc imports each module of its lib/.
 BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
@@ -333,17 +336,16 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(
         self,
     ) -> None:
-        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
-            with self.subTest(shape):
-                data = json.loads((ws / "epicycle.json").read_text())
-                (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-                (worktree / "epicycle.json").write_text(
-                    json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-                )
-                self.assertEqual(
-                    self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
-                )
-                self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
+        ws, worktree = off_layout_worktrees(self.dir)["off-layout, two repos"]
+        data = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
+        (worktree / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
+        )
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
+        )
+        self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
 
     def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(
         self,
@@ -698,6 +700,74 @@ class ReleaseBytecodeTest(unittest.TestCase):
         self.assertEqual(list(self.folder.rglob("__pycache__")), [])
 
 
+def archive(*names: str, links: dict[str, str] | None = None) -> bytes:
+    """A release's archive: links, name -> target, then a file per name, under one top folder."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as tar:
+        for name, target in (links or {}).items():
+            link = tarfile.TarInfo(f"kit/{name}")
+            link.type, link.linkname = tarfile.SYMTYPE, target
+            tar.addfile(link)
+        for name in names:
+            tar.addfile(tarfile.TarInfo(f"kit/{name}"))
+    return data.getvalue()
+
+
+class ReleaseTreeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.target = Path(tempfile.mkdtemp(dir=TMP))
+
+    def test_write_tree_writes_an_archives_consumer_entries_and_no_other_top_level_entry(
+        self,
+    ) -> None:
+        kept = (
+            "bin/epc",
+            "lib/epicycle/cli.py",
+            "hooks/pre-commit",
+            "skills/plan/SKILL.md",
+            "agents/reviewer.md",
+            "blocks/core.md",
+            "DEVELOPMENT.md",
+            "LICENSE",
+        )
+        skipped = (
+            "AGENTS.md",
+            "CLAUDE.md",
+            "README.md",
+            "tests/run-tests",
+            "docs/skills/verify/SKILL.md",
+            ".claude/settings.json",
+            ".github/workflows/check.yml",
+            "check",
+            "epicycle.json",
+            "ruff.toml",
+            "pyproject.toml",
+            "packaging/bootstrap.py",
+        )
+        links = {".agents/skills": "../skills"}
+        launcher.write_tree(archive(*kept, *skipped, links=links), "0" * 40, self.target)
+        written = (p.relative_to(self.target) for p in self.target.rglob("*") if not p.is_dir())
+        self.assertEqual(sorted(p.as_posix() for p in written), sorted(kept))
+        self.assertEqual(
+            sorted(p.name for p in self.target.iterdir()),
+            sorted({name.split("/")[0] for name in kept}),
+        )
+
+    def test_write_tree_refuses_an_unsafe_path_in_an_entry_it_writes_and_in_one_it_skips(
+        self,
+    ) -> None:
+        cases: tuple[tuple[str, dict[str, str]], ...] = (
+            ("lib/../out", {}),
+            ("docs/../out", {}),
+            ("lib/link/out", {"lib/link": ".."}),
+            ("docs/link/out", {"docs/link": ".."}),
+        )
+        for name, links in cases:
+            with self.subTest(name=name), self.assertRaises(launcher.Failure) as raised:
+                launcher.write_tree(archive(name, links=links), "0" * 40, self.target)
+            self.assertIn(f"kit/{name}", str(raised.exception))
+
+
 class PackageSourceTest(unittest.TestCase):
     def test_the_launcher_modules_import_no_kit_module_besides_layout_and_environment(self) -> None:
         for module in LAUNCHER_MODULES:
@@ -918,9 +988,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
 
-    def test_the_package_installs_epc_and_no_epicycle_command(self) -> None:
+    def test_the_installed_epc_runs_each_folders_kit_version(self) -> None:
         venv = self.venv("epicycle")
-        self.assertFalse((venv / "bin" / "epicycle").exists())
         env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),

@@ -24,6 +24,8 @@ from . import layout
 REMOTE = environment.REMOTE.default
 ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
+# The top-level entries of a release's archive that a consumer runs or reads.
+ENTRIES = ("bin", "lib", "hooks", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
 HOOK = "hook"
 LOCK = "lock"
 LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
@@ -41,7 +43,7 @@ else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
 Where the checkout names a check.feature,
 epc task finish and epc worktree merge hold a turn from their build to their push;
 epc worktree check and epc check run their check in one.
-The installed epc serves this command; for an older one, run pipx upgrade epicycle."""
+The installed epc serves this command."""
 LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
 
 {LOCK_DESCRIPTION}
@@ -152,7 +154,7 @@ class Releases:
         return commit
 
     def newest_cached(self) -> Path | None:
-        """The folder of the newest cached release, read from disk alone;
+        """The folder of the newest cached release, read only from disk;
         None where the cache holds none."""
         prefix = self.tag_entry("")[: -len(".commit")]
         found = []
@@ -213,8 +215,9 @@ class Releases:
 
 
 def write_tree(data: bytes, commit: str, target: Path) -> None:
-    """Writes the archive's tree without its top directory;
-    refuses a file under an archive symlink."""
+    """Writes the archive's bin/, lib/, hooks/, skills/, agents/, blocks/, DEVELOPMENT.md
+    and LICENSE, without its top directory.
+    Refuses an unsafe path or a file under an archive symlink, in any member."""
     import io
     import tarfile
     import zlib
@@ -237,13 +240,16 @@ def write_tree(data: bytes, commit: str, target: Path) -> None:
                     or any("/".join(parts[:i]) in links for i in range(1, len(parts)))
                 ):
                     raise Failure(f"archive of {short(commit)} holds an unsafe path: {member.name}")
+                if member.issym():
+                    links.add("/".join(parts))
+                if parts[0] not in ENTRIES:
+                    continue
                 path = target.joinpath(*parts)
                 if member.isdir():
                     path.mkdir(parents=True, exist_ok=True)
                 elif member.issym():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     os.symlink(member.linkname, path)
-                    links.add("/".join(parts))
                 elif member.isreg():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     content = tar.extractfile(member)
@@ -389,7 +395,7 @@ def version_tree(root: str | Path, version: str) -> Path | None:
 
 
 def pinned_tree(workspace: layout.Workspace) -> Path:
-    """Reads from disk alone."""
+    """Reads only from disk."""
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if not workspace.version:
@@ -407,7 +413,7 @@ def pinned_tree(workspace: layout.Workspace) -> Path:
 
 def guard_tree(directory: str | Path, releases: Releases | None = None) -> Path | None:
     """The workspace's pinned tree; outside a workspace, the newest cached release.
-    Reads from disk alone.
+    Reads only from disk.
     None where the guard passes: an empty cache, or a workspace whose config or pin fails,
     with a warning on stderr."""
     try:
