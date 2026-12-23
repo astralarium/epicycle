@@ -98,8 +98,10 @@ WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its pe
 A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
-TASK_ADD = """Add a Planned task after the --after task, else last."""
-TASK_EDIT = """Rewrite the task's title and section."""
+TASK_ADD = """Add a Planned task after the --after task, else last.
+A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
+TASK_EDIT = """Rewrite the task's title and section.
+A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
 TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`

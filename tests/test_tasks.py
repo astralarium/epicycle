@@ -152,6 +152,20 @@ class TaskAddTest(TaskCase):
                 )
         self.unwritten()
 
+    def test_epc_task_add_and_edit_refuse_a_file_whose_waits_for_names_no_task_id(self) -> None:
+        self.feature()
+        for value, entry in (("none", "none"), ("`repo#12.1`", "`repo#12.1`"), ("", "")):
+            path = self.section("fix.md", f"The x.\n\n- **Waits for**: {value}\n")
+            said = (
+                f"--file {path} has the Waits for entry {entry!r}; name each task by its id "
+                "<repo>#<n>.<k>, and drop the line for a task that waits for none"
+            )
+            for args in (("add", "12", "--title", "Fix x"), ("edit", "repo#12.2")):
+                with self.subTest(value=value, command=args[0]):
+                    self.refused(*args, "--file", path, said=said)
+        self.unwritten()
+        self.assertEqual(self.body(ISSUE), BODY)
+
     def test_epc_task_add_refuses_a_pr_a_closed_issue_and_an_issue_whose_title_names_no_branch(
         self,
     ) -> None:

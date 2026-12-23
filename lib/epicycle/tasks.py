@@ -36,19 +36,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
 
-WAITS = re.compile(r"-\s+\*\*Waits for\*\*:\s*(.*)")
-NO_WAITS = ("none", "nothing")
-# A feature file names a sibling feature's task before posting as `<branch>` task <k>.
-SIBLING = re.compile(r"`[^`]+`\s+task\s+\d+")
-
 
 def title_of(title: str) -> str:
     return items.one_line(title, "--title", "the task's title")
 
 
 def section_text(path: str | Path) -> list[str]:
-    """Refuses an unreadable or empty file, and a file with a # or ## heading
-    outside a fenced block."""
+    """Refuses an unreadable or empty file, and, outside a fenced block, a # or ## heading
+    or a Waits for entry that is no task id."""
     text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
     for index in body.unfenced(lines):
@@ -56,6 +51,12 @@ def section_text(path: str | Path) -> list[str]:
             raise Failure(
                 f"--file {path} holds the heading {lines[index].strip()!r}; epc writes the task's heading; "
                 "make it ### or lower"
+            )
+    for entry in waits_within(lines, 0, len(lines)):
+        if not layout.TASK.fullmatch(entry):
+            raise Failure(
+                f"--file {path} has the Waits for entry {entry!r}; name each task by its id {layout.TASK_FORM}, "
+                "and drop the line for a task that waits for none"
             )
     return lines
 
@@ -488,23 +489,17 @@ class WaitError(Exception):
         self.why, self.unread = why, unread
 
 
+def waits_within(lines: list[str], start: int, end: int) -> list[str]:
+    """Returns the Waits for entries of lines[start:end], those of fenced blocks left out."""
+    outside = set(body.unfenced(lines))
+    return fields.waits_for(
+        [lines[index] if index in outside else "" for index in range(start, end)]
+    )
+
+
 def waits_for(lines: list[str], task: str) -> list[str]:
     held = task_sections(lines).get(task)
-    if held is None:
-        return []
-    for index in body.unfenced(lines):
-        match = WAITS.fullmatch(lines[index].rstrip()) if held[0] < index < held[1] else None
-        if match:
-            text, below = [match.group(1)], index + 1
-            while below < held[1] and lines[below].strip() and lines[below][:1].isspace():
-                text.append(lines[below].strip())
-                below += 1
-            return [
-                part.strip()
-                for part in " ".join(text).split(",")
-                if part.strip() and part.strip().rstrip(".").lower() not in NO_WAITS
-            ]
-    return []
+    return waits_within(lines, held[0] + 1, held[1]) if held else []
 
 
 def read_wait(
@@ -516,8 +511,6 @@ def read_wait(
     """Returns (repo, feature_issue answer, task line) of named, a task in the Waits for of task.
     Raises WaitError.
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
-    if SIBLING.fullmatch(named):
-        raise WaitError("a sibling's task by its branch; write its task id")
     match = layout.TASK.fullmatch(named)
     if match is None:
         raise WaitError(f"no task id of the form {layout.TASK_FORM}")
@@ -561,7 +554,7 @@ def waits_line(
         try:
             shown.append(f"{named} ({wait_status(read_wait(ws, task, named, read)[2])})")
         except WaitError as error:
-            shown.append(f"{named} ({error.why})")
+            shown.append(f"{named or 'an empty entry'} ({error.why})")
     return f"waits for: {', '.join(shown)}" if shown else None
 
 
@@ -591,7 +584,8 @@ def hold_waits(
                 raise Failure(
                     f"{task} waits for {named}: {error.why}; run `{rerun}` again once the host answers"
                 ) from None
-            raise Failure(f"the Waits for of {task} names {named}: {error.why}; {replan}") from None
+            entry = named or "an empty entry"
+            raise Failure(f"the Waits for of {task} names {entry}: {error.why}; {replan}") from None
     unmet = [(named, line) for named, _, _, line in waits if line.rank != fields.DONE]
     if unmet:
         shown = ", ".join(f"{named} ({wait_status(line)})" for named, line in unmet)

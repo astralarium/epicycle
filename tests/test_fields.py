@@ -72,5 +72,33 @@ class HeadingTest(unittest.TestCase):
         self.assertIsNone(fields.heading_task("## Review"))
 
 
+class WaitsForTest(unittest.TestCase):
+    def test_a_waits_for_reads_the_same_in_any_case_marker_or_bold(self) -> None:
+        for line in (
+            "- **Waits for**: repo#12.1, repo#14.1",
+            "- **Waits for:** repo#12.1, repo#14.1",
+            "- Waits for: repo#12.1, repo#14.1",
+            "- __waits for__ : repo#12.1, repo#14.1",
+            "* **WAITS FOR**: repo#12.1, repo#14.1",
+            "+ Waits For:repo#12.1,repo#14.1",
+            "1. **Waits for**: repo#12.1, repo#14.1",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(fields.waits_for([line]), ["repo#12.1", "repo#14.1"])
+
+    def test_an_indented_item_or_a_sentence_naming_waits_for_is_text(self) -> None:
+        lines = [
+            "  - **Waits for**: repo#12.1",
+            "Waits for: repo#12.1",
+            "- The task Waits for: repo#12.1",
+            "- **Goal**: a Waits for of `none` is refused.",
+        ]
+        self.assertEqual(fields.waits_for(lines), [])
+
+    def test_each_entry_of_every_waits_for_is_read_an_empty_one_too(self) -> None:
+        lines = ["- Waits for:", "- **Waits for**: none,", "  `repo#12.1`", "", "  text"]
+        self.assertEqual(fields.waits_for(lines), ["", "none", "`repo#12.1`"])
+
+
 if __name__ == "__main__":
     unittest.main()

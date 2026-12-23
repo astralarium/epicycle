@@ -82,19 +82,13 @@ class TaskWaitsCase(TaskStartCase):
 
 
 class WaitsTest(unittest.TestCase):
-    def test_waits_for_reads_a_value_of_none_or_nothing_in_any_case_as_no_waits_and_keeps_a_named_task(
-        self,
-    ) -> None:
-        for value in ("none", "None", "NOTHING", "nothing", "None.", "nothing."):
-            with self.subTest(value=value):
-                lines = ["## repo#12.3 Third", "", f"- **Waits for**: {value}"]
-                self.assertEqual(tasks.waits_for(lines, "repo#12.3"), [])
-        lines = ["## repo#12.3 Third", "", "- **Waits for**: repo#12.1, none"]
-        self.assertEqual(tasks.waits_for(lines, "repo#12.3"), ["repo#12.1"])
-
     def test_waits_for_reads_each_task_of_a_value_wrapped_over_two_lines(self) -> None:
         lines = ["## repo#12.3 Third", "", "- **Waits for**: repo#12.1,", "  repo#14.1"]
         self.assertEqual(tasks.waits_for(lines, "repo#12.3"), ["repo#12.1", "repo#14.1"])
+
+    def test_waits_for_leaves_a_line_of_a_fenced_block_unread(self) -> None:
+        lines = ["## repo#12.3 Third", "", "```", "- **Waits for**: repo#12.1", "```"]
+        self.assertEqual(tasks.waits_for(lines, "repo#12.3"), [])
 
     def test_read_wait_refuses_an_entry_naming_no_task_of_the_issue(self) -> None:
         ws = cast("layout.Workspace", SimpleNamespace(repos={"repo": None}))
@@ -104,7 +98,6 @@ class WaitsTest(unittest.TestCase):
         read = cast("Any", {("repo", 12): (None, issue, "")})
         for named, said in (
             ("repo#12", layout.TASK_FORM),
-            ("`feat/w` task 2", "write its task id"),
             ("repo#12.9", "owner/repo#12 holds no line for repo#12.9"),
         ):
             with self.subTest(named=named):
@@ -162,6 +155,12 @@ class TaskStartWaitsTest(TaskWaitsCase):
     ) -> None:
         self.waiting("repo#12.3")
         self.refuses(f"the Waits for of repo#12.3 names repo#12.3: the task itself; {FIX}")
+
+    def test_epc_task_start_refuses_a_waits_for_of_none_naming_epc_task_edit(self) -> None:
+        self.waiting("none")
+        self.refuses(
+            f"the Waits for of repo#12.3 names none: no task id of the form {layout.TASK_FORM}; {FIX}"
+        )
 
     def test_epc_task_start_refuses_a_task_waiting_on_a_task_its_bases_branch_holds_and_its_feature_branch_lacks_naming_epc_worktree_merge(
         self,

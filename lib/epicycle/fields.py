@@ -100,3 +100,24 @@ def heading_task(line: str) -> str | None:
     """Returns the task a section's heading names."""
     found = HEADING.fullmatch(line)
     return found[1] if found else None
+
+
+# A Waits for: a list item at the left margin, in any case, marker or bold.
+WAITS = re.compile(r"(?:[-*+]|\d+[.)])\s+[*_]*Waits for[*_]*\s*:[*_]*(.*)", re.IGNORECASE)
+
+
+def waits_for(lines: list[str]) -> list[str]:
+    """Returns each entry of every Waits for in a section's lines, unchecked, an empty one too.
+    The caller blanks fenced lines."""
+    entries: list[str] = []
+    for index, line in enumerate(lines):
+        found = WAITS.fullmatch(line)
+        if not found:
+            continue
+        value = [found[1]]
+        for further in lines[index + 1 :]:
+            if not (further[:1].isspace() and further.strip()):
+                break
+            value.append(further.strip())
+        entries += [entry.strip() for entry in " ".join(value).split(",")]
+    return entries
