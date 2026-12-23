@@ -205,14 +205,14 @@ check_commit 4 "$ws/feat/one/consumer" "worktree still on v0.1.0" v0.1.0 1
 # --- 5. the workspace's guard hook ------------------------------------------------------------
 cmd=$(pretool_command "$ws/.claude/settings.json")
 t "5 guard: the workspace's Claude Code hook calls epc guard" '[[ "$cmd" == *"; exec epc guard" ]]'
-run_guard "$ws" "$cmd" "$(payload 'git -C main/consumer reset --hard' "$ws")"
-t "5 guard: a session at the workspace is blocked discarding work in the primary checkout (exit 2)" \
+run_guard "$ws" "$cmd" "$(payload 'git -C main/consumer rebase main' "$ws")"
+t "5 guard: a session at the workspace is blocked rebasing the primary checkout (exit 2)" \
   '[ "$guard_code" = 2 ] && [[ "$guard_err" == "Blocked by epc guard: "* ]]'
 run_guard "$ws/feat/one/consumer" "$(pretool_command "$ws/.codex/hooks.json")" "$(payload 'git commit -n -m x' "$ws/feat/one/consumer")"
 t "5 guard: the Codex hook blocks skipping the hooks in a feature worktree (exit 2)" '[ "$guard_code" = 2 ]'
 run_guard "$ws/feat/one/consumer" "$cmd" "$(payload 'git status' "$ws/feat/one/consumer")"
 t "5 guard: an ordinary command passes (exit 0)" '[ "$guard_code" = 0 ]'
-run_guard "$main/docs" "$cmd" "$(payload 'git reset --hard' "$main/docs")"
+run_guard "$main/docs" "$cmd" "$(payload 'git rebase main' "$main/docs")"
 t "5 guard: a command from a subdirectory of the primary checkout takes its rules (exit 2)" '[ "$guard_code" = 2 ]'
 
 printf '\n%d passed, %d failed\n' "$passes" "$failures"
