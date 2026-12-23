@@ -588,6 +588,42 @@ class WorktreeAddTest(WorktreeTestCase):
         for branch in ("feat/x", "feat/y"):
             self.assertEqual(git("branch", "--show-current", cwd=ws / branch / "app"), branch)
 
+    def test_a_core_hookspath_the_setup_sets_is_unset_whether_the_setup_passes_or_fails(
+        self,
+    ) -> None:
+        setup = (
+            'git config core.hooksPath .husky/_ && test "$(basename "$(dirname "$PWD")")" = main'
+        )
+        cloned = self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
+        main = self.ws / "main" / "app"
+        self.assertIn(".husky/_", cloned.stdout)
+        self.assertEqual(self.branch_config("core.hooksPath", main), "")
+        self.refused("feat/x", cwd=self.ws)
+        self.assertEqual(self.branch_config("core.hooksPath", main), "")
+
+    def test_a_failing_setup_keeps_its_own_error_where_core_hookspath_cannot_be_unset(
+        self,
+    ) -> None:
+        setup = (
+            'test "$(basename "$(dirname "$PWD")")" = main || { git config core.hooksPath .husky/_; '
+            ': >"$(git rev-parse --git-common-dir)/config.lock"; exit 3; }'
+        )
+        self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
+        error = self.refused("feat/x", cwd=self.ws)
+        self.assertIn("checkout.setup exited 3", error)
+        self.assertIn("--unset-all core.hooksPath", error)
+
+    def test_a_setup_in_a_repo_without_epicycle_json_keeps_the_core_hookspath_it_sets(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["plain"].update(checkout={"setup": "git config core.hooksPath .husky/_"})
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
+        self.assertEqual(self.branch_config("core.hooksPath", ws / "main" / "plain"), ".husky/_")
+
     def test_a_failing_setup_leaves_the_worktree_in_place_and_exits_non_zero(self) -> None:
         self.epc(
             "clone",
