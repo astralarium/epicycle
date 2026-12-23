@@ -1266,7 +1266,15 @@ class ApplyTest(FolderTest):
         ws = self.folder("ws")
         run(EPC, "init", cwd=ws, env=self.env)
         self.apply(url_answers(str(self.remote())), ws)
-        (ws / "feat-x" / "app" / ".git").mkdir(parents=True)
+        git(
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/x",
+            ws / "feat-x" / "app",
+            cwd=ws / "main" / "app",
+        )
         (ws / "notes.txt").write_text("x\n")
         before = snapshot(ws)
         for entry in ("main", "feat-x", "AGENTS.md", ".epicycle"):

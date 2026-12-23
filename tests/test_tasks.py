@@ -1449,6 +1449,16 @@ class TaskCancelTest(TaskStartCase):
         self.no_task()
         self.assertEqual(git("cat-file", "-t", head, cwd=self.ws / "main" / "repo"), "commit")
 
+    def test_epc_task_cancel_keeps_the_record_of_another_worktree_moved_with_mv(self) -> None:
+        self.cancelled()
+        primary, moved = self.ws / "main" / "repo", self.ws / "elsewhere"
+        self.epc("worktree", "add", "feat/y")
+        (self.ws / "feat-y" / "repo").rename(moved)
+        self.cancel("repo#12.2", "--reason", "x")
+        self.no_task()
+        git("worktree", "repair", str(moved), cwd=primary)
+        self.assertEqual(git("branch", "--show-current", cwd=moved), "feat/y")
+
     def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(
         self,
     ) -> None:

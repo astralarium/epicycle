@@ -1791,7 +1791,7 @@ class ConvertTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f"the worktree {missing} is missing; bring it back, or run `git -C {app} worktree prune`; "
+            f"the worktree {missing} is missing; bring it back, or run `git -C {app} worktree remove {missing}`; "
             "then convert",
             stderr,
         )

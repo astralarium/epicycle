@@ -1111,9 +1111,9 @@ def place_worktrees(
             tree.branch = operation_branch(gitdir) if gitdir else None
         if not missing and tree.branch:
             with contextlib.suppress(layout.LayoutError):
-                folder = layout.branch_folder(tree.branch)
-                if folder.lower() not in KEPT:
-                    tree.target = root / folder / move.name
+                folder = layout.folder(layout.Workspace(root, {}), tree.branch)
+                if folder.name.lower() not in KEPT:
+                    tree.target = folder / move.name
         out.append(tree)
     return out
 
@@ -1144,7 +1144,8 @@ def worktree_refusals(worktrees: list[Worktree], moves: list[Move], then: str) -
             out.append(
                 Refusal(
                     f"the worktree {tree.path} is missing",
-                    f"bring it back, or run `git {git_at(tree.home)} worktree prune`; then {then}",
+                    f"bring it back, or run `git {git_at(tree.home)} worktree remove "
+                    f"{shlex.quote(str(tree.path))}`; then {then}",
                     user=True,
                 )
             )
@@ -2148,7 +2149,8 @@ def fold_refusals(move: Bare, then: str) -> list[Refusal]:
         reasons.append(
             (
                 "is missing",
-                f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree prune`",
+                f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree remove "
+                f"{shlex.quote(str(tree))}`",
             )
         )
     else:
@@ -2544,7 +2546,7 @@ class Plan:
             out.append(f"pin the workspace at {version}")
         for branch, repos in self.peers.items():
             assert self.root
-            folder = self.root / layout.branch_folder(branch)
+            folder = layout.folder(layout.Workspace(self.root, {}), branch)
             out += [
                 f"add a peer of {repo} at {folder / repo}, at its origin's default branch"
                 for repo in repos
@@ -2643,7 +2645,7 @@ class Plan:
             try:
                 plans = worktree.feature_peers(workspace, branch, repos)
                 for plan in plans:
-                    worktree.check_name(plan.primary, plan.name)
+                    worktree.check_gone(workspace, plan.repo, plan.target)
                 problems += worktree.add_all(workspace, plans)
             except Failure as error:
                 problems.append(str(error))

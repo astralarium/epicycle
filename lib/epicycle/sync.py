@@ -201,9 +201,9 @@ def feature_folders(
 
 
 def task_names(
-    ws: layout.Workspace, folder: str, branch: str, listed: dict[str, list[worktree.Listed]]
+    ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
 ) -> list[str]:
-    names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
+    names = {task.name for task in layout.subfolders(layout.task_home(ws, branch))}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
     return sorted(worktree.folder_task(name) or name for name in names)
 
@@ -214,7 +214,7 @@ def folder_removals(
     """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
     Raises Failure with every reason a worktree stays."""
     refusals, tasks, features = [], [], []
-    for task in task_names(ws, layout.branch_folder(branch), branch, listed):
+    for task in task_names(ws, branch, listed):
         for repo in listed:
             try:
                 found = worktree.removal(ws, repo, branch, task, listed[repo])
@@ -246,7 +246,7 @@ def folder_removals(
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
     A folder todo keeps stays, reported."""
-    folder = ws.root / layout.branch_folder(branch)
+    folder = layout.folder(ws, branch)
     if branch in todo.kept:
         print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
@@ -578,8 +578,8 @@ def sync(cwd: str | Path | None = None) -> int:
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders
     features = {
-        branch: task_names(ws, folder, branch, listed)
-        for folder, (branch, _) in folders.items()
+        branch: task_names(ws, branch, listed)
+        for branch, _ in folders.values()
         if branch is not None
     }
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
@@ -622,6 +622,9 @@ def sync(cwd: str | Path | None = None) -> int:
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)
+    for repo, primary in primaries.items():
+        for record in layout.gone_worktrees(ws, repo):
+            print(f"epc: {layout.gone_line(primary, record)}")
     sys.stdout.flush()
     for repo, primary in primaries.items():
         try:

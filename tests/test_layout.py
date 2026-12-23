@@ -369,6 +369,35 @@ class LayoutTest(unittest.TestCase):
             ),
         )
 
+    def roots(self) -> list[Path | None]:
+        return [found.root for found in layout.checkouts(config.load_workspace(self.ws))]
+
+    def test_the_layout_lists_no_checkout_for_a_root_folder_no_worktree_record_names(self) -> None:
+        build(self.ws, ["app"])
+        primary, clone = self.ws / "main" / "app", self.ws / "feat-z" / "app"
+        listed = self.roots()
+        git("clone", "-q", str(primary), str(clone), cwd=self.tmp)
+        self.assertEqual(self.roots(), listed)
+
+    def test_the_layout_leaves_out_a_worktree_record_whose_folder_is_gone(self) -> None:
+        build(self.ws, ["app"])
+        feature = self.ws / "feat-data" / "app"
+        shutil.rmtree(feature)
+        self.assertEqual(
+            self.roots(),
+            [self.ws / "main" / "app", self.ws / ".tasks" / "feat-data" / "1.1" / "app"],
+        )
+
+    def test_the_layout_finds_a_linked_worktree_at_its_place_after_the_workspace_moved(
+        self,
+    ) -> None:
+        build(self.ws, ["app"])
+        moved = self.ws.rename(self.tmp / "moved")
+        recorded = layout.linked_worktrees(moved / "main" / "app")
+        self.assertIn(self.ws / "feat-data" / "app", recorded)
+        self.ws = moved
+        self.assertIn(moved / "feat-data" / "app", self.roots())
+
     def test_a_fixture_workspace_inside_a_checkout_is_no_workspace(self) -> None:
         repo = self.tmp / "repo"
         (repo / "fixtures").mkdir(parents=True)

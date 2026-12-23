@@ -207,13 +207,9 @@ ENDING: dict[int, signal.Signals] = {
 
 
 def worktree_name(branch: str, task: str | None = None) -> str:
-    folder = layout.branch_folder(branch)
-    return folder if task is None else f"{folder}-{task_folder(task)}"
-
-
-def peer_name(branch: str, task: str | None = None) -> str:
-    """A peer's name opens with -; no branch folder does."""
-    return "-" + worktree_name(branch) if task is None else "--" + worktree_name(branch, task)
+    """The name offered to git, which adds a number where the name is taken."""
+    flat = branch.replace("/", "-")
+    return flat if task is None else f"{flat}-{task_folder(task)}"
 
 
 def is_peer(target: Path) -> bool:
@@ -289,8 +285,11 @@ def held_config(ws: layout.Workspace, branch: str, key: str) -> str | None:
 
 def on_branch(ws: layout.Workspace, repo: str, branch: str) -> bool:
     held = checked_out(layout.path(ws, repo), branch)
-    return held is not None and os.path.realpath(held) == os.path.realpath(
-        layout.path(ws, repo, branch)
+    target = layout.path(ws, repo, branch)
+    return (
+        held is not None
+        and os.path.realpath(held) == os.path.realpath(target)
+        and (target / ".git").is_file()
     )
 
 
@@ -305,50 +304,30 @@ def checked_out(primary: str | Path, branch: str) -> str | None:
     return None
 
 
-def check_name(primary: Path, name: str, branch: str | None = None) -> None:
-    """Refuses a name the repo of primary already holds.
-    branch: the branch the new worktree takes; the refusal names it where another branch's worktree
-    holds the name."""
-    gitdir = layout.gitdir_of(primary)
-    assert gitdir is not None
-    admin = layout.common_dir(gitdir) / "worktrees" / name
-    if not admin.exists():
-        return
-    held = registered(admin) or admin
-    other = next(
-        (listed.branch for listed in worktrees(primary) if listed.path == os.path.realpath(held)),
+def gone_at(ws: layout.Workspace, repo: str, at: str | Path) -> layout.Record | None:
+    """Git's record of a worktree of repo at at, where its folder is gone."""
+    at = os.path.realpath(at)
+    return next(
+        (
+            record
+            for record in layout.gone_worktrees(ws, repo)
+            if os.path.realpath(record.recorded) == at
+        ),
         None,
     )
-    if branch is not None and other is not None and other != branch:
-        raise Failure(
-            f"git's worktree name {name} is taken in {primary} by {held}, the worktree of {other}; "
-            f"{other} and {branch} both take the name: remove that worktree, or name one of them another branch"
-        )
-    raise Failure(
-        f"git's worktree name {name} is taken in {primary} by {held}; remove that worktree, or "
-        f"run `git -C {shlex.quote(str(primary))} worktree prune`"
-    )
 
 
-def registered(admin: Path) -> Path | None:
-    """None where unreadable."""
-    try:
-        dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
-    return Path(os.path.normpath(admin / dotgit)).parent
+def check_gone(ws: layout.Workspace, repo: str, at: str | Path) -> None:
+    """Refuses a path where git records a worktree whose folder is gone."""
+    record = gone_at(ws, repo, at)
+    if record:
+        raise Failure(layout.gone_line(layout.path(ws, repo), record))
 
 
-def clear_stale_peer(plan: Plan) -> None:
-    """Removes a peer folder deleted by hand:
-    the peer-locked worktree that git registers at plan's missing target under plan's name."""
-    gitdir = layout.gitdir_of(plan.primary)
-    assert gitdir is not None
-    admin = layout.common_dir(gitdir) / "worktrees" / plan.name
-    held = registered(admin)
-    if held is None or os.path.realpath(held) != os.path.realpath(plan.target):
-        return
-    if plan.target.exists() or not layout.locked_as_peer(admin):
+def clear_stale_peer(ws: layout.Workspace, plan: Plan) -> None:
+    """Removes the record of a peer folder deleted by hand at plan's target."""
+    record = gone_at(ws, plan.repo, plan.target)
+    if record is None or plan.target.exists() or not layout.locked_as_peer(record.admin):
         return
     git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     git("worktree", "remove", str(plan.target), cwd=plan.primary)
@@ -361,7 +340,7 @@ class Plan:
     primary  primary checkout
     target   the worktree's path
     branch   the branch it checks out; None for a peer
-    name     git's name of the worktree
+    name     the worktree name offered to git
     start    the revision a new branch, or a peer, starts at; None to take the existing branch
     track    the new branch tracks its start, origin's branch of the same name
     config   branch config key -> value to write
@@ -457,7 +436,7 @@ def feature_peers(ws: layout.Workspace, branch: str, repos: Iterable[str]) -> li
                 primary,
                 target,
                 None,
-                peer_name(branch),
+                worktree_name(branch),
                 start=ref,
                 source=f"origin/{default}",
             )
@@ -478,7 +457,7 @@ def task_peers(ws: layout.Workspace, feature: str, task: str, repos: Iterable[st
                 layout.path(ws, repo),
                 target,
                 None,
-                peer_name(feature, task),
+                worktree_name(feature, task),
                 start=head,
                 source=f"the HEAD of {source}",
             )
@@ -514,7 +493,7 @@ def upstream_start(ws: layout.Workspace, repo: str) -> str:
 def check_folder(ws: layout.Workspace, branch: str) -> None:
     """Refuses a feature whose branch folder matches another folder of ws ignoring case:
     a case-insensitive disk holds both in one."""
-    folder = layout.branch_folder(branch)
+    folder = layout.folder(ws, branch).name
     twin = next(
         (
             entry.name
@@ -552,10 +531,12 @@ def check_feature_name(branch: str) -> None:
         )
 
 
-def existing(primary: Path, repo: str, branch: str, name: str, target: Path) -> Plan:
+def existing(ws: layout.Workspace, repo: str, branch: str, name: str, target: Path) -> Plan:
     """Refuses a branch that is checked out."""
+    primary = layout.path(ws, repo)
     held = checked_out(primary, branch)
     if held:
+        check_gone(ws, repo, held)
         raise Failure(f"{branch} of {repo} is checked out in {held}")
     return Plan(repo, primary, target, branch, name)
 
@@ -592,7 +573,7 @@ def feature_plan(
             raise Failure(refusal)
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
-        plan = existing(primary, repo, branch, name, target)
+        plan = existing(ws, repo, branch, name, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
         elif base is not None:
@@ -682,7 +663,7 @@ def task_plan(ws: layout.Workspace, repo: str, feature: str, task: str) -> Plan:
     target = layout.path(ws, repo, feature, task)
     name = worktree_name(feature, task)
     if has_ref(primary, f"refs/heads/{branch}"):
-        return existing(primary, repo, branch, name, target)
+        return existing(ws, repo, branch, name, target)
     if not has_ref(primary, f"refs/heads/{feature}"):
         raise Failure(
             f"{repo} holds no branch {feature}; run `epc worktree add {feature} --repo {repo}`"
@@ -691,9 +672,7 @@ def task_plan(ws: layout.Workspace, repo: str, feature: str, task: str) -> Plan:
 
 
 def take_over(plan: Plan) -> None:
-    """Puts the clean peer at plan's target on plan's branch,
-    unlocks it and renames its admin dir to plan's worktree name.
-    The .git file follows; git worktree repair checks the pair."""
+    """Puts the clean peer at plan's target on the branch of plan, then unlocks the peer."""
     assert plan.branch is not None
     if plan.start is None:
         git("switch", "-q", plan.branch, cwd=plan.target)
@@ -708,17 +687,11 @@ def take_over(plan: Plan) -> None:
             cwd=plan.target,
         )
     git("worktree", "unlock", str(plan.target), cwd=plan.primary)
-    admin = layout.gitdir_of(plan.target)
-    assert admin is not None
-    renamed = admin.parent / plan.name
-    admin.rename(renamed)
-    (plan.target / ".git").write_text(f"gitdir: {renamed}\n", encoding="utf-8")
-    git("worktree", "repair", str(plan.target), cwd=plan.primary)
 
 
 def create(plan: Plan) -> None:
-    """Git creates the worktree under its worktree name in a stage folder beside the target,
-    then moves it there, keeping the name.
+    """Git creates the worktree from plan's worktree name in a stage folder beside the target,
+    then moves it there, keeping git's name.
     A locked peer moves with -f -f."""
     if plan.held:
         take_over(plan)
@@ -919,7 +892,7 @@ def add(
     peer_plans = feature_peers(
         ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen]
     )
-    check_places(plans, peer_plans)
+    check_places(ws, plans, peer_plans)
     for repo, held, remote in forwards:
         move_to(layout.path(ws, repo), branch, held, remote)
     for repo in placed:
@@ -1025,7 +998,7 @@ def item_repo(
     return chosen_repos(ws, [repo], cwd)[0]
 
 
-def check_places(plans: list[Plan], peer_plans: list[Plan]) -> None:
+def check_places(ws: layout.Workspace, plans: list[Plan], peer_plans: list[Plan]) -> None:
     taken = [
         str(plan.target)
         for plan in plans
@@ -1034,7 +1007,8 @@ def check_places(plans: list[Plan], peer_plans: list[Plan]) -> None:
     if taken:
         raise Failure(f"{', '.join(taken)} exists")
     for plan in plans + peer_plans:
-        check_name(plan.primary, plan.name, plan.branch)
+        if not plan.held:
+            check_gone(ws, plan.repo, plan.target)
 
 
 def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[str]:
@@ -1051,8 +1025,8 @@ def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[s
     plans = [] if started else [task_plan(ws, repo, feature, task)]
     peer_plans = task_peers(ws, feature, task, [other for other in ws.repos if other != repo])
     for plan in peer_plans:
-        clear_stale_peer(plan)
-    check_places(plans, peer_plans)
+        clear_stale_peer(ws, plan)
+    check_places(ws, plans, peer_plans)
     if started:
         print(f"epc: {target} is on {task_branch(feature, task)} already")
     return add_all(ws, plans + peer_plans, feature)
@@ -1082,6 +1056,7 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
     a peer of each repo in repos it lacks,
     and each of its task folders one at the feature folder's HEAD for that repo.
     A failing setup keeps its peer.
+    A place where git records a gone worktree stays empty.
     skip: branch folders left as they are, task folders included.
     Returns the failures."""
     folders = {}
@@ -1109,12 +1084,11 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
                 else feature_peers(ws, feature, repos)
             )
             for plan in plans:
-                clear_stale_peer(plan)
-                check_name(plan.primary, plan.name)
+                clear_stale_peer(ws, plan)
         except Failure as error:
             failed.append(str(error))
             continue
-        failed += add_all(ws, plans)
+        failed += add_all(ws, [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)])
     return failed
 
 
@@ -1409,7 +1383,7 @@ def task_fixes(task: str, feature: str) -> str:
 
 def open_tasks(ws: layout.Workspace, feature: str, listed: dict[str, list[Listed]]) -> list[Path]:
     """listed: repo -> the Listed of each of its worktrees."""
-    folder = os.path.realpath(ws.root / layout.TASKS / layout.branch_folder(feature)) + os.sep
+    folder = os.path.realpath(layout.task_home(ws, feature)) + os.sep
     return [
         Path(entry.path)
         for repo in listed
@@ -1509,8 +1483,6 @@ def ending(
         for name in ws.repos
         if (layout.path(ws, name) / ".git").is_dir()
     }
-    for primary in primaries.values():
-        git("worktree", "prune", cwd=primary)
     listed = {name: worktrees(primary) for name, primary in primaries.items()}
     refusals = []
 
@@ -1524,6 +1496,10 @@ def ending(
         if found.peer:
             return Removal(name, primaries[name], target, None, peer=True, force=True)
         branch = feature if task is None else task_branch(feature, task)
+        if not target.is_dir():
+            # Only its record goes: the branch it recorded stays unless it is this folder's.
+            gone_branch = branch if found.branch == branch else None
+            return Removal(name, primaries[name], target, gone_branch, force=True)
         if found.branch not in (None, branch) and (name == repo or task is not None):
             switch = f"`git -C {shlex.quote(str(target))} switch {branch}`"
             who = f"run {switch}, then" if task is not None else f"the user runs {switch}; then run"
@@ -1532,7 +1508,7 @@ def ending(
             )
         return Removal(name, primaries[name], target, found.branch, force=True)
 
-    prefix = os.path.realpath(ws.root / layout.TASKS / layout.branch_folder(feature)) + os.sep
+    prefix = os.path.realpath(layout.task_home(ws, feature)) + os.sep
     tasks = [] if task is None else [task]
     for entry in listed.get(repo, []) if task is None else []:
         name = Path(entry.path).parent.name
@@ -1549,12 +1525,14 @@ def ending(
     ]
     if task is None:
         in_feature = [found for found in (held(name, None) for name in listed) if found]
-        stays = any(not found.peer and found.repo != repo for found in in_feature)
+        stays = any(
+            not found.peer and found.repo != repo and found.target.is_dir() for found in in_feature
+        )
         folders.append(
             (
                 layout.path(ws, repo, feature).parent,
                 None,
-                [found for found in in_feature if found.repo == repo or not stays],
+                [found for found in in_feature if found.repo == repo or found.peer and not stays],
             )
         )
     if refusals:
