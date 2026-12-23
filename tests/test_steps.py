@@ -347,7 +347,12 @@ class StaleBaseTest(StepsCase):
         self.stale()
         fix = "`gh pr edit 13 -R owner/repo --base main`"
         with self.subTest("an agent session without the app"):
-            self.assertIn(fix, self.epc("sync", env={"EPICYCLE_AGENT": "1"}).stdout)
+            self.host.stored = "token"
+            env = {
+                "EPICYCLE_AGENT": "1",
+                "PATH": self.host.cli(Path(tempfile.mkdtemp(dir=self.ws))),
+            }
+            self.assertIn(fix, self.epc("sync", env=env).stdout)
         with self.subTest("the host refuses"):
             self.host.refuse(self.PULL, 403)
             self.assertIn(fix, self.epc("sync").stdout)
