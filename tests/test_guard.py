@@ -1239,10 +1239,9 @@ class RuleTest(unittest.TestCase):
                 for cwd in (TASK, PLAIN)
                 for command in (
                     "epc agent setup -h",
-                    "epc agent token",
                     "epc agent env",
                     "epc setup",
-                    "epc --kit 1.2.0 agent token",
+                    "epc --kit 1.2.0 agent env",
                     "echo epc agent setup",
                 )
             ]

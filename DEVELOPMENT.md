@@ -166,25 +166,30 @@ Its interface holds for every v0.2.x kit and every later launcher:
   128 + n for a command ended by signal n, 127 for one the launcher cannot find,
   126 for one it cannot run.
   A launcher refusal is one line on stderr with exit status 75, the command unrun.
+- A turn holds a whole-file `flock` on the lock file `lock/check` of the cache folder
+  (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
+  read as an absolute real path):
+  exclusive in v0.2.0's launcher, at least shared in a later one,
+  taken before any lock of its own.
+- A request made inside a turn runs its command at once, whichever launcher holds the turn;
+  every other request waits.
+  A request is inside where `lock/holder` holds the pid of its `EPICYCLE_TURN` marker
+  or of an ancestor, or where it holds the turn's `lock/check` descriptor.
+- So a launcher keeps a line ending in `pid <pid>` in `lock/holder` while it holds a turn,
+  and passes the command that descriptor and the marker,
+  `<pid>:<absolute real path of lock/check>`.
+  It removes or replaces neither file.
+- A kit finds the launcher as `epc` on `PATH`, passes its environment to each check it runs
+  and reads no launcher variable.
+
+The launcher's own, free to change with the launcher:
+
 - Options precede `--`; v0.2.0's only option is `-h`.
   An unknown option refuses in one line naming `pipx upgrade epicycle`.
 - A waiting request says so on stderr and waits without limit.
-- A command in a turn hands the turn to the processes it starts:
-  a kit passes its environment to each check it runs and reads no launcher variable.
-- The launcher is `epc` on `PATH`, as the hook shims find it.
-- The lock's files live in `lock/` of the cache folder
-  (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
-  read as an absolute real path).
-  Only the launcher writes there; no launcher removes or replaces a file.
-- A turn holds a whole-file `flock` on `lock/check`:
-  exclusive in v0.2.0's launcher, at least shared in a later one,
-  taken before any lock of its own.
-  `lock/holder` holds a line per held turn,
-  `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`;
-  each launcher writes its own line while it holds `lock/check`.
-  A waiting request opens both files without truncating them.
-- The command holds the turn through the `lock/check` descriptor it inherits.
-  When the command exits, the launcher removes its line and releases the turn,
+- A line of `lock/holder` reads
+  `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`.
+- When the command exits, the launcher removes its line and releases the turn,
   so a process left running holds none.
   If the launcher is killed,
   its line stays and the turn lasts until the last process holding the descriptor exits;
@@ -196,17 +201,9 @@ Its interface holds for every v0.2.x kit and every later launcher:
   and kills what is left at a second signal two seconds or more after the first, or 10 s on.
   Under a `ps` lacking those options and no `/proc`,
   and for a process `epc` cannot signal, those processes run on outside the turn.
-- The command's environment holds the marker `EPICYCLE_TURN`,
-  `<pid>:<absolute real path of lock/check>`.
-  A request that finds the lock held runs its command at once, inside that turn,
-  if a line of `lock/holder` holds the pid of a marker naming that lock
-  or of an ancestor of the request,
-  or if the request holds the turn's descriptor; every other request waits.
-  Every launcher waits for and nests in a turn any launcher holds.
+- The serving order, the wording of its lines,
+  files a later launcher adds to `lock/` and locks taken after `lock/check`.
 
-The launcher's own, free to change with it:
-files a later launcher adds to `lock/`, locks taken after `lock/check`, the serving order,
-and the wording of its lines.
 v0.2.0's launcher holds one turn at a time per user and machine.
 
 ## Git hooks and agent guard
