@@ -118,6 +118,7 @@ A ready PR with the user's review requested is ready to merge,
 after its base PR where its Needs attention names one.
 A ready PR returns to draft once work starts on its feature,
 a ready gate refuses it or its base conflicts with it.
+The user merges only ready PRs, so a draft needs no request to hold its merge.
 An issue assigned to the user holds an item due after the merge.
 That item goes on the epic or a question issue, since the feature issue closes at the merge.
 The user's step before a merge is approval; the host's own names stay, as its review request.
