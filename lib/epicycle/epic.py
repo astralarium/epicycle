@@ -227,21 +227,26 @@ def places(
     """The epic's merge order in parts: the patches ahead of every feature,
     then for each sub-issue the open PRs of its feature and the patches that follow them.
     A patch follows a feature where its base, or that of the patches it stacks on,
-    is the branch of a sub-issue that is open or holds an open PR."""
+    is the branch of a sub-issue that is open or holds an open PR.
+    Patches sort by the numbers of their chains of bases, so each comes after the one it stacks on,
+    except in a loop of bases."""
     opened = [[pull for pull in pulls[sub.key] if pull.state in OPEN] for sub in subs]
     features = {}
     for place, (sub, found) in enumerate(zip(subs, opened), 1):
         branch = feature_head(session, sub)
         if branch and (found or sub.state == "open"):
             features.setdefault((sub.repo.lower(), branch), place)
-    stacked = {(patch.repo.lower(), patch.head): patch.base for patch in patches}
+    stacked = {(patch.repo.lower(), patch.head): patch for patch in patches}
+    chains = []
+    for patch in patches:
+        repo, base, chain = patch.repo.lower(), patch.base, [patch.number]
+        while (below := stacked.get((repo, base))) and below.number not in chain:
+            chain.insert(0, below.number)
+            base = below.base
+        chains.append((chain, features.get((repo, base), 0), patch))
     parts = [[], *opened]
-    for patch in sorted(patches, key=lambda pull: pull.number):
-        repo, base, seen = patch.repo.lower(), patch.base, set()
-        while (repo, base) in stacked and base not in seen:
-            seen.add(base)
-            base = stacked[repo, base]
-        parts[features.get((repo, base), 0)].append(patch)
+    for _, place, patch in sorted(chains, key=lambda found: found[0]):
+        parts[place].append(patch)
     return parts
 
 

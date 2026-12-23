@@ -241,7 +241,7 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.all_lists()[:2], ["## Open PRs", ""])
         self.assertEqual(self.open_prs(), ["- #41", "- #40"])
 
-    def test_the_open_prs_list_holds_a_patch_after_the_feature_it_is_based_on_and_ahead_else(
+    def test_the_open_prs_list_holds_a_patch_after_the_patch_and_the_feature_it_is_based_on(
         self,
     ) -> None:
         closed = self.feature(14, "feat/c", state="closed")
@@ -252,6 +252,9 @@ class EpicTest(unittest.TestCase):
             (51, "fix/a", "feat/a"),
             (47, "fix/l1", "fix/l2"),
             (48, "fix/l2", "fix/l1"),
+            (46, "fix/z", "fix/y"),
+            (44, "fix/w", "fix/a"),
+            (43, "fix/v", "fix/w"),
         ):
             self.host.pull(REPO, number, "alice", head=head, base=base, body=f"- Epic: {REPO}#33")
         self.host.pull(REPO, 50, "alice", head="fix/y", body=f"- Epic: {REPO}#33")
@@ -260,7 +263,7 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(
             self.open_prs(),
-            ["- #45", "- #47", "- #48", "- #50", "- #54", "- #40", "- #51", "- #52"],
+            [f"- #{n}" for n in (45, 48, 47, 50, 46, 54, 40, 51, 44, 43, 52)],
         )
 
     def test_the_open_prs_list_leaves_out_a_merged_and_a_closed_pr(self) -> None:
