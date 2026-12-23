@@ -50,7 +50,9 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
         assert found.root is not None
         roots.add(found.root)
     roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
-    pins, unread = {ws.version}, []
+    # A config epc doctor reports can hold a version that is no string.
+    pins: set[str | None] = {str(ws.version)}
+    unread = []
     for root in sorted(roots):
         try:
             layout.read_config(root)
@@ -80,38 +82,41 @@ def delete_unused_versions(ws: layout.Workspace) -> list[str]:
     return failed
 
 
-def others_worktree(root: Path, primary: Path) -> Path | None:
-    """A worktree git records outside root whose .git file names a record of another repository,
-    as in a workspace copied with `cp -R`; None where primary records none."""
-    for recorded in layout.linked_worktrees(primary):
-        if root in Path(os.path.realpath(recorded)).parents or not (recorded / ".git").is_file():
+def shared_record(primary: Path) -> tuple[Path, Path, Path] | None:
+    """(record folder, worktree folder, repository) of a record of primary whose folder's .git file
+    names a record of that other repository; None where primary holds none."""
+    for record, folder in layout.admin_records(primary):
+        if not (folder / ".git").is_file():
             continue
-        named = layout.gitdir_of(recorded)
+        named = layout.gitdir_of(folder)
         if named is None or not layout.is_linked(named):
             continue
         common = layout.common_dir(named)
         if common.is_dir() and not os.path.samefile(common, primary / ".git"):
-            return recorded
+            return record, folder, common.parent if common.name == ".git" else common
     return None
 
 
-def copy_line(ws: layout.Workspace) -> str | None:
-    """The refusal of a copied workspace, whose worktrees still belong to the original:
-    a git command in one changes the original.
-    None for any other workspace."""
+def shared_line(ws: layout.Workspace) -> str | None:
+    """The refusal of a workspace recording a worktree folder that belongs to another repository,
+    which a repair of the record would take from that repository."""
     for primary in present_primaries(ws).values():
-        other = others_worktree(ws.root.resolve(), primary)
-        if other is not None:
+        found = shared_record(primary)
+        if found is None:
+            continue
+        record, folder, owner = found
+        line = f"{primary} records the worktree {folder}, which belongs to {owner}"
+        if ws.root.resolve() in owner.parents:
             return (
-                f"{ws.root} is a copy of the workspace holding {other}, and its worktrees belong to "
-                "that one; for a second workspace run `epc clone <url> --dir <folder>`, and delete "
-                "the copy"
+                f"{line}; where the worktree moved, run `git -C {shlex.quote(str(primary))} worktree "
+                f"repair <its new folder>`, else delete the stale record {record}"
             )
+        return f"{line}; for a second workspace run `epc clone <url> --dir <folder>`"
     return None
 
 
-def refuse_copy(ws: layout.Workspace) -> None:
-    line = copy_line(ws)
+def refuse_shared(ws: layout.Workspace) -> None:
+    line = shared_line(ws)
     if line is not None:
         raise Failure(line)
 
@@ -535,8 +540,8 @@ def present_primaries(ws: layout.Workspace) -> dict[str, Path]:
 
 def local_fixes(ws: layout.Workspace) -> list[str]:
     """The parts of epc sync that change only this machine's files; returns their failures.
-    Refuses a copied workspace."""
-    refuse_copy(ws)
+    Refuses as shared_line says."""
+    refuse_shared(ws)
     failed = []
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
@@ -665,12 +670,12 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
 
 def sync(cwd: str | Path | None = None) -> int:
     """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run.
-    Refuses a copied workspace first."""
+    Refuses as shared_line says, first."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
     ws = config.load_workspace(root)
-    refuse_copy(ws)
+    refuse_shared(ws)
     failed = clone_missing(ws)
     primaries = present_primaries(ws)
     unlisted_checkouts(ws)

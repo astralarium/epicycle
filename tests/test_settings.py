@@ -832,6 +832,14 @@ class DoctorFixTest(FixLines, HostCase):
                 self.assertNotIn("applied", run.stdout)
                 self.assertEqual(self.host.writes, [])
 
+    def test_epc_doctor_fix_yes_applies_no_setting_on_a_config_epc_sync_refuses(self) -> None:
+        self.differing()
+        path = self.ws / "epicycle.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), unknown=1)))
+        run = self.fix("--yes", ok=False)
+        self.assertIn("unknown", run.stdout + run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_doctor_yes_without_fix_is_a_usage_error_naming_fix(self) -> None:
         run = self.epc(self.ws, "doctor", "--yes", ok=False)
         self.assertEqual(
@@ -885,7 +893,7 @@ class DoctorFixTest(FixLines, HostCase):
         )
         self.assertLessEqual(set(self.APPLIED), set(run.stdout.splitlines()))
 
-    def test_epc_doctor_fix_prints_nothing_to_fix_for_a_repo_holding_the_kits_settings_and_asks_nothing(
+    def test_epc_doctor_fix_asks_and_writes_nothing_for_a_repo_holding_the_kits_settings(
         self,
     ) -> None:
         self.host.settings(REPO, reported=["test"])

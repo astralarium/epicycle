@@ -479,18 +479,23 @@ def fork_lines(
 
 def fix(directory: Path, yes: bool) -> int:
     """The local fixes, the repositories' settings, then doctor's report.
+    A config failing to load runs no fix.
     Returns 1 where a fix failed or a problem remains."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(CONVERT)
-    failed = sync.local_fixes(place.workspace)
+    try:
+        workspace = kit_config.load_workspace(place.workspace.root)
+    except Failure:
+        # The report names the problem.
+        return report(*doctor(directory))
+    failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    for line in failed:
-        print(f"epc doctor: {line}", file=sys.stderr)
-    settled = fix_settings(place.workspace, yes)
+    settled = fix_settings(workspace, yes)
     sys.stdout.flush()
-    status = report(*doctor(directory))
-    return 1 if failed or not settled else status
+    problems, notices, ok = doctor(directory)
+    status = report(failed + problems, notices, ok)
+    return status if settled else 1
 
 
 def fix_settings(workspace: layout.Workspace, yes: bool) -> bool:
@@ -547,9 +552,9 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
     workspace = layout.Workspace(
         Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
     )
-    copied = sync.copy_line(workspace)
-    if copied is not None:
-        return [copied], []
+    shared = sync.shared_line(workspace)
+    if shared is not None:
+        return [shared], []
     problems, tree = workspace_pin_problems(workspace)
     problems += filter(None, [kit_config.git_problem()])
     notices = []
@@ -578,7 +583,8 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
         with contextlib.suppress(Failure):
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
-        notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
+        if not kit_config.repo_problems(repo, workspace.repos[repo]):
+            notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
         if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
             notices.append(f"{rel}: {no_note(workspace, repo)}")
         if (primary / CONFIG).is_file():

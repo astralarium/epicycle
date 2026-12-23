@@ -206,6 +206,52 @@ class DoctorTest(KitTest):
         self.assertEqual(lines[-1], f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok")
         self.assertIn(".claude/skills", "\n".join(lines[:-1]))
 
+    def test_epc_doctor_fix_counts_a_failed_local_fix_in_its_last_line_and_exits_1(self) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        feature = ws / "feat/x" / "consumer"
+        git(
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/x",
+            feature,
+            cwd=path,
+        )
+        (feature / "epicycle.json").write_text("{ broken")
+        (ws / ".epicycle" / "v0.8.0").mkdir()
+        result = self.epc(ws, "doctor", "--fix", ok=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(feature / "epicycle.json"), result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-1], "epc doctor: 1 failed")
+
+    def test_epc_doctor_fix_of_a_config_epc_sync_refuses_changes_nothing_and_names_the_field(
+        self,
+    ) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        config = ws / "epicycle.json"
+        held = json.loads(config.read_text())
+        (ws / ".epicycle" / "v0.8.0").mkdir()
+        (ws / ".claude" / "skills" / "skill-one").unlink()
+        entry = dict(held["repos"]["consumer"], check=3)
+        for case, data, field, command in (
+            ("check", dict(held, repos={"consumer": entry}), "check", ("doctor", "--fix")),
+            ("version --fix", dict(held, version=7), "version", ("doctor", "--fix")),
+            ("entry", dict(held, repos={"consumer": 3}), "consumer", ("doctor", "--fix")),
+            ("version list", dict(held, version=["v0.9.0"]), "version", ("doctor",)),
+        ):
+            with self.subTest(case=case):
+                config.write_text(json.dumps(data))
+                result = self.epc(ws, *command, ok=False)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertRegex(result.stderr, rf"(?m)^epc doctor: .*{field}")
+                self.assertTrue((ws / ".epicycle" / "v0.8.0").is_dir())
+                self.assertFalse((ws / ".claude" / "skills" / "skill-one").is_symlink())
+
     def test_epc_doctor_fix_refuses_a_git_below_the_floor(self) -> None:
         path = self.consumer()
         env = git_reporting(self.dir / "old-git", self.env)

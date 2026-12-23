@@ -2204,11 +2204,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     ) -> None:
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
         out = self.setup("--apply", answers={})
-        self.assertIn(
-            "epc doctor: main/consumer: to apply these settings, run `epc doctor --fix` in a terminal "
-            "outside an agent session\n",
-            out,
-        )
+        self.assertRegex(out, r"(?m)^epc doctor: main/consumer: .*`epc doctor --fix`")
         self.assertEqual(changes(self.host), [])
         with self.subTest("notices leave nothing to do"):
             self.assertEqual(out.splitlines()[-1], READY)
@@ -3208,6 +3204,18 @@ class AdoptTest(AdoptTestCase):
             result.stdout.splitlines()[-2:],
             [setup.DOCTOR_FAILED, f"Next, {setup.REVIEW_DELIVER}"],
         )
+
+    def test_epc_setup_apply_where_doctor_exits_1_and_an_adoption_stops_prints_both_lines(
+        self,
+    ) -> None:
+        lib = self.adoptable("lib")
+        gone = self.ws / "feat" / "gone" / "consumer"
+        git("worktree", "add", "-q", "-b", "feat/gone", gone, cwd=self.primary)
+        shutil.rmtree(gone)
+        result = self.apply(adopting("lib", lib="false"))
+        task = self.ws / ".tasks" / "chore/epicycle" / "lib-1.1" / lib.name
+        stop = setup.CHECK_FAILED.format(name="lib", path=task, again=setup.AGAIN)
+        self.assertEqual(result.stdout.splitlines()[-2:], [setup.DOCTOR_FAILED, stop])
 
     def test_epc_setup_apply_runs_the_plans_epc_update_at_the_root(self) -> None:
         releases = launcher.Releases(

@@ -187,7 +187,7 @@ SYNC_STEP = "merged; epc sync"
 # The closing's step once setup's part is done and each adoption task finished.
 DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run `epc setup`"
 # --apply's line where epc doctor --fix exits 1.
-DOCTOR_FAILED = "Fix what `epc doctor` names, then run `epc setup` again."
+DOCTOR_FAILED = "Fix what `epc doctor --fix` names, then run `epc setup` again."
 # The closing's step once setup's part is done while an adoption task waits to finish.
 REVIEW_DELIVER = (
     f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
