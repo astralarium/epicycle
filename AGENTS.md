@@ -64,17 +64,17 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 | Kind | Home | Ends when |
 | -- | -- | -- |
-| Record: decisions with reasons, evidence, and alternatives | epic and feature issues, PR bodies, commits, and docs | never |
-| Standing note: work status, pointers to records, next steps | one local file per epic, rewritten in place | its content reaches the record |
-| Private reference: names kept out of repos | local notes | the names are no longer needed |
+| Record: status, follow-ups, open questions, and decisions with reasons, evidence, and alternatives | issues, PR bodies, commits, and docs | never |
+| Local note: this machine's setup, names kept out of repos, and text that needs the names | `<ws>/.notes/` | the setup changes or the names are no longer needed |
 | Conventions note: unmanaged repo commit, PR and merge rules | `<ws>/.notes/unmanaged/<repo>.md` | the repo adopts the kit or leaves the workspace |
 | Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad | the session ends; research and plans end when a summary reaches the record |
 | Agent memory: the user's preferences, and rules not yet in the repo | the harness's memory | the repo holds the rule |
 
-Write to the record where it has a home, else to the standing note.
-A note points to the record and never restates it.
-`<ws>` is the workspace folder holding the checkouts;
-local notes live in `<ws>/.notes/`, untracked.
+Write the rest of what concerns the project to the record:
+other workspaces and people read no local note.
+Before the session ends, the orchestrator posts each follow-up and open question
+that no issue or PR holds.
+`<ws>` is the workspace folder holding the checkouts; its `.notes/` is untracked.
 Committed docs, issues and PRs name no workspace location, path or note,
 except the `<ws>/…` placeholders.
 
@@ -180,8 +180,7 @@ One orchestrator owns a feature; the feature issue's Owner line names the owner'
 Leave a feature whose Owner line names another bot, and stop work on yours once its line does.
 Take a feature over only when the user asks.
 The user picks each epic's lead.
-The lead plans the epic and keeps its text and standing note,
-as the deliver skill's Ownership sets out.
+The lead plans the epic and keeps its text, as the deliver skill's Ownership sets out.
 
 <!-- epicycle:conventions -->
 

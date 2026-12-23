@@ -120,8 +120,7 @@ Every orchestrator adds its own feature's Decisions
 and post-merge items to the epic through `epc issue decide` and `epc issue needs`,
 and posts its own patch's feature issue with `epc plan add <epic> --pr <pr>`.
 The lead does the rest of the epic: planning, posting, the epic's text and Decisions,
-the order of features, question issues, the standing note, and the epic's close:
-the epic review, the leftovers and the standing note's deletion.
+the order of features, question issues, and the epic's close with its epic review.
 `epc epic refresh` writes the epic's lists; any orchestrator runs it.
 
 When the user asks, a feature changes owner in the new owner's workspace:
@@ -365,8 +364,6 @@ A required CLA is the user's item too.
    round 2 is one fix review by an xl-size `reviewer` at medium effort over the merged fixes.
    A defect left is ruled `documented`, its reason naming the PR that states it,
    else goes on the epic through `epc issue needs`.
-   Once the fix review ends, check the standing note is empty and delete it;
-   an epic reopened after it starts a new one.
 
 ## Resuming
 
@@ -375,15 +372,16 @@ a line opening with an item, a branch or `epc sync:`; a choice of fixes is the u
 `epc:` lines report local work.
 Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`),
 then read the open items on the PRs and issues you own, the feature issues' task lists,
-`epc worktree list`, `git log --grep 'Task: '` and the standing note;
+`epc worktree list` and `git log --grep 'Task: '`;
 run the first step `epc next` prints, then `epc next` again, until it prints none,
 then `epc autopilot` from the time noted.
 
 ## Notes
 
-The standing note is `<ws>/.notes/<epic>.md`,
-`<epic>` the milestone's title in lower case with `-` for each space.
-The epic's lead keeps it.
 The conventions block gives each kind of note its home.
-Local notes hold the standing note and private reference.
+Post a follow-up as a task in a feature you own, else as a feature in the backlog;
+the lead moves it into the epic.
+Post an open question as a question issue where you lead,
+else as an item on your feature's PR or issue.
+The plan skill's Issues, Posting and Open features give the templates and commands.
 An answer or a ruling written as a Decision states its reason.
