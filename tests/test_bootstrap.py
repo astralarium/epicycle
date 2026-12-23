@@ -431,21 +431,31 @@ class BootstrapTest(unittest.TestCase):
                     )
         self.assertEqual(self.versions(ws), [])
 
-    def test_epc_hook_in_a_checkout_of_the_kit_runs_that_checkouts_working_tree(self) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", kit="kit main")
-        feature = ws / "feat/data" / "app"
-        (feature / "lib" / "release").write_text("kit feature\n")
-        self.assertEqual(
-            self.epc("hook", "pre-commit", cwd=feature / "src"), "kit feature hook pre-commit\n"
-        )
-        self.assertEqual(self.epc("doctor", cwd=feature / "src"), "v0.9.0 doctor\n")
-        own = checkout(self.dir / "kit", kit="kit outside")
-        self.offline()
-        for command in (("hook", "commit-msg"), ("doctor",), ("convert", ".")):
-            with self.subTest(outside_a_workspace=command[0]):
-                self.assertEqual(
-                    self.epc(*command, cwd=own / "src"), f"kit outside {' '.join(command)}\n"
-                )
+    def test_a_checkouts_own_tree_runs_only_a_hook_of_the_kits_repo_in_a_workspace_pinned_to_main(
+        self,
+    ) -> None:
+        on_main = workspace(self.dir / "main-ws", "main", kit="kit primary")
+        released = workspace(self.dir / "release-ws", "v0.9.0", kit="kit primary")
+        lone = checkout(self.dir / "lone", kit="lone")
+        for ws in (on_main, released):
+            (ws / "feat/data" / "app" / "lib" / "release").write_text("kit feature\n")
+            # Listed before the kit, it holds bin/epc and no epicycle.json.
+            (checkout(ws / "main" / "tool", kit="look-alike") / "epicycle.json").unlink()
+            config = json.loads((ws / "epicycle.json").read_text())
+            config["repos"] = {"tool": config["repos"]["app"], **config["repos"]}
+            (ws / "epicycle.json").write_text(json.dumps(config))
+        for folder, command, tree in (
+            (on_main / "main" / "app", "hook", "kit primary"),
+            (on_main / "feat/data" / "app", "hook", "kit feature"),
+            (on_main / "feat/data" / "app", "doctor", "kit primary"),
+            (on_main / "main" / "tool", "hook", "kit primary"),
+            (released / "feat/data" / "app", "hook", "v0.9.0"),
+            (released / "main" / "tool", "hook", "v0.9.0"),
+            (lone, "doctor", "v0.10.0"),
+        ):
+            with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
+                self.assertEqual(self.epc(command, cwd=folder / "src"), f"{tree} {command}\n")
+        self.assertIn("run `epc convert`", self.refused("hook", cwd=lone))
 
     def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))

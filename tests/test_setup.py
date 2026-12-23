@@ -2556,6 +2556,7 @@ class AdoptTest(AdoptTestCase):
     ) -> None:
         kit = self.clone_adoptable("kit", "main")
         shutil.copytree(self.ws / ".epicycle" / "v0.9.0", kit, dirs_exist_ok=True)
+        (kit / "epicycle.json").write_text(json.dumps({"check": "true"}))
         commit(kit, "feat: hold the kit")
         run("git", "push", "-q", "origin", "main", cwd=kit, env=self.env)
         data = self.config()

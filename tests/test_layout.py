@@ -415,6 +415,18 @@ class LayoutTest(unittest.TestCase):
         for folder in (repo, repo / "fixtures"):
             (folder / "epicycle.json").write_text(json.dumps(FIXTURE))
             self.assertIsNone(layout.locate(folder), folder)
+        # A listed primary whose .git is a file makes no workspace of a folder in a checkout.
+        (repo / "fixtures" / "main" / "app").mkdir(parents=True)
+        (repo / "fixtures" / "main" / "app" / ".git").write_text("gitdir: elsewhere\n")
+        self.assertIsNone(layout.locate(repo / "fixtures"))
+        # Nor does a symlink, or a repo name, leading to a checkout elsewhere.
+        (repo / "linked" / "main").mkdir(parents=True)
+        (repo / "linked" / "main" / "app").symlink_to("../..")
+        for name in ("app", "../..", str(repo)):
+            (repo / "linked" / "epicycle.json").write_text(
+                json.dumps({"version": "main", "repos": {name: {}}})
+            )
+            self.assertIsNone(layout.locate(repo / "linked"), name)
         kit_fixture = ROOT / "tests" / "fixtures" / "workspace"
         self.assertNotEqual(layout.find_workspace(kit_fixture), kit_fixture)
 

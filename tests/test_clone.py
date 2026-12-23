@@ -397,24 +397,6 @@ class CloneTest(CloneCase):
         )
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
-    def test_epc_clone_of_the_kits_own_checkout_pins_the_workspace_to_main_and_fetches_nothing(
-        self,
-    ) -> None:
-        remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
-        env = dict(
-            self.env,
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
-        self.clone(remote, "--dir", "ws", env=env)
-        ws = self.outside / "ws"
-        self.assertEqual(
-            {k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"}
-        )
-        self.assertFalse((ws / ".epicycle").exists())
-        # The cache holds the harness's lock folder only: no release fetched.
-        self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
-
 
 class ForkCloneTest(CloneCase):
     def setUp(self) -> None:

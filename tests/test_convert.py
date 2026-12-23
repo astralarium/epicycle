@@ -1619,23 +1619,16 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_convert_of_the_kits_own_checkout_pins_the_workspace_to_main_and_fetches_nothing(
+    def test_epc_convert_of_a_checkout_holding_bin_epc_and_no_version_pins_the_newest_release(
         self,
     ) -> None:
         remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
         kit = self.checkout(remote, self.outside / "kit")
-        self.env.update(
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
         self.convert(cwd=kit)
         self.assertEqual(
-            {k: v for k, v in self.config(kit).items() if k != "repos"}, {"version": "main"}
+            {k: v for k, v in self.config(kit).items() if k != "repos"},
+            {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
         )
-        self.assertTrue((kit / "main" / "kit" / "bin" / "epc").is_file())
-        self.assertFalse((kit / ".epicycle").exists())
-        # The cache holds the harness's lock folder only: no release fetched.
-        self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
 
     def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(
         self,
