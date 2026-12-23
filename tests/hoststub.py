@@ -853,7 +853,7 @@ sys.exit(answer["status"])
             )
 
     def judge(self, repo: str, number: int, mergeable: bool | None) -> None:
-        """Sets the PR's mergeable on its own read alone, as the host does:
+        """Sets the PR's mergeable, which only its own read shows, as on the host:
         no list entry holds it and updated_at stays."""
         self.pulls[repo][number]["mergeable"] = mergeable
 

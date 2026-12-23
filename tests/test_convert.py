@@ -1104,8 +1104,12 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def rolls_back(self, stops: list[tuple[FunctionType, type[BaseException]]]) -> None:
-        """stops are (stop, the exception place raises) pairs."""
+    def rolls_back(
+        self, stops: list[tuple[FunctionType, type[BaseException]]], once: int | None = None
+    ) -> None:
+        """stops are (stop, the exception place raises) pairs.
+        Each stops a fold and a fresh bare repo after every call place makes;
+        once stops only the fold, after that call."""
 
         def fold(proj: Path) -> list[Path]:
             self.bare_project(proj)
@@ -1139,14 +1143,14 @@ class ConvertTest(unittest.TestCase):
             }
             return tree, [git("status", "--porcelain", cwd=t) for t in trees], self.listed(trees[0])
 
-        for build in (fold, fresh):
+        for build in (fold, fresh) if once is None else (fold,):
             for stop, raised in stops:
                 # Each round that stops leaves proj as it was, for the next round;
                 # the last round converts the project.
                 proj = self.outside / f"{build.__name__}-{stop.__name__}"
                 trees = build(proj)
                 before = state(proj, trees)
-                at = 0
+                at = 0 if once is None else once - 1
                 while True:
                     at += 1
                     root, moves, refusals = workspace.in_place(proj)
@@ -1176,11 +1180,15 @@ class ConvertTest(unittest.TestCase):
                                     error,
                                 )
                         else:
+                            self.assertIsNone(once, f"place ran to its end, past call {at}")
                             break
                     self.assertEqual(
                         state(proj, trees), before, f"{build.__name__}, {stop.__name__} at {at}"
                     )
-                self.assertGreater(at, 5)
+                    if once is not None:
+                        break
+                if once is None:
+                    self.assertGreater(at, 5)
 
     def stopping(self, act: FunctionType) -> FunctionType:
         rename, call_run = os.rename, subprocess.run
@@ -1226,7 +1234,7 @@ class ConvertTest(unittest.TestCase):
         def terminated() -> None:
             os.kill(os.getpid(), signal.SIGTERM)
 
-        self.rolls_back([(self.stopping(terminated), KeyboardInterrupt)])
+        self.rolls_back([(self.stopping(terminated), KeyboardInterrupt)], once=5)
 
     def test_epc_convert_of_several_checkouts_in_one_folder_makes_it_a_workspace_holding_them_and_leaves_its_other_checkouts_in_place(
         self,

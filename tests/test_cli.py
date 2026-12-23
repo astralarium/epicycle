@@ -95,5 +95,10 @@ class HelpTest(unittest.TestCase):
                     group.argument("--b", help=blank)
 
 
+class SinceTimeTest(unittest.TestCase):
+    def test_a_time_with_an_offset_reads_as_utc(self) -> None:
+        self.assertEqual(cli.since_time("2026-01-01T12:00:00+02:00"), "2026-01-01T10:00:00Z")
+
+
 if __name__ == "__main__":
     unittest.main()

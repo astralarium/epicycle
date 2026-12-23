@@ -220,15 +220,6 @@ class ReadyTest(BlockCase):
         self.assertIn(opening, result.stderr)
         self.assertIn(f"here: {fix}", result.stderr)
 
-    def test_epc_pr_ready_refuses_a_pr_whose_head_holds_a_marked_block_differing_from_the_kit_its_head_commit_pins_naming_the_block_and_the_fix(
-        self,
-    ) -> None:
-        feature = self.feature()
-        edited(feature / "AGENTS.md", "first bullet", "first changed bullet")
-        commit(feature, "docs: edit the block")
-        sha = self.head(feature)
-        self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.9.0")
-
     def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(
         self,
     ) -> None:

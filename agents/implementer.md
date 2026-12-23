@@ -14,7 +14,7 @@ Where neither gives a check, run the tests the task adds.
 Where the repo names no check, report that under Open.
 
 - Work in the worktree and on the branch `epc task view` prints, else the brief's.
-- Stay inside the task's files, except a test failing on a message's wording alone.
+- Stay inside the task's files, except a test failing only on a message's wording.
   A needed change elsewhere: stop and report.
 - Follow the binding decisions, the architecture doc,
   if `AGENTS.md` names one, and the accepted designs, if it names them.
@@ -29,7 +29,7 @@ Where the repo names no check, report that under Open.
   Test each behaviour at the cheapest level:
   unit tests for functions, end-to-end tests for what only a run of the program shows.
   Each test goes through the public seam; none pins the wording of prose.
-  Loosen a test that fails on a message's wording alone to the message's values.
+  Loosen a test that fails only on a message's wording to the message's values.
   An acceptance line on what prose says is a review check and takes no test.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch, with the brief's trailer if it gives one.

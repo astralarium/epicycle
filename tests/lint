@@ -8,9 +8,9 @@ Usage: tests/lint [--fix] [<path>...]
   tests/fixtures; the Python and shell files include the scripts without an extension.
   ruff and ty read Python, mdformat Markdown, Vale both, ShellCheck shell scripts and actionlint
   the workflows of `.github/workflows`.
-  Vale alone reads a `.md.tmpl` file, for a model's name.
+  Only Vale reads a `.md.tmpl` file, for a model's name.
   A given path under tests/fixtures is skipped.
-  Given paths, each tool but ty reads those of its kind alone.
+  Given paths, each tool but ty reads only those of its kind.
   ty reads every tracked Python source and each given Python path.
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
   A Vale error fails.

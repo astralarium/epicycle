@@ -189,7 +189,7 @@ git -C "$main" worktree add -q -b chore/update "$ws/chore-update/consumer" || di
 up=$ws/chore-update/consumer
 (cd "$up" && epc update v0.2.0 >/dev/null) || fail "4 update: epc update v0.2.0 exits 0"
 git -C "$up" add -A
-t "4 update: the staged diff names the blocks and the pin alone" \
+t "4 update: the staged diff names only the blocks and the pin" \
   '[ "$(git -C "$up" diff --cached --name-status)" = "M	AGENTS.md
 M	epicycle.json" ]'
 t "4 update: the pin in epicycle.json moves from v0.1.0 to v0.2.0" \

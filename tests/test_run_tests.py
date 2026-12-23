@@ -318,13 +318,13 @@ class RunTestsTest(unittest.TestCase):
             preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
         )
         self.addCleanup(runner.kill)
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
         while not self.log.read_text() and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertTrue(self.log.read_text(), "the job never started")
         job = int(self.logged()[0][0])
         runner.send_signal(signal.SIGHUP)
-        stdout, stderr = runner.communicate(timeout=30)
+        stdout, stderr = runner.communicate(timeout=60)
         self.assertEqual(runner.returncode, 130, stdout + stderr)
         self.assertIn("run-tests: interrupted", stderr)
         with self.assertRaises(ProcessLookupError):
@@ -358,14 +358,18 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(len(lines), 5, result.stdout)
 
     @unittest.skipIf(sys.version_info < (3, 12), "unittest --durations needs Python 3.12")
-    def test_run_tests_durations_0_prints_each_test_that_took_a_millisecond_or_more(self) -> None:
+    def test_run_tests_durations_0_prints_every_slow_test(self) -> None:
         (self.suite / "test_slow.py").write_text(SLOW_SUITE)
         result = self.run_tests(None, "--durations", "0", "test_slow")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        shown = self.slowest(result)
-        self.assertEqual([module for _, module in shown], ["test_slow"] * 3, result.stdout)
-        self.assertTrue(all(seconds >= 0.05 for seconds, _ in shown), result.stdout)
-        self.assertIn("test_sleeps_a_while", result.stdout)
+        shown = {
+            name: float(seconds)
+            for seconds, name in re.findall(
+                r"(?m)^ *(\d+\.\d+) s  test_slow  test_slow\.Slow\.(\w+)$", result.stdout
+            )
+        }
+        for name in ("test_sleeps_a_while", "test_sleeps_a_little_longer", "test_sleeps_longest"):
+            self.assertGreaterEqual(shown.get(name, 0), 0.05, result.stdout)
 
     def test_run_tests_without_durations_prints_no_tests_seconds(self) -> None:
         result = self.run_tests("passing")

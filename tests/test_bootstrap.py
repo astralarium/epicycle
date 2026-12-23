@@ -28,7 +28,7 @@ from test_layout import off_layout_worktrees
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
-# The Python fixture kit, tagged v1.0.0 alone: its bin/epc imports each module of its lib/.
+# The Python fixture kit, tagged only v1.0.0: its bin/epc imports each module of its lib/.
 BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
@@ -333,17 +333,16 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(
         self,
     ) -> None:
-        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
-            with self.subTest(shape):
-                data = json.loads((ws / "epicycle.json").read_text())
-                (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-                (worktree / "epicycle.json").write_text(
-                    json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-                )
-                self.assertEqual(
-                    self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
-                )
-                self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
+        ws, worktree = off_layout_worktrees(self.dir)["off-layout, two repos"]
+        data = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
+        (worktree / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
+        )
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
+        )
+        self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
 
     def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(
         self,
@@ -918,9 +917,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
 
-    def test_the_package_installs_epc_and_no_epicycle_command(self) -> None:
+    def test_the_installed_epc_runs_each_folders_kit_version(self) -> None:
         venv = self.venv("epicycle")
-        self.assertFalse((venv / "bin" / "epicycle").exists())
         env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),

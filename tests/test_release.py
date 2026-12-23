@@ -18,6 +18,9 @@ from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
 
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import commit_message  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
@@ -34,11 +37,25 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
+def footer_case(name: str) -> tuple[str, list[str] | None, str | None]:
+    """(paragraph, footers, refusal) of the case name."""
+    for case, paragraph, footers, refusal in FOOTER_CASES:
+        if case == name:
+            return paragraph, footers, refusal
+    raise LookupError(name)
+
+
+class FooterTest(unittest.TestCase):
+    def test_breaking_change_reads_the_text_of_each_footer_commit_msg_accepts(self) -> None:
+        for case, paragraph, footers, refusal in FOOTER_CASES:
+            if not refusal:
+                with self.subTest(case=case):
+                    lines = commit_message.message_lines(bang_message(paragraph))
+                    self.assertEqual(commit_message.breaking_change(lines), (footers, []))
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.start()
-
-    def start(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.repo = self.dir / "repo"
         run("git", "init", "-q", "-b", "main", self.repo, cwd=self.dir)
@@ -156,28 +173,20 @@ class ReleaseTest(unittest.TestCase):
         self.released("v1.0.0", "--major")
         self.assert_released("v1.0.0", head, "No breaking changes.")
 
-    def test_the_tag_message_reads_each_footer_as_commit_msg_does(self) -> None:
+    def test_the_tag_message_reads_a_footer_as_commit_msg_does(self) -> None:
         self.released("v0.1.0")
-        minor = 1
-        for case, paragraph, footers, refusal in FOOTER_CASES:
-            if refusal:
-                continue
-            assert footers is not None
-            with self.subTest(case=case):
-                minor += 1
-                head = self.commit(bang_message(paragraph))
-                self.released(f"v0.{minor}.0")
-                self.assert_released(f"v0.{minor}.0", head, "\n".join(f"- {f}" for f in footers))
+        paragraph, footers, _ = footer_case("a continuation line")
+        assert footers is not None
+        head = self.commit(bang_message(paragraph))
+        self.released("v0.2.0")
+        self.assert_released("v0.2.0", head, "\n".join(f"- {f}" for f in footers))
 
     def test_the_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self) -> None:
-        for case, paragraph, _, refusal in FOOTER_CASES:
-            if not refusal:
-                continue
-            with self.subTest(case=case):
-                self.start()
-                self.released("v0.1.0")
-                self.commit(bang_message(paragraph))
-                self.assert_refused(refusal, ["v0.1.0"])
+        paragraph, _, refusal = footer_case("a trailer in the footer's paragraph")
+        assert refusal is not None
+        self.released("v0.1.0")
+        self.commit(bang_message(paragraph))
+        self.assert_refused(refusal, ["v0.1.0"])
 
     def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self) -> None:
         self.released("v0.1.0")

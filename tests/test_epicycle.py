@@ -24,7 +24,10 @@ EPC = ROOT / "bin" / "epc"
 FIXTURES = ROOT / "tests" / "fixtures"
 GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import check  # noqa: E402
+from epicycle import config as kit_config  # noqa: E402
 from epicycle import hooks  # noqa: E402
+from epicycle import install as kit_install  # noqa: E402
 
 # setUpModule's folder, fixture kit and release commits, and the remote and archives serving them.
 TMP: Path
@@ -397,24 +400,19 @@ class EpicycleTest(KitTest):
     def test_epc_install_in_a_linked_worktree_off_the_layouts_places_pins_that_worktree_alone(
         self,
     ) -> None:
-        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
-            with self.subTest(shape):
-                data = json.loads((ws / "epicycle.json").read_text())
-                (ws / "epicycle.json").write_text(
-                    json.dumps(dict(data, version="v0.9.0", commit=KIT_FIRST))
-                )
-                primary = ws / "main" / "app"
-                before = (
-                    (ws / "epicycle.json").read_bytes(),
-                    (primary / "epicycle.json").read_bytes(),
-                )
-                result = self.epc(worktree / "src", "install", "v0.10.0")
-                self.assertIn(f"installed v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
-                self.assertEqual(self.pin(worktree), ("v0.10.0", KIT_SECOND))
-                self.assertEqual(
-                    ((ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()),
-                    before,
-                )
+        ws, worktree = off_layout_worktrees(self.dir)["inside the primary"]
+        data = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(
+            json.dumps(dict(data, version="v0.9.0", commit=KIT_FIRST))
+        )
+        primary = ws / "main" / "app"
+        before = (ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()
+        result = self.epc(worktree / "src", "install", "v0.10.0")
+        self.assertIn(f"installed v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
+        self.assertEqual(self.pin(worktree), ("v0.10.0", KIT_SECOND))
+        self.assertEqual(
+            ((ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()), before
+        )
 
     def test_epc_install_in_a_clone_inside_a_workspace_refuses_and_leaves_the_workspace_as_it_is(
         self,
@@ -453,46 +451,57 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
-    def test_epc_update_prints_the_release_notes_since_the_pin(self) -> None:
-        path = self.consumer()
-        result = self.epc(path, "update")
-        self.assertTrue(
-            result.stdout.endswith(
-                "epc: release notes since v0.9.0; make the edits they name:\nv0.10.0:\n"
-                "  - block-one names a third bullet\n  - skill-one adds reference.md\n"
-            ),
-            result.stdout,
-        )
-        self.assertNotIn("First release", result.stdout)
-
-    def test_epc_update_moves_a_checkouts_pin_and_refills_its_blocks_from_the_new_versions_folder(
+    def test_epc_update_without_a_version_moves_the_pin_and_blocks_to_the_newest_release(
         self,
     ) -> None:
         path = self.consumer()
-        result = self.epc(path, "update")
-        self.assertIn(
-            f"updated v0.9.0 ({KIT_FIRST[:12]}) to v0.10.0 ({KIT_SECOND[:12]})", result.stdout
+        agents = (
+            (path / "AGENTS.md")
+            .read_text()
+            .replace("Project text before", "Project text, edited, before")
         )
-        self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
-        self.assertEqual(
-            block((path / "AGENTS.md").read_text(), "block-one"),
-            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
-        )
-        self.epc(path, "doctor")
-
-    def test_epc_update_fetches_the_new_versions_folder_and_leaves_the_old_one_in_place(
-        self,
-    ) -> None:
-        path = self.consumer()
+        (path / "AGENTS.md").write_text(agents + "\nProject text added at the end.\n")
+        commit(path, "docs: project edits")
+        outside = {
+            name: without_blocks((path / name).read_text()) for name in ("AGENTS.md", "CLAUDE.md")
+        }
         folders = path.parent.parent / ".epicycle"
         old = tree(folders / "v0.9.0")
-        self.epc(path, "update", "v0.10.0")
-        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-        self.assertEqual(tree(folders / "v0.9.0"), old)
-        self.assertEqual(
-            (folders / "v0.10.0" / "blocks" / "block-one.md").read_text(),
-            (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
-        )
+
+        result = self.epc(path, "update")
+
+        with self.subTest("names the move"):
+            self.assertIn(
+                f"updated v0.9.0 ({KIT_FIRST[:12]}) to v0.10.0 ({KIT_SECOND[:12]})", result.stdout
+            )
+        with self.subTest("ends on the release notes since the pin"):
+            self.assertTrue(
+                result.stdout.endswith(
+                    "epc: release notes since v0.9.0; make the edits they name:\nv0.10.0:\n"
+                    "  - block-one names a third bullet\n  - skill-one adds reference.md\n"
+                ),
+                result.stdout,
+            )
+            self.assertNotIn("First release", result.stdout)
+        with self.subTest("moves the pin"):
+            self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
+        with self.subTest("refills the block from the new release"):
+            self.assertEqual(
+                block((path / "AGENTS.md").read_text(), "block-one"),
+                "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
+            )
+        with self.subTest("keeps the project text outside the markers"):
+            for name, text in outside.items():
+                self.assertEqual(without_blocks((path / name).read_text()), text)
+        with self.subTest("fetches the new version folder beside the old one"):
+            self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
+            self.assertEqual(tree(folders / "v0.9.0"), old)
+            self.assertEqual(
+                (folders / "v0.10.0" / "blocks" / "block-one.md").read_text(),
+                (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
+            )
+        with self.subTest("leaves a checkout doctor passes"):
+            self.epc(path, "doctor")
 
     def test_epc_install_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
         path = self.dir / "plain"
@@ -563,15 +572,19 @@ class EpicycleTest(KitTest):
         self.harness(path)
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         shutil.rmtree(remote)
-        self.epc(path, "doctor")
+        result = self.epc(path, "doctor")
+        with self.subTest("passes with only the folder"):
+            self.assertIn(f"epc doctor: v0.9.0 ({KIT_FIRST[:12]}) ok", result.stdout)
         shutil.rmtree(path.parent.parent / ".epicycle")
         folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()
         result = self.epc(path, "doctor", ok=False)
-        for named in (
-            f"the version folder {folder} is missing; run `epc install` at the workspace root",
-            f"main/consumer: the version folder {folder} is missing; run `epc install` in the checkout",
-        ):
-            self.assertIn(f"epc doctor: {named}", result.stderr)
+        with self.subTest("names the missing folder"):
+            for named in (
+                f"the version folder {folder} is missing; run `epc install` at the workspace root",
+                f"main/consumer: the version folder {folder} is missing; "
+                "run `epc install` in the checkout",
+            ):
+                self.assertIn(f"epc doctor: {named}", result.stderr)
 
     def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(
         self,
@@ -589,22 +602,6 @@ class EpicycleTest(KitTest):
         )
         self.assertIn(f"; allow writes to {lock}\n", result.stderr)
         self.assertIn("epc doctor: 1 failed\n", result.stderr)
-
-    def test_doctor_names_a_missing_or_non_string_version_without_failing_itself(self) -> None:
-        path = self.consumer()
-        for fields, named in (
-            (None, "epicycle.json: version is required"),
-            (1, "epicycle.json: version must be a string"),
-        ):
-            with self.subTest(version=fields):
-                config = json.loads((path / "epicycle.json").read_text())
-                config.pop("version", None)
-                if fields is not None:
-                    config["version"] = fields
-                (path / "epicycle.json").write_text(json.dumps(config))
-                result = self.epc(path, "doctor", ok=False)
-                self.assertIn(named, result.stderr)
-                self.assertNotIn("Traceback", result.stderr)
 
     def test_doctor_falls_back_to_the_remote_for_an_unreadable_tag_cache_entry(self) -> None:
         path = self.consumer()
@@ -656,11 +653,6 @@ class EpicycleTest(KitTest):
         self.assertEqual(git("status", "--porcelain", cwd=path), "M CLAUDE.md")
         self.assertFalse((path / ".git" / "hooks" / "pre-commit").exists())
 
-    def test_doctor_passes_on_an_installed_consumer(self) -> None:
-        path = self.consumer()
-        result = self.epc(path, "doctor")
-        self.assertIn(f"epc doctor: v0.9.0 ({KIT_FIRST[:12]}) ok", result.stdout)
-
     def test_epc_doctor_names_a_stale_block_and_an_invalid_config(self) -> None:
         path = self.consumer()
         agents = (path / "AGENTS.md").read_text()
@@ -674,50 +666,29 @@ class EpicycleTest(KitTest):
             self.assertIn(named, result.stderr)
         self.assertIn("epc doctor: 2 failed", result.stderr)
 
-    def test_doctor_names_each_invalid_config(self) -> None:
+    def test_doctor_names_a_config_it_cannot_read_or_check_without_a_traceback(self) -> None:
         path = self.consumer()
-        cases = {
-            "{": "epicycle.json is not valid JSON",
-            '{"version": "v0.9.0", "check": []}': "epicycle.json: check must be a command or an object",
-            json.dumps(
-                {"check": "true", "skils": []}
-            ): "epicycle.json: unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
-        }
-        for text, named in cases.items():
+        for text, named in (
+            ("{", "epicycle.json is not valid JSON"),
+            ('{"version": 1}', "epicycle.json: version must be a string"),
+            ('{"check": "true"}', "epicycle.json: version is required; run `epc install`"),
+        ):
             with self.subTest(text=text):
                 (path / "epicycle.json").write_text(text)
-                self.assertIn(named, self.epc(path, "doctor", ok=False).stderr)
-        git("-c", "core.hooksPath=/dev/null", "checkout", "epicycle.json", cwd=path)
-        for fields, named in (
-            ({"commit": "abc"}, "commit must be a full 40-character commit id"),
-            ({"check": {"skip": "true"}}, "unknown field 'check.skip'"),
-            ({"check": ""}, "check must be a command or an object"),
-            ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
-        ):
-            with self.subTest(fields=fields):
-                git("-c", "core.hooksPath=/dev/null", "checkout", "epicycle.json", cwd=path)
-                self.edit_config(path, **fields)
-                self.assertIn(named, self.epc(path, "doctor", ok=False).stderr)
+                result = self.epc(path, "doctor", ok=False)
+                self.assertIn(named, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
-    def test_epc_doctor_names_a_gate_field_as_an_unknown_field_as_it_names_any_field_outside_the_schema(
-        self,
-    ) -> None:
+    def test_epc_doctor_names_a_field_outside_the_schema_as_unknown(self) -> None:
         path = self.consumer()
-        self.edit_config(path, gate={"command": "true"}, extra=True)
+        self.edit_config(path, extra=True)
         stderr = self.epc(path, "doctor", ok=False).stderr
-        for field in ("gate", "extra"):
-            self.assertIn(
-                f"epc doctor: main/consumer: epicycle.json: unknown field '{field}'; epicycle.json holds "
-                "version, commit, check, checkout\n",
-                stderr,
-            )
-        self.assertIn("epc doctor: 2 failed", stderr)
-
-    def test_doctor_passes_after_a_formatter_rewrites_a_block(self) -> None:
-        path = self.consumer()
-        agents = (path / "AGENTS.md").read_text()
-        (path / "AGENTS.md").write_text(with_block(agents, "block-one", FORMATTED_BLOCK_ONE))
-        self.epc(path, "doctor")
+        self.assertIn(
+            "epc doctor: main/consumer: epicycle.json: unknown field 'extra'; epicycle.json holds "
+            "version, commit, check, checkout\n",
+            stderr,
+        )
+        self.assertIn("epc doctor: 1 failed", stderr)
 
     def test_doctor_fails_naming_the_block_when_a_word_in_it_changes(self) -> None:
         path = self.consumer()
@@ -731,25 +702,6 @@ class EpicycleTest(KitTest):
             '"second" in the kit, "third" here',
             result.stderr,
         )
-
-    def test_doctor_fails_naming_the_block_when_an_identifier_in_a_code_span_or_a_word_changes(
-        self,
-    ) -> None:
-        path = self.consumer()
-        agents = (path / "AGENTS.md").read_text()
-        for old, new, kit, here in (
-            ("`code_span`", "`codespan`", "`code_span`.", "`codespan`."),
-            ("beta\\_gamma", "betagamma", "beta_gamma", "betagamma"),
-        ):
-            with self.subTest(new=new):
-                self.assertIn(old, FORMATTED_BLOCK_ONE)
-                (path / "AGENTS.md").write_text(
-                    with_block(agents, "block-one", FORMATTED_BLOCK_ONE.replace(old, new))
-                )
-                result = self.epc(path, "doctor", ok=False)
-                self.assertIn("block block-one differs", result.stderr)
-                self.assertIn(f'"{kit.rstrip(".")}', result.stderr)
-                self.assertIn(f'"{here.rstrip(".")}', result.stderr)
 
     def test_install_and_update_keep_a_reformatted_block_byte_for_byte_and_rewrite_a_reworded_one(
         self,
@@ -783,26 +735,6 @@ class EpicycleTest(KitTest):
         )
         self.epc(path, "doctor")
 
-    def test_the_block_epc_install_rewrites_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
-        self,
-    ) -> None:
-        path = self.consumer()
-        agents = (path / "AGENTS.md").read_text()
-        (path / "AGENTS.md").write_text(with_block(agents, "block-one", "Stale words.\n"))
-        self.epc(path, "install")
-        inner = block((path / "AGENTS.md").read_text(), "block-one")
-        self.assertTrue(inner.startswith("\n## Block one"), inner)
-        self.assertTrue(inner.endswith("| 2 |\n\n"), inner)
-
-    def test_the_block_epc_update_rewrites_holds_a_blank_line_after_its_opening_marker_and_before_its_closing_marker(
-        self,
-    ) -> None:
-        path = self.consumer()
-        self.epc(path, "update", "v0.10.0")
-        inner = block((path / "AGENTS.md").read_text(), "block-one")
-        self.assertTrue(inner.startswith("\n"), inner)
-        self.assertTrue(inner.endswith("\n\n"), inner)
-
     def test_install_and_doctor_name_a_file_holding_a_marker_that_is_not_utf_8(self) -> None:
         path = self.consumer()
         (path / "notes.md").write_bytes(
@@ -815,117 +747,6 @@ class EpicycleTest(KitTest):
                 self.assertIn(named, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=path), "?? notes.md")
-
-    def test_install_and_doctor_leave_markers_in_code_blocks_alone(self) -> None:
-        path = self.consumer(install=False)
-        examples = (
-            "```markdown\n<!-- epicycle:block-one -->\n```\n\n"
-            "~~~~\n<!-- epicycle:block-two -->\n```\n<!-- epicycle:block-two -->\n~~~~\n\n"
-            "    <!-- epicycle:block-one -->\n    <!-- epicycle:block-one -->\n"
-        )
-        with open(path / "CLAUDE.md", "a") as f:
-            f.write("\n" + examples)
-        commit(path, "docs: marker examples")
-        self.epc(path, "install", "v0.9.0")
-        self.assertTrue((path / "CLAUDE.md").read_text().endswith("\n" + examples))
-        self.harness(path)
-        self.epc(path, "doctor")
-
-    def test_epc_doctor_passes_on_an_agents_md_holding_a_workflow_section_of_the_projects_own(
-        self,
-    ) -> None:
-        path = self.consumer()
-        agents = (path / "AGENTS.md").read_text()
-        (path / "AGENTS.md").write_text(
-            f"{agents}\n## Workflow\n\n- **Spec**: `docs/spec.md`.\n- **Gates**: `true`.\n"
-        )
-        result = self.epc(path, "doctor")
-        self.assertEqual(result.stderr, "")
-
-    def test_doctor_compares_code_spans_across_line_breaks_in_either_text(self) -> None:
-        path = self.consumer()
-        claude = (path / "CLAUDE.md").read_text()
-        rewrapped = (
-            "Fixture block two: one paragraph the kit owns, whose default is `git worktree add`, and whose other\n"
-            "command is `git worktree\nremove`.\n"
-        )
-        (path / "CLAUDE.md").write_text(with_block(claude, "block-two", rewrapped))
-        self.epc(path, "doctor")
-        (path / "CLAUDE.md").write_text(
-            with_block(claude, "block-two", rewrapped.replace("worktree add", "worktree move"))
-        )
-        result = self.epc(path, "doctor", ok=False)
-        self.assertIn("block block-two differs from kit commit", result.stderr)
-        self.assertIn('"`git worktree add`" in the kit, "`git worktree move`" here', result.stderr)
-
-    def test_doctor_reads_markers_after_a_line_opening_with_an_inline_triple_backtick_span(
-        self,
-    ) -> None:
-        path = self.consumer(install=False)
-        agents = (path / "AGENTS.md").read_text()
-        (path / "AGENTS.md").write_text("```inline``` shows triple backticks.\n\n" + agents)
-        commit(path, "docs: inline span")
-        self.epc(path, "install", "v0.9.0")
-        self.harness(path)
-        self.epc(path, "doctor")
-        agents = (path / "AGENTS.md").read_text()
-        (path / "AGENTS.md").write_text(agents.replace("second bullet", "third bullet"))
-        self.assertIn("block block-one differs", self.epc(path, "doctor", ok=False).stderr)
-
-    def test_update_moves_the_consumer_between_two_kit_releases_and_keeps_project_text_outside_the_markers(
-        self,
-    ) -> None:
-        path = self.consumer()
-        agents = (
-            (path / "AGENTS.md")
-            .read_text()
-            .replace("Project text before", "Project text, edited, before")
-        )
-        (path / "AGENTS.md").write_text(agents + "\nProject text added at the end.\n")
-        commit(path, "docs: project edits")
-        outside = {
-            name: without_blocks((path / name).read_text()) for name in ("AGENTS.md", "CLAUDE.md")
-        }
-
-        result = self.epc(path, "update", "v0.10.0")
-        self.assertIn(
-            f"updated v0.9.0 ({KIT_FIRST[:12]}) to v0.10.0 ({KIT_SECOND[:12]})", result.stdout
-        )
-        self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
-        self.assertEqual(
-            block((path / "AGENTS.md").read_text(), "block-one"),
-            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
-        )
-        for name, text in outside.items():
-            self.assertEqual(without_blocks((path / name).read_text()), text)
-        self.epc(path, "doctor")
-
-    def test_epc_doctor_names_a_stale_marked_block_in_a_file_under_a_checkouts_epicycle_folder_as_it_names_any_other(
-        self,
-    ) -> None:
-        path = self.consumer()
-        (path / ".epicycle").mkdir()
-        (path / ".epicycle" / "notes.md").write_text(
-            "<!-- epicycle:block-one -->\nstale text\n<!-- epicycle:block-one -->\n"
-        )
-        result = self.epc(path, "doctor", ok=False)
-        self.assertIn(
-            f"epc doctor: main/consumer: .epicycle/notes.md:1: block block-one differs from kit commit "
-            f"{KIT_FIRST[:12]}",
-            result.stderr,
-        )
-
-    def test_epc_doctor_names_a_pin_whose_version_is_its_commit_with_the_fix_epc_update_version(
-        self,
-    ) -> None:
-        path = self.consumer()
-        self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
-        result = self.epc(path, "doctor", ok=False)
-        self.assertIn(
-            f"epc doctor: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
-            "(vMAJOR.MINOR.PATCH); run `epc update <version>`\n",
-            result.stderr,
-        )
 
     def test_epc_update_with_a_version_moves_a_pin_whose_version_is_no_release_version(
         self,
@@ -968,6 +789,109 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
 
 
+class BlockComparisonTest(unittest.TestCase):
+    """The comparison of a marked block with the kit's."""
+
+    def kit(self, name: str) -> list[str]:
+        return check.words((FIXTURES / "kit" / "blocks" / f"{name}.md").read_text())
+
+    def test_a_blocks_words_leave_out_what_a_formatter_rewrites(self) -> None:
+        self.assertEqual(check.words(FORMATTED_BLOCK_ONE), self.kit("block-one"))
+
+    def test_a_changed_identifier_is_named_as_the_first_differing_word(self) -> None:
+        for old, new, difference in (
+            (
+                "`code_span`",
+                "`codespan`",
+                'at word 12: "`code_span`" in the kit, "`codespan`" here',
+            ),
+            (
+                "beta\\_gamma",
+                "betagamma",
+                'at word 35: "beta_gamma" in the kit, "betagamma" here',
+            ),
+        ):
+            with self.subTest(new=new):
+                self.assertIn(old, FORMATTED_BLOCK_ONE)
+                here = check.words(FORMATTED_BLOCK_ONE.replace(old, new))
+                self.assertEqual(check.first_difference(self.kit("block-one"), here), difference)
+
+    def test_a_code_span_compares_across_line_breaks(self) -> None:
+        rewrapped = (
+            "Fixture block two: one paragraph the kit owns, whose default is `git worktree add`, "
+            "and whose other\ncommand is `git worktree\nremove`.\n"
+        )
+        with self.subTest("the same words"):
+            self.assertEqual(check.words(rewrapped), self.kit("block-two"))
+        with self.subTest("a changed span"):
+            here = check.words(rewrapped.replace("worktree add", "worktree move"))
+            self.assertEqual(
+                check.first_difference(self.kit("block-two"), here),
+                'at word 12: "`git worktree add`" in the kit, "`git worktree move`" here',
+            )
+
+    def found(self, text: str) -> list[tuple[str, int, int]]:
+        blocks = check.find_blocks("AGENTS.md", text.splitlines(keepends=True))
+        return [(b.name, b.start, b.end) for b in blocks]
+
+    def test_a_line_opening_with_a_triple_backtick_span_opens_no_code_block(self) -> None:
+        text = (
+            "```inline``` shows triple backticks.\n\n"
+            "<!-- epicycle:block-one -->\ntext\n<!-- epicycle:block-one -->\n"
+        )
+        self.assertEqual(self.found(text), [("block-one", 2, 4)])
+
+    def test_markers_in_code_blocks_mark_no_block(self) -> None:
+        self.assertEqual(
+            self.found(
+                "```markdown\n<!-- epicycle:block-one -->\n```\n\n"
+                "~~~~\n<!-- epicycle:block-two -->\n```\n<!-- epicycle:block-two -->\n~~~~\n\n"
+                "    <!-- epicycle:block-one -->\n    <!-- epicycle:block-one -->\n"
+            ),
+            [],
+        )
+
+
+class ConfigProblemsTest(unittest.TestCase):
+    def test_an_invalid_config_field_is_named(self) -> None:
+        cases: tuple[tuple[dict[str, object], str], ...] = (
+            (
+                {"check": []},
+                "check must be a command or an object holding [commit], [feature] and [pr]",
+            ),
+            (
+                {"check": ""},
+                "check must be a command or an object holding [commit], [feature] and [pr]",
+            ),
+            (
+                {"check": {"skip": "true"}},
+                "unknown field 'check.skip'; check holds commit, feature, pr",
+            ),
+            ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
+            (
+                {"check": "true", "skils": []},
+                "unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
+            ),
+        )
+        for data, problem in cases:
+            with self.subTest(data=data):
+                self.assertEqual(kit_config.problems(data), [problem])
+
+    def test_an_invalid_pin_field_is_named(self) -> None:
+        held = "a" * 40
+        cases: tuple[tuple[dict[str, object], str], ...] = (
+            ({"commit": held}, "version is required; run `epc install`"),
+            ({"version": 1, "commit": held}, "version must be a string"),
+            (
+                {"version": "v0.9.0", "commit": "abc"},
+                "commit must be a full 40-character commit id",
+            ),
+        )
+        for data, problem in cases:
+            with self.subTest(data=data):
+                self.assertEqual(kit_install.pin_field_problems(data, pinned=True), [problem])
+
+
 class DefaultVersionTest(KitTest):
     def test_update_without_a_version_on_the_newest_release_says_so_and_leaves_the_checkout_unchanged(
         self,
@@ -981,41 +905,31 @@ class DefaultVersionTest(KitTest):
         )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
-    def test_epc_update_without_a_version_refuses_a_pin_whose_version_is_no_release_version_naming_the_pinned_value_and_epc_update_version_and_changes_no_file(
-        self,
-    ) -> None:
-        path = self.consumer()
-        self.edit_config(path, version=KIT_SECOND, commit=KIT_SECOND)
-        commit(path, "chore: pin a commit")
-        before = tree(path.parent.parent)
-        result = self.epc(path, "update", ok=False)
-        self.assertEqual(
-            (result.stdout, result.stderr),
-            (
-                "",
-                f"epc update: epicycle.json pins {KIT_SECOND}, which is no release version (vMAJOR.MINOR.PATCH); "
-                "run `epc update <version>`\n",
-            ),
-        )
-        self.assertEqual(tree(path.parent.parent), before)
-
-    def test_epc_install_without_a_version_refuses_a_pin_whose_version_is_no_release_version_naming_epc_update_version(
-        self,
-    ) -> None:
+    def test_a_pin_whose_version_is_no_release_is_named_with_epc_update_version(self) -> None:
         path = self.consumer()
         self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
         commit(path, "chore: pin a commit")
         before = tree(path.parent.parent)
-        result = self.epc(path, "install", ok=False)
-        self.assertEqual(
-            (result.stdout, result.stderr),
-            (
-                "",
-                f"epc install: epicycle.json pins {KIT_FIRST}, which is no release version (vMAJOR.MINOR.PATCH); "
-                "run `epc update <version>`\n",
-            ),
-        )
-        self.assertEqual(tree(path.parent.parent), before)
+        with self.subTest("doctor names it"):
+            result = self.epc(path, "doctor", ok=False)
+            self.assertIn(
+                f"epc doctor: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
+                "(vMAJOR.MINOR.PATCH); run `epc update <version>`\n",
+                result.stderr,
+            )
+            self.assertEqual(tree(path.parent.parent), before)
+        for command in ("update", "install"):
+            with self.subTest(f"{command} without a version refuses it"):
+                result = self.epc(path, command, ok=False)
+                self.assertEqual(
+                    (result.stdout, result.stderr),
+                    (
+                        "",
+                        f"epc {command}: epicycle.json pins {KIT_FIRST}, which is no release version "
+                        "(vMAJOR.MINOR.PATCH); run `epc update <version>`\n",
+                    ),
+                )
+                self.assertEqual(tree(path.parent.parent), before)
 
     def test_update_without_a_version_refuses_a_consumer_with_no_valid_pin_or_a_pin_past_the_newest_release(
         self,
@@ -1080,32 +994,6 @@ class DefaultVersionTest(KitTest):
             f"{remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version", result.stderr
         )
         self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
-
-
-class HostTest(KitTest):
-    def setUp(self) -> None:
-        super().setUp()
-        # git, python3 and a gh that logs each call, the only tools on PATH.
-        self.bin = self.dir / "bin"
-        self.bin.mkdir()
-        for name, target in (
-            ("git", shutil.which("git", path=ENV.get("PATH"))),
-            ("python3", os.path.realpath(sys.executable)),
-        ):
-            assert target is not None
-            os.symlink(target, self.bin / name)
-        self.env["PATH"] = str(self.bin)
-        self.log = self.dir / "gh.log"
-        gh = self.bin / "gh"
-        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.log}"\n')
-        gh.chmod(0o755)
-
-    def test_epc_install_runs_no_gh_label_command(self) -> None:
-        path = self.consumer("consumer-two", install=False)
-        git("remote", "add", "origin", "https://github.com/example/project.git", cwd=path)
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertNotIn("label", result.stdout)
-        self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":

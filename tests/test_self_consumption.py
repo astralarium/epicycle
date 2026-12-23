@@ -118,11 +118,6 @@ class SelfConsumptionTest(unittest.TestCase):
     def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_epc_doctor_passes_on_the_kits_own_checkout(self) -> None:
-        result = self.epc("doctor")
-        self.assert_ok(result)
-        self.assertIn("the kit's working tree ok", result.stdout)
-
     def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self) -> None:
         git(
             "-c",
@@ -135,8 +130,8 @@ class SelfConsumptionTest(unittest.TestCase):
             self.kit.parent.parent / "feat-x" / "kit",
             cwd=self.kit,
         )
-        for cwd in (self.kit.parent.parent, self.kit.parent.parent / "feat-x" / "kit"):
-            with self.subTest(cwd=cwd.name):
+        for cwd in (self.kit.parent.parent, self.kit, self.kit.parent.parent / "feat-x" / "kit"):
+            with self.subTest(cwd=cwd):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)
                 self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
@@ -160,7 +155,9 @@ class SelfConsumptionTest(unittest.TestCase):
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         self.stub_suites()
-        check = run(self.kit / "check", cwd=self.kit, check=False)
+        # The lint would download its Python grammar into the copied kit.
+        env = dict(ENV, KIT_LINT="skip")
+        check = run(self.kit / "check", cwd=self.kit, env=env, check=False)
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
         self.assertEqual(self.steps_run(), ["run-tests", "test-distribution"])
         self.assertEqual(check.stderr.splitlines()[-1], "check failed: marked blocks")
@@ -203,7 +200,7 @@ class SelfConsumptionTest(unittest.TestCase):
     ) -> None:
         bare = self.dir / "bare-python"
         run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.dir)
-        env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}")
+        env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}", KIT_LINT="skip")
         self.stub_suites()
         result = run(self.kit / "check", "--full", cwd=self.kit, env=env, check=False)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -439,53 +436,58 @@ class SelfConsumptionTest(unittest.TestCase):
             "pins main, which runs the kit's primary checkout for every command", refused.stderr
         )
 
-    def test_a_consumer_installs_the_kits_release_and_passes_doctor(self) -> None:
-        consumer = self.consumer()
-        self.assert_ok(self.epc("doctor", cwd=consumer))
-        self.assertEqual(
-            sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"]
-        )
-        self.assertTrue((consumer / "docs" / "skills" / "verify" / "SKILL.md").is_file())
-
     def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
         consumer = self.consumer(verify=False)
         self.assertFalse((consumer / ".claude" / "skills" / "verify").exists())
         self.assert_ok(self.epc("doctor", cwd=consumer))
 
-    def test_epc_doctor_names_a_verify_skill_link_pointing_at_nothing(self) -> None:
-        consumer = self.consumer()
-        os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
-        folder = self.epc("doctor", cwd=consumer)
-        self.assertEqual(folder.returncode, 1)
-        self.assertIn(
-            "link .claude/skills/verify is broken; it points at ../../docs/skills/verify",
-            folder.stderr,
-        )
-
-        link = consumer / ".claude" / "skills" / "verify"
-        link.unlink()
-        link.mkdir()
-        os.symlink("../../../docs/skills/verify/SKILL.md", link / "SKILL.md")
-        file = self.epc("doctor", cwd=consumer)
-        self.assertEqual(file.returncode, 1)
-        self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
-
-    def test_epc_doctor_names_a_verify_skill_whose_block_differs_from_the_kits(self) -> None:
+    def test_a_consumer_of_the_kits_release_passes_doctor_until_its_verify_skill_breaks(
+        self,
+    ) -> None:
         consumer = self.consumer()
         skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
-        skill.write_text(
-            skill.read_text().replace(
-                "<!-- epicycle:verify -->\n", "<!-- epicycle:verify -->\nA stale line.\n", 1
+        written = skill.read_text()
+        with self.subTest("the installed release passes doctor"):
+            self.assert_ok(self.epc("doctor", cwd=consumer))
+            self.assertEqual(
+                sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"]
             )
-        )
-        stale = self.epc("doctor", cwd=consumer)
-        self.assertEqual(stale.returncode, 1)
-        self.assertIn("block verify differs from kit commit", stale.stderr)
+            self.assertTrue(skill.is_file())
 
-        skill.write_text("# Verify\n\n## Ladder\n")
-        unmarked = self.epc("doctor", cwd=consumer)
-        self.assertEqual(unmarked.returncode, 1)
-        self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
+        with self.subTest("a block differing from the kit's is named"):
+            skill.write_text(
+                written.replace(
+                    "<!-- epicycle:verify -->\n", "<!-- epicycle:verify -->\nA stale line.\n", 1
+                )
+            )
+            stale = self.epc("doctor", cwd=consumer)
+            self.assertEqual(stale.returncode, 1)
+            self.assertIn("block verify differs from kit commit", stale.stderr)
+
+        with self.subTest("a skill without the block is named"):
+            skill.write_text("# Verify\n\n## Ladder\n")
+            unmarked = self.epc("doctor", cwd=consumer)
+            self.assertEqual(unmarked.returncode, 1)
+            self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
+
+        skill.write_text(written)
+        os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
+        with self.subTest("a link to a missing folder is named"):
+            folder = self.epc("doctor", cwd=consumer)
+            self.assertEqual(folder.returncode, 1)
+            self.assertIn(
+                "link .claude/skills/verify is broken; it points at ../../docs/skills/verify",
+                folder.stderr,
+            )
+
+        with self.subTest("a link to a missing file is named"):
+            link = consumer / ".claude" / "skills" / "verify"
+            link.unlink()
+            link.mkdir()
+            os.symlink("../../../docs/skills/verify/SKILL.md", link / "SKILL.md")
+            file = self.epc("doctor", cwd=consumer)
+            self.assertEqual(file.returncode, 1)
+            self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
 
     def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self) -> None:
         consumer = self.consumer(verify=False)

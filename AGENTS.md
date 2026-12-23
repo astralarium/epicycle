@@ -39,7 +39,7 @@ An error message is one line: what failed and the fix.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
-An edit rebreaks its own sentence alone.
+An edit rebreaks only its own sentence.
 Front matter, between its opening `---` lines,
 keeps each field on one line: the harness reads a field from its one line.
 The rule covers Markdown outside fenced blocks and tables, and doc comments.
@@ -118,6 +118,7 @@ A ready PR with the user's review requested is ready to merge,
 after its base PR where its Needs attention names one.
 A ready PR returns to draft once work starts on its feature,
 a ready gate refuses it or its base conflicts with it.
+The user merges only ready PRs, so a draft needs no request to hold its merge.
 An issue assigned to the user holds an item due after the merge.
 That item goes on the epic or a question issue, since the feature issue closes at the merge.
 The user's step before a merge is approval; the host's own names stay, as its review request.
@@ -212,9 +213,10 @@ Test names state the behaviour, briefly; a test name is no copy of the doc sente
 A test fails only when behaviour breaks.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.
 A test of a message checks the values its reader acts on: an item, a path, the command to run.
-Unit tests call functions of `lib/epicycle`;
+Unit tests call functions of `lib/epicycle` and hold the cases of each rule;
 end-to-end tests run `bin/epc`, a hook or git
-where the exit status, output, hooks, environment or git are the behaviour.
+where the exit status, output, hooks, environment or git are the behaviour,
+one test for each path.
 Tests go through `epc`'s commands and each module's public functions.
 A test reads kit prose in two cases:
 a program parses the prose (a marked block, an agent's front matter, a template);
