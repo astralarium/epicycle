@@ -146,6 +146,16 @@ class SettingsTest(HostCase):
             ],
         )
 
+    def test_epc_doctor_names_epc_doctor_fix_for_a_repo_whose_settings_it_can_change(
+        self,
+    ) -> None:
+        differing(self.host)
+        self.assertIn(
+            "epc doctor: main/consumer: to apply these settings, run `epc doctor --fix` in a terminal "
+            "outside an agent session\n",
+            self.epc(self.ws, "doctor").stdout,
+        )
+
     def test_epc_doctor_names_a_setting_it_cannot_read_as_unread(self) -> None:
         self.host.settings(
             REPO,

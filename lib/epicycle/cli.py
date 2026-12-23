@@ -21,6 +21,7 @@ SETUP = """Print the folder's state and the questions, each with its default and
 "adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here,
 adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
 Plain setup and --plan write nothing and stop on a missing prerequisite.
+In a workspace they run `epc doctor`, and --apply runs `epc doctor --fix`.
 --apply builds the workspace, adds and moves what the answers name,
 then names the session's restart.
 In the workspace it opens each adopted repo's issue, commits its task,

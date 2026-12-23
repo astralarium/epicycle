@@ -436,7 +436,13 @@ def settings_lines(
     if read is None:
         return []
     _, name, found = read
-    return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+    lines = [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+    if found.changes:
+        lines.append(
+            f"{rel}: to apply these settings, run `epc doctor --fix` in a terminal outside an agent "
+            "session"
+        )
+    return lines
 
 
 def fork_lines(

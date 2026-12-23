@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import json
 import os
 import re
@@ -187,6 +186,8 @@ SYNC_STEP = "merged; epc sync"
 
 # The closing's step once setup's part is done and each adoption task finished.
 DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run `epc setup`"
+# --apply's line where epc doctor --fix exits 1.
+DOCTOR_FAILED = "Fix what `epc doctor` names, then run `epc setup` again."
 # The closing's step once setup's part is done while an adoption task waits to finish.
 REVIEW_DELIVER = (
     f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
@@ -198,35 +199,6 @@ ASK, PLAN, APPLY = "ask", "plan", "apply"
 # Plain setup's closing: with questions; the command each of its other closings runs.
 ASK_LINE = "Ask the user all of them in one message, then run `epc setup --plan` with the answers as JSON on stdin."
 ASK_COMMAND = "`epc setup --plan` with the default answers as JSON on stdin"
-
-# The text setup reads of the lines of epc doctor, each beside the line it stands for.
-DOCTOR = {
-    "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
-    "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
-    "ok": re.compile(r" ok$"),  # report: the result where none failed
-    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: their fix, epc sync
-    "install": re.compile(
-        r"epc install` at the workspace root"
-    ),  # workspace_pin_problems, the stale harness
-    "differs": re.compile(
-        r"Settings >"
-    ),  # settings_lines: a setting differing from the kit's, its place
-    "unread": re.compile(
-        r"settings (are )?unread"
-    ),  # repo_settings, unread_lines: settings left unread
-    "admin": re.compile(
-        r"admin access reads these settings"
-    ),  # unread_lines: settings unread for want of admin access
-    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without a check
-    # workspace_doctor: an unmanaged repo's missing conventions note, the deliver skill's to write
-    "no note": re.compile(r"lacks its conventions note "),
-    "not installed": re.compile(r"the agents' app \S+ is not installed on "),  # agent.not_installed
-    "secret": re.compile(
-        r"'s Actions secret .*; move the secret to an environment"
-    ),  # provider's secret_line
-}
-# (command, the doctor line it fixes): the fixes --apply runs at the root.
-FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
 
 # (agent, front end) -> (the step resuming this conversation in the workspace folder {ws},
 # whether it names {ws}).
@@ -657,7 +629,7 @@ class State:
 
     In a workspace, folder is its root, and:
     workspace  its layout.Workspace
-    doctor     the pinned release's Doctor
+    doctor     the exit status of the pinned release's epc doctor; None where none ran
     update     the newest release, where the workspace's pin predates it
     """
 
@@ -670,7 +642,7 @@ class State:
     others: list[str] = field(default_factory=list)
     top: Path | None = None
     workspace: layout.Workspace | None = None
-    doctor: Doctor | None = None
+    doctor: int | None = None
     update: str | None = None
 
     @property
@@ -764,109 +736,14 @@ def in_place_plan(folder: Path) -> Plan:
     )
 
 
-@dataclass
-class Doctor:
-    problems: list[str]
-    notices: list[str]
-    # the unmanaged repos' primary folders, which adoption gives a check
-    unmanaged: list[str] = field(default_factory=list)
-    names: dict[str, str] = field(default_factory=dict)  # each repo's name by its primary folder
-    # the repos whose missing installation of the agents' app the plan names itself
-    installs: list[str] = field(default_factory=list)
-
-    @property
-    def passed(self) -> bool:
-        return not self.problems
-
-    def fixes(self) -> list[str]:
-        lines = self.problems + self.notices
-        return [command for command, named in FIXES if any(named.search(line) for line in lines)]
-
-    def fixed(self, line: str) -> bool:
-        return any(named.search(line) for _, named in FIXES)
-
-    def adopts(self, line: str) -> bool:
-        """Whether line names an unmanaged repo's missing check,
-        which its adopt object's check answers."""
-        return line.split(":", 1)[0] in self.unmanaged and bool(DOCTOR["no check"].search(line))
-
-    def items(self) -> list[str]:
-        """The lines no fix covers, settings lines,
-        unmanaged repos' missing checks and conventions notes,
-        secrets and the agents' app's installations aside, each the agent's item."""
-        return [
-            line
-            for line in self.problems + self.notices
-            if not self.fixed(line)
-            and not self.on_settings(line)
-            and not self.adopts(line)
-            and not DOCTOR["no note"].search(line)
-            and not DOCTOR["secret"].search(line)
-            and not DOCTOR["not installed"].search(line)
-        ]
-
-    def secrets(self) -> list[str]:
-        return [line for line in self.notices if DOCTOR["secret"].search(line)]
-
-    @staticmethod
-    def on_settings(line: str) -> bool:
-        return bool(DOCTOR["differs"].search(line) or DOCTOR["unread"].search(line))
-
-    def repos_of(self, *patterns: str) -> list[str]:
-        folders = (
-            line.split(":", 1)[0]
-            for line in self.notices
-            if all(DOCTOR[pattern].search(line) for pattern in patterns)
-        )
-        return list(dict.fromkeys(self.names.get(folder, folder) for folder in folders))
-
-    def unread(self) -> list[str]:
-        return self.repos_of("unread", "admin")
-
-    def settings(self) -> list[str]:
-        unread = self.unread()
-        return [name for name in self.repos_of("differs") if name not in unread]
-
-    def user_items(self) -> list[str]:
-        return (
-            [
-                f"apply {name}'s repository settings: run `epc doctor --fix`"
-                for name in self.settings()
-            ]
-            + [
-                f"{name}'s settings unread without admin access: an admin runs `epc doctor --fix`"
-                for name in self.unread()
-            ]
-            + self.secrets()
-        )
-
-    def shown(self) -> list[str]:
-        """The lines setup relays: each but an unmanaged repo's missing check and conventions note,
-        settings left unread for a reason other than admin access,
-        and the missing installations the plan names."""
-        return [
-            line
-            for line in self.problems + self.notices
-            if not self.adopts(line)
-            and not DOCTOR["no note"].search(line)
-            and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))
-            and not (
-                DOCTOR["not installed"].search(line)
-                and self.names.get(line.split(":", 1)[0]) in self.installs
-            )
-        ]
-
-    @property
-    def pending(self) -> bool:
-        return bool(
-            self.fixes() or self.items() or self.settings() or self.unread() or self.secrets()
-        )
-
-
-def runs_here(held: layout.Workspace, tree: Path) -> bool:
-    """Whether this process stands in for the kit at tree, which held pins.
+def runs_here(held: layout.Workspace) -> bool:
+    """Whether this process stands in for the kit held pins; False where the pin fails.
     A pin of main spawns its kit: setup's epc sync can move that kit past the modules loaded here.
     """
+    try:
+        tree = launcher.pinned_tree(held)
+    except launcher.Failure:
+        return False
     return held.version != layout.MAIN and launcher.same_kit(tree, KIT)
 
 
@@ -883,47 +760,29 @@ def called(label: str, command: Callable[[], int]) -> int:
     return 1
 
 
-def doctor_here(root: Path) -> tuple[int, str, str]:
-    """(exit status, stdout, stderr) of epc doctor at root, run in this process."""
-    from . import doctor
+def run_doctor(held: layout.Workspace, fix: bool = False) -> int:
+    """Runs the pinned release's epc doctor in held, with --fix where fix,
+    its output passed through; its exit status."""
+    args = ["doctor", "--fix"] if fix else ["doctor"]
+    sys.stdout.flush()
+    if runs_here(held):
+        from . import doctor
 
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        status = called("doctor", lambda: doctor.report(*doctor.doctor(Path(root))))
-    return status, out.getvalue(), err.getvalue()
-
-
-def run_doctor(held: layout.Workspace) -> Doctor:
-    try:
-        tree = launcher.pinned_tree(held)
-    except launcher.Failure as error:
-        return Doctor([str(error)], [])
-    if runs_here(held, tree):
-        status, stdout, stderr = doctor_here(held.root)
+        status = called(
+            "doctor",
+            lambda: (
+                doctor.fix(held.root, yes=False)
+                if fix
+                else doctor.report(*doctor.doctor(held.root))
+            ),
+        )
     else:
         env = environment.copy(without=(launcher.INSTALLER,))
-        run = subprocess.run(
-            [str(tree / launcher.COMMAND), "doctor"],
-            cwd=held.root,
-            capture_output=True,
-            text=True,
-            env=env,
-            stdin=subprocess.DEVNULL,
-        )
-        status, stdout, stderr = run.returncode, run.stdout, run.stderr
-
-    prefix = DOCTOR["prefix"]
-    errors = [line for line in stderr.splitlines() if line.strip()]
-    if status != 0 and (not errors or any(not prefix.match(line) for line in errors)):
-        return Doctor([f"epc doctor exited {status}" + (f": {errors[-1]}" if errors else "")], [])
-    problems = [line[match.end() :] for line in errors if (match := prefix.match(line))]
-    problems = [line for line in problems if not DOCTOR["failed"].fullmatch(line)]
-    notices = [
-        line[match.end() :] if (match := prefix.match(line)) else line
-        for line in stdout.splitlines()
-        if line.strip() and not DOCTOR["ok"].search(line)
-    ]
-    return Doctor(problems, notices)
+        status = subprocess.run(
+            [*epc_argv(), *args], cwd=held.root, env=env, stdin=subprocess.DEVNULL
+        ).returncode
+    sys.stdout.flush()
+    return status
 
 
 def running_release() -> str | None:
@@ -962,18 +821,8 @@ def examine_workspace(root: Path, host: Host) -> tuple[State, list[Repo]]:
     running = running_release()
     pinned = launcher.release_key(held.version)
     update = running if pinned and running and pinned < launcher.release_order(running) else None
-    state = State(WORKSPACE, Path(root), workspace=held, doctor=run_doctor(held), update=update)
-    repos = [workspace_repo(state, name, origins[name], host) for name in held.repos]
-    assert state.doctor is not None
-    state.doctor.unmanaged = [
-        os.path.relpath(repo.primary, state.folder)
-        for repo in repos
-        if repo.stage != ADOPTED and repo.primary
-    ]
-    state.doctor.names = {
-        os.path.relpath(repo.primary, state.folder): repo.name for repo in repos if repo.primary
-    }
-    return state, repos
+    state = State(WORKSPACE, Path(root), workspace=held, update=update)
+    return state, [workspace_repo(state, name, origins[name], host) for name in held.repos]
 
 
 def reread(held: Path, host: Host) -> tuple[State, list[Repo]]:
@@ -1234,27 +1083,20 @@ def found_lines(state: State, repos: list[Repo]) -> list[str]:
     out = [f"found: {state.folder}, {state.kind}"]
     if state.others:
         out.append(f"  entries beside the checkouts: {', '.join(state.others)}")
-    out += [f"  {repo.line()}" for repo in repos]
-    doctor = state.doctor
-    if doctor is not None:
-        shown = doctor.shown()
-        out += [f"  epc doctor: {line}" for line in shown] or (
-            ["  epc doctor: passes"] if doctor.passed else []
-        )
-    return out
+    return out + [f"  {repo.line()}" for repo in repos]
 
 
 def ask(state: State, repos: list[Repo]) -> list[str]:
     """The lines of plain setup: the state, the repos without a check, the action items,
     then the questions as one block and the default answers where the closing runs --plan;
-    nothing to do where the default plan holds no step and setup asks no question."""
+    nothing to do where the workspace is settled and setup asks no question."""
     out = found_lines(state, repos)
     found = refusals(state)
     if found:
         line = closing(state, repos, Answers(), ASK)
         assert line
         return out + refusal_lines(found) + [line]
-    out += no_check_lines(state, repos) + item_lines(state, repos)
+    out += no_check_lines(state, repos) + item_lines(repos)
     asked = questions(state, repos)
     line = closing(state, repos, Answers(), ASK, asked)
     if line is None:
@@ -1648,8 +1490,7 @@ def workspace_plan_lines(state: State, answers: Answers, repos: list[Repo]) -> l
     """Every step --apply takes in the workspace, then the closing line:
     the user's confirmation where nothing of the adoption ran yet; else the next step's command."""
     root = state.folder
-    assert state.doctor is not None and state.workspace is not None
-    state.doctor.installs = answers.adopted
+    assert state.workspace is not None
     out = found_lines(state, repos)
     out.append("the plan:")
     adopting = working(repos, answers.adopted)
@@ -1659,16 +1500,13 @@ def workspace_plan_lines(state: State, answers: Answers, repos: list[Repo]) -> l
     if state.update:
         steps.append(f"epc update: pin {state.update}, from {state.workspace.version}")
     steps += add_steps(root, repos) + move_steps(state, answers)
-    steps += [f"{fix} (doctor's fix)" for fix in state.doctor.fixes()]
-    steps += [f"the user's item: {item}" for item in state.doctor.user_items()]
-    steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
+    steps.append("epc doctor --fix")
     steps += [f"{repo.name}: {SYNC_STEP}" for repo in repos if repo.stage == MERGED]
     steps += adoption_steps(state, repos, answers)
     pending = bool(
         state.update
         or add_steps(root, repos)
         or moves_of(state, answers, PLAN)[0]
-        or state.doctor.fixes()
         or any(repo.stage == MERGED for repo in repos)
         or any(unbuilt(repo, answers) for repo in adopting)
     )
@@ -1736,11 +1574,7 @@ def run_epc(args: list[str], cwd: str | Path, rerun: str) -> int:
 
 def install_worktree(held: layout.Workspace, path: Path, rerun: str) -> None:
     """epc install in path, in this process where runs_here is true."""
-    try:
-        here = runs_here(held, launcher.pinned_tree(held))
-    except launcher.Failure:
-        here = False
-    if not here:
+    if not runs_here(held):
         run_epc(["install"], path, rerun)
         return
     from . import install
@@ -1803,8 +1637,8 @@ def apply_workspace(
     held: Path, state: State, repos: list[Repo], given: Answers, host: Host
 ) -> list[str]:
     """The lines of --apply in the workspace held, read as state and repos, url repos included:
-    epc repo add per url, the moves; then epc update,
-    doctor's fixes and each adopted repo's steps up to its task's commit; then the action items.
+    epc repo add per url, the moves; then epc update, epc doctor --fix
+    and each adopted repo's steps up to its task's commit; then the action items.
     Each re-read stops where stop_at_issues does."""
     answers = replace(given, dir=None)
     check_answers(state, answers, repos, APPLY)
@@ -1836,24 +1670,24 @@ def apply_workspace(
     if state.update:
         run_epc(["update"], state.folder, AGAIN)
         state, repos = reread(held, host)
-    assert state.doctor is not None
-    fixes = state.doctor.fixes()
-    for fix in fixes:
-        run_epc(shlex.split(fix)[1:], state.folder, AGAIN)
-    if fixes:
-        state, repos = reread(held, host)
+    assert state.workspace is not None
+    status = run_doctor(state.workspace, fix=True)
+    state, repos = reread(held, host)
     if building(repos, answers.adopted):
         try:
             adopt(state, repos, answers, host, AGAIN)
         except Stopped as stop:
-            return [str(stop)]
+            return [*([DOCTOR_FAILED] if status else []), str(stop)]
         state, repos = reread(held, host)
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = reread(held, host)
     out = found_lines(state, repos) + elsewhere
-    out += no_check_lines(state, repos) + item_lines(state, repos)
-    return out + [closing(state, repos, answers, APPLY) or NOTHING]
+    out += no_check_lines(state, repos) + item_lines(repos)
+    line = closing(state, repos, answers, APPLY)
+    if status:
+        return out + [DOCTOR_FAILED, *filter(None, [line])]
+    return out + [line or NOTHING]
 
 
 def no_check_item(name: str) -> str:
@@ -2089,22 +1923,10 @@ def delete_item(repo: Repo, verb: str = "run") -> str:
     return f"{verb} `git -C {shlex.quote(str(repo.primary))} push --no-verify origin --delete {FEATURE}`"
 
 
-def item_lines(state: State, repos: list[Repo]) -> list[str]:
-    """The action items in a workspace: the user's (a closed PR's reopening,
-    settings to apply or wanting admin access to read, secrets to move),
-    then the agent's (doctor's lines no step covers)."""
-    if state.doctor is None:
-        return []
+def item_lines(repos: list[Repo]) -> list[str]:
+    """The action items in a workspace: the user's reopening of each closed PR."""
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
-    user += state.doctor.user_items()
-    agent = [f"from epc doctor: {item}" for item in state.doctor.items()]
-    if not (user or agent):
-        return []
-    return (
-        ["action items:"]
-        + [f"  the user: {item}" for item in user]
-        + [f"  the agent: {item}" for item in agent]
-    )
+    return ["action items:", *[f"  the user: {item}" for item in user]] if user else []
 
 
 def deletion(held: Sequence[Repo]) -> str:
@@ -2150,7 +1972,6 @@ def closing(
         return f"Next, once {deletion(held)}, run {command}"
     if outside or (mode == PLAN and starts(repos, answers)):
         return confirm_line(answers)
-    assert state.doctor is not None
     ending = [repo.name for repo in repos if repo.stage == ENDING]
     if ending:
         return f"Next, run {' and '.join(f'`{end_command(name)}`' for name in ending)} again"
@@ -2166,10 +1987,6 @@ def closing(
     closed = [repo.name for repo in repos if repo.stage == CLOSED]
     if closed:
         return f"Next, once {reopen_waits(closed)}, run {command}"
-    if state.doctor.items():
-        return f"Next, act on the agent's items, then run {command}"
-    if state.doctor.user_items():
-        return f"Next, once the user acts on their items, run {command}"
     if settled(state, repos):
         return None
     return f"Next, run {command}"
@@ -2191,12 +2008,11 @@ def reopen_waits(names: list[str]) -> str:
 
 def settled(state: State, repos: list[Repo]) -> bool:
     """Whether the workspace leaves setup nothing: no adoption open, no pin update,
-    no fix or item of doctor's, no merged repo waiting for epc sync, set-up ones aside."""
+    no merged repo waiting for epc sync, set-up ones aside, and no failing doctor."""
     return (
         state.kind == WORKSPACE
         and state.update is None
-        and state.doctor is not None
-        and not state.doctor.pending
+        and not state.doctor
         and not any(
             repo.adoption and repo.stage != ADOPTED or repo.stage == MERGED for repo in repos
         )
@@ -2308,6 +2124,9 @@ def main(
     if held is not None:
         try:
             state, repos = examine_workspace(held, host)
+            if not (args.apply or args.end):
+                assert state.workspace is not None
+                state.doctor = run_doctor(state.workspace)
             repos += url_repos({repo.name for repo in repos}, answers or Answers(), host)
             stop_at_issues(state, repos)
             if args.end:
