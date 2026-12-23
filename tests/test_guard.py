@@ -1271,8 +1271,7 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and "
-                        "EPICYCLE_APP_KEY",
+                        "; run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY",
                         result.stderr,
                     )
 
