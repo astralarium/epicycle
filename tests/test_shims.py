@@ -447,26 +447,6 @@ class ShimTest(unittest.TestCase):
             ],
         )
 
-    def test_a_users_core_hookspath_is_named_with_the_command_that_overrides_it(self) -> None:
-        main = self.workspace() / "main" / "app"
-        self.write_shims(main)
-        personal = self.dir / "gitconfig"
-        personal.write_text("[core]\n\thooksPath = /elsewhere\n")
-        env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
-
-        def problems() -> list[str]:
-            with mock.patch.dict(os.environ, env, clear=True):
-                return kit_hooks.shim_problems(main)
-
-        named = problems()
-        self.assertEqual(len(named), 1, named)
-        self.assertIn("/elsewhere", named[0])
-        command = named[0].partition("run `")[2].rstrip("`")
-        subprocess.run(command, shell=True, check=True, env=env)
-        self.assertEqual(problems(), [])
-        self.write_shims(main)
-        self.assertEqual(problems(), [])
-
     def test_a_core_hookspath_of_a_worktree_or_an_included_file_is_named_with_its_own_fix(
         self,
     ) -> None:
@@ -492,21 +472,42 @@ class ShimTest(unittest.TestCase):
         )
         self.assertEqual(problems(), [])
 
-    def test_keeping_the_shims_over_a_users_core_hookspath_sets_the_repos_own_to_the_hooks_folder(
+    def test_a_users_core_hookspath_is_named_with_the_install_and_overridden_in_a_managed_repo(
         self,
     ) -> None:
         main = self.workspace() / "main" / "app"
+        self.write_shims(main)
         personal = self.dir / "gitconfig"
         personal.write_text("[core]\n\thooksPath = /elsewhere\n")
         env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
-        self.git("config", "core.hooksPath", ".husky/_", cwd=main)
+        for own, act in (
+            (None, kit_hooks.write_shims),
+            (".husky/_", kit_hooks.write_shims),
+            ("", kit_hooks.write_shims),
+            (None, kit_hooks.keep_shims),
+            (".husky/_", kit_hooks.keep_shims),
+        ):
+            with self.subTest(own=own, act=act.__name__):
+                self.git("config", "--unset-all", "core.hooksPath", cwd=main, check=False)
+                if own is not None:
+                    self.git("config", "core.hooksPath", own, cwd=main)
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, env, clear=True):
+                    (named,) = kit_hooks.shim_problems(main)
+                    with contextlib.redirect_stdout(out):
+                        act(main)
+                    self.assertEqual(kit_hooks.shim_problems(main), [])
+                self.assertIn("run `epc install`", named)
+                self.assertIn("/elsewhere", out.getvalue())
+        self.git("config", "--unset-all", "core.hooksPath", cwd=main)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(kit_hooks.hooks_path_source(main), ("", ""))
+        (main / "epicycle.json").unlink()
         with mock.patch.dict(os.environ, env, clear=True):
-            with contextlib.redirect_stdout(io.StringIO()) as out:
-                kit_hooks.keep_shims(main)
-        held = self.git("config", "--get", "core.hooksPath", cwd=main, env=env).stdout.strip()
-        self.assertEqual(Path(held), self.hooks_dir(main))
-        for value in (".husky/_", "/elsewhere", held):
-            self.assertIn(value, out.getvalue())
+            kit_hooks.keep_shims(main)
+        self.assertEqual(
+            self.git("config", "core.hooksPath", cwd=main, env=env).stdout.strip(), "/elsewhere"
+        )
 
     def test_keeping_the_shims_raises_only_where_a_failed_unset_leaves_the_value(self) -> None:
         main = self.workspace() / "main" / "app"

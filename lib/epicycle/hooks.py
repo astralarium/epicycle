@@ -265,47 +265,42 @@ def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> b
     )
 
 
-def unset_hooks_path(root: str | Path) -> bool:
-    """Unsets the repo's own core.hooksPath where it turns the shims aside, printing its value.
-    Returns whether this call did the unset."""
-    held = turned_aside(root, "--local")
-    if held is None or not change_hooks_path(root, ("--unset-all", "core.hooksPath"), "--local"):
-        return False
-    print(f"unset core.hooksPath, which held {held}", flush=True)
-    return True
-
-
 def hooks_path_source(root: str | Path) -> tuple[str, str]:
-    """The scope and origin of the core.hooksPath git reads in root, which holds one."""
+    """The scope and origin of the core.hooksPath git reads in root;
+    both empty where another run has just unset it."""
     found = git_output(
         root, "config", "--show-scope", "--show-origin", "-z", "--get", "core.hooksPath"
     )
-    scope, origin = (found or "").split("\0")[:2]
+    scope, origin = (found or "\0").split("\0")[:2]
     return scope, origin
 
 
-# The scopes the repo's own value overrides.
-OUTSIDE_REPO = ("global", "system")
-
-
-def keep_shims(root: str | Path) -> None:
-    """Turns the shims back on after a command of the repo's run in root,
-    which can set core.hooksPath, as husky's prepare script does:
-    unsets the repo's own value and, where a user's or system's value then turns the shims aside,
-    sets the repo's own value to the hooks folder.
-    A checkout holding no epicycle.json keeps its hooks."""
-    if not (Path(root) / config.CONFIG).is_file() or not unset_hooks_path(root):
-        return
+def take_hooks_path(root: str | Path) -> None:
+    """Unsets the repo's own core.hooksPath where it turns the shims aside.
+    Where a user's or system's value then does, overrides that value
+    by setting the repo's own to the hooks folder.
+    Prints each change."""
+    held = turned_aside(root, "--local")
+    if held is not None and change_hooks_path(root, ("--unset-all", "core.hooksPath"), "--local"):
+        print(f"unset core.hooksPath, which held {held}", flush=True)
     held = turned_aside(root)
-    if held is None or hooks_path_source(root)[0] not in OUTSIDE_REPO:
+    if held is None or hooks_path_source(root)[0] not in ("global", "system"):
         return
     folder = str(hooks_dir(root))
     if change_hooks_path(root, ("core.hooksPath", folder)):
         print(f"set core.hooksPath to {folder}, overriding {held}", flush=True)
 
 
+def keep_shims(root: str | Path) -> None:
+    """take_hooks_path after a command of the repo's run in root,
+    which can set core.hooksPath, as husky's prepare script does.
+    A checkout holding no epicycle.json keeps its hooks."""
+    if (Path(root) / config.CONFIG).is_file():
+        take_hooks_path(root)
+
+
 def write_shims(root: str | Path) -> None:
-    """Unsets a core.hooksPath as unset_hooks_path does, and replaces Git LFS's own hook files.
+    """Takes core.hooksPath as take_hooks_path does, and replaces Git LFS's own hook files.
     A hook file of other content stops the call before any change."""
     own = own_hook(root)
     if own:
@@ -313,7 +308,7 @@ def write_shims(root: str | Path) -> None:
             f"{own} is a hook of the repo's own; move it aside, then write the shims again"
         )
     folder = hooks_dir(root)
-    unset_hooks_path(root)
+    take_hooks_path(root)
     folder.mkdir(parents=True, exist_ok=True)
     umask = os.umask(0)
     os.umask(umask)
@@ -355,13 +350,11 @@ def hooks_path_fix(root: str | Path) -> str:
     """What ends the effect of the core.hooksPath git reads in root."""
     scope, origin = hooks_path_source(root)
     command = ["git", "-C", str(root), "config"]
-    if scope in OUTSIDE_REPO:
-        return f"run `{shlex.join([*command, 'core.hooksPath', str(hooks_dir(root))])}`"
     if scope == "worktree":
         return f"run `{shlex.join([*command, '--worktree', '--unset-all', 'core.hooksPath'])}`"
     if scope == "command":
         return "unset the GIT_CONFIG variables that set it"
     path = (Path(root) / origin.removeprefix("file:")).resolve()
-    if path != hooks_dir(root).parent / "config":
+    if scope == "local" and path != hooks_dir(root).parent / "config":
         return f"remove it from {path}"
     return "run `epc install`"

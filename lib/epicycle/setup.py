@@ -1370,12 +1370,12 @@ def adoption_steps(state: State, repos: list[Repo], answers: Answers) -> list[st
 
 
 def hooks_lines(state: State, repos: list[Repo]) -> list[str]:
-    """A line for each repo of repos whose own core.hooksPath the install unsets."""
+    """A line for each repo of repos whose core.hooksPath the install unsets or overrides."""
     moved = {move.name: move.source for move in state.plan.moves} if state.plan else {}
     out = []
     for repo in repos:
         folder = repo.primary or moved.get(repo.name)
-        held = hooks.turned_aside(folder, "--local") if repo.local and folder else None
+        held = hooks.turned_aside(folder) if repo.local and folder else None
         if held is not None:
             out.append(HOOKS_STOP.format(name=repo.name, held=held))
     return out
