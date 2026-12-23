@@ -206,8 +206,6 @@ The launcher's own, free to change with it:
 files a later launcher adds to `lock/`, locks taken after `lock/check`, the serving order,
 and the wording of its lines.
 v0.2.0's launcher holds one turn at a time per user and machine.
-A launcher older than the lock passes `epc lock` to the pinned kit's `bin/epc`,
-which refuses with exit status 75 and names `pipx upgrade epicycle`.
 
 ## Git hooks and agent guard
 

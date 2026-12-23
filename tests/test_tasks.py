@@ -1977,41 +1977,6 @@ class TaskViewTest(TaskStartCase):
             "2026-01-01T00:00:00Z",
         )
 
-    def test_epc_task_view_of_a_task_whose_record_was_written_with_the_earlier_words_prints_defect_and_refuted(
-        self,
-    ) -> None:
-        self.started()
-        self.epc("task", "start", "repo#12.2")
-        head = self.commit(self.checkout(), "wip")
-        found = [
-            {
-                "kind": "blocking",
-                "tier": "senior",
-                "own": 1,
-                "at": "lib/x.py:3",
-                "ruling": "overruled",
-                "reason": "moot",
-            }
-        ]
-        rounds = [
-            {"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}], "findings": found}
-        ]
-        data = {"review": "repo#12.2", "rounds": rounds}
-        self.host.comment(
-            REPO,
-            12,
-            "alice",
-            f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n\n"
-            f"Round 1, `{self.head('feat/x')}..{head}`:\n\n**F1 blocking** lib/x.py:3 (senior's F1): "
-            "overruled: moot\n\n```\nClaim: own.\n```\n",
-            "2026-01-01T00:00:00Z",
-        )
-        lines = self.view("repo#12.2")
-        at = lines.index("task review: 1 round recorded")
-        self.assertEqual(
-            lines[at + 2 : at + 4], ["  F1 defect lib/x.py:3: refuted: moot", "    Claim: own."]
-        )
-
     def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(
         self,
     ) -> None:

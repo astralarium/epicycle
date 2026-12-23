@@ -455,11 +455,14 @@ class ReviewRecordTest(ReviewCase):
             ),
             (
                 "F1 major\nx\nDefects: 1, suggestions: 0\n",
-                " counts 1 defect and 0 suggestion, and holds 0 and 0; `F1 major` opens no finding; open each finding "
-                "F<n> defect or F<n> suggestion",
+                ": `F1 major` opens a finding of no kind; open it F1 defect or F1 suggestion",
+            ),
+            (
+                "F1 major\nx\nDefects: 0, suggestions: 0\n",
+                ": `F1 major` opens a finding of no kind; open it F1 defect or F1 suggestion",
             ),
         ):
-            with self.subTest(said=said):
+            with self.subTest(text=text):
                 path = self.file("f", text)
                 self.refused("record", "12", "--md", path, said=f"--md {path}{said}")
         path = self.file("f", "**F1 defect**\nx\nDefects: 1, suggestions: 0\n")
@@ -1740,25 +1743,6 @@ class ReviewViewTest(ReviewCase):
 
 
 class SizesKindsAndRulingsTest(ReviewCase):
-    def earlier(self, start: str, head: str, rulings: tuple[str, str] = ("", "")) -> None:
-        found = [
-            {"kind": "blocking", "tier": "senior", "own": 1, "at": "lib/x.py:3"},
-            {"kind": "advisory", "tier": "worker", "own": 1, "at": "lib/y.py:1"},
-        ]
-        for finding, ruling in zip(found, rulings):
-            if ruling:
-                finding.update(ruling=ruling, reason="why")
-        data = {
-            "review": "feature",
-            "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": head}], "findings": found}],
-        }
-        text = (
-            f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n\nRound 1, `{start[:12]}..{head[:12]}`:\n\n"
-            "**F1 blocking** lib/x.py:3 (senior's F1)\n\n```\nClaim: x breaks.\n```\n\n"
-            "**F2 advisory** lib/y.py:1 (worker's F1)\n\n```\nClaim: a name.\n```\n"
-        )
-        self.host.comment(REPO, 13, "alice", text, "2026-01-01T00:00:00Z")
-
     def test_epc_review_record_12_lg_a_md_b_records_one_round_whose_findings_carry_the_sizes_lg_and_md(
         self,
     ) -> None:
@@ -1795,35 +1779,6 @@ class SizesKindsAndRulingsTest(ReviewCase):
             [found["size"] for found in data["rounds"][0]["findings"]], ["xl", "xl", "lg", "lg"]
         )
         self.assertIn("**F3 defect** lib/x.py:3 (lg's F1)", comment["body"])
-
-    def test_epc_review_record_refuses_an_output_opening_f1_blocking_naming_f1_defect_and_f1_suggestion(
-        self,
-    ) -> None:
-        self.feature_pull()
-        path = self.file("f", "F1 blocking  lib/x.py:3\nx\n\nDefects: 1, suggestions: 0\n")
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            path,
-            said=f"--md {path}: `F1 blocking  lib/x.py:3` opens a finding of no kind; open it F1 defect or "
-            "F1 suggestion",
-        )
-        self.assertEqual(self.comments(13), [])
-
-    def test_epc_review_record_refuses_an_output_ending_blocking_1_advisory_0_naming_defects_n_suggestions_m(
-        self,
-    ) -> None:
-        self.feature_pull()
-        path = self.file("f", "F1 defect  lib/x.py:3\nx\n\nBlocking: 1, advisory: 0\n")
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            path,
-            said=f"--md {path}: `Blocking: 1, advisory: 0` is no closing line; end the output "
-            "`Defects: n, suggestions: m`",
-        )
 
     def test_epc_review_record_round_1_file_rulings_records_each_ruling_with_its_reason(
         self,
@@ -1913,87 +1868,6 @@ class SizesKindsAndRulingsTest(ReviewCase):
             "--file",
             self.file("ok", "F1 documented: stated in #13\n"),
         )
-
-    def test_a_ruling_on_a_record_written_with_senior_and_worker_blocking_and_advisory_findings_keeps_each_text_and_writes_the_new_words(
-        self,
-    ) -> None:
-        start = self.feature_pull()
-        self.earlier(start, self.head("feat/x"))
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "F1 fixed: done\nF2 disputed: no\n"),
-        )
-        comment, data = self.record(13, "feature")
-        self.assertEqual(
-            data["rounds"][0]["findings"],
-            [
-                {
-                    "kind": "defect",
-                    "size": "lg",
-                    "own": 1,
-                    "at": "lib/x.py:3",
-                    "ruling": "fixed",
-                    "reason": "done",
-                },
-                {
-                    "kind": "suggestion",
-                    "size": "md",
-                    "own": 1,
-                    "at": "lib/y.py:1",
-                    "ruling": "disputed",
-                    "reason": "no",
-                },
-            ],
-        )
-        self.assertIn(
-            "**F1 defect** lib/x.py:3 (lg's F1): fixed: done\n\n```\nClaim: x breaks.\n```",
-            comment["body"],
-        )
-        self.assertIn(
-            "**F2 suggestion** lib/y.py:1 (md's F1): disputed: no\n\n```\nClaim: a name.\n```",
-            comment["body"],
-        )
-
-    def test_epc_review_view_of_a_record_written_earlier_prints_each_findings_text_size_kind_and_ruling_as_the_new_words(
-        self,
-    ) -> None:
-        start = self.feature_pull()
-        self.earlier(start, self.head("feat/x"), ("overruled", "declined"))
-        lines = self.epc("review", "view", "12").stdout.splitlines()
-        self.assertEqual(
-            lines[2:7],
-            [
-                f"round 1 ({start[:12]}..{self.head('feat/x')[:12]}):",
-                "  F1 defect lib/x.py:3: refuted: why",
-                "    Claim: x breaks.",
-                "  F2 suggestion lib/y.py:1: disputed: why",
-                "    Claim: a name.",
-            ],
-        )
-
-    def test_a_record_written_with_blocking_findings_ruled_overruled_reads_as_defects_ruled_refuted(
-        self,
-    ) -> None:
-        start = self.feature_pull()
-        self.earlier(start, self.head("feat/x"), ("overruled", "the user's"))
-        view = self.epc("review", "view", "12").stdout
-        self.assertIn("  F1 defect lib/x.py:3: refuted: why", view)
-        self.assertIn("  F2 suggestion lib/y.py:1: answered: why", view)
-
-    def test_the_review_record_shows_a_last_rounds_finding_as_its_size_and_number_and_an_earlier_records_senior_and_worker_findings_as_lg_and_md(
-        self,
-    ) -> None:
-        start = self.feature_pull()
-        self.earlier(start, self.head("feat/x"))
-        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
-        body = self.comments(13)[0]["body"]
-        self.assertIn("(lg's F1)", body)
-        self.assertIn("(md's F1)", body)
 
 
 class DocumentedReviewTest(ReviewCase):

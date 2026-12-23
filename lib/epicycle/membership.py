@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     R = TypeVar("R", str, None)
 
 CLOSES_LINE = re.compile(r"- Closes (#[0-9]+)")
-FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 
 
 def reference(text: str, repo: R) -> tuple[str | R, int] | None:
@@ -32,17 +31,9 @@ def key(ref: tuple[str, int]) -> tuple[str, int]:
 
 
 def feature_named(pull: provider.Details) -> tuple[str, int] | None:
-    """(owner/repo, number) of the issue the PR's Closes line names, else its first Feature line;
-    None for neither."""
-    lines = pull.body.replace("\r\n", "\n").split("\n")
-    match = CLOSES_LINE.fullmatch(lines[0].rstrip())
-    if match:
-        return reference(match.group(1), pull.repo)
-    for line in lines:
-        match = FEATURE_LINE.fullmatch(line)
-        if match:
-            return reference(match.group(1), pull.repo)
-    return None
+    """(owner/repo, number) of the issue the PR's Closes line names, else None."""
+    match = CLOSES_LINE.fullmatch(pull.body.split("\n")[0].rstrip())
+    return reference(match.group(1), pull.repo) if match else None
 
 
 def belongs(session: provider.Session, pull: provider.Details, issue: provider.Details) -> bool:

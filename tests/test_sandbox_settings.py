@@ -21,7 +21,6 @@ from test_epicycle import KitTest
 sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
-UPGRADE = "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`"
 HOLD_TIMEOUT = 30
 
 
@@ -316,12 +315,6 @@ class SandboxSettingsTest(KitTest):
         result = self.doctor(ok=False)
         lines = [line for line in result.stderr.splitlines() if "lock" in line]
         self.assertEqual(lines, [f"epc doctor: the check lock refuses: {refusal}"])
-        self.assertIn("epc doctor: 1 failed\n", result.stderr)
-
-    def test_epc_doctor_reports_the_upgrade_line_under_a_launcher_holding_no_lock(self) -> None:
-        env = self.path_epc(f'exec python3 -B "{EPC}" "$@"')
-        result = self.doctor(ok=False, env=env)
-        self.assertIn(f"epc doctor: the check lock refuses: {UPGRADE}\n", result.stderr)
         self.assertIn("epc doctor: 1 failed\n", result.stderr)
 
     def test_epc_doctor_passes_while_another_turn_is_held_within_its_two_seconds_and_leaves_the_queue(

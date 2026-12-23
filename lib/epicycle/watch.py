@@ -164,8 +164,8 @@ class Target:
     # the first poll reads the start items' events from then on,
     # besides comparing them with their start state.
     late: str | None = None
-    # With --pr and the agents' app: the numbers of the feature issues named by the PRs' Closes or
-    # Feature lines, read for their Owner line alone.
+    # With --pr and the agents' app: the numbers of the feature issues the PRs' Closes lines name,
+    # read for their Owner line alone.
     features: set[int] = field(default_factory=set)
 
     def scoped(self, details: provider.Details) -> bool:
@@ -241,18 +241,13 @@ class Watch:
     def note_features(self) -> None:
         if self.bot is None:
             return
-        held = {target.repo.lower(): target for target in self.targets}
-        for target in list(self.targets):
+        for target in self.targets:
             if target.prs is None:
                 continue
             for details in target.start.values():
                 issue = tracking.pull_feature(self.session, details)
-                if issue is None:
-                    continue
-                if issue.repo.lower() not in held:
-                    held[issue.repo.lower()] = Target(issue.repo, set())
-                    self.targets.append(held[issue.repo.lower()])
-                held[issue.repo.lower()].features.add(issue.number)
+                if issue is not None:
+                    target.features.add(issue.number)
 
     def handoff(self, details: provider.Details, upper: str) -> list[str]:
         assert self.since is not None  # set by snapshot

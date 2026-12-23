@@ -233,7 +233,7 @@ class WatchTest(unittest.TestCase):
     def test_epc_watch_reports_a_box_checked_under_needs_attention_with_the_items_text(
         self,
     ) -> None:
-        body = "- Feature: owner/repo#1\n\n## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
+        body = "- Closes #1\n\n## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
         self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
         checked = body.replace("[ ] Try", "[x] Try")
         self.assertEqual(
@@ -1755,23 +1755,6 @@ class WatchTest(unittest.TestCase):
             )
             self.assertEqual(
                 self.changes(prs=("3",), repo=REPO, since=at(1)),
-                ["owner/repo#1 issue open: owner peer[bot]"],
-            )
-
-    def test_epc_watch_pr_reports_another_bots_owner_line_on_a_feature_issue_of_another_repo(
-        self,
-    ) -> None:
-        self.peer()
-        self.host.issue(
-            REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60)
-        )
-        self.host.pull(LIB, 3, BOT, draft=True, body="- Feature: owner/repo#1\n", created=at(-60))
-        with self.app():
-            self.assertEqual(
-                self.changes(
-                    lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
-                    prs=("owner/lib#3",),
-                ),
                 ["owner/repo#1 issue open: owner peer[bot]"],
             )
 

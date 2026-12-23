@@ -891,7 +891,7 @@ class TrackingTest(HostCase):
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
         self.drop_feature("feat/x")
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #17", merged=True)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17", merged=True)
         run = self.epc("sync")
         self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
@@ -901,7 +901,7 @@ class TrackingTest(HostCase):
     ) -> None:
         commit = self.based("Base: `feat/x`")
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
-        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         run = self.epc("sync")
         self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
@@ -1245,7 +1245,7 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Feature: #18", state="closed")
+        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Closes #18", state="closed")
         self.land()
         self.assertEqual(list(self.pulls()), [30])
         self.assertEqual(
@@ -1291,7 +1291,7 @@ class FeaturePullTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
-        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         self.land()
         self.assertEqual(self.made()["number"], 19)
 
@@ -1454,7 +1454,7 @@ class FeaturePullTest(HostCase):
         git("push", "-q", "origin", "feat/w:main", ":feat/w", cwd=self.ws / "feat-w" / "repo")
         self.drop_feature("feat/w")
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
-        self.host.pull(REPO, 40, "alice", head="feat/w", body="- Feature: #17", merged=True)
+        self.host.pull(REPO, 40, "alice", head="feat/w", body="- Closes #17", merged=True)
         run = self.epc("sync")
         self.assertIn(self.unchecked("repo#18.1", commit), run.stdout)
 
@@ -1482,16 +1482,16 @@ class FeaturePullTest(HostCase):
         self.host.issue(
             REPO, 17, "alice", title="`feat/w`: a base", body="- Base: #16", state=w_state
         )
+        v_fields: dict[str, Any] = {"body": "- Closes #16", **dict(v_pull)}
         self.host.pull(
             REPO,
             20,
             v_author,
             head="feat/v",
             merged=True,
-            created="2026-01-03T00:00:00Z",
-            **dict(v_pull),
+            **v_fields,
         )
-        w_fields: dict[str, Any] = {"body": "- Feature: #17", **dict(w_pull)}
+        w_fields: dict[str, Any] = {"body": "- Closes #17", **dict(w_pull)}
         self.host.pull(
             REPO,
             21,
@@ -1501,16 +1501,10 @@ class FeaturePullTest(HostCase):
             **w_fields,
         )
         if draft_w:
-            self.host.pull(REPO, 22, "alice", head="feat/w", body="- Feature: #17", draft=True)
+            self.host.pull(REPO, 22, "alice", head="feat/w", body="- Closes #17", draft=True)
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] repo#18.1 First: Planned")
         self.epc("worktree", "add", "feat/x", "--base", base)
         self.land()
-
-    def test_a_landing_resolves_a_features_base_to_the_default_branch_when_its_bases_base_merged_through_a_pr_with_no_feature_line(
-        self,
-    ) -> None:
-        self.chained("main")
-        self.assertEqual(self.made()["base"]["ref"], "main")
 
     def test_a_merged_pr_from_a_forks_branch_of_the_same_name_does_not_count_as_the_bases_merge(
         self,
@@ -1518,10 +1512,8 @@ class FeaturePullTest(HostCase):
         self.chained("feat/v", v_pull={"head_repo": "owner/repo-fork"})
         self.assertEqual(self.made()["base"]["ref"], "feat/v")
 
-    def test_a_base_whose_pr_with_no_feature_line_merged_into_a_side_branch_stays_the_base(
-        self,
-    ) -> None:
-        self.chained("feat/w", w_state="open", w_pull={"base": "side", "body": ""})
+    def test_a_base_whose_merged_pr_names_no_issue_stays_the_base(self) -> None:
+        self.chained("feat/w", w_state="open", w_pull={"body": ""})
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
     def test_a_base_holding_a_core_authors_open_pr_beside_its_merged_one_stays_the_base(
@@ -1530,10 +1522,10 @@ class FeaturePullTest(HostCase):
         self.chained("feat/w", w_state="open", draft_w=True)
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
-    def test_a_merged_pr_by_an_author_outside_the_core_trust_level_whose_feature_line_names_the_bases_issue_counts_as_the_bases_merge(
+    def test_a_merged_pr_by_an_author_outside_the_core_trust_level_whose_closes_line_names_the_bases_issue_counts_as_the_bases_merge(
         self,
     ) -> None:
-        self.chained("main", v_author="mallory", v_pull={"body": "- Feature: #16"})
+        self.chained("main", v_author="mallory")
         self.assertEqual(self.made()["base"]["ref"], "main")
 
     def test_epc_task_finish_lands_the_task_and_exits_0_when_the_prs_creation_fails_the_next_landing_opens_it(
@@ -1990,7 +1982,7 @@ class FeaturePullTest(HostCase):
         self.commit(self.ws / "feat-x" / "repo", "feat: work", name="2.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
         self.feature_issue(number=16, branch="feat/w")
-        self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
+        self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #16", merged=True)
         self.host.pull(
             REPO,
             42,
@@ -2045,24 +2037,24 @@ class SettleTest(HostCase):
         self.workspace("repo")
         self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
         self.feature_issue(number=17)
-        self.host.pull(REPO, 41, "alice", head="feat/w", body="- Feature: #16", merged=True)
+        self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #16", merged=True)
         self.host.pull(
             REPO,
             40,
             "alice",
             base="feat/w",
             head="feat/x",
-            body="- Feature: #17",
+            body="- Closes #17",
             merged=base_state == "merged",
         )
-        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Closes #18")
 
     def test_epc_sync_names_the_retarget_of_a_pr_whose_base_pr_merged_in_the_run_that_removes_the_bases_feature_folder(
         self,
     ) -> None:
         self.based("Base: #17")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #17", merged=True)
-        self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17", merged=True)
+        self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
         run = self.epc("sync")
         self.assertEqual(self.base(41), "feat/x")
@@ -2083,7 +2075,6 @@ class SettleTest(HostCase):
             head="feat/x",
             body="- Closes #17\n- Epic: #33",
             merged=True,
-            created="2025-12-01T00:00:00Z",
         )
         self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
@@ -2094,21 +2085,6 @@ class SettleTest(HostCase):
             run.stdout,
         )
 
-    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_merged_through_a_pr_with_no_feature_line(
-        self,
-    ) -> None:
-        self.workspace("repo")
-        self.feature_issue(number=16, branch="feat/w")
-        self.feature_issue(number=17, body="- Base: #16")
-        self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
-        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
-        run = self.epc("sync")
-        self.assertEqual(self.base(42), "feat/w")
-        self.assertIn(
-            "owner/repo#42: its base feat/w merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            run.stdout,
-        )
-
     def test_epc_sync_names_the_retarget_through_two_merged_bases_rooted_on_a_branch_other_than_the_default(
         self,
     ) -> None:
@@ -2116,35 +2092,15 @@ class SettleTest(HostCase):
         self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
         self.feature_issue(number=17)
         self.host.pull(
-            REPO, 41, "alice", base="develop", head="feat/w", body="- Feature: #16", merged=True
+            REPO, 41, "alice", base="develop", head="feat/w", body="- Closes #16", merged=True
         )
         self.host.pull(
-            REPO, 40, "alice", base="feat/w", head="feat/x", body="- Feature: #17", merged=True
+            REPO, 40, "alice", base="feat/w", head="feat/x", body="- Closes #17", merged=True
         )
-        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         run = self.epc("sync")
         self.assertIn(
             "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base develop`\n",
-            run.stdout,
-        )
-
-    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_merged_with_no_feature_line_into_the_branch_its_stated_base_gave_way_to(
-        self,
-    ) -> None:
-        self.workspace("repo")
-        self.feature_issue(number=15, branch="feat/u")
-        self.host.issue(
-            REPO, 16, "alice", title="`feat/v`: a base", body="- Base: #15", state="closed"
-        )
-        self.feature_issue(number=17, branch="feat/w", body="- Base: #16")
-        self.host.pull(
-            REPO, 40, "alice", base="feat/u", head="feat/v", body="- Feature: #16", merged=True
-        )
-        self.host.pull(REPO, 41, "alice", base="feat/u", head="feat/w", merged=True)
-        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #18")
-        run = self.epc("sync")
-        self.assertIn(
-            "owner/repo#42: its base feat/w merged; run `gh pr edit 42 -R owner/repo --base feat/u`\n",
             run.stdout,
         )
 
@@ -2156,8 +2112,10 @@ class SettleTest(HostCase):
         self.workspace("repo", "lib")
         subprocess.run(["rm", "-rf", str(self.ws / "main" / "lib" / ".git")], check=True)
         self.feature_issue(number=16, branch="feat/w", repo=LIB)
-        self.host.pull(LIB, 5, "alice", base="trunk", head="feat/w", merged=True)
-        self.host.pull(LIB, 6, "alice", base="feat/w", head="feat/x", body="- Feature: #18")
+        self.host.pull(
+            LIB, 5, "alice", base="trunk", head="feat/w", body="- Closes #16", merged=True
+        )
+        self.host.pull(LIB, 6, "alice", base="feat/w", head="feat/x", body="- Closes #18")
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("holds no checkout of lib", run.stdout + run.stderr)
@@ -2200,19 +2158,19 @@ class SettleTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
-        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         self.feature_issue(number=17)
-        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         run = self.epc("sync")
         self.assertNotIn("retarget", run.stdout)
 
-    def test_epc_sync_reads_a_merged_pr_whose_feature_line_names_a_gone_issue_as_one_without_the_line(
+    def test_epc_sync_names_no_retarget_past_a_merged_pr_naming_a_gone_issue(
         self,
     ) -> None:
         self.workspace("repo")
         self.feature_issue(number=17)
-        self.host.pull(REPO, 10, "alice", head="feat/w", body="- Feature: #99", merged=True)
-        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
+        self.host.pull(REPO, 10, "alice", head="feat/w", body="- Closes #99", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Closes #17")
         run = self.epc("sync")
         self.assertNotIn("retarget", run.stdout)
 
@@ -2222,7 +2180,7 @@ class SettleTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("sync")
         self.assertIn(CLOSE_18, run.stdout)
         self.assertFalse(self.closed())
@@ -2234,8 +2192,8 @@ class SettleTest(HostCase):
         self.feature_issue()
         self.feature_issue(number=4, repo=LIB)
         self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
-        self.host.pull(LIB, 3, "alice", head="feat/x", body="- Feature: #4")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="- Closes #4")
         run = self.epc("sync")
         self.assertIn(CLOSE_18, run.stdout)
         self.assertNotIn("owner/lib#4", run.stdout)
@@ -2320,7 +2278,7 @@ class SettleTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
-        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         run = self.epc("sync")
@@ -2332,7 +2290,7 @@ class SettleTest(HostCase):
         self.workspace("repo")
         self.feature_issue(body="## Needs attention\n\n- [x] Pick a name\n- [ ] Approve the design")
         self.epc("worktree", "add", "feat/x")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("sync")
         self.assertNotIn("close it", run.stdout)
 
@@ -2345,7 +2303,7 @@ class SettleTest(HostCase):
         self.commit(self.ws / "feat-x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("sync")
         self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
         self.assertNotIn("close it", run.stdout)
@@ -2383,7 +2341,7 @@ class SettleTest(HostCase):
         self,
     ) -> None:
         self.stacked()
-        self.host.pull(REPO, 43, "alice", head="feat/w", body="- Feature: #16")
+        self.host.pull(REPO, 43, "alice", head="feat/w", body="- Closes #16")
         run = self.epc("sync")
         self.assertIn(
             "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base feat/w`\n",
@@ -2407,7 +2365,7 @@ class SettleTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.feature_issue(number=19)
-        self.host.pull(REPO, 3, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.host.pull(REPO, 3, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(

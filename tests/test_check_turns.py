@@ -1154,29 +1154,6 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.kept(feature, checkout, "plain#1.1", head)
         self.assertFalse((checkout / late).exists())
 
-    def test_under_an_epc_holding_no_lock_a_landing_refuses_naming_pipx_upgrade_epicycle(
-        self,
-    ) -> None:
-        feature, checkout = self.hooked(self.probe())
-        head = self.head("HEAD", feature)
-        older = self.dir / "older"
-        older.mkdir()
-        (older / "epc").write_text(
-            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(EPC))} "$@"\n'
-        )
-        (older / "epc").chmod(0o755)
-        env = dict(self.env, PATH=os.pathsep.join((str(older), self.env["PATH"])))
-        stderr = self.finish("app#1.1", ok=False, env=env).stderr
-        self.assertTrue(
-            stderr.startswith(
-                f"epc task finish: epc lock refused the check `{self.probe()}`: epc lock: the "
-                "installed epc holds no check lock; run `pipx upgrade epicycle`; feat/x stays at "
-            ),
-            stderr,
-        )
-        self.finish_refused(feature, checkout, "app#1.1", head, stderr)
-        self.assertEqual(records(self.record), [])
-
     def test_where_epc_is_missing_from_path_a_landing_refuses_naming_pipx_install_epicycle(
         self,
     ) -> None:

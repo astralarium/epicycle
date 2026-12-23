@@ -46,26 +46,14 @@ if TYPE_CHECKING:
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A finding's opening line: number, kind, location.
 OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
-EARLIER_OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+.*)?")
 # A line reading like an opener of another kind.
 PROSE = re.compile(r"F[0-9]+\s+\S.*")
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
-EARLIER_COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings line: finding number, ruling, reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
 RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
-EARLIER = {
-    "senior": "lg",
-    "worker": "md",
-    "blocking": "defect",
-    "advisory": "suggestion",
-    "declined": "disputed",
-    "upheld": "stands",
-    "overruled": "refuted",
-    "the user's": "answered",
-}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
@@ -150,21 +138,6 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
-    wrong = []
-    for index in outside:
-        text = lines[index].strip()
-        match = EARLIER_OPENER.fullmatch(text)
-        if match:
-            wrong.append(
-                f"`{text}` opens a finding of no kind; open it F{match.group(1)} defect or "
-                f"F{match.group(1)} suggestion"
-            )
-        elif EARLIER_COUNTS.fullmatch(text):
-            wrong.append(
-                f"`{text}` is no closing line; end the output `Defects: n, suggestions: m`"
-            )
-    if wrong:
-        raise Failure(f"{flag}: {'; '.join(wrong)}")
     ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
     if not ends:
         inside = [
@@ -180,6 +153,15 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     end = ends[-1]
     openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
     openers = [(index, match) for index, match in openers if match]
+    first = openers[0][0] if openers else end
+    for index in outside:
+        stray = lines[index].strip()
+        if index < first and PROSE.fullmatch(stray):
+            number = stray.split()[0]
+            raise Failure(
+                f"{flag}: `{stray}` opens a finding of no kind; open it {number} defect or "
+                f"{number} suggestion"
+            )
     out = []
     for at, (start, match) in enumerate(openers):
         number = int(match.group(1))
@@ -304,38 +286,10 @@ def valid(data: object) -> bool:
             for span in held["ranges"]
         )
         and all(
-            isinstance(found, dict)
-            and isinstance(found.get("kind"), str)
-            and (found["kind"] in KINDS or EARLIER.get(found["kind"]) in KINDS)
-            for found in held["findings"]
+            isinstance(found, dict) and found.get("kind") in KINDS for found in held["findings"]
         )
         for held in rounds
     )
-
-
-def modern(data: object) -> object:
-    """Returns data with the old finding words and the tier field rewritten to the current
-    ones; other fields stay."""
-
-    def word(value: object) -> object:
-        return EARLIER.get(value, value) if isinstance(value, str) else value
-
-    def current(record: object) -> None:
-        if isinstance(record, dict) and isinstance(record.get("rounds"), list) and valid(record):
-            for held in record["rounds"]:
-                for found in held["findings"]:
-                    found["kind"] = word(found["kind"])
-                    if "ruling" in found:
-                        found["ruling"] = word(found["ruling"])
-                    if "tier" in found:
-                        found["size"] = word(found.pop("tier"))
-
-    if isinstance(data, dict):
-        current(data)
-        if isinstance(data.get("tasks"), dict):
-            for record in data["tasks"].values():
-                current(record)
-    return data
 
 
 @dataclass
@@ -378,7 +332,7 @@ def comments(review: Review) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
         try:
-            data = modern(json.loads(match.group(1)))
+            data = json.loads(match.group(1))
         except ValueError:
             continue
         if isinstance(data, dict):
@@ -438,15 +392,9 @@ def last_texts(text: str, rounds: list[dict[str, Any]]) -> list[str]:
     outside = body.unfenced(lines)
     out = []
     for number, finding in enumerate(rounds[-1]["findings"], 1):
-        openers = tuple(
-            f"**F{number} {word}**"
-            for word in (
-                finding["kind"],
-                *(old for old, new in EARLIER.items() if new == finding["kind"]),
-            )
-        )
+        opener = f"**F{number} {finding['kind']}**"
         at = next(
-            (index for index in outside if index > at and lines[index].startswith(openers)),
+            (index for index in outside if index > at and lines[index].startswith(opener)),
             len(lines),
         )
         index = at + 1

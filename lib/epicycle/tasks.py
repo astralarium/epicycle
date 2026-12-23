@@ -705,9 +705,7 @@ def stack_of(
             branch, found = named
             gone = found is not None and found.state != "open"
             if not gone:
-                merged = tracking.merged_base(
-                    issues, issue.repo, primary, branch, found, frozenset(seen)
-                )
+                merged = tracking.merged_base(issues, issue.repo, branch, found)
                 gone, found = (True, merged[1]) if merged is not None else (False, found)
             if not gone:
                 names.append(branch)

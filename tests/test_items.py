@@ -1840,7 +1840,7 @@ class PrBodyTest(WriteCase):
             run.stdout, "owner/repo#8 wrote: Delivers, Verification, Review of 2 rounds\n"
         )
 
-    def test_epc_pr_body_refuses_a_file_holding_needs_attention_review_a_closes_feature_or_epic_line_or_an_unknown_section(
+    def test_epc_pr_body_refuses_a_file_holding_needs_attention_review_a_closes_or_epic_line_or_an_unknown_section(
         self,
     ) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
@@ -1857,10 +1857,6 @@ class PrBodyTest(WriteCase):
             (
                 "- Closes #7\n\n" + SECTIONS,
                 "holds the line '- Closes #7', which epc writes; drop the line",
-            ),
-            (
-                SECTIONS + "- Feature: #7\n",
-                "holds the line '- Feature: #7', which epc writes; drop the line",
             ),
             (
                 SECTIONS + "\n- Epic: #33\n",
@@ -2217,16 +2213,16 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_writes_nothing_ready_to_merge_where_needs_attention_holds_no_list(
         self,
     ) -> None:
-        self.pull(8, draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
-        self.pull(9, draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
+        self.pull(8, draft=True, body=f"- Closes #18\n\n{NEEDS}Nothing: agents are working.\n")
+        self.pull(9, draft=True, body="- Closes #18\n\n## Notes\n\nText.")
         self.ready(f"{REPO}#8")
         self.ready(f"{REPO}#9")
         self.assertEqual(
-            self.body(), f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.{self.review()}\n"
+            self.body(), f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.{self.review()}\n"
         )
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/9"),
-            f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.{self.review()}",
+            f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.{self.review()}",
         )
 
     def test_epc_pr_ready_of_a_pr_into_feat_a_whose_pr_is_40_writes_nothing_ready_to_merge_after_40(
@@ -2432,7 +2428,7 @@ class ReadyTest(WriteCase):
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")
-        self.pull(8, head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"- Closes #18\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
@@ -2449,7 +2445,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.status_name(REPO, 12), "In review")
         self.assertEqual(self.host.status_name(REPO, 13), "In progress")
 
-    def test_a_feature_issue_whose_pr_holds_no_feature_line_turns_in_review_through_its_branch(
+    def test_a_feature_issue_whose_pr_holds_no_closes_line_turns_in_review_through_its_branch(
         self,
     ) -> None:
         self.workspace("repo")
@@ -2462,7 +2458,7 @@ class ReadyTest(WriteCase):
     def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
         self.host.set_status(REPO, 18, "Done")
-        self.pull(8, head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"- Closes #18\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "Done")
 
@@ -2478,7 +2474,7 @@ class ReadyTest(WriteCase):
                 pull,
                 head=f"feat/{number}",
                 draft=True,
-                body=f"- Feature: #{number}\n\n{NEEDS}Nothing.",
+                body=f"- Closes #{number}\n\n{NEEDS}Nothing.",
             )
             run = self.ready(f"{REPO}#{pull}")
             shown = run.stdout.replace(f"#{pull}", "#<n>").replace(f"--pr {pull}", "--pr <n>")
@@ -2553,7 +2549,7 @@ class ReadyTest(WriteCase):
             head="feat/x",
             draft=True,
             milestone="01 Kit",
-            body=f"- Feature: #18\n\n{NEEDS}Nothing.",
+            body=f"- Closes #18\n\n{NEEDS}Nothing.",
         )
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 500)
         run = self.ready(f"{REPO}#8", ok=False)
@@ -2793,7 +2789,7 @@ class DraftTest(WriteCase):
     def test_epc_pr_draft_turns_the_feature_issue_from_in_review_to_in_progress(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In review")
-        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.ready_pull(head="feat/x", body=f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.")
         self.draft_run()
         self.assertEqual(self.host.status_name(REPO, 18), "In progress")
 
@@ -2827,7 +2823,7 @@ class DraftTest(WriteCase):
     def test_epc_pr_draft_goes_on_where_the_status_write_is_refused(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In review", refused=True)
-        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.ready_pull(head="feat/x", body=f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.")
         run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.assignees(), [])
@@ -2854,7 +2850,7 @@ class DraftTest(WriteCase):
     def test_epc_pr_draft_leaves_the_status_of_a_closed_feature_issue(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
         self.host.set_status(REPO, 18, "Done")
-        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.ready_pull(head="feat/x", body=f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.")
         self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.host.status_name(REPO, 18), "Done")

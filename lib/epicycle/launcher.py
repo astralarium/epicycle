@@ -41,7 +41,7 @@ else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
 Where the checkout names a check.feature,
 epc task finish and epc worktree merge hold a turn from their build to their push;
 epc worktree check and epc check run their check in one.
-The installed epc serves this command; for an older one, run pipx upgrade epicycle."""
+The installed epc serves this command."""
 LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
 
 {LOCK_DESCRIPTION}

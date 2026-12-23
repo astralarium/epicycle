@@ -583,7 +583,6 @@ class Sections:
                 pattern.fullmatch(line)
                 for pattern in (
                     membership.CLOSES_LINE,
-                    membership.FEATURE_LINE,
                     epic.PULL_EPIC_LINE,
                 )
             ):
@@ -933,7 +932,7 @@ def approves(pull: provider.Details, user: str | None) -> bool:
 
 
 def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
-    """The feature issue of pull: the one its Closes or Feature line names,
+    """The feature issue of pull: the one its Closes line names,
     else its branch's in its repo;
     None for a patch's PR."""
     from epicycle import membership

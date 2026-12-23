@@ -3116,9 +3116,7 @@ class MergeTest(WorktreeTestCase):
             state="closed",
         )
         host.issue("example/app", 19, "alice", title="`feat/x`: a feature", body="- Base: #17")
-        host.pull(
-            "example/app", 40, "alice", head="feat/parent", body="- Feature: #17", merged=True
-        )
+        host.pull("example/app", 40, "alice", head="feat/parent", body="- Closes #17", merged=True)
         return feature, head, self.head("feat/mid", ws / "main" / "app"), host
 
     def test_epc_worktree_merge_of_a_feature_whose_recorded_base_merged_into_another_open_feature_takes_that_features_branch(
@@ -3208,9 +3206,7 @@ class MergeTest(WorktreeTestCase):
             git("update-ref", "-d", "refs/remotes/origin/feat/parent", cwd=primary)
         host = self.hosted(ws)
         host.issue("example/app", 17, "alice", title="`feat/parent`: a base", state="closed")
-        host.pull(
-            "example/app", 40, "alice", head="feat/parent", body="- Feature: #17", merged=True
-        )
+        host.pull("example/app", 40, "alice", head="feat/parent", body="- Closes #17", merged=True)
         self.merge("feat/x")
         self.assert_landed(feature, head, main)
 
