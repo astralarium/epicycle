@@ -13,7 +13,7 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
   `./check --full` before a PR is marked ready.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
 
 ## Writing
 
@@ -183,7 +183,7 @@ Take a feature over only when the user asks.
 The user picks each epic's lead.
 The lead plans the epic and keeps its text, as the deliver skill's Ownership sets out.
 
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
 
 ## Names
 
@@ -204,9 +204,9 @@ Python 3.9 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
-A rule every agent needs goes in the `conventions` block once it passes the rule bar,
+A rule every agent needs goes in the `core` block once it passes the rule bar,
 and role rules go in the agent files.
-Rules that tooling enforces stay out of the conventions block.
+Rules that tooling enforces stay out of the `core` block.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.

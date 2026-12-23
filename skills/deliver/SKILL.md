@@ -304,7 +304,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
 
 Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
 Work on the repo's own branches.
-Leave the bookkeeping the conventions block lists to `epc`.
+Leave the bookkeeping the `core` block lists to `epc`.
 An unmanaged repo's commits follow its own conventions,
 and its PR template's content goes within Delivers and Verification.
 
@@ -380,7 +380,7 @@ then `epc autopilot` from the time noted.
 
 ## Notes
 
-The conventions block gives each kind of note its home.
+The `core` block gives each kind of note its home.
 Post each follow-up and open question where its reader looks:
 
 - work an open feature of yours needs: a task there;

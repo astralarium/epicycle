@@ -137,17 +137,17 @@ class SelfConsumptionTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
-        conventions = self.kit / "blocks" / "conventions.md"
-        conventions.write_text(changed(conventions.read_text()))
+        core = self.kit / "blocks" / "core.md"
+        core.write_text(changed(core.read_text()))
         result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
-        self.assertIn("block conventions differs from the kit's working tree", result.stderr)
+        self.assertIn("block core differs from the kit's working tree", result.stderr)
 
     def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(
         self,
     ) -> None:
-        for name in ("conventions", "verify"):
+        for name in ("core", "verify"):
             block = self.kit / "blocks" / f"{name}.md"
             block.write_text(changed(block.read_text()))
         config = json.loads((self.kit / "epicycle.json").read_text())
@@ -165,12 +165,12 @@ class SelfConsumptionTest(unittest.TestCase):
         named = [
             f"verification: {rel}:{line_of(self.kit / rel, name)}: block {name} differs from the kit's "
             "blocks/ at word "
-            for rel, name in (("AGENTS.md", "conventions"), (VERIFY_SKILL, "verify"))
+            for rel, name in (("AGENTS.md", "core"), (VERIFY_SKILL, "verify"))
         ]
         self.assertEqual(len(problems), len(named), check.stderr)
         for problem, start in zip(problems, named):
             self.assertTrue(problem.startswith(start), problem)
-        commit = self.commit("feat(blocks): reword the conventions")
+        commit = self.commit("feat(blocks): reword the core block")
         self.assertEqual(commit.returncode, 0, commit.stderr)
         self.assertNotIn("pre-commit:", commit.stderr)
         self.assertEqual((self.kit / ".git" / "check.log").read_text(), f"{self.kit.resolve()}\n")
@@ -268,7 +268,7 @@ class SelfConsumptionTest(unittest.TestCase):
         consumer = workspace(
             self.dir / "consumer-ws", "consumer", ("v0.1.0", git("rev-parse", "HEAD", cwd=self.kit))
         )
-        shutil.copytree(FIXTURES / "conventions" / "titled", consumer, dirs_exist_ok=True)
+        shutil.copytree(FIXTURES / "core-block" / "titled", consumer, dirs_exist_ok=True)
         if verify:
             skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
             skill.parent.mkdir(parents=True)
@@ -411,10 +411,10 @@ class SelfConsumptionTest(unittest.TestCase):
             run("git", "init", "-q", "-b", "main", repo, cwd=ws)
         copy_kit(kit)
         hooks.write_shims(kit)
-        shutil.copytree(FIXTURES / "conventions" / "titled", app, dirs_exist_ok=True)
+        shutil.copytree(FIXTURES / "core-block" / "titled", app, dirs_exist_ok=True)
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")
-        for rel in ("blocks/conventions.md", "AGENTS.md"):
+        for rel in ("blocks/core.md", "AGENTS.md"):
             (kit / rel).write_text(changed((kit / rel).read_text()))
 
         result = self.installed_epc(app, "install")

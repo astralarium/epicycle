@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 KIT = Path(__file__).resolve().parent.parent.parent
-CONVENTIONS = "conventions"
+CORE = "core"
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")

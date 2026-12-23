@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONVENTIONS = ROOT / "blocks" / "conventions.md"
+CORE = ROOT / "blocks" / "core.md"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 ENV = {
@@ -45,11 +45,11 @@ class VerificationTest(unittest.TestCase):
     ) -> None:
         work = self.dir / "work"
         (work / ".git").mkdir(parents=True)
-        conventions = CONVENTIONS.read_text(encoding="utf-8")
+        core = CORE.read_text(encoding="utf-8")
         verify = (ROOT / "blocks" / "verify.md").read_text(encoding="utf-8")
-        conventions_here, kit_word = reword(conventions, 40)
+        core_here, kit_word = reword(core, 40)
         verify_here, verify_word = reword(verify, 20)
-        (work / "AGENTS.md").write_text("# Project\n\n" + marked("conventions", conventions_here))
+        (work / "AGENTS.md").write_text("# Project\n\n" + marked("core", core_here))
         skill = work / VERIFY_SKILL
         skill.parent.mkdir(parents=True)
         skill.write_text("# Verify\n\n" + marked("verify", verify_here))
@@ -66,7 +66,7 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(len(lines), 2, result.stderr)
         self.assertTrue(
             lines[0].startswith(
-                f"verification: AGENTS.md:3: block conventions differs from {at} at word "
+                f"verification: AGENTS.md:3: block core differs from {at} at word "
             ),
             lines[0],
         )

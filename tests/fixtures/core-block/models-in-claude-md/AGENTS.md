@@ -2,8 +2,8 @@
 
 Asset repository and pipeline.
 
-<!-- epicycle:conventions -->
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
+<!-- epicycle:core -->
 
 Document interfaces/types/functions/constants.
 

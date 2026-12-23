@@ -54,7 +54,7 @@ Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
-add the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
+add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
 write the hook shims.
 A task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.

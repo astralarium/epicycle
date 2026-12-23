@@ -7,8 +7,8 @@ Project summary: what it builds and where its guides live.
 - `skill-one`: what it does and when to load it.
 - `skill-two`: what it does and when to load it.
 
-<!-- epicycle:conventions -->
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
+<!-- epicycle:core -->
 
 ## Spec
 

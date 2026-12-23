@@ -24,7 +24,7 @@ from . import sync
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
 from .check import CLAUDE_MD
-from .check import CONVENTIONS
+from .check import CORE
 from .check import block_problems
 from .check import find_blocks
 from .check import first_difference
@@ -99,17 +99,17 @@ def check_blocks(root: Path, texts: dict[str, str], at: str) -> list[str]:
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
-            if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
+            if block.name == CORE and (root / rel).resolve() != (root / AGENTS_MD).resolve():
                 problems.append(
-                    f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs only in {AGENTS_MD}, "
+                    f"{rel}:{block.start + 1}: block {CORE} belongs only in {AGENTS_MD}, "
                     "which every agent loads"
                 )
         problems += block_problems(rel, lines, found, texts, at)
     return problems
 
 
-def check_conventions(root: Path, texts: dict[str, str]) -> list[str]:
-    if CONVENTIONS not in texts:
+def check_core(root: Path, texts: dict[str, str]) -> list[str]:
+    if CORE not in texts:
         return []
     if not (root / AGENTS_MD).is_file():
         return [f"{AGENTS_MD} is missing; run `epc install`"]
@@ -117,13 +117,13 @@ def check_conventions(root: Path, texts: dict[str, str]) -> list[str]:
         found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
     except Failure as error:
         return [str(error)]
-    if any(b.name == CONVENTIONS for b in found):
+    if any(b.name == CORE for b in found):
         return []
-    return [f"{AGENTS_MD} holds no conventions block; run `epc install`"]
+    return [f"{AGENTS_MD} holds no core block; run `epc install`"]
 
 
 def check_claude_import(root: Path) -> list[str]:
-    """Claude Code loads the conventions through CLAUDE.md's import of AGENTS.md."""
+    """Claude Code loads the core block through CLAUDE.md's import of AGENTS.md."""
     path = root / CLAUDE_MD
     if not path.is_file() or path.resolve() == (root / AGENTS_MD).resolve():
         return []
@@ -222,7 +222,7 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
             problems += check_blocks(root, texts, at)
         except Failure as error:
             problems.append(str(error))
-        problems += check_conventions(root, texts)
+        problems += check_core(root, texts)
     claude = root / CLAUDE_MD
     if claude.is_symlink() and not claude.exists():
         problems.append(

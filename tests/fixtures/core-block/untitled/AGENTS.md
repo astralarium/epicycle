@@ -1,5 +1,5 @@
-<!-- epicycle:conventions -->
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
+<!-- epicycle:core -->
 
 ## Design
 
