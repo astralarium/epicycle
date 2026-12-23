@@ -11,8 +11,8 @@ Use the repository's installed tool.
 
 The tool is a global install; the workspace root is `code/`.
 
-<!-- epicycle:conventions -->
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
+<!-- epicycle:core -->
 
 ## Design
 

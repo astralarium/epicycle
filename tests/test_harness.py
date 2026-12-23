@@ -50,7 +50,8 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    shutil.copy2(ROOT / "blocks" / "conventions.md", kit / "blocks" / "conventions.md")
+    for block in ("core.md", "style.md"):
+        shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
@@ -80,11 +81,16 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-CONVENTIONS_IMPORT = "@.epicycle/v0.9.0/blocks/conventions.md"
-HOLDS_CONVENTIONS = (
-    "# app\n\n<!-- epicycle:conventions -->\n"
-    + (ROOT / "blocks" / "conventions.md").read_text(encoding="utf-8")
-    + "<!-- epicycle:conventions -->\n"
+CORE_IMPORT = "@.epicycle/v0.9.0/blocks/core.md"
+HOLDS_CORE = (
+    "# app\n\n<!-- epicycle:core -->\n"
+    + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
+    + "<!-- epicycle:core -->\n"
+)
+HOLDS_STYLE = (
+    "# app\n\n<!-- epicycle:style -->\n"
+    + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
+    + "<!-- epicycle:style -->\n"
 )
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
@@ -434,14 +440,14 @@ class HarnessTest(unittest.TestCase):
                 harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
             )
 
-    def test_the_workspaces_agents_md_imports_no_conventions_block_beside_a_repo_whose_agents_md_holds_it(
+    def test_the_workspaces_agents_md_imports_no_core_block_beside_a_repo_whose_agents_md_holds_it(
         self,
     ) -> None:
         ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CONVENTIONS}), cwd=ws)
+        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CORE}), cwd=ws)
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-        self.assertNotIn("conventions.md", agents)
+        self.assertNotIn("core.md", agents)
 
     def test_the_workspaces_agents_md_imports_each_unmanaged_repos_conventions_note_after_its_agents_md(
         self,
@@ -497,21 +503,21 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self) -> None:
         ws = self.workspace()
-        self.assertIn(CONVENTIONS_IMPORT, (ws / "AGENTS.md").read_text())
+        self.assertIn(CORE_IMPORT, (ws / "AGENTS.md").read_text())
         source = self.dir / "app-source"
-        (source / "AGENTS.md").write_text(HOLDS_CONVENTIONS)
+        (source / "AGENTS.md").write_text(HOLDS_CORE)
         git(
             "-c",
             "core.hooksPath=/dev/null",
             "commit",
             "-qam",
-            "docs: take the conventions",
+            "docs: take the core block",
             cwd=source,
         )
         git("push", "-q", self.dir / "app.git", "main", cwd=source)
         self.epc("sync", cwd=ws)
-        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CONVENTIONS)
-        self.assertNotIn("conventions.md", (ws / "AGENTS.md").read_text())
+        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CORE)
+        self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
 
     def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
         self,
@@ -740,10 +746,10 @@ class HarnessTest(unittest.TestCase):
             text.startswith("# Mine\n\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->")
         )
 
-    def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_conventions(
+    def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
         self,
     ) -> None:
-        ws = self.workspace()
+        ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest("asks before an edit of each repo's config"):
             for entry in (
@@ -762,11 +768,10 @@ class HarnessTest(unittest.TestCase):
             vscode = json.loads((ws / ".vscode/settings.json").read_text())
             self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
             self.assertEqual(vscode["git.repositoryScanMaxDepth"], 2)
-        with self.subTest("AGENTS.md imports the conventions block"):
-            self.assertIn(
-                f"\n{CONVENTIONS_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text()
-            )
-            self.assertTrue((ws / CONVENTIONS_IMPORT[1:]).is_file())
+        with self.subTest("AGENTS.md imports the core block"):
+            self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+            self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
+            self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
     def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
         self,

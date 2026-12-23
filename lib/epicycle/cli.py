@@ -54,13 +54,14 @@ Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
-add the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
+add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
 write the hook shims.
 A task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 UPDATE = """Move the pin to the version and print the release notes since;
-make their edits in the same change."""
+make their edits in the same change.
+Without a version, on the newest release, `epc update` fills the blocks as `epc install` does."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.

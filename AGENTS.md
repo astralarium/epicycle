@@ -2,7 +2,8 @@
 
 Shared agent workflow: skills, subagents, convention blocks,
 git hooks, the commit-message checker and the agent git guard.
-Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`.
+Releases are tags `vMAJOR.MINOR.PATCH` of `main`, which projects pin.
+A project's workspace holds the pinned release in `.epicycle/<version>/`.
 
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
@@ -13,9 +14,11 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
   `./check --full` before a PR is marked ready.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
-<!-- epicycle:conventions -->
+<!-- epicycle:style -->
 
 ## Writing
+
+These writing rules hold for the repo whose `AGENTS.md` places this block.
 
 ### Prose
 
@@ -28,10 +31,6 @@ Keep a clause, a parenthetical or the words after a colon only where the reader 
 Be clear and direct; avoid convoluted language.
 Give each list item one condition and a plain verb.
 Repeat the noun where "it" or "one" leaves the reader guessing.
-Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
-Deliverables describe the current state; history lives in git.
-That covers names, comments and output labels too: name things for what they are now,
-with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
@@ -58,9 +57,11 @@ Comments follow the prose rules.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 
-Never address the reviewer: no edit justifications, no debugging history.
+<!-- epicycle:style -->
 
-### Notes
+<!-- epicycle:core -->
+
+## Notes
 
 | Kind | Home | Ends when |
 | -- | -- | -- |
@@ -77,6 +78,12 @@ where no issue or PR holds it.
 `<ws>` is the workspace folder holding the checkouts; its `.notes/` is untracked.
 Committed docs, issues and PRs name no workspace location, path or note,
 except the `<ws>/…` placeholders.
+
+Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
+Deliverables describe the current state; history lives in git.
+That covers names, comments and output labels too: name things for what they are now,
+with no draft numbers, review rounds or "old"/"candidate" variants.
+Never address the reviewer: no edit justifications, no debugging history.
 
 ## Git
 
@@ -106,7 +113,7 @@ Run a suite-wide run in the check turn, and a run scoped to the code a change to
 Stage by path, commit with a plain `git commit`,
 and run nothing in that worktree until the commit returns.
 Undo with `git revert`.
-Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
+Never merge to the default branch, force-push, rewrite pushed history, or skip hooks.
 
 ### The host
 
@@ -173,6 +180,8 @@ The deliver skill's table gives each role its size and effort.
 The orchestrator runs on the session's model
 and launches each agent on the model `EPICYCLE_MODELS` maps its size to.
 A size the map leaves out launches with no model named.
+Where the harness refuses an xl-size agent's model,
+or reports running the agent on another model, relaunch the agent at lg size.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
 
@@ -183,7 +192,7 @@ Take a feature over only when the user asks.
 The user picks each epic's lead.
 The lead plans the epic and keeps its text, as the deliver skill's Ownership sets out.
 
-<!-- epicycle:conventions -->
+<!-- epicycle:core -->
 
 ## Names
 
@@ -204,9 +213,11 @@ Python 3.9 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
-A rule every agent needs goes in the `conventions` block once it passes the rule bar,
-and role rules go in the agent files.
-Rules that tooling enforces stay out of the conventions block.
+Security-sensitive code: the guard, the hooks,
+and the code handling the agents' tokens and keys.
+A rule every agent needs goes in the `core` block, a writing rule in the `style` block,
+once it passes the rule bar, and role rules go in the agent files.
+Rules that tooling enforces stay out of both blocks.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
@@ -232,6 +243,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Omit for kit-wide changes.
 - `!` marks a change to the consumer interface: a config field,
   a block name, a hook's contract, a skill's or agent's workflow.
+  Every such change counts as breaking.
   Its `BREAKING CHANGE:` footer names the edit each consumer makes; release notes are these footers.
   A change to a marked block takes the footer `none; the marked blocks change with the update`,
   since `epc update` writes the blocks.

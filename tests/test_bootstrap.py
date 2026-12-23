@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -25,6 +26,8 @@ from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
 from test_layout import off_layout_worktrees
+
+from epicycle import launcher  # noqa: E402
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
@@ -695,6 +698,74 @@ class ReleaseBytecodeTest(unittest.TestCase):
         shutil.copytree(PYKIT, self.folder, ignore=shutil.ignore_patterns(".git"))
         self.epc(self.ws)
         self.assertEqual(list(self.folder.rglob("__pycache__")), [])
+
+
+def archive(*names: str, links: dict[str, str] | None = None) -> bytes:
+    """A release's archive: links, name -> target, then a file per name, under one top folder."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as tar:
+        for name, target in (links or {}).items():
+            link = tarfile.TarInfo(f"kit/{name}")
+            link.type, link.linkname = tarfile.SYMTYPE, target
+            tar.addfile(link)
+        for name in names:
+            tar.addfile(tarfile.TarInfo(f"kit/{name}"))
+    return data.getvalue()
+
+
+class ReleaseTreeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.target = Path(tempfile.mkdtemp(dir=TMP))
+
+    def test_write_tree_writes_an_archives_consumer_entries_and_no_other_top_level_entry(
+        self,
+    ) -> None:
+        kept = (
+            "bin/epc",
+            "lib/epicycle/cli.py",
+            "hooks/pre-commit",
+            "skills/plan/SKILL.md",
+            "agents/reviewer.md",
+            "blocks/core.md",
+            "DEVELOPMENT.md",
+            "LICENSE",
+        )
+        skipped = (
+            "AGENTS.md",
+            "CLAUDE.md",
+            "README.md",
+            "tests/run-tests",
+            "docs/skills/verify/SKILL.md",
+            ".claude/settings.json",
+            ".github/workflows/check.yml",
+            "check",
+            "epicycle.json",
+            "ruff.toml",
+            "pyproject.toml",
+            "packaging/bootstrap.py",
+        )
+        links = {".agents/skills": "../skills"}
+        launcher.write_tree(archive(*kept, *skipped, links=links), "0" * 40, self.target)
+        written = (p.relative_to(self.target) for p in self.target.rglob("*") if not p.is_dir())
+        self.assertEqual(sorted(p.as_posix() for p in written), sorted(kept))
+        self.assertEqual(
+            sorted(p.name for p in self.target.iterdir()),
+            sorted({name.split("/")[0] for name in kept}),
+        )
+
+    def test_write_tree_refuses_an_unsafe_path_in_an_entry_it_writes_and_in_one_it_skips(
+        self,
+    ) -> None:
+        cases: tuple[tuple[str, dict[str, str]], ...] = (
+            ("lib/../out", {}),
+            ("docs/../out", {}),
+            ("lib/link/out", {"lib/link": ".."}),
+            ("docs/link/out", {"docs/link": ".."}),
+        )
+        for name, links in cases:
+            with self.subTest(name=name), self.assertRaises(launcher.Failure) as raised:
+                launcher.write_tree(archive(name, links=links), "0" * 40, self.target)
+            self.assertIn(f"kit/{name}", str(raised.exception))
 
 
 class PackageSourceTest(unittest.TestCase):

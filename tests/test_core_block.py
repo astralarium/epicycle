@@ -1,4 +1,4 @@
-"""The conventions block in fixture consumers, and epc doctor's demands on its files."""
+"""The core block in fixture consumers, and epc doctor's demands on its files."""
 
 from __future__ import annotations
 
@@ -29,11 +29,12 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import check  # noqa: E402
 from epicycle import doctor  # noqa: E402
 
-PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
-SHAPES = FIXTURES / "conventions"
+PAIR = "<!-- epicycle:core -->\n<!-- epicycle:core -->\n"
+SHAPES = FIXTURES / "core-block"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
-CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
-SET_OFF = "\n" + CONVENTIONS + "\n"
+CORE = (ROOT / "blocks" / "core.md").read_text()
+SET_OFF = "\n" + CORE + "\n"
+STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
@@ -45,7 +46,7 @@ RELEASES: dict[str, str]
 
 def setUpModule() -> None:
     global TMP, KIT, RELEASES
-    TMP = Path(tempfile.mkdtemp(prefix="epicycle-conventions."))
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-core-block."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
     for name in KIT_PATHS:
@@ -63,9 +64,9 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-class ConventionPlacementTest(unittest.TestCase):
+class CoreBlockPlacementTest(unittest.TestCase):
     def added(self, text: str) -> str:
-        lines = check.with_block(text.splitlines(keepends=True), "conventions", CONVENTIONS)
+        lines = check.with_block(text.splitlines(keepends=True), "core", CORE)
         return "".join(lines)
 
     def test_the_block_goes_before_the_first_section_of_each_consumer_shape(self) -> None:
@@ -77,7 +78,7 @@ class ConventionPlacementTest(unittest.TestCase):
             "untitled": "## Design",
         }
         self.assertEqual(sorted(p.name for p in SHAPES.iterdir() if p.is_dir()), sorted(follows))
-        marker = "<!-- epicycle:conventions -->\n"
+        marker = "<!-- epicycle:core -->\n"
         for shape, line in follows.items():
             with self.subTest(shape=shape):
                 before = (SHAPES / shape / "AGENTS.md").read_text().replace(PAIR + "\n", "")
@@ -89,9 +90,9 @@ class ConventionPlacementTest(unittest.TestCase):
     def test_the_block_goes_before_a_code_fence_left_open(self) -> None:
         agents = self.added("# Project\n\nIntro.\n\n```\ncode\n")
         self.assertEqual(without_blocks(agents), "# Project\n\nIntro.\n\n" + PAIR + "\n```\ncode\n")
-        self.assertEqual(block(agents, "conventions"), SET_OFF)
+        self.assertEqual(block(agents, "core"), SET_OFF)
         found = check.find_blocks("AGENTS.md", agents.splitlines(keepends=True))
-        self.assertEqual([b.name for b in found], ["conventions"])
+        self.assertEqual([b.name for b in found], ["core"])
 
 
 class ClaudeImportTest(unittest.TestCase):
@@ -116,7 +117,7 @@ class ClaudeImportTest(unittest.TestCase):
         self.assertEqual(doctor.check_claude_import(self.root), [])
 
 
-class ConventionBlocksTest(unittest.TestCase):
+class CoreBlockTest(unittest.TestCase):
     def consumer(self, shape: Path) -> Path:
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
@@ -140,7 +141,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.epc(path, "install", "v0.1.0")
         return path
 
-    def test_each_consumer_shape_takes_the_conventions_block_once_in_agents_md_and_passes_doctor(
+    def test_each_consumer_shape_takes_the_core_block_once_in_agents_md_and_passes_doctor(
         self,
     ) -> None:
         for shape in (SHAPES / "titled", SHAPES / "models-in-claude-md"):
@@ -156,10 +157,10 @@ class ConventionBlocksTest(unittest.TestCase):
                 holders = [
                     n
                     for n, text in after.items()
-                    for _ in range(text.count("<!-- epicycle:conventions -->") // 2)
+                    for _ in range(text.count("<!-- epicycle:core -->") // 2)
                 ]
                 self.assertEqual(holders, ["AGENTS.md"])
-                self.assertEqual(block(after["AGENTS.md"], "conventions"), SET_OFF)
+                self.assertEqual(block(after["AGENTS.md"], "core"), SET_OFF)
                 for name in names:
                     self.assertEqual(without_blocks(after[name]), before[name])
 
@@ -171,46 +172,46 @@ class ConventionBlocksTest(unittest.TestCase):
     ) -> None:
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
-        commit(path, "docs: drop the conventions markers")
+        commit(path, "docs: drop the core markers")
         ws = path.parent.parent
         self.epc(ws, "install")
-        self.assertIn("/blocks/conventions.md\n", (ws / "AGENTS.md").read_text())
+        self.assertIn("/blocks/core.md\n", (ws / "AGENTS.md").read_text())
         self.epc(path, "install", "v0.1.0")
-        self.assertNotIn("conventions.md", (ws / "AGENTS.md").read_text())
+        self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
         self.epc(path, "doctor")
 
-    def test_epc_install_adds_the_conventions_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(
+    def test_epc_install_adds_the_core_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(
         self,
     ) -> None:
         path = self.consumer(SHAPES / "titled")
         before = (path / "AGENTS.md").read_text().replace(PAIR + "\n", "")
         (path / "AGENTS.md").write_text(before)
-        commit(path, "docs: drop the conventions markers")
+        commit(path, "docs: drop the core markers")
 
         result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("added the conventions block to AGENTS.md", result.stdout)
+        self.assertIn("added the core block to AGENTS.md", result.stdout)
         after = (path / "AGENTS.md").read_text()
-        self.assertEqual(block(after, "conventions"), SET_OFF)
+        self.assertEqual(block(after, "core"), SET_OFF)
         self.assertEqual(without_blocks(after).replace(PAIR + "\n", ""), before)
         self.assertNotRegex(without_blocks(after), r"\S\n" + re.escape(PAIR))
         self.epc(path, "doctor")
         self.epc(path, "install", "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), after)
 
-    def test_epc_install_creates_agents_md_holding_the_conventions_block_in_a_consumer_without_one(
+    def test_epc_install_creates_agents_md_holding_the_core_block_in_a_consumer_without_one(
         self,
     ) -> None:
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         commit(path, "docs: drop AGENTS.md")
         result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("created AGENTS.md holding the conventions block", result.stdout)
+        self.assertIn("created AGENTS.md holding the core block", result.stdout)
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), PAIR)
-        self.assertEqual(block(agents, "conventions"), SET_OFF)
+        self.assertEqual(block(agents, "core"), SET_OFF)
 
     @unittest.skipIf(SKIPPED, "KIT_LINT=skip")
-    def test_an_agents_md_holding_the_conventions_block_epc_install_adds_passes_mdformat_check(
+    def test_an_agents_md_holding_the_core_block_epc_install_adds_passes_mdformat_check(
         self,
     ) -> None:
         path = self.consumer(SHAPES / "titled")
@@ -221,13 +222,23 @@ class ConventionBlocksTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
-    def test_epc_doctor_fails_on_an_agents_md_without_the_conventions_block(self) -> None:
+    def test_epc_update_on_the_newest_release_fills_a_style_block_placed_since_the_last_update(
+        self,
+    ) -> None:
+        path = self.installed()
+        with open(path / "AGENTS.md", "a") as f:
+            f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
+        result = self.epc(path, "update")
+        self.assertIn("already on the newest release v0.1.0 (", result.stdout)
+        self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
+
+    def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: main/{path.name}: AGENTS.md holds no conventions block; run `epc install`",
+            f"epc doctor: main/{path.name}: AGENTS.md holds no core block; run `epc install`",
             result.stderr,
         )
         self.assertIn(
@@ -260,28 +271,31 @@ class ConventionBlocksTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_conventions_block_outside_agents_md(self) -> None:
+    def test_epc_doctor_names_a_core_block_and_a_style_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
-            f"{claude}\n<!-- epicycle:conventions -->\n{CONVENTIONS}<!-- epicycle:conventions -->\n"
+            f"{claude}\n<!-- epicycle:core -->\n{CORE}<!-- epicycle:core -->\n"
+            f"<!-- epicycle:style -->\n{STYLE}<!-- epicycle:style -->\n"
         )
-        line = len(claude.splitlines()) + 2
+        core = len(claude.splitlines()) + 2
+        style = core + len(CORE.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn(
-            f"CLAUDE.md:{line}: block conventions belongs only in AGENTS.md, which every agent loads",
-            result.stderr,
-        )
-        self.assertIn("epc doctor: 1 failed", result.stderr)
+        for line, name in ((core, "core"), (style, "style")):
+            self.assertIn(
+                f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
+                result.stderr,
+            )
+        self.assertIn("epc doctor: 2 failed", result.stderr)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
         self.epc(path, "install", "v0.1.0")
-        self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- epicycle:conventions -->"), 2)
+        self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- epicycle:core -->"), 2)
         self.epc(path, "doctor")
 
-    def test_epc_install_through_an_agents_md_linked_to_claude_md_fills_claude_mds_other_blocks_and_adds_the_conventions_block_in_one_run(
+    def test_epc_install_through_an_agents_md_linked_to_claude_md_fills_claude_mds_other_blocks_and_adds_the_core_block_in_one_run(
         self,
     ) -> None:
         path = self.consumer(SHAPES / "titled")
@@ -294,13 +308,13 @@ class ConventionBlocksTest(unittest.TestCase):
         commit(path, "docs: link AGENTS.md to CLAUDE.md")
 
         result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("added the conventions block to AGENTS.md", result.stdout)
+        self.assertIn("added the core block to AGENTS.md", result.stdout)
         self.assertTrue((path / "AGENTS.md").is_symlink())
         after = (path / "CLAUDE.md").read_text()
         self.assertEqual(
             block(after, "verify"), "\n" + (ROOT / "blocks" / "verify.md").read_text() + "\n"
         )
-        self.assertEqual(block(after, "conventions"), SET_OFF)
+        self.assertEqual(block(after, "core"), SET_OFF)
         self.epc(path, "doctor")
 
     def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(
@@ -310,7 +324,7 @@ class ConventionBlocksTest(unittest.TestCase):
         kit = folder / "kit"
         run("git", "clone", "-q", KIT, kit, cwd=folder)
         git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
-        notes = "BREAKING CHANGE:\nreplace the prose block's markers with the conventions block's"
+        notes = "BREAKING CHANGE:\nreplace the prose block's markers with the core block's"
         git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
         env = served(*serve(kit, folder), folder / "cache")
         path = self.consumer(SHAPES / "titled")
@@ -324,7 +338,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertEqual(
             result.stdout,
             "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
-            "  BREAKING CHANGE:\n  replace the prose block's markers with the conventions block's\n",
+            "  BREAKING CHANGE:\n  replace the prose block's markers with the core block's\n",
         )
         self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
 

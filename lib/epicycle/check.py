@@ -24,8 +24,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 KIT = Path(__file__).resolve().parent.parent.parent
-CONVENTIONS = "conventions"
+CORE = "core"
+STYLE = "style"
 AGENTS_MD = "AGENTS.md"
+# blocks that only AGENTS.md holds
+AGENTS_MD_BLOCKS = (CORE, STYLE)
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"

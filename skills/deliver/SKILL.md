@@ -19,8 +19,8 @@ A result a subagent reports counts once you, or `epc task finish`, rerun its che
 | Review a plan's edits: its rest re-planned, a changed Decision | `reviewer` | lg | medium |
 | Implement a task | `implementer` | md; lg after two failed attempts | medium |
 | Review a task, a fix task included | `reviewer` | md | medium |
-| Feature review | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches the guard, the hooks, tokens or keys | high |
-| Epic review, before a release | two `reviewer`s | xl and lg | high |
+| Feature review | two `reviewer`s | lg and md; xl and lg for a feature whose plan marks a `!` change or that touches security-sensitive code | high |
+| Epic review, once the epic's features merge, before any release of them | two `reviewer`s | xl and lg | high |
 | Fix review | `reviewer` | the review's strongest size | medium |
 | Resolution review | `reviewer` | lg | medium |
 | Rule a dispute | `reviewer` | xl | high |
@@ -49,7 +49,7 @@ A feature is based on its repo's base branch unless it builds on an unmerged fea
 then it stacks on that feature's branch (`epc worktree add <n>`, its Base line naming the parent).
 It takes the parent's new commits through `epc worktree merge <branch>`
 once a task needs them, and at once where `epc next` names their conflict;
-a moved `main` reaches it through its parent: `epc worktree merge <parent>` first.
+a moved default branch reaches it through its parent: `epc worktree merge <parent>` first.
 
 A feature issue's Decision `Depends on` holds the planner's judgement:
 each open feature that bears on it, what in that feature,
@@ -93,8 +93,10 @@ or with the head of a ready PR ahead of it, is yours at once:
 the `epc worktree merge` that `epc next` names,
 its conflict resolved in the merge's task worktree,
 with a quick run of the touched tests beside the merge's check.
-A ready PR is up to date with its base, so once it merges main's content equals its head:
-taking main then changes no file, and a check holds for every head whose content it checked.
+A ready PR is up to date with its base,
+so once it merges, the default branch's content equals its head:
+taking the default branch then changes no file,
+and a check holds for every head whose content it checked.
 A ready PR that changes returns to draft through `epc pr draft <n>`,
 and the work after it takes the change as a base move.
 Before its PR is next, a draft takes a clean move only where a task needs the base,
@@ -226,8 +228,11 @@ A task waiting on another issue or PR takes `epc task block <task> <item>`,
 
 At each feature's end, after `epc worktree check <branch>`, before the PR is marked ready.
 Round 1 runs an lg-size and an md-size `reviewer` in parallel at high effort;
-an xl-size and an lg-size one for a feature whose plan marks a `!` change or that touches the guard,
-the hooks, tokens or keys.
+an xl-size and an lg-size one for a feature whose plan marks a `!` change
+or that touches security-sensitive code.
+Security-sensitive code is the code `AGENTS.md` names so,
+else code handling credentials, keys or permissions,
+or code running unattended, as hooks and CI do.
 Record it: `epc review record <n> --lg <output> --md <output>`,
 or where the reviewers are xl and lg size, `epc review record <n> --xl <output> --lg <output>`.
 Merge their defects by root cause into fix tasks;
@@ -304,7 +309,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
 
 Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
 Work on the repo's own branches.
-Leave the bookkeeping the conventions block lists to `epc`.
+Leave the bookkeeping the `core` block lists to `epc`.
 An unmanaged repo's commits follow its own conventions,
 and its PR template's content goes within Delivers and Verification.
 
@@ -357,9 +362,9 @@ A required CLA is the user's item too.
 5. The user merges in the order of the epic's Open PRs list;
    the host then retargets a stacked PR to the default branch.
    The autopilot syncs after each merge.
-6. **Epic review**, the lead's,
-   from `epc epic refresh`'s line `<epic> closed: its features merged`, which the autopilot prints,
-   before the release:
+6. **Epic review**, the lead's, once the epic's features merge, before any release of them.
+   `epc epic refresh`'s line `<epic> closed: its features merged`, which the autopilot prints,
+   starts the review:
    round 1 by an xl-size and an lg-size `reviewer` at high effort over the epic's merged range;
    its defects become patches or features;
    round 2 is one fix review by an xl-size `reviewer` at medium effort over the merged fixes.
@@ -380,7 +385,7 @@ then `epc autopilot` from the time noted.
 
 ## Notes
 
-The conventions block gives each kind of note its home.
+The `core` block gives each kind of note its home.
 Post each follow-up and open question where its reader looks:
 
 - work an open feature of yours needs: a task there;

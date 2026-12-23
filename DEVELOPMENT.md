@@ -1,7 +1,11 @@
 # Development
 
+A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
+`bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+Every other path of the kit that this file names is in the kit's repository.
+A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
-Workflow and conventions: `AGENTS.md`.
+Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
 Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
@@ -85,11 +89,14 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | Path | Holds |
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `style`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `hooks/` | git hooks |
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
 | `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+
+A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
+since a launcher writes only the entries it knows.
 
 ## The consumer interface
 
@@ -97,7 +104,7 @@ A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit rel
 A repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit,
 and the workspace's entry for the repo holds its check and checkout commands.
 The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `conventions` block where no repo's `AGENTS.md` holds it,
+imports the kit's `core` block where no repo's `AGENTS.md` holds it,
 then each repo's `AGENTS.md`.
 An unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
 written by the deliver skill, follows its `AGENTS.md`.
@@ -112,14 +119,15 @@ else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
 the launcher's kit releases, the check lock in `lock/` and the agents' tokens in `agent/`.
 
 An adopted repo holds the items below.
-`epc install` writes a missing conventions block and `CLAUDE.md`,
+`epc install` writes a missing `core` block and `CLAUDE.md`,
 and, in a task worktree, a missing config:
 
 | Item | Where |
 | -- | -- |
-| Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Writing rules, if adopted | `AGENTS.md`, the `style` block, its markers placed by the project |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
@@ -342,7 +350,7 @@ a preview that reached general availability leaves this list; a changed one is f
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`,
   `Session.set_status` and `Session.reopen` of `lib/epicycle/provider.py` write.
 
-Check also the conventions block's rules that work around a habit of current models:
+Check also the `core` block's rules that work around a habit of current models:
 
 - Waiting on background work, in Delegation:
   retires once the models the kit supports wait on their completion notices unprompted.

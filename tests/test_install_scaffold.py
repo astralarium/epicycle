@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
-CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
+CORE = (ROOT / "blocks" / "core.md").read_text()
 
 
 TMP: Path
@@ -90,7 +90,7 @@ class InstallScaffoldTest(unittest.TestCase):
         checkout = self.task(check="true")
         result = self.epc("install", cwd=checkout)
         self.assertIn("epc: created epicycle.json\n", result.stdout)
-        self.assertIn("epc: created AGENTS.md holding the conventions block\n", result.stdout)
+        self.assertIn("epc: created AGENTS.md holding the core block\n", result.stdout)
         self.assertIn("epc: created CLAUDE.md importing AGENTS.md\n", result.stdout)
         shims = self.ws / "main" / "plain" / ".git" / "hooks"
         for name in hooks.NAMES:
@@ -110,9 +110,7 @@ class InstallScaffoldTest(unittest.TestCase):
             json.loads((feature / "epicycle.json").read_text()),
             {"version": "v0.1.0", "commit": COMMIT, "check": "true"},
         )
-        self.assertEqual(
-            block((feature / "AGENTS.md").read_text(), "conventions"), "\n" + CONVENTIONS + "\n"
-        )
+        self.assertEqual(block((feature / "AGENTS.md").read_text(), "core"), "\n" + CORE + "\n")
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
 
