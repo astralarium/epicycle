@@ -632,7 +632,7 @@ def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     merged = [pull for pull in pulls if pull.state == "merged"]
     if not held and merged:
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
-    named = tracking.fix_item(ws, held[0]) if held else "<n>"
+    named = tracking.fix_item(ws, held[0]) if held else "<pr>"
     rounds = feature_rounds(review.session, held[0]) if held else []
     return (
         f"{review.task} is finished without a task review round; its feature review covers the task: "
@@ -717,7 +717,7 @@ def feature_review(
     if pull.fork:
         raise Failure(
             f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
-            f"run `epc review {command} <n>`, naming its feature issue"
+            f"run `epc review {command} <issue>`, naming its feature issue"
         )
     review = Review(session, pull, "feature", item, sources=[issue or pull])
     if not ranged:
@@ -867,7 +867,7 @@ def item_review(
         shown = "pr (fork)" if held.fork else held.kind
         raise Failure(
             f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
-            f"core trust level; epc reads no review there: run `epc review {command} <n>`, "
+            f"core trust level; epc reads no review there: run `epc review {command} (<pr> | <epic>)`, "
             f"naming a feature issue, PR or epic you or a writer opened"
         )
     rounds = command == "record" and ranged
@@ -904,7 +904,7 @@ def item_review(
         return Review(session, held, "epic", item, spans, sources=[held])
     raise Failure(
         f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"an open milestone's Epic line names; run `epc review {command} <n>`, naming a feature issue, "
+        f"an open milestone's Epic line names; run `epc review {command} (<pr> | <epic>)`, naming a feature issue, "
         "its PR or an epic"
     )
 

@@ -137,14 +137,14 @@ NO_CHECK_ITEM = "Propose {name}'s check.feature, run at each task's finish"
 # A repo's progress in the adoption, in a workspace; None before its task branch.
 BRANCH = "branch"  # its task branch, before the install's commit
 TASK = "task"  # its task branch holding the install's commit, before it reaches the feature branch
-COMMITTED = "committed"  # its feature branch holding epicycle.json, before its PR
+SQUASHED = "squashed"  # its feature branch holding epicycle.json, before its PR
 OPEN = "open"  # its PR, open
 CLOSED = "closed"  # its PR, closed unmerged
 MERGED = "merged"  # its default branch holds epicycle.json on the host; its primary lacks it
 ADOPTED = "adopted"  # its primary checkout holds epicycle.json
 ENDING = "ending"  # its adoption issue open, its task line struck: --end stopped before the issue's close
 # The stages past setup's part, which the deliver skill takes on.
-DELIVERS = (TASK, COMMITTED, OPEN)
+DELIVERS = (TASK, SQUASHED, OPEN)
 
 # A repo's status, beside its place in the adoption: the workflow set up, adoptable,
 # or unmanaged and why.
@@ -168,7 +168,7 @@ REOPEN_ITEM = "run `gh pr reopen {url}`, or tell the agent to end {name}'s adopt
 PROGRESS = {
     BRANCH: "task branch {branch}, epc install pending",
     TASK: "task branch {branch}",
-    COMMITTED: f"task committed onto {FEATURE}, PR pending",
+    SQUASHED: f"task committed onto {FEATURE}, PR pending",
     OPEN: "PR {url} open",
     CLOSED: CLOSED_PR,
     MERGED: "merged, waiting for epc sync",
@@ -1053,7 +1053,7 @@ def workspace_repo(state: State, name: str, url: str | None, host: Host) -> Repo
     if repo.pull is not None:
         repo.stage = {"merged": MERGED, "closed": CLOSED}.get(repo.pull.state, OPEN)
     elif local and holds(repo, f"refs/heads/{FEATURE}"):
-        repo.stage = COMMITTED
+        repo.stage = SQUASHED
     elif repo.task and local and worktree.has_ref(primary, f"refs/heads/{repo.task_branch}"):
         repo.stage = TASK if holds(repo, f"refs/heads/{repo.task_branch}") else BRANCH
     return repo
@@ -1622,7 +1622,7 @@ def add_steps(root: Path, repos: list[Repo]) -> list[str]:
 def remaining(repo: Repo, answers: Answers) -> str:
     if repo.stage == CLOSED:
         return repo.filled(f"{CLOSED_PR}; the user runs `gh pr reopen {{url}}`, or `{{end}}`")
-    if repo.stage in (COMMITTED, OPEN):
+    if repo.stage in (SQUASHED, OPEN):
         return repo.filled(PROGRESS[repo.stage]) + "; next: the deliver skill"
     steps = {None: ["task worktree", "epc install"], BRANCH: ["epc install"]}.get(repo.stage, [])
     if repo.stage == TASK and checked(repo):
@@ -1858,11 +1858,11 @@ def no_check_item(name: str) -> str:
 
 
 def no_check_lines(state: State, repos: list[Repo]) -> list[str]:
-    """The no-check item of each adoption repo whose task, committed or finished, holds no check:
+    """The no-check item of each adoption repo whose task, committed or squashed, holds no check:
     the agent raises it once the repo's draft PR opens."""
     out = []
     for repo in repos:
-        if repo.adoption is None or not repo.local or repo.stage not in (TASK, COMMITTED):
+        if repo.adoption is None or not repo.local or repo.stage not in (TASK, SQUASHED):
             continue
         ref = f"refs/heads/{repo.task_branch if repo.stage == TASK else FEATURE}"
         if "check" not in config_at(repo, ref):

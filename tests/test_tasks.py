@@ -34,7 +34,7 @@ SECTIONS = "## repo#12.1 First\n\nThe first.\n\n## repo#12.2 Second\n\nThe secon
 BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
 PATCH_FIX = (
-    "where repo#0.1 is finished, run `epc plan add <epic> --pr <pr>`; else run "
+    "where a feature holds repo#0.1, run `epc plan add <epic> --pr <pr>`; else run "
     "`epc task start repo#0.1 <branch>`, or `epc plan add <epic> <file>`"
 )
 
@@ -2033,7 +2033,7 @@ class TaskViewTest(TaskStartCase):
         pull = max(self.host.pulls[REPO])
         self.assertEqual(
             self.view("repo#0.1", "fix/y")[2],
-            f"worktree: none; repo#0.1 is finished; run `epc plan add <epic> --pr {pull}`",
+            f"worktree: none; repo#0.1 is on fix/y; run `epc plan add <epic> --pr {pull}`",
         )
 
     def test_epc_task_view_repo_0_2_fix_y_refuses_naming_the_patchs_one_task(self) -> None:

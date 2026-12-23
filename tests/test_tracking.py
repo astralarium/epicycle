@@ -272,7 +272,7 @@ class HostCase(unittest.TestCase):
     ) -> str:
         missing = f", and {branch} of {missing} has no PR" if missing else ""
         return (
-            f"{issue}: task {task} finished as {commit} and its line is unchecked{missing}; run "
+            f"{issue}: task {task} is on {branch} as {commit} and its line is unchecked{missing}; run "
             f"`epc task finish {task} {branch}`\n"
         )
 
@@ -951,7 +951,7 @@ class TrackingTest(HostCase):
         commit = self.based("Base: `feat/x`")
         self.drop_feature("feat/x")
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("finished as"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_reads_a_features_task_lines_after_its_base_feature_merged_and_its_branch_is_gone(
@@ -963,7 +963,7 @@ class TrackingTest(HostCase):
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17", merged=True)
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("finished as"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_a_base_line_naming_a_branch_takes_its_open_feature_issue_over_a_merged_pr_of_an_earlier_feature(
@@ -973,7 +973,7 @@ class TrackingTest(HostCase):
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("finished as"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_a_finish_whose_push_origin_refuses_keeps_worktree_and_line_naming_epc_task_finish_in_one_line(
@@ -1066,13 +1066,13 @@ class TrackingTest(HostCase):
     def test_a_base_line_naming_a_branch_gives_the_base_as_one_naming_an_issue_does(self) -> None:
         commit = self.based("Base: #17")
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("finished as"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
         self.host.answers[ISSUE]["body"] = (
             "- Base: `feat/x`\n\n## Tasks\n\n- [ ] repo#18.2 Second: Planned"
         )
         run = self.epc("sync")
-        self.assertEqual(run.stdout.count("finished as"), 1, run.stdout)
+        self.assertEqual(run.stdout.count("its line is unchecked"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_keeps_the_line_of_a_task_whose_trailer_came_in_with_a_merged_branch(
@@ -1882,7 +1882,7 @@ class FeaturePullTest(HostCase):
         self.workspace("repo")
         self.finish_task(number=0)
         fix = (
-            "repo#0.1 of feat/x is finished; for a second task, run "
+            "repo#0.1 is on feat/x; for a second task, run "
             f"`epc plan add <epic> --pr {self.made()['number']}`"
         )
         with self.subTest("the finished task itself"):
@@ -2219,7 +2219,7 @@ class SettleTest(HostCase):
             "#41",
             "has no PR",
             "closed unmerged",
-            "finished as",
+            "is unchecked",
         ):
             with self.subTest(named=named):
                 self.assertNotIn(named, run.stdout)

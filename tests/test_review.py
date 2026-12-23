@@ -510,7 +510,7 @@ class ReviewRecordTest(ReviewCase):
                     "--md",
                     self.file("f", FINDINGS),
                     said=f'owner/repo#{number} is neither a feature issue, titled "`<branch>`: <summary>", '
-                    "nor an epic an open milestone's Epic line names; run `epc review record <n>`, naming a "
+                    "nor an epic an open milestone's Epic line names; run `epc review record (<pr> | <epic>)`, naming a "
                     "feature issue, its PR or an epic",
                 )
         self.assertEqual(self.host.writes, [])
@@ -526,7 +526,7 @@ class ReviewRecordTest(ReviewCase):
             "--md",
             self.file("f", FINDINGS),
             said="owner/repo#14 pr open mallory: opened by an author outside the core trust level; epc reads "
-            "no review there: run `epc review record <n>`, naming a feature issue, PR or epic you or a writer "
+            "no review there: run `epc review record (<pr> | <epic>)`, naming a feature issue, PR or epic you or a writer "
             "opened",
         )
         self.refused(
@@ -535,7 +535,7 @@ class ReviewRecordTest(ReviewCase):
             "--md",
             self.file("f", FINDINGS),
             said="owner/repo#15 is a fork's PR; a feature review sits on a PR of a branch of owner/repo: run "
-            "`epc review record <n>`, naming its feature issue",
+            "`epc review record <issue>`, naming its feature issue",
         )
         self.assertEqual(self.host.writes, [])
 

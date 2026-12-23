@@ -974,7 +974,7 @@ def opening(
     held = issue or pull
     if held is not None and given:
         what, item = (
-            ("the feature issue", "<n>")
+            ("the feature issue", "<pr>")
             if issue is not None
             else ("the PR", tracking.fix_item(ws, held))
         )
@@ -1259,7 +1259,7 @@ def patch_view(ws: layout.Workspace, repo: str, task: str, branch: str | None) -
         if session is not None and tracking.patch_squashed(
             tracking.Issues(session, [own]), ws, repo, branch
         ):
-            return f"{task} is finished; {tracking.patch_fix(ws, repo, branch, squashed=True, held=False)}"
+            return f"{task} is on {branch}; {tracking.patch_fix(ws, repo, branch, squashed=True, held=False)}"
         return f"run `{shlex.join(['epc', 'task', 'start', task, branch])}`"
 
     out += checkout_lines(ws, repo, branch, task, None, missing)

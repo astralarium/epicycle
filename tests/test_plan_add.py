@@ -775,7 +775,7 @@ class PlanAddPullTest(HostCase):
                     (run.returncode, run.stderr),
                     (
                         1,
-                        f"epc plan add: {path}: fix/y holds the finished patch task repo#0.1; run "
+                        f"epc plan add: {path}: fix/y holds the patch task repo#0.1; run "
                         f"`epc plan add {args[0]} --pr {pull}`\n",
                     ),
                 )

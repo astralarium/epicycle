@@ -810,7 +810,7 @@ def check_patches(
         ):
             fix = tracking.patch_fix(ws, name, plan.branch, squashed=True, held=False)
             raise items.Failure(
-                f"{plan.path}: {plan.branch} holds the finished patch task {task}; "
+                f"{plan.path}: {plan.branch} holds the patch task {task}; "
                 + fix.replace("epc plan add <epic>", shlex.join(head))
             )
 

@@ -236,7 +236,7 @@ CLEAN_FIXES = {
 }
 WORKTREE_FIX = "run `epc worktree add <branch>`"
 CHECKOUT_FIX = (
-    "run `epc pr view <pr>` or `gh pr diff <n>` to read the pull request; run "
+    "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
     "`epc worktree add <branch> --take` to take its feature over, only at the user's word"
 )
 BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
