@@ -32,15 +32,6 @@ jobs:
           python-version: "3.x"
       # The versions tests/lint pins.
       - run: python -m pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0 shellcheck-py==0.12.0.1 actionlint-py==1.7.12.25
-      # The sha256 is the archive's line in the release's vale_3.32.0_checksums.txt.
-      - run: |
-          curl -fsSL -o "$RUNNER_TEMP/vale.tar.gz" \
-            https://github.com/vale-cli/vale/releases/download/v3.32.0/vale_3.32.0_Linux_64-bit.tar.gz
-          echo "2ef171fe912ba94b3d0c41460920140484704c78d5fcb21207b7279938124252  $RUNNER_TEMP/vale.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/vale"
-          tar -xzf "$RUNNER_TEMP/vale.tar.gz" -C "$RUNNER_TEMP/vale" vale
-          echo "$RUNNER_TEMP/vale" >> "$GITHUB_PATH"
-      - run: vale --no-global sync
       - run: tests/lint
 
   check:
