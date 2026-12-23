@@ -652,7 +652,6 @@ class FixLines:
         f"epc doctor: applied: {BRANCH_RULES}: ruleset 2",
         f"epc doctor: applied: {CHECKS}: ruleset 3",
     ]
-    IN_SESSION = "ask the user to run `epc doctor --fix`"
     APPROVES = "one approval, of the last push too and dismissed by a new push"
     CREATE_LIMITS = (
         f"{REPO}'s main: create a ruleset requiring {APPROVES}, the repository admin role its one bypass "
@@ -686,14 +685,19 @@ class DoctorFixTest(FixLines, HostCase):
     def differing(self, **fields: Any) -> None:
         differing(self.host, **fields)
 
+    def report(self) -> list[str]:
+        """The lines doctor prints after --fix."""
+        return self.epc(self.ws, "doctor").stdout.splitlines()
+
     def test_epc_doctor_fix_on_a_terminal_prints_each_change_asks_apply_these_changes_y_n_and_applies_them_on_y(
         self,
     ) -> None:
         self.differing()
         run = self.fix(answer="y\n")
+        changes = [f"epc doctor: {change}" for change in self.CHANGES]
         self.assertEqual(
             run.stdout.splitlines(),
-            [*(f"epc doctor: {change}" for change in self.CHANGES), f"{self.ASK}y", *self.APPLIED],
+            [*changes, f"{self.ASK}y", *self.APPLIED, *self.report()],
         )
         self.assertEqual(run.stderr, "")
         writes = self.host.writes
@@ -723,20 +727,22 @@ class DoctorFixTest(FixLines, HostCase):
                 self.differing(fork=True, has_issues=False)
                 del self.host.writes[:]
                 run = self.fix(answer=f"{answer}\n")
-                self.assertEqual(
-                    run.stdout.splitlines()[-1], f"epc doctor: applied: {REPO}: turn issues on"
-                )
+                self.assertIn(f"epc doctor: applied: {REPO}: turn issues on\n", run.stdout)
                 self.assertEqual(self.host.writes, [(f"/repos/{REPO}", {"has_issues": True})])
 
     def test_epc_doctor_fix_prints_none_applied_and_writes_nothing_on_n_on_an_empty_answer_and_at_the_end_of_input(
         self,
     ) -> None:
         self.differing()
+        report = self.report()
         for name, answer in (("n", "n\n"), ("an empty answer", "\n"), ("the end of input", "\x04")):
             with self.subTest(answer=name):
                 run = self.fix(answer=answer)
                 self.assertIn(self.ASK, run.stdout)
-                self.assertEqual(run.stdout.splitlines()[-1], "epc doctor: none applied")
+                self.assertEqual(
+                    run.stdout.splitlines()[-len(report) - 1 :],
+                    ["epc doctor: none applied", *report],
+                )
                 self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_yes_applies_the_changes_unasked(self) -> None:
@@ -744,23 +750,36 @@ class DoctorFixTest(FixLines, HostCase):
         run = self.fix("--yes")
         self.assertEqual(
             run.stdout.splitlines(),
-            [*(f"epc doctor: {change}" for change in self.CHANGES), *self.APPLIED],
+            [*(f"epc doctor: {change}" for change in self.CHANGES), *self.APPLIED, *self.report()],
         )
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
         self.differing(fork=True, has_issues=False)
-        self.assertEqual(
-            self.piped("--yes").stdout.splitlines(),
-            [f"epc doctor: {REPO}: turn issues on", f"epc doctor: applied: {REPO}: turn issues on"],
-        )
+        lines = self.piped("--yes").stdout.splitlines()
+        issues = [
+            f"epc doctor: {REPO}: turn issues on",
+            f"epc doctor: applied: {REPO}: turn issues on",
+        ]
+        self.assertEqual(lines, [*issues, *self.report()])
 
-    def test_epc_doctor_fix_without_a_terminal_and_without_yes_refuses_in_one_line_naming_epc_doctor_fix_yes_reading_and_writing_nothing_on_the_host(
+    def check_no_setting_applied(self, run: subprocess.CompletedProcess[str]) -> None:
+        """The local fixes ran and the report names the differences; no setting changed."""
+        self.assertTrue(self.link.is_symlink())
+        self.assertNotIn(self.ASK, run.stdout)
+        self.assertNotIn("applied", run.stdout)
+        self.assertIn(f"{REPO} allows squash merging", run.stdout)
+        self.assertEqual(self.host.writes, [])
+
+    def unlink(self) -> None:
+        self.link = self.ws / ".claude" / "skills" / "skill-one"
+        self.link.unlink()
+
+    def test_epc_doctor_fix_without_a_terminal_or_yes_fixes_locally_and_applies_no_setting(
         self,
     ) -> None:
         self.differing()
-        refusal = "epc doctor: --fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked\n"
-        run = self.piped(ok=False)
-        self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", refusal))
+        self.unlink()
+        self.check_no_setting_applied(self.piped())
         for on in ("stdin", "stdout"):
             with self.subTest(terminal=on):
                 main, terminal = pty.openpty()
@@ -782,26 +801,26 @@ class DoctorFixTest(FixLines, HostCase):
                 finally:
                     os.close(main)
                     os.close(terminal)
-                self.assertEqual((run.returncode, run.stderr), (1, refusal))
-        self.assertEqual(self.host.authorizations, [])
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.host.writes, [])
 
-    def test_epc_doctor_fix_in_an_agent_session_refuses_in_one_line_naming_the_user_as_changing_the_settings_and_a_run_in_a_terminal_outside_the_agent_session_reading_and_writing_nothing_on_the_host(
+    def test_epc_doctor_fix_in_an_agent_session_fixes_locally_and_applies_no_setting(
         self,
     ) -> None:
         self.differing()
         self.env = dict(self.env, EPICYCLE_AGENT="1")
-        run = self.fix(ok=False)
-        self.assertEqual((run.returncode, run.stdout), (1, ""))
-        self.assertIn(self.IN_SESSION, run.stderr)
-        self.assertEqual(self.host.authorizations, [])
-
-    def test_epc_doctor_fix_yes_in_an_agent_session_refuses_the_same(self) -> None:
-        self.differing()
-        self.env = dict(self.env, EPICYCLE_AGENT="1")
-        for run in (self.fix("--yes", ok=False), self.piped("--yes", ok=False)):
-            self.assertEqual((run.returncode, run.stdout), (1, ""))
-            self.assertIn(self.IN_SESSION, run.stderr)
-        self.assertEqual(self.host.authorizations, [])
+        for name, fix in (
+            ("at a terminal", self.fix),
+            ("--yes", lambda: self.fix("--yes")),
+            ("--yes piped", lambda: self.piped("--yes")),
+        ):
+            with self.subTest(name):
+                self.unlink()
+                run = fix()
+                self.assertTrue(self.link.is_symlink())
+                self.assertNotIn(self.ASK, run.stdout)
+                self.assertNotIn("applied", run.stdout)
+                self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_yes_without_fix_is_a_usage_error_naming_fix(self) -> None:
         run = self.epc(self.ws, "doctor", "--yes", ok=False)
@@ -819,7 +838,7 @@ class DoctorFixTest(FixLines, HostCase):
         )
         self.assertEqual(self.host.authorizations, [])
 
-    def test_epc_doctor_fix_names_an_unread_setting_finds_nothing_to_fix_among_the_settings_read_and_exits_0(
+    def test_epc_doctor_fix_leaves_an_unread_setting_to_the_report_and_exits_0(
         self,
     ) -> None:
         self.host.settings(
@@ -830,13 +849,8 @@ class DoctorFixTest(FixLines, HostCase):
             protection=False,
         )
         run = self.fix()
-        self.assertEqual(
-            run.stdout.splitlines(),
-            [
-                f"epc doctor: {REPO}'s settings unread: admins included: a token with admin access reads these settings",
-                "epc doctor: nothing to fix among the settings read",
-            ],
-        )
+        self.assertEqual(run.stdout.splitlines(), self.report())
+        self.assertIn(f"{REPO}'s settings unread: admins included", run.stdout)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_names_a_repo_whose_settings_fail_to_read_reads_the_others_and_exits_1(
@@ -854,12 +868,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.differing()
         run = self.fix("--yes", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertEqual(
-            run.stderr,
+        self.assertIn(
             f"epc doctor: main/broken: {broken}'s settings are unread: 500 Internal Server "
             f"Error from {self.host.url}/repos/{broken}\n",
+            run.stderr,
         )
-        self.assertEqual(run.stdout.splitlines()[-4:], self.APPLIED)
+        self.assertLessEqual(set(self.APPLIED), set(run.stdout.splitlines()))
 
     def test_epc_doctor_fix_prints_nothing_to_fix_for_a_repo_holding_the_kits_settings_and_asks_nothing(
         self,
@@ -867,7 +881,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.settings(REPO, reported=["test"])
         self.host.status(REPO, SHA, "test", "success")
         run = self.fix(answer=None)
-        self.assertEqual(run.stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(run.stdout.splitlines(), self.report())
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_reads_and_changes_settings_with_the_users_token_where_an_app_is_configured(
@@ -878,10 +892,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.env = dict(self.env, **self.host.app_env(), GH_TOKEN="gho_user")
         self.assertIn(f"epc doctor: applied: {self.CHECKS}: ruleset 3", self.piped("--yes").stdout)
         self.assertEqual(self.host.minted, [])
+        # The report's checks of the app read with the app's own token, and writes do not.
         self.assertEqual(
-            {auth for _, path, auth in self.host.authorizations if path.startswith("/repos/")},
+            {auth for method, _, auth in self.host.authorizations if method != "GET"},
             {"Bearer gho_user"},
         )
+        self.assertIn("Bearer gho_user", {auth for _, path, auth in self.host.authorizations})
 
     def test_epc_doctor_fix_reports_a_change_the_host_refuses_applies_the_rest_and_exits_1(
         self,
@@ -897,7 +913,7 @@ class DoctorFixTest(FixLines, HostCase):
                 for name in ("squash merging", "auto-merge")
             ],
         )
-        self.assertEqual(run.stdout.splitlines()[-2:], self.APPLIED[2:])
+        self.assertLessEqual(set(self.APPLIED[2:]), set(run.stdout.splitlines()))
 
     def test_epc_doctor_fix_prints_the_actions_approval_change_among_its_changes_turns_it_off_in_one_write_holding_the_default_workflow_permissions_it_read_and_doctor_then_names_nothing(
         self,
@@ -918,6 +934,7 @@ class DoctorFixTest(FixLines, HostCase):
                 f"{self.ASK}y",
                 f"epc doctor: applied: {REPO}: turn squash merging off",
                 f"epc doctor: applied: {REPO}: turn Actions approvals off",
+                *self.report(),
             ],
         )
         self.assertEqual(
@@ -940,7 +957,7 @@ class DoctorFixTest(FixLines, HostCase):
     ) -> None:
         self.host.settings(REPO, reported=["test"], fork=True, actions_approve=True)
         self.assertEqual(self.doctor(), [])
-        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(self.fix().stdout.splitlines(), self.report())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
@@ -951,7 +968,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.settings(REPO, reported=["test"], actions_approve=True)
         self.unmanaged()
         self.assertEqual(self.doctor(), [])
-        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(self.fix().stdout.splitlines(), self.report())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
@@ -970,7 +987,7 @@ class DoctorFixTest(FixLines, HostCase):
     def test_epc_doctor_fix_plans_no_change_to_a_repo_without_epicycle_json(self) -> None:
         self.differing()
         self.unmanaged()
-        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(self.fix().stdout.splitlines(), self.report())
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_whose_primary_checkout_holds_an_untracked_epicycle_json(
@@ -989,7 +1006,7 @@ class DoctorFixTest(FixLines, HostCase):
     ) -> None:
         self.differing()
         shutil.rmtree(self.ws / "main" / "consumer")
-        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertNotIn(self.ASK, self.fix(ok=False).stdout)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_names_a_fork_with_issues_off_whether_or_not_it_holds_epicycle_json(
@@ -1003,10 +1020,13 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(self.doctor(), [line])
         self.unmanaged()
         self.assertEqual(self.doctor(), [line])
-        self.assertEqual(
-            self.fix(answer="n\n").stdout.splitlines(),
-            [f"epc doctor: {REPO}: turn issues on", f"{self.ASK}n", "epc doctor: none applied"],
-        )
+        lines = self.fix(answer="n\n").stdout.splitlines()
+        declined = [
+            f"epc doctor: {REPO}: turn issues on",
+            f"{self.ASK}n",
+            "epc doctor: none applied",
+        ]
+        self.assertEqual(lines, [*declined, *self.report()])
 
     def test_epc_doctor_names_none_of_a_forks_merge_protection_or_ruleset_settings(self) -> None:
         self.differing(fork=True, allow_merge_commit=False, delete_branch_on_merge=False)
@@ -1017,14 +1037,12 @@ class DoctorFixTest(FixLines, HostCase):
     ) -> None:
         self.differing(fork=True, has_issues=False)
         run = self.fix(answer="y\n")
-        self.assertEqual(
-            run.stdout.splitlines(),
-            [
-                f"epc doctor: {REPO}: turn issues on",
-                f"{self.ASK}y",
-                f"epc doctor: applied: {REPO}: turn issues on",
-            ],
-        )
+        applied = [
+            f"epc doctor: {REPO}: turn issues on",
+            f"{self.ASK}y",
+            f"epc doctor: applied: {REPO}: turn issues on",
+        ]
+        self.assertEqual(run.stdout.splitlines(), [*applied, *self.report()])
         self.assertEqual(self.host.writes, [(f"/repos/{REPO}", {"has_issues": True})])
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])

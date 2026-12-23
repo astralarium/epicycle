@@ -1,4 +1,4 @@
-"""epc doctor: the workspace's problems and notices, and --fix for the repositories' settings."""
+"""epc doctor: the workspace's problems and notices, and --fix for what it can change."""
 
 from __future__ import annotations
 
@@ -471,46 +471,50 @@ def fork_lines(
     ], []
 
 
-def fix_settings(directory: Path, yes: bool) -> int:
-    """Applies the changes once the user answers yes at the terminal, or unasked where yes.
-    Returns 1 where a read or a change failed."""
-    from epicycle import agent
-    from epicycle import provider
-
-    if agent.in_session():
-        raise Failure(
-            "the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
-            "outside the agent session"
-        )
-    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Failure(
-            "--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked"
-        )
+def fix(directory: Path, yes: bool) -> int:
+    """The local fixes, the repositories' settings, then doctor's report.
+    Returns 1 where a fix failed or a problem remains."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(CONVERT)
-    workspace, sessions, planned, failed, unread = place.workspace, {}, [], False, False
+    failed = sync.local_fixes(place.workspace)
+    sys.stdout.flush()
+    for line in failed:
+        print(f"epc doctor: {line}", file=sys.stderr)
+    settled = fix_settings(place.workspace, yes)
+    sys.stdout.flush()
+    status = report(*doctor(directory))
+    return 1 if failed or not settled else status
+
+
+def fix_settings(workspace: layout.Workspace, yes: bool) -> bool:
+    """Applies the changes once the user answers yes at the terminal, or unasked where yes.
+    Does nothing in an agent session, or without a terminal or yes.
+    Returns False where a read or a change failed."""
+    from epicycle import provider
+
+    if environment.agent_session():
+        return True
+    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return True
+    sessions, planned, settled = {}, [], True
     for repo in workspace.repos:
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
             read = repo_settings(workspace, repo, sessions)
         except provider.HostError as error:
             print(f"epc doctor: {rel}: {error}", file=sys.stderr)
-            failed = True
+            settled = False
             continue
         if read is None:
             continue
         session, name, found = read
-        unread = unread or bool(found.unread)
-        for line in unread_lines(name, found):
-            print(f"epc doctor: {line}")
         for change in found.changes:
             print(f"epc doctor: {change.line}")
         if found.changes:
             planned.append((session, name, found.changes))
     if not planned:
-        print("epc doctor: nothing to fix" + " among the settings read" * unread)
-        return 1 if failed else 0
+        return settled
     if not yes:
         print("epc doctor: Apply these changes? [y/N] ", end="", flush=True)
         try:
@@ -520,15 +524,16 @@ def fix_settings(directory: Path, yes: bool) -> int:
             print()
         if answer.strip().lower() not in ("y", "yes"):
             print("epc doctor: none applied")
-            return 1 if failed else 0
+            return settled
     for session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
             print(f"epc doctor: applied: {line}")
+        sys.stdout.flush()
         for line in refused:
             print(f"epc doctor: failed: {line}", file=sys.stderr)
-        failed = failed or bool(refused)
-    return 1 if failed else 0
+        settled = settled and not refused
+    return settled
 
 
 def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]:
@@ -536,6 +541,9 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
     workspace = layout.Workspace(
         Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
     )
+    copied = sync.copy_line(workspace)
+    if copied is not None:
+        return [copied], []
     problems, tree = workspace_pin_problems(workspace)
     problems += filter(None, [kit_config.git_problem()])
     notices = []

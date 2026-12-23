@@ -38,6 +38,7 @@ from . import hooks
 from . import items
 from . import launcher
 from . import layout
+from . import lock
 from . import provider
 from . import tracking
 from . import workspace
@@ -71,7 +72,6 @@ HELPER = (
     f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
     "f"
 )
-TURN_REFUSED = 75
 # What the steps of run_held return.
 Value = TypeVar("Value")
 # Exits with the command's status: 75 becomes 1; a command ended by signal n gives 128 + n.
@@ -2046,8 +2046,6 @@ def run_passing(
         if epc is None:
             raise TurnRefused(f"epc is missing from PATH; run `{hooks.INSTALL}`")
         argv = [epc, "lock", "--", *argv]
-    from . import lock
-
     sys.stdout.flush()
     sys.stderr.flush()
     passing = Passing()
@@ -2071,7 +2069,7 @@ def run_passing(
     finally:
         passing.restore()
     held = relay.held
-    if not (turn and status == TURN_REFUSED) and held and not reader.is_alive():
+    if not (turn and status == lock.REFUSED) and held and not reader.is_alive():
         relay.write(held)
     if passing.taken:
         raise SystemExit(128 + passing.taken[0])
@@ -2083,7 +2081,7 @@ def refused(what: str, line: str, seen: bool) -> TurnRefused:
     else the exit status."""
     if line and seen:
         return TurnRefused(f"epc lock refused {what}: its line above")
-    return TurnRefused(f"epc lock refused {what}: {line or f'exit {TURN_REFUSED}'}")
+    return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
 
 
 def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
@@ -2092,7 +2090,7 @@ def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
     argv = ["sh", "-c", CHECK_SHELL, "sh", command]
     status, line, seen = run_passing(argv, checkout, check_env(kind, checkout))
-    if status == TURN_REFUSED:
+    if status == lock.REFUSED:
         raise refused(f"the check `{command}`", line, seen)
     if status != 0:
         raise CheckFailed(f"the check `{command}` failed (exit {status})")
@@ -2172,7 +2170,7 @@ def run_held(
             status, line, seen = run_passing([*HELD_ARGV, lib, payload], checkout, env, turn)
         finally:
             report.read(path)
-    if turn and status == TURN_REFUSED:
+    if turn and status == lock.REFUSED:
         raise refused(f"the check `{command}`", line, seen)
     if "error" in report.values:
         raise Failure(report.values["error"])
@@ -2423,7 +2421,7 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
     try:
         token = agent.token(served, ws.root)
     except agent.NoApp as error:
-        return Writer(waiting=str(error)) if agent.in_session() else Writer()
+        return Writer(waiting=str(error)) if environment.agent_session() else Writer()
     except agent.Missing as error:
         raise Failure(str(error)) from None
     except agent.Failure as error:

@@ -66,10 +66,12 @@ Without a version, on the newest release, `epc update` fills the blocks as `epc 
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
-Doctor writes nothing in the workspace or on the host.
---fix asks before applying each change; --yes applies them unasked.
-Without a terminal, --fix needs --yes.
-The user runs --fix, which refuses in an agent session."""
+Without --fix, doctor writes nothing in the workspace or on the host.
+--fix runs `git worktree repair`, writes the harness and deletes unused version folders,
+applies the host settings, then reports.
+It asks before applying the settings' changes; --yes applies them unasked.
+In an agent session, and without a terminal or --yes, it applies no setting.
+The user runs --fix; an agent runs `epc sync` for the same local fixes."""
 WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch is taken as it is.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
@@ -549,16 +551,16 @@ def parser() -> Root:
     command = add_command(
         top,
         "doctor",
-        "Check the setup; --fix applies the host settings",
+        "Check the setup; --fix fixes it",
         DOCTOR,
         allow_abbrev=False,
     )
     command.argument(
         "--fix",
         action="store_true",
-        help="print each change bringing the host settings to the kit's",
+        help="run the local fixes and apply the host settings, then report",
     )
-    command.argument("--yes", action="store_true", help="apply the changes of --fix unasked")
+    command.argument("--yes", action="store_true", help="apply the settings' changes unasked")
     actions = add_group(top, "worktree", "Feature worktrees")
     command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
     command.argument(

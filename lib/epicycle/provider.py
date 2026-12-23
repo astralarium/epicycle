@@ -1106,7 +1106,7 @@ class GitHub:
         )
 
     def no_token(self) -> str:
-        if environment.AGENT.read().strip():
+        if environment.agent_session():
             return f"no {self.name} token; run `gh auth login`"
         return f"no {self.name} token; set GH_TOKEN or run `gh auth login`"
 
@@ -1114,7 +1114,7 @@ class GitHub:
         """The user's token, or None.
         An agent session reads `gh auth token` with GH_TOKEN,
         GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        session = bool(environment.AGENT.read().strip())
+        session = environment.agent_session()
         if environment.GH_TOKEN.read() and not session:
             return environment.GH_TOKEN.read()
         env = cli_env()
