@@ -82,11 +82,13 @@ write one file per issue to the folder the brief names: the title line, a blank 
 
 - A body stands alone: it names no plan file or section.
 - A feature file is one repo; it numbers its tasks `<repo>#N.1`, `<repo>#N.2` and on.
+- A feature file holds no Needs attention or Tasks section.
 - A task carrying a foundational change holds the change's marks in its Interface field.
 - A Base naming a sibling feature names it by its branch.
 - A feature file holds its `Depends on`, an entry naming a sibling feature only by its branch.
-- A feature file names a task of a sibling feature
-  planned in the same pass `` `<branch>` task <k> ``.
+- A feature file names a task of a sibling feature in an earlier file
+  `` `<branch>` task <k> ``.
+- A Waits for names task ids, with commas between them.
 - Each of the user's answers is a Decision on the narrowest issue it governs,
   stated as current ground truth,
   with its reason, evidence and alternatives.

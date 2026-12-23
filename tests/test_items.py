@@ -1662,6 +1662,12 @@ class PrBodyTest(WriteCase):
         )
         self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, no Review\n")
 
+    def test_epc_pr_body_writes_a_section_holding_an_epic_or_a_closes_line(self) -> None:
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        held = SECTIONS + "\n- Closes #9\n- Epic: #34\n"
+        self.write(held)
+        self.assertEqual(self.body(), OPENING + "\n" + held)
+
     def test_epc_pr_body_replaces_delivers_and_verification_on_a_rerun(self) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
         self.write(SECTIONS)
@@ -3626,12 +3632,9 @@ class SectionsTest(unittest.TestCase):
                     " holds the section Review, which epc writes; drop the section",
                 ),
                 (
-                    "- Closes #7\n\n" + SECTIONS,
-                    " holds the line '- Closes #7', which epc writes; drop the line",
-                ),
-                (
-                    SECTIONS + "\n- Epic: #33\n",
-                    " holds the line '- Epic: #33', which epc writes; drop the line",
+                    "- Epic: #33\n\n" + SECTIONS,
+                    " holds text ahead of its first section; "
+                    "put the text under ## Delivers or ## Verification",
                 ),
                 (
                     SECTIONS + "\n## Notes\n\n- x\n",

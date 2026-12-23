@@ -14,6 +14,7 @@ from . import body
 from . import commit_message
 from . import config
 from . import epic
+from . import fields
 from . import items
 from . import layout
 from . import membership
@@ -35,22 +36,20 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
 
-HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s+(.*?))?\s*")
-BLOCKED = "Blocked by "
-CANCELLED = "Cancelled: "
-WAITS = re.compile(r"-\s+\*\*Waits for\*\*:\s*(.*)")
-NO_WAITS = ("none", "nothing")
-# A feature file names a sibling feature's task before posting as `<branch>` task <k>.
-SIBLING = re.compile(r"`[^`]+`\s+task\s+\d+")
+
+STATUS_IN_TITLE = "holds a task's status after its colon; reword the title"
 
 
 def title_of(title: str) -> str:
-    return items.one_line(title, "--title", "the task's title")
+    held = items.one_line(title, "--title", "the task's title")
+    if fields.holds_status(held):
+        raise Failure(f"--title {held!r} {STATUS_IN_TITLE}")
+    return held
 
 
 def section_text(path: str | Path) -> list[str]:
-    """Refuses an unreadable or empty file, and a file with a # or ## heading
-    outside a fenced block."""
+    """Refuses an unreadable or empty file, and, outside a fenced block, a # or ## heading
+    or a Waits for entry that is no task id."""
     text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
     for index in body.unfenced(lines):
@@ -58,6 +57,12 @@ def section_text(path: str | Path) -> list[str]:
             raise Failure(
                 f"--file {path} holds the heading {lines[index].strip()!r}; epc writes the task's heading; "
                 "make it ### or lower"
+            )
+    for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
+        if not layout.TASK.fullmatch(entry):
+            raise Failure(
+                f"--file {path} has the Waits for entry {entry!r}; name each task by its id {layout.TASK_FORM}, "
+                "and drop the line for a task that waits for none"
             )
     return lines
 
@@ -67,14 +72,10 @@ def task_sections(lines: list[str]) -> dict[str, tuple[int, int]]:
     starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
     out = {}
     for at, start in enumerate(starts):
-        match = HEADING.fullmatch(lines[start].rstrip())
-        if match and match.group(1) not in out:
-            out[match.group(1)] = start, starts[at + 1] if at + 1 < len(starts) else len(lines)
+        task = fields.heading_task(lines[start])
+        if task and task not in out:
+            out[task] = start, starts[at + 1] if at + 1 < len(starts) else len(lines)
     return out
-
-
-def heading(task: str, title: str) -> str:
-    return f"## {task} {title}"
 
 
 def with_block(lines: list[str], at: int, block: list[str]) -> list[str]:
@@ -95,7 +96,7 @@ def put_section(
         at = max(end for _, end in sections.values())
     else:
         at = len(lines)
-    return with_block(lines, at, [heading(task, title), "", *text])
+    return with_block(lines, at, [fields.heading(task, title), "", *text])
 
 
 class Body:
@@ -115,38 +116,35 @@ def listed(entries: Iterable[str]) -> str:
     return ", ".join(entries) or "none"
 
 
-def entry(text: str, reference: str, task: str, item: str) -> tuple[int, str, int, str]:
-    """Returns (index, title, rank, status) of the line of task in text.
-    An empty status reads as the rank's word (tracking.status_of).
+def entry(text: str, reference: str, task: str, item: str) -> tuple[int, fields.TaskLine]:
+    """Returns (index, the line) of task in text.
     Refuses a task without a line.
     item: the feature issue as a fix names it."""
-    entries = tracking.task_entries(body.lines_of(text)[0])
+    entries = tracking.task_lines(body.lines_of(text)[0])
     if task not in entries:
         raise ValueError(
             f"{reference} lists no task {task}; its tasks: {listed(entries)}; run "
             f"`epc task add {item} --title <title>`"
         )
-    index, title, rank, status = entries[task]
-    return index, title, rank, tracking.status_of(rank, status)
+    return entries[task]
 
 
 def open_entry(
     text: str, reference: str, task: str, item: str, verb: str
-) -> tuple[int, str, int, str]:
-    """Refuses a checked task, naming its commit, and a cancelled task."""
-    found = entry(text, reference, task, item)
-    if found[2] == tracking.DONE:
-        finished_as = "" if found[3] == "checked" else f", finished as {found[3]}"
+) -> tuple[int, fields.TaskLine]:
+    """Refuses a finished task, naming its commit, and a cancelled task."""
+    index, line = entry(text, reference, task, item)
+    if line.rank == fields.DONE:
         raise ValueError(
-            f"{task} is checked{finished_as}; a finished task stays: for more work, run "
+            f"{task} is finished as {line.status} and stays: for more work, "
+            f"run `epc task add {item} --title <title>`"
+        )
+    if line.rank == fields.CANCELLED:
+        raise ValueError(
+            f"{task} is {line.status}; nothing to {verb}: for its work, run "
             f"`epc task add {item} --title <title>`"
         )
-    if found[2] == tracking.CANCELLED:
-        raise ValueError(
-            f"{task} is {found[3]}; nothing to {verb}: for its work, run "
-            f"`epc task add {item} --title <title>`"
-        )
-    return found
+    return index, line
 
 
 def added(
@@ -161,14 +159,14 @@ def added(
     """Returns (text with the new task's line and section, the task).
     Refuses a title an open task's line holds, naming that task:
     after a lost answer, a rerun names the task added."""
-    entries = tracking.task_entries(body.lines_of(text)[0])
+    entries = tracking.task_lines(body.lines_of(text)[0])
     prefix = f"{repo}#{number}."
     held = [
         task
-        for task, (_, held_title, rank, _) in entries.items()
+        for task, (_, line) in entries.items()
         if task.startswith(prefix)
-        and held_title == title
-        and rank in (tracking.PLANNED, tracking.STARTED)
+        and line.title == title
+        and line.rank in (fields.PLANNED, fields.STARTED)
     ]
     if held:
         raise ValueError(
@@ -178,7 +176,7 @@ def added(
     task = f"{repo}#{number}.{tracking.next_number(text, repo, number)}"
     if after is None:
         newline = body.lines_of(text)[1]
-        put = tracking.put(text, task, tracking.PLANNED, "Planned", title)
+        put = tracking.put(text, task, fields.PLANNED_STATUS, title)
         text = put + newline if text.endswith(newline) and not put.endswith(newline) else put
     else:
         if after not in entries:
@@ -189,7 +187,7 @@ def added(
         lines, below = held.lines, entries[after][0] + 1
         while below < len(lines) and lines[below].strip() and lines[below][:1].isspace():
             below += 1
-        lines[below:below] = [tracking.render(task, title, tracking.PLANNED, "Planned")]
+        lines[below:below] = [fields.TaskLine(task, title, fields.PLANNED_STATUS).text()]
         text = held.text()
     if section is not None:
         held = Body(text)
@@ -201,22 +199,22 @@ def added(
 def edited(
     text: str, reference: str, task: str, item: str, title: str | None, section: list[str] | None
 ) -> str:
-    index, held_title, rank, status = open_entry(text, reference, task, item, "edit")
+    index, line = open_entry(text, reference, task, item, "edit")
     held = Body(text)
     sections = task_sections(held.lines)
     if title is not None:
-        held.lines[index] = tracking.render(task, title, rank, status)
+        held.lines[index] = fields.TaskLine(task, title, line.status).text()
         if task in sections:
-            held.lines[sections[task][0]] = heading(task, title)
+            held.lines[sections[task][0]] = fields.heading(task, title)
     if section is not None:
-        held.lines = put_section(held.lines, task, held_title if title is None else title, section)
+        held.lines = put_section(held.lines, task, line.title if title is None else title, section)
     return held.text()
 
 
 def with_status(text: str, reference: str, task: str, item: str, status: str, verb: str) -> str:
-    index, title, rank, _ = open_entry(text, reference, task, item, verb)
+    index, line = open_entry(text, reference, task, item, verb)
     held = Body(text)
-    held.lines[index] = tracking.render(task, title, rank, status)
+    held.lines[index] = fields.TaskLine(task, line.title, status).text()
     return held.text()
 
 
@@ -401,7 +399,7 @@ def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys
     ws = worktree.load(cwd)
     again = shlex.join(["epc", "task", "block", task, item])
     _, _, session, issue, _ = task_issue(ws, task, again)
-    status = BLOCKED + blocker(item, task, issue)
+    status = fields.blocked_status(blocker(item, task, issue))
     item = tracking.fix_item(ws, issue)
     wrote = write(
         session, issue, Edit(None, with_status, issue.reference, task, item, status, "block"), again
@@ -415,12 +413,14 @@ def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) 
     repo, _, session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
     item = tracking.fix_item(ws, issue)
     held = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(branch, task)}")
-    status = tracking.started(branch, task) if held else "Planned"
+    status = tracking.started(branch, task) if held else fields.PLANNED_STATUS
 
     def unblocked(text: str) -> str:
-        found = open_entry(text, issue.reference, task, item, "unblock")
-        if not found[3].startswith(BLOCKED):
-            raise ValueError(f"{task} reads {found[3]}, no Blocked by; nothing to unblock")
+        _, line = open_entry(text, issue.reference, task, item, "unblock")
+        if not line.blocked:
+            raise ValueError(
+                f"{task} reads {line.status}, no {fields.BLOCKED.rstrip()}; nothing to unblock"
+            )
         return with_status(text, issue.reference, task, item, status, "unblock")
 
     write(session, issue, Edit(None, unblocked), f"epc task unblock {task}")
@@ -446,7 +446,7 @@ def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str 
 
 
 def blocked(task: str, status: str) -> None:
-    if status.startswith(BLOCKED):
+    if status.startswith(fields.BLOCKED):
         raise Failure(f"{task} is {status}; once it clears, run `epc task unblock {task}`")
 
 
@@ -495,23 +495,15 @@ class WaitError(Exception):
         self.why, self.unread = why, unread
 
 
+def unfenced_within(lines: list[str], start: int, end: int) -> list[str]:
+    """Returns lines[start:end], each line of a fenced block blank."""
+    outside = set(body.unfenced(lines))
+    return [lines[index] if index in outside else "" for index in range(start, end)]
+
+
 def waits_for(lines: list[str], task: str) -> list[str]:
     held = task_sections(lines).get(task)
-    if held is None:
-        return []
-    for index in body.unfenced(lines):
-        match = WAITS.fullmatch(lines[index].rstrip()) if held[0] < index < held[1] else None
-        if match:
-            text, below = [match.group(1)], index + 1
-            while below < held[1] and lines[below].strip() and lines[below][:1].isspace():
-                text.append(lines[below].strip())
-                below += 1
-            return [
-                part.strip()
-                for part in " ".join(text).split(",")
-                if part.strip() and part.strip().rstrip(".").lower() not in NO_WAITS
-            ]
-    return []
+    return fields.waits_for(unfenced_within(lines, held[0] + 1, held[1])) if held else []
 
 
 def read_wait(
@@ -519,12 +511,10 @@ def read_wait(
     task: str,
     named: str,
     read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
-) -> tuple[str, tuple[provider.Session, provider.Details, str], int, str]:
-    """Returns (repo, feature_issue answer, rank, status) of named, a task in the Waits for of task.
+) -> tuple[str, tuple[provider.Session, provider.Details, str], fields.TaskLine]:
+    """Returns (repo, feature_issue answer, task line) of named, a task in the Waits for of task.
     Raises WaitError.
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
-    if SIBLING.fullmatch(named):
-        raise WaitError("a sibling's task by its branch; write its task id")
     match = layout.TASK.fullmatch(named)
     if match is None:
         raise WaitError(f"no task id of the form {layout.TASK_FORM}")
@@ -545,16 +535,14 @@ def read_wait(
         except Failure as error:
             raise WaitError(str(error).split("; ")[0]) from None
     issue = read[repo, number][1]
-    entries = tracking.task_entries(body.lines_of(issue.body)[0])
+    entries = tracking.task_lines(body.lines_of(issue.body)[0])
     if named not in entries:
         raise WaitError(f"{issue.reference} holds no line for {named}")
-    return repo, read[repo, number], *entries[named][2:]
+    return repo, read[repo, number], entries[named][1]
 
 
-def wait_status(rank: int, status: str) -> str:
-    if rank == tracking.DONE:
-        return "finished" if status in ("", "checked") else f"finished as {status}"
-    return tracking.status_of(rank, status)
+def wait_status(line: fields.TaskLine) -> str:
+    return f"finished as {line.status}" if line.rank == fields.DONE else line.status
 
 
 def waits_line(
@@ -568,9 +556,9 @@ def waits_line(
     shown = []
     for named in waits_for(body.lines_of(found[1].body)[0], task):
         try:
-            shown.append(f"{named} ({wait_status(*read_wait(ws, task, named, read)[2:])})")
+            shown.append(f"{named} ({wait_status(read_wait(ws, task, named, read)[2])})")
         except WaitError as error:
-            shown.append(f"{named} ({error.why})")
+            shown.append(f"{named or 'an empty entry'} ({error.why})")
     return f"waits for: {', '.join(shown)}" if shown else None
 
 
@@ -582,7 +570,7 @@ def hold_waits(
     rerun: str,
 ) -> None:
     """Refuses a Planned task until each task in its Waits for is finished:
-    an unchecked or struck line refuses, naming each with its status;
+    a line that is not finished refuses, naming each with its status;
     an entry naming no task refuses, naming `epc task edit`;
     an unread issue refuses, naming the rerun.
     Where a wait of repo belongs to another feature, fetches origin as `epc worktree merge` does.
@@ -600,11 +588,12 @@ def hold_waits(
                 raise Failure(
                     f"{task} waits for {named}: {error.why}; run `{rerun}` again once the host answers"
                 ) from None
-            raise Failure(f"the Waits for of {task} names {named}: {error.why}; {replan}") from None
-    unmet = [(named, rank, status) for named, _, _, rank, status in waits if rank != tracking.DONE]
+            entry = named or "an empty entry"
+            raise Failure(f"the Waits for of {task} names {entry}: {error.why}; {replan}") from None
+    unmet = [(named, line) for named, _, _, line in waits if line.rank != fields.DONE]
     if unmet:
-        shown = ", ".join(f"{named} ({wait_status(rank, status)})" for named, rank, status in unmet)
-        struck = any(rank == tracking.CANCELLED for _, rank, _ in unmet)
+        shown = ", ".join(f"{named} ({wait_status(line)})" for named, line in unmet)
+        struck = any(line.rank == fields.CANCELLED for _, line in unmet)
         fix = replan if struck else f"run `{rerun}` once they finish"
         raise Failure(f"{task} waits for {shown}; {fix}")
     primary = layout.path(ws, repo)
@@ -613,7 +602,7 @@ def hold_waits(
         return
     others = any(
         held_repo == repo and held_issue.key != issue.key
-        for _, held_repo, (_, held_issue, _), *_ in waits
+        for _, held_repo, (_, held_issue, _), _ in waits
     )
     if others and worktree.has_origin(primary):
         try:
@@ -623,7 +612,7 @@ def hold_waits(
                 f"{str(error).splitlines()[0]}; run `{rerun}` again once origin answers"
             ) from None
     lacking = []
-    for named, held_repo, (held_session, held_issue, held_branch), _, status in waits:
+    for named, held_repo, (held_session, held_issue, held_branch), line in waits:
         if held_repo != repo:
             continue
         commit = None
@@ -635,7 +624,7 @@ def hold_waits(
                     f"the PRs of {held_branch}, which {task} waits on, went unread: {error}; run `{rerun}` "
                     "again once the host answers"
                 ) from None
-        commit = commit_of(primary, commit or status)
+        commit = commit_of(primary, commit or line.status)
         if commit is not None and not worktree.is_ancestor(primary, commit, feature):
             lacking.append((named, commit))
     if not lacking:
@@ -759,15 +748,15 @@ def check_owner(
 
 
 def check_elsewhere(
-    ws: layout.Workspace, repo: str, task: str, branch: str, rank: int, status: str
+    ws: layout.Workspace, repo: str, task: str, branch: str, line: fields.TaskLine
 ) -> None:
     """Refuses an In progress task whose line names a task branch the workspace lacks.
     Names --take."""
     held = task_branch(branch, task)
-    named = rank == tracking.STARTED and f"(`{held}`)" in status
+    named = line.rank == fields.STARTED and f"(`{held}`)" in line.status
     if named and not has_ref(layout.path(ws, repo), f"refs/heads/{held}"):
         raise Failure(
-            f"{task} is {status} and this workspace lacks its task branch; leave the task, or at the "
+            f"{task} is {line.status} and this workspace lacks its task branch; leave the task, or at the "
             f"user's word run `epc task start {task} --take` from the head of {branch}"
         )
 
@@ -790,15 +779,15 @@ def start(
         session, issue, branch = found
         fix = tracking.fix_item(ws, issue)
         try:
-            _, _, rank, status = open_entry(issue.body, issue.reference, task, fix, "start")
+            _, line = open_entry(issue.body, issue.reference, task, fix, "start")
         except ValueError as error:
             raise Failure(str(error)) from None
-        blocked(task, status)
+        blocked(task, line.status)
         check_owner(session, issue, branch, f"{task} goes on {branch}")
-        if rank == tracking.PLANNED:
+        if line.rank == fields.PLANNED:
             hold_waits(ws, repo, task, found, rerun)
         if not take and session.app():
-            check_elsewhere(ws, repo, task, branch, rank, status)
+            check_elsewhere(ws, repo, task, branch, line)
     else:
         assert branch is not None  # a patch's is derived; start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
@@ -887,14 +876,14 @@ def finish(
     else:
         branch = branch or worktree.task_feature(ws, repo, task, usage)
     if issue is not None:
-        held = tracking.task_entries(body.lines_of(issue.body)[0]).get(task)
-        if held is not None and held[2] == tracking.CANCELLED:
+        held = tracking.task_lines(body.lines_of(issue.body)[0]).get(task)
+        if held is not None and held[1].rank == fields.CANCELLED:
             raise Failure(
-                f"{task} is {tracking.status_of(held[2], held[3])}; nothing to finish: for its work, run "
+                f"{task} is {held[1].status}; nothing to finish: for its work, run "
                 f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
             )
         if held is not None:
-            blocked(task, held[3])
+            blocked(task, held[1].status)
     commit = worktree.task_commit(ws, repo, branch, task)
     if unread is not None:
         then = (
@@ -1015,18 +1004,17 @@ def opening(
 
 
 def struck(text: str, reference: str, task: str, item: str, status: str) -> str:
-    """Refuses a checked task, naming the `git revert` of its commit."""
-    index, title, rank, held = entry(text, reference, task, item)
-    if rank == tracking.DONE:
-        commit = "<commit>" if held == "checked" else held
+    """Refuses a finished task, naming the `git revert` of its commit."""
+    index, line = entry(text, reference, task, item)
+    if line.rank == fields.DONE:
         raise ValueError(
-            f"{task} is checked, finished as {commit}; a finished task stays: to undo the task, run "
-            f"`git revert {commit}` in a task of its own"
+            f"{task} is finished as {line.status} and stays: to undo the "
+            f"task, run `git revert {line.status}` in a task of its own"
         )
-    if rank == tracking.CANCELLED:
+    if line.rank == fields.CANCELLED:
         return text
     lines = Body(text)
-    lines.lines[index] = tracking.render(task, title, tracking.CANCELLED, status)
+    lines.lines[index] = fields.TaskLine(task, line.title, status).text()
     return lines.text()
 
 
@@ -1052,9 +1040,9 @@ def cancel(
     )
     titled_refusal(issue, task, titled, branch)
     item = tracking.fix_item(ws, issue)
-    status = CANCELLED + reason
+    status = fields.cancelled_status(reason)
     try:
-        _, _, rank, held = entry(issue.body, issue.reference, task, item)
+        _, line = entry(issue.body, issue.reference, task, item)
         struck(issue.body, issue.reference, task, item, status)
     except ValueError as error:
         raise Failure(str(error)) from None
@@ -1064,8 +1052,8 @@ def cancel(
     )
     if failed:
         raise Failure("; ".join(failed))
-    if rank == tracking.CANCELLED:
-        print(f"{issue.reference} task {task}: {held}, already", file=out)
+    if line.rank == fields.CANCELLED:
+        print(f"{issue.reference} task {task}: {line.status}, already", file=out)
         return 0
     wrote = write(session, issue, Edit(None, struck, issue.reference, task, item, status), rerun)
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
@@ -1180,7 +1168,7 @@ def feature_view(ws: layout.Workspace, repo: str, task: str, branch: str | None)
     titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     try:
-        index, _, rank, status = entry(issue.body, issue.reference, task, fix)
+        index, line = entry(issue.body, issue.reference, task, fix)
     except ValueError as error:
         raise Failure(str(error)) from None
     lines = Body(issue.body).lines
@@ -1199,12 +1187,12 @@ def feature_view(ws: layout.Workspace, repo: str, task: str, branch: str | None)
     out += [waits] if waits else []
     _, data, text = review.held_record(review.Review(session, issue, task, task, task=task))
     rounds = data["rounds"] if data else []
-    if rank == tracking.DONE:
-        out.append(f"commit: {'none recorded' if status == 'checked' else status}")
-    elif rank != tracking.CANCELLED:
+    if line.rank == fields.DONE:
+        out.append(f"commit: {line.status}")
+    elif line.rank != fields.CANCELLED:
         missing = (
             f"once it clears, run `epc task unblock {task}`"
-            if status.startswith(BLOCKED)
+            if line.blocked
             else f"run `epc task start {task}`"
         )
         out += checkout_lines(

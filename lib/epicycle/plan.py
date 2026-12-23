@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import re
 import shlex
 import sys
@@ -17,16 +16,17 @@ from epicycle import body
 from epicycle import commit_message
 from epicycle import config
 from epicycle import epic
+from epicycle import fields
 from epicycle import items
 from epicycle import layout
 from epicycle import membership
 from epicycle import provider
+from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
 from epicycle.branches import has_ref
 from epicycle.branches import task_branch
 from epicycle.membership import key
-from epicycle.tracking import BASE_LINE
 from epicycle.tracking import title_branch
 from epicycle.workspace import git
 
@@ -45,8 +45,10 @@ KEPT = ("In progress", "In review")
 # N in a task id <repo>#N.<k> becomes the issue number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 TASK_REPO = re.compile(rf"(?<![\w.-])({layout.REPO_PATTERN})#N\.(?=[0-9])")
-EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:.*")
 BACKTICKS = re.compile(r"`+")
+# A Markdown heading of any level.
+HEADED = re.compile(r" {0,3}#{1,6}\s")
+SECTION = "## <repo>#N.<k> <title>"
 
 
 @dataclass
@@ -55,9 +57,13 @@ class Plan:
     title: str
     body: str
     branch: str
-    name: Optional[str]  # the workspace repo named by task ids <repo>#N.<k>; None for ids N.<k>
-    repo: str = ""  # the owner/repo to post in; placed_in sets it
+    name: str  # the workspace repo its task ids <repo>#N.<k> name
+    repo: str = ""  # the owner/repo to post in, set by placed_in
     kept: Optional[str] = None  # the section the task-id fill leaves unchanged
+    # (the file's line number, entry) of each Waits for entry of a task section
+    waits: list[tuple[int, str]] = dataclasses.field(default_factory=list)
+    # branch -> the earlier plan `<branch>` task <k> names, set by with_siblings
+    earlier: dict[str, Plan] = dataclasses.field(default_factory=dict)
 
 
 def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slug>") -> None:
@@ -69,8 +75,69 @@ def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slu
         )
 
 
+def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[int, str, str]]:
+    """Returns (index, task, title) of each task section's heading.
+    Refuses another heading whose first word is a task id, and a second section of one task.
+    first: the file's line number of lines[0]."""
+    out, seen = [], set()
+    for index in body.unfenced(lines):
+        line = lines[index]
+        words = line.split(None, 2)
+        first_word = words[1].strip("`") if HEADED.match(line) and len(words) > 1 else ""
+        if not (TASK_ID.search(first_word) or layout.TASK.search(first_word)):
+            continue
+        task = fields.heading_task(TASK_ID.sub("1.", line))
+        if not (
+            task
+            and layout.TASK.fullmatch(task)
+            and len(words) == 3
+            and TASK_ID.search(words[1])
+            and TASK_ID.sub("1.", words[1]) == task
+        ):
+            raise items.Failure(
+                f"{path}:{first + index}: the heading {line.strip()!r} names a task id in another "
+                f"form; write {SECTION}"
+            )
+        if words[1] in seen:
+            raise items.Failure(
+                f"{path}:{first + index}: a second section of {words[1]}; give each task one "
+                f"{SECTION}"
+            )
+        if fields.holds_status(words[2].strip()):
+            raise items.Failure(
+                f"{path}:{first + index}: the title {words[2].strip()!r} {tasks.STATUS_IN_TITLE}"
+            )
+        seen.add(words[1])
+        out.append((index, words[1], words[2].strip()))
+    return out
+
+
+def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
+    """Adds Needs attention, then Tasks with a Planned line for each of headings,
+    ahead of text's first section."""
+    lines = text.split("\n")
+    cut = next(index for index in body.unfenced(lines) if body.HEADING.match(lines[index]))
+    head = body.trimmed(lines[:cut])
+    added = [
+        f"## {body.NEEDS_ATTENTION}",
+        "",
+        body.EMPTY_NEEDS,
+        "",
+        f"## {tracking.TASKS}",
+        "",
+        *(
+            fields.TaskLine(task, title, fields.PLANNED_STATUS).text()
+            for _, task, title in headings
+        ),
+        "",
+    ]
+    return "\n".join([*head, "", *added, *lines[cut:]])
+
+
 def read_file(path: str | Path) -> Plan:
-    """A file holds a title line, a blank line, then the body; the title names the branch."""
+    """A file holds a title line, a blank line, then the body; the title names the branch.
+    The body holds a Base line, Decisions and task sections; the plan's body gains
+    the sections epc writes."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as error:
@@ -88,17 +155,66 @@ def read_file(path: str | Path) -> Plan:
         )
     check_branch(branch, path)
     text = "\n".join(lines[2:]).strip("\n") + "\n"
-    if base_index(text) is None:
+    first = next((number for number, line in enumerate(lines[2:], 3) if line), 3)
+    held = text.split("\n")
+    base = base_index(text)
+    if base is None:
         raise items.Failure(
             f"{path}: its body holds no Base line; add - Base: <feature or base branch>"
         )
+    named = base_branch(text)
+    if not fields.BRANCH_OR_ITEM.fullmatch(named):
+        raise items.Failure(
+            f"{path}:{first + base}: {held[base].strip()!r} names no base; write - Base: <branch> "
+            "or - Base: <item>, with nothing after it"
+        )
+    for name in (body.NEEDS_ATTENTION, tracking.TASKS):
+        span = body.section(held, name)
+        if span is not None:
+            raise items.Failure(
+                f"{path}:{first + span[0]}: epc writes the {name} section; drop it, and give each "
+                f"task a section {SECTION}"
+            )
+    headings = task_headings(path, held, first)
+    if not headings:
+        raise items.Failure(f"{path}: its body holds no task section; add {SECTION}")
     names = task_repos(text)
     if len(names) > 1:
         raise items.Failure(
             f"{path}: its task ids name the repos {', '.join(names)}; a feature is one repo: "
             "split it into a file per repo"
         )
-    return Plan(str(path), title, text, branch, names[0] if names else None)
+    waits = []
+    for start, end in tasks.task_sections([TASK_ID.sub("1.", line) for line in held]).values():
+        for at, entries in fields.waits_lines(tasks.unfenced_within(held, start + 1, end)):
+            waits += [(first + start + 1 + at, entry) for entry in entries]
+    return Plan(str(path), title, with_generated(text, headings), branch, names[0], waits=waits)
+
+
+def with_siblings(plans: list[Plan]) -> list[Plan]:
+    """Gives each plan, for each branch, the earlier plan `<branch>` task <k> names:
+    the one of its own repo, else the only one of another repo.
+    Refuses a Waits for entry that is then no task id."""
+    out: list[Plan] = []
+    for plan in plans:
+        earlier = {}
+        for branch in {other.branch for other in out}:
+            found = [other for other in out if other.branch == branch]
+            own = [other for other in found if other.repo == plan.repo]
+            if own or len(found) == 1:
+                earlier[branch] = (own or found)[0]
+        for number, entry in plan.waits:
+            sibling = fields.SIBLING.fullmatch(entry)
+            if sibling and sibling[1] in earlier:
+                continue
+            if not layout.TASK.fullmatch(TASK_ID.sub("1.", entry)):
+                raise items.Failure(
+                    f"{plan.path}:{number}: the Waits for entry {entry!r} is no task id; write "
+                    f"{layout.TASK_FORM}, <repo>#N.<k> or `<branch>` task <k> of an earlier file, "
+                    "with commas between them; drop the line for a task that waits for none"
+                )
+        out.append(dataclasses.replace(plan, earlier=earlier))
+    return out
 
 
 def task_repos(text: str) -> list[str]:
@@ -112,7 +228,7 @@ def task_repos(text: str) -> list[str]:
 def placed_in(
     plans: list[Plan], names: dict[str, str | None] | None, repo: str | None, host: provider.GitHub
 ) -> list[Plan]:
-    """Places each plan in the repo its task ids name, else in repo (None: the backlog)."""
+    """Places each plan in the repo its task ids name."""
     placed = []
     for plan in plans:
         own = (
@@ -120,12 +236,7 @@ def placed_in(
             and plan.name == repo.rpartition("/")[2]
             and plan.name not in (names or {})
         )
-        if plan.name is None and repo is None:
-            raise items.Failure(
-                f"{plan.path}: its task ids name no repo; a backlog feature names its repo in them: "
-                "write <repo>#N.<k>"
-            )
-        if plan.name is None or own:
+        if own:
             where = repo
         elif names is None:
             raise items.Failure(
@@ -148,38 +259,50 @@ def placed_in(
     return placed
 
 
-def base_match(line: str) -> re.Match[str]:
-    """line must be a Base line; group 1 is what it names, as written."""
-    match = BASE_LINE.fullmatch(line)
-    assert match
-    return match
-
-
 def base_branch(text: str) -> str:
-    """text must hold a Base line."""
+    """text must hold a Base line; returns what it names, as written."""
     index = base_index(text)
     assert index is not None
-    return base_match(text.split("\n")[index]).group(1).strip("`")
+    named = fields.base_in(body.lines_of(text)[0][index])
+    assert named is not None
+    return named
 
 
 def base_index(text: str) -> int | None:
     """None without a Base line."""
     lines = body.lines_of(text)[0]
     return next(
-        (index for index in body.unfenced(lines) if BASE_LINE.fullmatch(lines[index])), None
+        (index for index in body.preamble(lines) if fields.BASE.fullmatch(lines[index])), None
     )
 
 
 def rebased(text: str, posted: dict[str, int]) -> str:
-    index = base_index(text)
-    assert index is not None
-    lines = text.split("\n")
-    match = base_match(lines[index])
-    number = posted.get(match.group(1).strip("`"))
+    number = posted.get(base_branch(text))
     if number is None:
         return text
-    lines[index] = lines[index][: match.start(1)] + f"#{number}" + lines[index][match.end(1) :]
+    lines = text.split("\n")
+    index = base_index(text)
+    assert index is not None
+    lines[index] = fields.base_line(number)
     return "\n".join(lines)
+
+
+def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], int]) -> str:
+    """Returns the body to post: each earlier plan's number fills `<branch>` task <k>
+    outside fenced blocks and a Base naming its branch in the same repo; the Epic line is added.
+    numbers: (owner/repo, branch) -> issue number."""
+    text = plan.body
+    free = set(body.unfenced(text.split("\n")))
+
+    def task_id(found: re.Match[str]) -> str:
+        earlier = plan.earlier.get(found[1])
+        number = numbers.get((earlier.repo, earlier.branch)) if earlier else None
+        if not earlier or number is None or text.count("\n", 0, found.start()) not in free:
+            return found[0]
+        return f"{earlier.name}#{number}.{found[2]}"
+
+    filled_in = fields.SIBLING.sub(task_id, text)
+    return with_epic(rebased(filled_in, same_repo(numbers, plan.repo)), epic_ref)
 
 
 def outside_spans(line: str, edit: Callable[[str], str]) -> str:
@@ -211,15 +334,10 @@ def filled(text: str, number: int, kept: str | None = None) -> str:
 def with_epic(text: str, ref: str | None) -> str:
     """Replaces or adds the Epic line ahead of the first heading; ref None drops the line."""
     lines = text.split("\n")
-    head = list(
-        itertools.takewhile(
-            lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)
-        )
-    )
-    index = next((index for index in head if EPIC_LINE.fullmatch(lines[index])), None)
+    index = next((i for i in body.preamble(lines) if fields.EPIC.fullmatch(lines[i])), None)
     if ref is None:
         return text if index is None else "\n".join(lines[:index] + lines[index + 1 :])
-    line = f"- Epic: {ref}"
+    line = fields.epic_line(ref)
     if index is None:
         return "\n".join([line, *lines])
     lines[index] = line
@@ -377,7 +495,7 @@ def posted_before(
 ) -> bool:
     if issue.title != plan.title or issue.milestone != (milestone.title if milestone else ""):
         return False
-    expected = with_epic(rebased(plan.body, same_repo(branches, plan.repo)), epic_ref)
+    expected = issue_text(plan, epic_ref, branches)
     return (
         filled(issue.body.replace("\r\n", "\n"), issue.number, plan.kept).rstrip()
         == filled(expected, issue.number, plan.kept).rstrip()
@@ -408,8 +526,7 @@ def post(
     made: provider.Details | None = None,
 ) -> list[provider.Details]:
     """Posts plans as sub-issues of place (None: the backlog), then refreshes the epic.
-    Each issue's body gains the Epic line; the issue number fills the task ids;
-    a later plan's Base naming the branch in the same repo takes `#<n>`.
+    Each issue's body is issue_text's; the issue number fills its task ids.
     A rerun completes a failed post; a failure names each step left and the rerun.
     tracking.Owned stops the post with its own message.
     Returns the issues posted."""
@@ -425,10 +542,7 @@ def post(
             issue = found.earlier.get((plan.repo, plan.branch))
             if issue is None:
                 failing = f"posting {plan.path}"
-                text = with_epic(
-                    rebased(plan.body, same_repo(branches, plan.repo)),
-                    place and short(*place, plan.repo),
-                )
+                text = issue_text(plan, place and short(*place, plan.repo), branches)
                 milestone = found.milestones[plan.repo]
                 issue = session.create_issue(
                     plan.repo,
@@ -518,9 +632,9 @@ def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: 
 
 
 def made_from(issue: provider.Details, name: str, commit: str) -> bool:
-    entries = tracking.task_entries(body.lines_of(issue.body)[0])
+    entries = tracking.task_lines(body.lines_of(issue.body)[0])
     return any(
-        entries[task][2:] == (tracking.DONE, commit)
+        entries[task][1].status == commit
         for task in (f"{name}#{issue.number}.1", f"{name}#N.1")
         if task in entries
     )
@@ -570,20 +684,30 @@ def patch_of(
         raise items.Failure(f"{pull.reference}: {error}") from None
     commit = task_commit(ws, name, pull, rerun)
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
-    made = issue if issue is not None and made_from(issue, name, commit) else None
-    if issue is not None and made is None:
-        raise items.Failure(
-            f"{pull.head} has the feature issue {issue.reference}; add the line - Closes #{issue.number} "
-            f"to {pull.reference}'s body: run `gh pr edit {pull.number} -R {pull.repo} --body-file <file>`"
-        )
     held = membership.feature_named(pull)
-    if held is not None and (made is None or key(held) != made.key):
+    if held is not None and (issue is None or key(held) != issue.key):
         issue_ref = short(*held, pull.repo)
         raise items.Failure(
             f"{pull.reference} names the feature issue {issue_ref} in its Closes line; drop its Closes line, "
             f"or reopen {issue_ref}"
         )
-    return Patch(pull, name, commit, made, decisions)
+    if issue is not None and not made_from(issue, name, commit):
+        finish = f"`{tracking.finish_command(task, pull.head, None, None)}`"
+        if not has_ref(layout.path(ws, name), f"refs/heads/{pull.head}"):
+            take = shlex.join([*add_command(ws, name, pull.head), "--take"])
+            fix = f"at the user's word run `{take}`, then {finish}"
+        else:
+            fix = f"run {finish}"
+        raise items.Failure(
+            f"{pull.head} has the feature issue {issue.reference}; {fix}, which writes "
+            f"{pull.reference}'s Closes line"
+        )
+    return Patch(pull, name, commit, issue, decisions)
+
+
+def add_command(ws: layout.Workspace, name: str, branch: str) -> list[str]:
+    repo = ["--repo", name] if len(ws.repos) > 1 else []
+    return ["epc", "worktree", "add", branch, *repo]
 
 
 def patch_owner(
@@ -597,13 +721,7 @@ def patch_owner(
     try:
         return tracking.app_bot(session)
     except provider.HostError as error:
-        add = [
-            "epc",
-            "worktree",
-            "add",
-            pull.head,
-            *(["--repo", patch.name] if len(ws.repos) > 1 else []),
-        ]
+        add = add_command(ws, patch.name, pull.head)
         print(
             f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
             f"line; run `{shlex.join(add)}` to write the line",
@@ -633,16 +751,18 @@ def patch_plan(patch: Patch) -> Plan:
         else pull.title
     )
     summary = tracking.summary(title)
+    if fields.holds_status(summary):
+        raise items.Failure(f"{pull.reference}: the title {summary!r} {tasks.STATUS_IN_TITLE}")
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
     held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
     text = "\n".join(
         [
-            f"- Base: `{pull.base}`",
+            fields.base_line(pull.base),
             "",
             f"## {tracking.TASKS}",
             "",
-            f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
+            fields.TaskLine(f"{patch.name}#N.1", summary, patch.commit).text(),
             *(["", f"## {body.DECISIONS}", "", *held] if held else []),
             "",
         ]
@@ -662,12 +782,10 @@ def patch_plan(patch: Patch) -> Plan:
 
 def epic_held(issue: provider.Details) -> tuple[str, int] | None:
     lines = body.lines_of(issue.body)[0]
-    for index in itertools.takewhile(
-        lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)
-    ):
-        match = epic.PULL_EPIC_LINE.fullmatch(lines[index])
-        if match:
-            return membership.reference(match.group(1), issue.repo)
+    for index in body.preamble(lines):
+        named = fields.epic_in(lines[index])
+        if named:
+            return membership.reference(named, issue.repo)
     return None
 
 
@@ -713,11 +831,11 @@ def made_place(
 def pull_lines(text: str, number: int, epic_lines: list[str]) -> str:
     """Returns the PR body opening with `- Closes #<number>`,
     with epic_lines replacing the Epic line and the Decisions dropped."""
-    text = tracking.with_line(text, membership.CLOSES_LINE, f"- Closes #{number}", first=True)
+    text = tracking.with_line(text, fields.CLOSES, fields.closes_line(number), first=True)
     lines, newline = body.lines_of(text)
-    top = len(list(itertools.takewhile(lambda line: tracking.TOP_ITEM.match(line), lines)))
-    kept = [line for line in lines[:top] if not epic.PULL_EPIC_LINE.fullmatch(line)]
-    return without_decisions(newline.join(kept[:1] + epic_lines + kept[1:] + lines[top:]))
+    held = {index for index in body.preamble(lines) if fields.EPIC.fullmatch(lines[index])}
+    kept = [line for index, line in enumerate(lines) if index not in held]
+    return without_decisions(newline.join(kept[:1] + epic_lines + kept[1:]))
 
 
 def moved(
@@ -860,7 +978,8 @@ def main(
     ]
     try:
         if pull is None:
-            plans = placed_in([read_file(path) for path in files], names, place and place[0], host)
+            read = [read_file(path) for path in files]
+            plans = with_siblings(placed_in(read, names, place and place[0], host))
             session = provider.session_of(host)
             if root is not None:
                 check_patches(session, config.load_workspace(root), names, plans, head)
@@ -936,15 +1055,13 @@ def feature_of(
 
 def base_key(session: provider.Session, issue: provider.Details) -> tuple[str, int] | None:
     """Returns None for a base branch or no Base line."""
-    index = base_index(issue.body)
-    if index is None:
+    if base_index(issue.body) is None:
         return None
-    line = body.lines_of(issue.body)[0][index]
-    text = base_match(line).group(1)
+    text = base_branch(issue.body)
     ref = membership.reference(text, issue.repo)
     if ref is not None:
         return key(ref)
-    found = tracking.Issues(session, [issue.repo]).feature(text.strip("`"), issue.repo)
+    found = tracking.Issues(session, [issue.repo]).feature(text, issue.repo)
     return found.key if found else None
 
 
@@ -972,13 +1089,11 @@ def dependents_of(
     in the sub-issue order of the issue's epic, the rest after."""
     found = []
     for other in tracking.Issues(session, [issue.repo]).features():
-        index = base_index(other.body)
-        if other.key == issue.key or index is None:
+        if other.key == issue.key or base_index(other.body) is None:
             continue
-        line = body.lines_of(other.body)[0][index]
-        text = base_match(line).group(1)
+        text = base_branch(other.body)
         ref = membership.reference(text, other.repo)
-        if (key(ref) == issue.key) if ref else text.strip("`") == branch:
+        if (key(ref) == issue.key) if ref else text == branch:
             found.append(other)
     if found:
         held = epics_held(session, issue)
@@ -1114,9 +1229,9 @@ def moved_body(text: str, epic_ref: str | None, base: str | None) -> str:
     text = with_epic("\n".join(lines), epic_ref)
     index = base_index(text)
     if base is not None and (index is None or base_branch(text) != base):
-        line = f"- Base: `{base}`"
+        line = fields.base_line(base)
         if index is None:
-            text = tracking.with_line(text, BASE_LINE, line)
+            text = tracking.with_line(text, fields.BASE, line)
         else:
             held = text.split("\n")
             held[index] = line

@@ -1,0 +1,196 @@
+"""The form of each line `epc` reads back from a host body."""
+
+from __future__ import annotations
+
+import re
+
+# A task line's rank, which its status gives.
+PLANNED, STARTED, DONE, CANCELLED = range(4)
+PLANNED_STATUS = "Planned"
+BLOCKED = "Blocked by "
+CANCELLED_WORD = "Cancelled"
+COMMIT = "[0-9a-f]{12}"
+OPENINGS = f"In progress|Review [0-9]+|{BLOCKED}"
+
+# A task line: task name up to a space or colon, rest.
+BOXED = re.compile(r"- \[[ xX]\] ([^\s:]+)(.*)")
+# A struck task line: task name, title, status.
+STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
+# A title may hold `: `, and so may a note after a started status, which is read first.
+EXACT = re.compile(rf"(.*): +({PLANNED_STATUS}|{COMMIT})")
+NOTED = re.compile(rf"(.*): +((?:{OPENINGS}).*)")
+HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s.*)?")
+
+
+def started_status(task_branch: str) -> str:
+    return f"In progress (`{task_branch}`)"
+
+
+def review_status(number: int, task_branch: str) -> str:
+    return f"Review {number} (`{task_branch}`)"
+
+
+def blocked_status(item: str) -> str:
+    return BLOCKED + item
+
+
+def cancelled_status(reason: str) -> str:
+    return f"{CANCELLED_WORD}: {reason}"
+
+
+class TaskLine:
+    def __init__(self, task: str, title: str, status: str) -> None:
+        self.task, self.title, self.status = task, title, status
+
+    @property
+    def rank(self) -> int:
+        if re.fullmatch(COMMIT, self.status):
+            return DONE
+        if re.match(OPENINGS, self.status):
+            return STARTED
+        return CANCELLED if self.status.startswith(CANCELLED_WORD) else PLANNED
+
+    @property
+    def blocked(self) -> bool:
+        return self.status.startswith(BLOCKED)
+
+    def text(self) -> str:
+        named = f"{self.task} {self.title}" if self.title else self.task
+        if self.rank == CANCELLED:
+            return f"- ~~{named}~~: {self.status}"
+        return f"- [{'x' if self.rank == DONE else ' '}] {named}: {self.status}"
+
+
+def title_status(rest: str) -> tuple[str, str]:
+    """rest: a task line past its task name."""
+    if rest.startswith(":"):
+        return "", rest[1:].strip()
+    held = rest.strip()
+    found = NOTED.fullmatch(held) or EXACT.fullmatch(held)
+    if found:
+        return found[1], found[2]
+    title, colon, status = held.rpartition(": ")
+    return (title, status.strip()) if colon else (held, "")
+
+
+def task_line(line: str) -> TaskLine | None:
+    """Reads a line without its trailing space.
+    The box is not read: a boxed line that is neither started nor finished is Planned.
+    A struck line's status opens with Cancelled, whatever the line holds."""
+    struck = STRUCK.fullmatch(line)
+    if struck:
+        task, title, status = (part.strip() for part in struck.groups())
+        if not status.startswith(CANCELLED_WORD):
+            status = cancelled_status(status) if status else CANCELLED_WORD
+        return TaskLine(task, title, status)
+    boxed = BOXED.fullmatch(line)
+    if not boxed:
+        return None
+    found = TaskLine(boxed[1], *title_status(boxed[2]))
+    if found.rank not in (STARTED, DONE):
+        found.status = PLANNED_STATUS
+    return found
+
+
+def holds_status(title: str) -> bool:
+    """Whether a Planned line of the title reads back with another title or status."""
+    found = task_line(TaskLine("repo#1.1", title, PLANNED_STATUS).text())
+    return found is None or (found.title, found.status) != (title, PLANNED_STATUS)
+
+
+def heading(task: str, title: str) -> str:
+    return f"## {task} {title}"
+
+
+def heading_task(line: str) -> str | None:
+    """Returns the task a section's heading names."""
+    found = HEADING.fullmatch(line)
+    return found[1] if found else None
+
+
+# A Waits for: a list item at the left margin, in any case, marker or bold.
+WAITS = re.compile(r"(?:[-*+]|\d+[.)])\s+[*_]*Waits for[*_]*\s*:[*_]*(.*)", re.IGNORECASE)
+
+
+def waits_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
+    """Returns (line index, entries) of each Waits for in a section's lines, unchecked,
+    an empty entry too.
+    The caller blanks fenced lines."""
+    out: list[tuple[int, list[str]]] = []
+    for index, line in enumerate(lines):
+        found = WAITS.fullmatch(line)
+        if not found:
+            continue
+        value = [found[1]]
+        for further in lines[index + 1 :]:
+            if not (further[:1].isspace() and further.strip()):
+                break
+            value.append(further.strip())
+        out.append((index, [entry.strip() for entry in " ".join(value).split(",")]))
+    return out
+
+
+def waits_for(lines: list[str]) -> list[str]:
+    """Returns the entries of waits_lines."""
+    return [entry for _, entries in waits_lines(lines) for entry in entries]
+
+
+# A feature file's task of an earlier file: its branch in backticks, then the task's number.
+SIBLING = re.compile(r"`([^`\s]+)`\s+task\s+([0-9]+)\b(?!\.[0-9])")
+
+
+# Header lines, read ahead of a body's first heading (body.preamble).
+OWNER = re.compile(r"-\s+Owner:\s*`([^`\s]+)`\s*")
+# A value outside its form is read whole, so its reader names it as no branch.
+BASE = re.compile(r"-\s+Base:\s*(.*?)\s*")
+# The form of a Base value a feature file holds.
+BRANCH_OR_ITEM = re.compile(r"(?:[\w.-]+/[\w.-]+)?#[0-9]+|[\w./+@-]*\w")
+EPIC = re.compile(r"-\s+Epic:\s*(\S+)\s*")
+# A PR body's first line.
+CLOSES = re.compile(r"- Closes (#[0-9]+)\s*")
+# A line anywhere in a milestone's description.
+MILESTONE_EPIC = re.compile(r"Epic:\s*(\S+)\s*")
+
+
+def value_of(pattern: re.Pattern[str], line: str) -> str | None:
+    found = pattern.fullmatch(line)
+    return found[1] if found else None
+
+
+def owner_line(owner: str) -> str:
+    return f"- Owner: `{owner}`"
+
+
+def owner_in(line: str) -> str | None:
+    return value_of(OWNER, line)
+
+
+def base_line(named: str | int) -> str:
+    """named: a feature issue's number, else a branch."""
+    return f"- Base: #{named}" if isinstance(named, int) else f"- Base: `{named}`"
+
+
+def base_in(line: str) -> str | None:
+    """Returns the branch or item as written, without the backticks around the value."""
+    value = value_of(BASE, line)
+    return None if value is None else re.sub(r"^`([^`]*)`$", r"\1", value)
+
+
+def closes_line(number: int) -> str:
+    return f"- Closes #{number}"
+
+
+def closes_in(line: str) -> str | None:
+    return value_of(CLOSES, line)
+
+
+def epic_line(item: str) -> str:
+    return f"- Epic: {item}"
+
+
+def epic_in(line: str) -> str | None:
+    return value_of(EPIC, line)
+
+
+def milestone_epic_in(line: str) -> str | None:
+    return value_of(MILESTONE_EPIC, line)

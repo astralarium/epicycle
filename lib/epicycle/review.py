@@ -21,6 +21,7 @@ from . import check
 from . import config
 from . import conflicts
 from . import epic
+from . import fields
 from . import items
 from . import layout
 from . import membership
@@ -650,8 +651,8 @@ def finished(review: Review) -> bool:
                 review.holder.reference,
                 review.task,
                 review.fix,
-            )[2]
-            == tracking.DONE
+            )[1].rank
+            == fields.DONE
         )
     except ValueError as error:
         raise Failure(str(error)) from None
@@ -1127,7 +1128,7 @@ def recorded(
     )
     if review.task:
         assert review.branch is not None
-        status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
+        status = fields.review_status(len(rounds), task_branch(review.branch, review.task))
         tasks.write(
             review.session,
             review.holder,

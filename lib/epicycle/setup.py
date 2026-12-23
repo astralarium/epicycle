@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -27,6 +26,7 @@ from . import agent
 from . import body
 from . import config
 from . import environment
+from . import fields
 from . import harness
 from . import launcher
 from . import layout
@@ -87,15 +87,7 @@ PLAN_COMMAND = "the `epc setup --apply` command below"
 
 ISSUE_TITLE = f"`{FEATURE}`: adopt the epicycle workflow"
 TASK_TITLE = "Adopt the epicycle workflow"
-TASK_LINE = re.compile(
-    r"\s*[-*+]\s+(?:\[[ xX]\]\s+(?P<task>\S+)\s+"
-    + TASK_TITLE
-    + r"|~~(?P<struck>\S+)\s+"
-    + TASK_TITLE
-    + r"~~):\s*(?P<status>.*)"
-)
-CANCELLED = "Cancelled: "
-ENDED = CANCELLED + "adoption ended"
+ENDED = fields.cancelled_status("adoption ended")
 NOT_PLANNED = "not planned"
 # The issue type of the adoption issue, where the host offers it.
 ISSUE_TYPE = "Feature"
@@ -518,11 +510,9 @@ def web_url(details: provider.Details) -> str:
 def adoption_task(text: str) -> tuple[str | None, str]:
     """(task id, status) of the adoption task's line of an adoption issue's body,
     a struck line included; (None, "") without one."""
-    lines = body.lines_of(text)[0]
-    for line in (lines[index] for index in body.unfenced(lines)):
-        match = TASK_LINE.fullmatch(line)
-        if match:
-            return match["task"] or match["struck"], match["status"].strip()
+    for task, (_, line) in tracking.task_lines(body.lines_of(text)[0]).items():
+        if line.title == TASK_TITLE:
+            return task, line.status
     return None, ""
 
 
@@ -542,7 +532,7 @@ class Adoption:
 
     @property
     def ended(self) -> bool:
-        return self.status.startswith(CANCELLED)
+        return self.status.startswith(fields.CANCELLED_WORD)
 
 
 @dataclass
@@ -1715,7 +1705,7 @@ def adoption_body(text: str, number: int, name: str) -> str:
     holding the Planned line of its adoption task <name>#<number>.1 where it lacks one."""
     if adoption_task(text)[0] is not None:
         return text
-    return tracking.put(text, f"{name}#{number}.1", tracking.PLANNED, "Planned", title=TASK_TITLE)
+    return tracking.put(text, f"{name}#{number}.1", fields.PLANNED_STATUS, title=TASK_TITLE)
 
 
 def open_adoption(repos: list[Repo], session: provider.Session) -> None:
@@ -2023,9 +2013,9 @@ def ended_body(text: str, name: str) -> str:
     """text, an adoption issue's body, the line of each task whose id names name struck as ENDED,
     a cancelled task's aside."""
     lines, newline = body.lines_of(text)
-    for task, (index, title, rank) in tracking.task_lines(lines).items():
-        if tracking.of_repo(task, name) and rank != tracking.CANCELLED:
-            lines[index] = tracking.render(task, title, tracking.CANCELLED, ENDED)
+    for task, (index, line) in tracking.task_lines(lines).items():
+        if tracking.of_repo(task, name) and line.rank != fields.CANCELLED:
+            lines[index] = fields.TaskLine(task, line.title, ENDED).text()
     return newline.join(lines)
 
 
@@ -2034,8 +2024,8 @@ def ended_fixes(text: str, name: str, adopted: str | None) -> list[str]:
     each task whose id names name besides adopted, the adoption's task, a cancelled task's aside."""
     return [
         task
-        for task, (_, _, rank) in tracking.task_lines(body.lines_of(text)[0]).items()
-        if tracking.of_repo(task, name) and task != adopted and rank != tracking.CANCELLED
+        for task, (_, line) in tracking.task_lines(body.lines_of(text)[0]).items()
+        if tracking.of_repo(task, name) and task != adopted and line.rank != fields.CANCELLED
     ]
 
 

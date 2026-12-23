@@ -29,6 +29,23 @@ REPO = "owner/repo"
 OTHER = "owner/other"
 EPIC = f"{REPO}#33"
 MARK = "<!-- epc-lists -->"
+BASE = "- Base: `main`"
+
+
+def section(task: str = "repo#N.1", title: str = "The first") -> str:
+    return f"## {task} {title}\n"
+
+
+def written(*lines: str) -> str:
+    """The sections epc writes into a body, given its task lines."""
+    held = "".join(f"{line}\n" for line in lines)
+    return f"## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\n{held}\n"
+
+
+def one_task(number: int = 34, head: str = f"- Epic: #33\n{BASE}", repo: str = "repo") -> str:
+    """The body posted for a file holding section()."""
+    task = f"{repo}#{number}.1"
+    return f"{head}\n\n{written(f'- [ ] {task} The first: Planned')}## {task} The first\n"
 
 
 class PlanAddTest(unittest.TestCase):
@@ -85,8 +102,8 @@ class PlanAddTest(unittest.TestCase):
         self,
         name: str,
         title: str,
-        base: str | None = "- Base: `main`",
-        rest: str = "## Tasks\n\n- [ ] N.1 The first: Planned\n",
+        base: str | None = BASE,
+        rest: str = section(),
     ) -> str:
         text = f"{title}\n\n" + (f"{base}\n\n" if base else "") + rest
         (self.scratch / name).write_text(text)
@@ -111,10 +128,7 @@ class PlanAddTest(unittest.TestCase):
         out = self.post(*files).stdout
         self.assertEqual(self.entry(34)["title"], "`feat/b`: the second")
         self.assertEqual(self.entry(35)["title"], "`feat/a`: the first")
-        self.assertEqual(
-            self.entry(34)["body"],
-            "- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [ ] 34.1 The first: Planned\n",
-        )
+        self.assertEqual(self.entry(34)["body"], one_task())
         self.assertIn(f"{REPO}#34 posted: `feat/b`: the second", out)
 
     def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(
@@ -122,15 +136,10 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         decisions = (
             "## Decisions\n\n- **one.** An outcome.\n  - Reason: why.\n  - Evidence: [a source](https://example.com/a)\n"
-            "  - Alternatives: other, since it costs more.\n- **Depends on.** No open feature.\n"
+            "  - Alternatives: other, since it costs more.\n"
+            "- **Depends on.** `feat/later` task 1 builds on this one.\n"
         )
-        self.post(
-            self.file(
-                "a.md",
-                "`feat/a`: one",
-                rest="## Tasks\n\n- [ ] N.1 The first: Planned\n\n" + decisions,
-            )
-        )
+        self.post(self.file("a.md", "`feat/a`: one", rest=f"{decisions}\n{section()}"))
         self.assertIn(decisions, self.entry(34)["body"])
 
     def test_epc_plan_add_puts_each_issue_in_the_milestone_naming_the_epic_as_the_epics_last_sub_issue(
@@ -213,7 +222,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_before_with_backlog_a_file_with_pr_and_neither_naming_its_usage(
         self,
     ) -> None:
-        self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n")
+        self.file("a.md", "`feat/a`: one", rest=section())
         for args, said in (
             (
                 ("--backlog", "--before", "13", "a.md"),
@@ -243,7 +252,7 @@ class PlanAddTest(unittest.TestCase):
 
     def test_epc_plan_add_refuses_an_empty_before_in_one_line_posting_nothing(self) -> None:
         self.spawned = True
-        self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n")
+        self.file("a.md", "`feat/a`: one", rest=section())
         run = self.epc("plan", "add", EPIC, "--before", "", "a.md", ok=False)
         self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
         self.assertIn("--before is empty", run.stderr)
@@ -252,14 +261,10 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_backlog_posts_with_no_epic_line_milestone_or_sub_issue_status_backlog(
         self,
     ) -> None:
-        rest = "## Tasks\n\n- [ ] repo#N.1 The first: Planned\n"
         out = self.backlog(
-            self.file("a.md", "`feat/a`: one", base="- Epic: #<n>\n- Base: `main`", rest=rest)
+            self.file("a.md", "`feat/a`: one", base="- Epic: #<n>\n- Base: `main`")
         ).stdout
-        self.assertEqual(
-            self.entry(34)["body"],
-            "- Base: `main`\n\n## Tasks\n\n- [ ] repo#34.1 The first: Planned\n",
-        )
+        self.assertEqual(self.entry(34)["body"], one_task(head=BASE))
         self.assertIsNone(self.entry(34)["milestone"])
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
         self.assertEqual(self.subs(), [12, 13])
@@ -270,34 +275,22 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         self.host.server.status_refused.add(f"/repos/{REPO}/issues/34")
-        out = self.backlog(
-            self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n")
-        ).stdout
+        out = self.backlog(self.file("a.md", "`feat/a`: one", rest=section())).stdout
         self.assertIn(f"{REPO}#34: its status Backlog went unwritten: 422 ", out)
         self.assertIn("; run `epc plan add --backlog a.md` again\n", out)
-
-    def test_epc_plan_add_backlog_refuses_a_file_whose_task_ids_name_no_repo(self) -> None:
-        run = self.backlog(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(
-            run,
-            "a.md: its task ids name no repo; a backlog feature names its repo in them: "
-            "write <repo>#N.<k>",
-        )
 
     def test_epc_plan_add_backlog_rerun_completes_a_file_posted_before_its_open_issue_holding_no_milestone(
         self,
     ) -> None:
         self.host.refuse(f"/repos/{REPO}/issues/34")
-        args = (self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n"),)
+        args = (self.file("a.md", "`feat/a`: one", rest=section()),)
         run = self.backlog(*args, ok=False)
         self.assertIn(f"{REPO}#34: its task ids failed: ", run.stderr)
         self.assertIn("; run `epc plan add --backlog a.md` again\n", run.stderr)
         self.host.refuse(f"/repos/{REPO}/issues/34", None)
         self.backlog(*args)
         self.assertEqual(len(self.issue_posts()), 1)
-        self.assertEqual(
-            self.entry(34)["body"], "- Base: `main`\n\n- [ ] repo#34.1 The first: Planned\n"
-        )
+        self.assertEqual(self.entry(34)["body"], one_task(head=BASE))
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
 
     def test_epc_plan_add_refuses_a_file_whose_title_holds_no_branch_posting_nothing(self) -> None:
@@ -317,35 +310,41 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_writes_each_issues_number_into_its_bodys_task_ids_in_place_of_n(
         self,
     ) -> None:
-        rest = "## Tasks\n\n- [ ] N.1 One: Planned\n- [ ] N.2 Two: Planned\n\n## N.1 One\n\nSee N.2; keep FN.1 and N.x.\n"
+        rest = (
+            "## repo#N.1 One\n\nSee repo#N.2; keep FN.1 and N.x.\n\n"
+            "### After repo#N.2 lands\n\n## repo#N.2 Two\n"
+        )
         self.post(self.file("a.md", "`feat/a`: one", rest=rest))
         self.assertEqual(
             self.entry(34)["body"],
-            "- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [ ] 34.1 One: Planned\n- [ ] 34.2 Two: Planned\n\n"
-            "## 34.1 One\n\nSee 34.2; keep FN.1 and N.x.\n",
+            "- Epic: #33\n- Base: `main`\n\n"
+            + written("- [ ] repo#34.1 One: Planned", "- [ ] repo#34.2 Two: Planned")
+            + "## repo#34.1 One\n\nSee repo#34.2; keep FN.1 and N.x.\n\n"
+            "### After repo#34.2 lands\n\n## repo#34.2 Two\n",
         )
 
     def test_epc_plan_add_leaves_an_n_k_inside_a_code_span_or_a_fenced_block_as_written(
         self,
     ) -> None:
         rest = (
-            "## N.1 One\n\nRun `N.1` and ``a ` N.2``, then N.3 and `N.4\n\n"
+            "## repo#N.1 One\n\nRun `N.1` and ``a ` N.2``, then N.3 and `N.4\n\n"
             "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\nN.8\n"
         )
         self.post(self.file("a.md", "`feat/a`: one", rest=rest))
-        self.assertEqual(
+        self.assertTrue(
+            self.entry(34)["body"].endswith(
+                "## repo#34.1 One\n\nRun `N.1` and ``a ` N.2``, then 34.3 and `34.4\n\n"
+                "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n34.8\n"
+            ),
             self.entry(34)["body"],
-            "- Epic: #33\n- Base: `main`\n\n## 34.1 One\n\nRun `N.1` and ``a ` N.2``, then 34.3 and `34.4\n\n"
-            "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n34.8\n",
         )
 
     def test_epc_plan_add_writes_each_features_epic_line(self) -> None:
         self.post(
             self.file("a.md", "`feat/a`: one", base="- Epic: #<n>\n- Base: `main`"),
             self.file("b.md", "`feat/b`: two"),
-            self.file("c.md", "`feat/c`: three", base="Epic: #<n>\n- Base: `main`"),
         )
-        for number in (34, 35, 36):
+        for number in (34, 35):
             with self.subTest(number=number):
                 self.assertEqual(
                     self.entry(number)["body"].splitlines()[:2], ["- Epic: #33", "- Base: `main`"]
@@ -357,12 +356,10 @@ class PlanAddTest(unittest.TestCase):
         self.post(
             self.file("a.md", "`feat/a`: one"),
             self.file("b.md", "`feat/b`: two", base="- Base: `feat/a`"),
-            self.file("c.md", "`feat/c`: three", base="- Base: feat/b (merge order)"),
+            self.file("c.md", "`feat/c`: three", base="- Base: feat/b"),
         )
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
-        self.assertTrue(
-            self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35 (merge order)\n")
-        )
+        self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
 
     def test_epc_plan_add_refreshes_the_epics_lists(self) -> None:
         out = self.post(self.file("a.md", "`feat/a`: one")).stdout
@@ -490,7 +487,7 @@ class PlanAddTest(unittest.TestCase):
             f"files left b.md; run `epc plan add 33 a.md b.md` again\n",
             run.stderr,
         )
-        self.assertEqual(self.entry(34)["body"].splitlines()[-1], "- [ ] 34.1 The first: Planned")
+        self.assertEqual(self.entry(34)["body"], one_task())
         self.assertEqual(len(self.issue_posts()), 1)
 
     def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_outside_the_core_trust_level_or_a_pr(
@@ -547,16 +544,9 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         self.other_repo()
-        out = self.post(
-            self.file(
-                "a.md", "`feat/a`: one", rest="## Tasks\n\n- [ ] other#N.1 The first: Planned\n"
-            )
-        ).stdout
+        out = self.post(self.file("a.md", "`feat/a`: one", rest=section("other#N.1"))).stdout
         entry = self.host.issues[OTHER][1]
-        self.assertEqual(
-            entry["body"],
-            f"- Epic: {EPIC}\n- Base: `main`\n\n## Tasks\n\n- [ ] other#1.1 The first: Planned\n",
-        )
+        self.assertEqual(entry["body"], one_task(1, f"- Epic: {EPIC}\n{BASE}", "other"))
         self.assertEqual(entry["milestone"], {"title": "Other 01", "number": 5})
         self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 12), (REPO, 13), (OTHER, 1)])
         self.assertEqual(self.issue_posts(), [])
@@ -566,7 +556,7 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         self.other_repo()
-        rest = "## Tasks\n\n- [ ] other#N.1 The first: Planned\n"
+        rest = section("other#N.1")
         self.post(
             self.file("a.md", "`feat/a`: one", rest=rest),
             self.file("b.md", "`feat/b`: two", base="- Base: `feat/a`", rest=rest),
@@ -580,7 +570,7 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         self.other_repo()
         run = self.post(
-            self.file("a.md", "`feat/a`: one", rest="- [ ] other#N.1 The first: Planned\n"),
+            self.file("a.md", "`feat/a`: one", rest=section("other#N.1")),
             self.file("c.md", "`feat/c`: three", base="- Base: `feat/a`"),
             ok=False,
         )
@@ -595,18 +585,15 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         (self.scratch / "epicycle.json").unlink()
-        self.post(self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n"))
-        self.assertEqual(
-            self.entry(34)["body"],
-            "- Epic: #33\n- Base: `main`\n\n- [ ] repo#34.1 The first: Planned\n",
-        )
+        self.post(self.file("a.md", "`feat/a`: one"))
+        self.assertEqual(self.entry(34)["body"], one_task())
 
     def test_epc_plan_add_outside_a_workspace_refuses_a_file_naming_another_repo_posting_nothing(
         self,
     ) -> None:
         (self.scratch / "epicycle.json").unlink()
         run = self.post(
-            self.file("a.md", "`feat/a`: one", rest="- [ ] other#N.1 The first: Planned\n"),
+            self.file("a.md", "`feat/a`: one", rest=section("other#N.1")),
             ok=False,
         )
         self.assert_refused(run, "a.md", "run `epc plan add` inside the workspace holding other")
@@ -617,7 +604,7 @@ class PlanAddTest(unittest.TestCase):
         self.other_repo(milestone=False)
         run = self.post(
             self.file("a.md", "`feat/a`: one"),
-            self.file("b.md", "`feat/b`: two", rest="- [ ] other#N.1 The first: Planned\n"),
+            self.file("b.md", "`feat/b`: two", rest=section("other#N.1")),
             ok=False,
         )
         self.assert_refused(
@@ -643,7 +630,7 @@ class PlanAddTest(unittest.TestCase):
         )
         run = self.post(
             self.file("a.md", "`feat/a`: one"),
-            self.file("b.md", "`feat/b`: two", rest="- [ ] other#N.1 The first: Planned\n"),
+            self.file("b.md", "`feat/b`: two", rest=section("other#N.1")),
             ok=False,
         )
         self.assert_refused(
@@ -658,7 +645,7 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         run = self.post(
             self.file("a.md", "`feat/a`: one"),
-            self.file("b.md", "`feat/b`: two", rest="- [ ] missing#N.1 The first: Planned\n"),
+            self.file("b.md", "`feat/b`: two", rest=section("missing#N.1")),
             ok=False,
         )
         self.assert_refused(run, "b.md", "missing", "the workspace lacks")
@@ -668,32 +655,172 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         self.other_repo()
         run = self.post(
-            self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 One\n- [ ] other#N.2 Two\n"),
+            self.file("a.md", "`feat/a`: one", rest=section() + section("other#N.2")),
             ok=False,
         )
         self.assert_refused(run, "a.md", "other, repo", "a feature is one repo")
         self.assertNotIn(OTHER, self.host.issues)
 
-    def test_a_feature_file_filled_from_the_feature_template_posts_through_epc_plan_add_its_task_line_planned(
+    def test_a_feature_file_filled_from_the_feature_template_posts_with_needs_attention_and_a_planned_line_for_each_task_section(
         self,
     ) -> None:
-        text = (ROOT / "skills" / "plan" / "templates" / "feature.md.tmpl").read_text(
+        template = (ROOT / "skills" / "plan" / "templates" / "feature.md.tmpl").read_text(
             encoding="utf-8"
         )
-        text = text.replace("- Base: #<n> or <branch>", "- Base: `main`").replace("<repo>", "repo")
-        text = text.replace("<title>", "The first")
+        head, task = template.split("## <repo>#N.1 <title>")
+        task = "## <repo>#N.1 <title>" + task
+        filled = "".join(
+            task.replace("N.1", f"N.{number}")
+            .replace("<title>", title)
+            .replace("<task id>, `<branch>` task <k>", waits)
+            for number, title, waits in ((2, "`epc` second", "<repo>#N.1"), (1, "First", "lib#1.1"))
+        )
+        text = (head + filled).replace("#<n> or <branch>", "`main`").replace("<repo>", "repo")
         (self.scratch / "a.md").write_text("`feat/a`: one\n\n" + text)
         self.post("a.md")
         posted = self.entry(34)["body"]
-        self.assertTrue(posted.startswith("- Epic: #33\n- Base: `main`\n"))
-        self.assertEqual(
-            {
-                task: (title, rank)
-                for task, (_, title, rank) in tracking.task_lines(posted.split("\n")).items()
-            },
-            {"repo#34.1": ("The first", tracking.PLANNED)},
+        self.assertTrue(
+            posted.startswith(
+                "- Epic: #33\n- Base: `main`\n\n"
+                + written("- [ ] repo#34.2 `epc` second: Planned", "- [ ] repo#34.1 First: Planned")
+                + "## Decisions\n"
+            ),
+            posted,
         )
-        self.assertIsNone(body.pending(posted))
+        self.assertIn("- **Waits for**: repo#34.1\n", posted)
+        self.assertEqual(list(tracking.task_lines(posted.split("\n"))), ["repo#34.2", "repo#34.1"])
+        self.assertFalse(body.pending(posted))
+
+    def test_epc_plan_add_refuses_a_file_outside_the_form_naming_its_line_posting_neither_file(
+        self,
+    ) -> None:
+        good = section()
+        waits = f"{good}\n- **Waits for**: "
+        # Body after the Base line, which is the file's line 3; the line refused; a value named.
+        for rest, line, said in (
+            ("## Decisions\n", None, "no task section"),
+            (f"## Tasks\n\n{good}", 5, "Tasks section"),
+            (f"## Needs attention\n\n{good}", 5, "Needs attention section"),
+            (f"{good}## repo#12.2 Two\n", 6, "## repo#12.2 Two"),
+            (f"{good}## N.2 Two\n", 6, "## N.2 Two"),
+            (f"{good}### repo#N.2 Two\n", 6, "### repo#N.2 Two"),
+            (f"{good}## repo#N.2: Two\n", 6, "## repo#N.2: Two"),
+            (f"{good}## repo#N.2\n", 6, "## repo#N.2"),
+            (f"{good}   ## repo#N.2 Two\n", 6, "## repo#N.2 Two"),
+            (f"{good}## `repo#N.2` Two\n", 6, "## `repo#N.2` Two"),
+            (f"{good}{good}", 6, "repo#N.1"),
+            (f"{good}## repo#N.2 Two: Blocked by x\n", 6, "'Two: Blocked by x'"),
+            (f"{waits}none\n", 7, "'none'"),
+            (f"{waits}N.1\n", 7, "'N.1'"),
+            (f"{waits}repo#N.1 repo#N.2\n", 7, "'repo#N.1 repo#N.2'"),
+            (f"{waits}repo#12.1,\n  lib\n", 7, "'lib'"),
+        ):
+            with self.subTest(said=said):
+                run = self.post(
+                    self.file("a.md", "`feat/a`: one"),
+                    self.file("b.md", "`feat/b`: two", rest=rest),
+                    ok=False,
+                )
+                self.assert_refused(run, f"b.md:{line}: " if line else "b.md: ", said)
+
+    def test_epc_plan_add_refuses_a_base_line_outside_its_form_posting_neither_file(
+        self,
+    ) -> None:
+        for base in (
+            "- Base: main, after #12",
+            "- Base: #<n> or <branch>",
+            "- Base:",
+            "- Base: #12.",
+            "- Base: **main**",
+        ):
+            with self.subTest(base=base):
+                run = self.post(
+                    self.file("a.md", "`feat/a`: one"),
+                    self.file("b.md", "`feat/b`: two", base=base),
+                    ok=False,
+                )
+                self.assert_refused(run, "b.md:3: ", repr(base), "- Base: <branch>")
+
+    def test_epc_plan_add_writes_the_id_of_a_task_of_an_earlier_file_in_its_own_repo_else_another(
+        self,
+    ) -> None:
+        self.other_repo()
+        rest = (
+            section("other#N.1")
+            + "\n- **Waits for**: `feat/a` task 2, `feat/b`\n  task 1\n\n"
+            + "`feat/later` task 1\n\n```\n`feat/a` task 1\n```\n"
+        )
+        self.post(
+            self.file("a.md", "`feat/a`: one"),
+            self.file("b.md", "`feat/b`: two", rest=section("other#N.1")),
+            self.file("c.md", "`feat/a`: there", rest=section("other#N.1")),
+            self.file("d.md", "`feat/d`: four", rest=rest),
+        )
+        self.assertTrue(
+            self.host.issues[OTHER][3]["body"].endswith(
+                "- **Waits for**: other#2.2, other#1.1\n\n"
+                "`feat/later` task 1\n\n```\n`feat/a` task 1\n```\n"
+            ),
+            self.host.issues[OTHER][3]["body"],
+        )
+        self.post(
+            self.file("e.md", "`feat/e`: five"),
+            self.file(
+                "f.md",
+                "`feat/f`: six",
+                rest=section("other#N.1") + "\n- **Waits for**: `feat/e` task 1\n",
+            ),
+        )
+        self.assertTrue(self.host.issues[OTHER][4]["body"].endswith("- **Waits for**: repo#35.1\n"))
+
+    def test_epc_plan_add_refuses_a_waits_for_naming_a_branch_no_earlier_file_is_titled_for(
+        self,
+    ) -> None:
+        rest = section() + "\n- **Waits for**: `feat/b` task 1\n"
+        run = self.post(
+            self.file("a.md", "`feat/a`: one", rest=rest),
+            self.file("b.md", "`feat/b`: two"),
+            ok=False,
+        )
+        self.assert_refused(run, "a.md:7: ", "`feat/b` task 1")
+        with self.subTest("two other repos hold the branch"):
+            self.other_repo()
+            config = self.scratch / "epicycle.json"
+            data = json.loads(config.read_text())
+            data["repos"]["third"] = {"remotes": {"origin": "https://github.com/owner/third.git"}}
+            config.write_text(json.dumps(data))
+            self.host.repo("owner/third")
+            self.host.permission("owner/third", "alice", "write")
+            self.host.milestone("owner/third", 6, "Third 01", f"Epic: {EPIC}")
+            waits = section("third#N.1") + "\n- **Waits for**: `feat/a` task 1\n"
+            run = self.post(
+                self.file("c.md", "`feat/a`: here"),
+                self.file("d.md", "`feat/a`: there", rest=section("other#N.1")),
+                self.file("e.md", "`feat/e`: third", rest=waits),
+                ok=False,
+            )
+            self.assert_refused(run, "e.md:7: ", "`feat/a` task 1")
+
+    def test_a_rerun_after_a_failed_post_posts_no_issue_twice_and_writes_the_ids_left(
+        self,
+    ) -> None:
+        self.host.refuse(f"/repos/{REPO}/issues/35")
+        rest = section() + "\n- **Waits for**: `feat/a` task 1\n"
+        args = (
+            self.file("a.md", "`feat/a`: one"),
+            self.file("b.md", "`feat/b`: two", rest=rest),
+            self.file("c.md", "`feat/c`: three", rest=rest),
+        )
+        self.post(*args, ok=False)
+        self.host.refuse(f"/repos/{REPO}/issues/35", None)
+        self.post(*args)
+        self.assertEqual(len(self.issue_posts()), 3)
+        for number in (35, 36):
+            with self.subTest(number=number):
+                self.assertEqual(
+                    self.entry(number)["body"],
+                    one_task(number) + "\n- **Waits for**: repo#34.1\n",
+                )
 
 
 PULL = f"/repos/{REPO}/issues/40"
@@ -740,9 +867,7 @@ class PlanAddPullTest(HostCase):
     ) -> None:
         self.epc("task", "start", "repo#0.1", "fix/y")
         path = self.ws / "y.md"
-        path.write_text(
-            "`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n"
-        )
+        path.write_text(f"`fix/y`: y\n\n{BASE}\n\n{section()}")
         run = self.epc("plan", "add", "33", str(path), ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
@@ -765,9 +890,7 @@ class PlanAddPullTest(HostCase):
         self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", str(sections))
         pull = max(self.host.pulls[REPO])
         path = self.ws / "y.md"
-        path.write_text(
-            "`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n"
-        )
+        path.write_text(f"`fix/y`: y\n\n{BASE}\n\n{section()}")
         for args in (("33",), ("--backlog",)):
             with self.subTest(args=args):
                 run = self.epc("plan", "add", *args, str(path), ok=False)
@@ -897,9 +1020,25 @@ class PlanAddPullTest(HostCase):
         )
         with self.subTest("its branch has an open feature issue"):
             self.refused(
-                f"fix/y has the feature issue {REPO}#20; add the line - Closes #20 to {REPO}#40's "
-                f"body: run `gh pr edit 40 -R {REPO} --body-file <file>`"
+                f"fix/y has the feature issue {REPO}#20; run `epc task finish repo#0.1 fix/y`, which "
+                f"writes {REPO}#40's Closes line"
             )
+            self.epc("task", "finish", "repo#0.1", "fix/y")
+            self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
+        with self.subTest("its Closes line names another issue than its branch's"):
+            self.pull(commit, body="- Closes #15\n" + PULL_BODY)
+            run = self.add(ok=False)
+            self.assertIn("#15 in its Closes line; drop its Closes line", run.stderr)
+        with self.subTest("the workspace lacks its branch"):
+            self.pull(commit)
+            primary = self.ws / "main" / "repo"
+            git("worktree", "remove", "--force", self.feature, cwd=primary)
+            git("branch", "-q", "-D", "fix/y", cwd=primary)
+            run = self.add(ok=False)
+            self.assertIn("run `epc worktree add fix/y --take`, then `epc task finish", run.stderr)
+            self.epc("worktree", "add", "fix/y", "--take")
+            self.epc("task", "finish", "repo#0.1", "fix/y")
+            self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
         self.host.edit(REPO, 20, state="closed")
         with self.subTest("its Closes line names a closed feature issue"):
             self.pull(commit, body="- Closes #20\n" + PULL_BODY)
@@ -1114,6 +1253,14 @@ class PlanAddPullTest(HostCase):
         self.pull(newest)
         self.add()
         self.assertIn(f"- [x] repo#41.1 y: {newest[:12]}\n", self.host.issues[REPO][41]["body"])
+
+    def test_epc_plan_add_pr_refuses_a_title_that_opens_a_status_after_a_colon(self) -> None:
+        self.finished_patch(title="fix(epicycle): report: Blocked by items")
+        self.pulled = PULL_BODY
+        self.refused(
+            f"{REPO}#40: the title 'report: Blocked by items' holds a task's status after its "
+            "colon; reword the title"
+        )
 
     def test_epc_plan_add_pr_refuses_a_patch_whose_task_is_unfinished_naming_epc_task_finish(
         self,
