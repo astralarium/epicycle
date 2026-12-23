@@ -477,7 +477,8 @@ exec "$real" "$@"
     def test_an_interrupt_waits_for_git_exits_130_without_a_traceback_and_a_rerun_finishes(
         self,
     ) -> None:
-        then = 'kill -INT $PPID; sleep 1; exec "$real" "$@"'
+        # The first sleep lets epc reach its wait for git.
+        then = 'sleep 1; kill -INT $PPID; sleep 1; exec "$real" "$@"'
         ws, folder = self.prepared(self.ADD)
         result = self.stop(self.ADD, ws, then=then, at="worktree add -q --lock")
         assert result is not None
