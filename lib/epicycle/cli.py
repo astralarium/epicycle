@@ -70,7 +70,7 @@ Doctor writes nothing in the workspace or on the host.
 --fix asks before applying each change; --yes applies them unasked.
 Without a terminal, --fix needs --yes.
 The user runs --fix, which refuses in an agent session."""
-WORKTREE_ADD = """Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers.
+WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch is taken as it is.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
@@ -99,7 +99,7 @@ TASK_ADD = """Add a Planned task after the --after task, else last."""
 TASK_EDIT = """Rewrite the task's title and section."""
 TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
-TASK_START = """Add `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
+TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names has a checked line
 and its feature branch holds each one's work, where a branch of its stack holds it.

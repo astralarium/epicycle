@@ -710,7 +710,7 @@ class PlanAddPullTest(HostCase):
         self.host.issue(REPO, 33, "alice", title="The epic", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
         self.epc("worktree", "add", "fix/y")
-        self.feature = self.ws / "fix-y" / "repo"
+        self.feature = self.ws / "fix/y" / "repo"
 
     def finished_patch(self, **fields: Any) -> str:
         """Returns the task commit."""
@@ -759,7 +759,7 @@ class PlanAddPullTest(HostCase):
         self,
     ) -> None:
         self.epc("task", "start", "repo#0.1", "fix/y")
-        self.commit(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo", "wip")
+        self.commit(self.ws / ".tasks" / "fix/y" / "repo-0.1" / "repo", "wip")
         sections = self.ws / "sections.md"
         sections.write_text("## Delivers\n\n- y\n")
         self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", str(sections))
@@ -949,7 +949,7 @@ class PlanAddPullTest(HostCase):
                 "-q",
                 "-b",
                 "task/fix/y/repo-0.1",
-                str(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo"),
+                str(self.ws / ".tasks" / "fix/y" / "repo-0.1" / "repo"),
                 "fix/y",
                 cwd=self.ws / "main" / "repo",
             )

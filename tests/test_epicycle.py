@@ -772,7 +772,7 @@ class EpicycleTest(KitTest):
 
     def test_epc_install_in_a_feature_worktree_pins_that_checkout_alone(self) -> None:
         path = self.consumer()
-        feature = path.parent.parent / "feat-kit" / path.name
+        feature = path.parent.parent / "feat/kit" / path.name
         git(
             "-c",
             "core.hooksPath=/dev/null",

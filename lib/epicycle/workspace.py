@@ -1074,12 +1074,15 @@ class Worktree(Move):
         return self.path != self.target
 
 
-def at_place(root: Path, names: Iterable[str], name: str, path: Path) -> bool:
+def at_place(root: Path, names: Iterable[str], name: str, path: Path, branch: str | None) -> bool:
+    """Whether path is a place of the repo name: outside .tasks, a worktree holding a branch
+    is at its place in that branch's folder alone."""
     try:
         parts = path.relative_to(root).parts
     except ValueError:
         return False
-    return layout.laid_out(layout.Workspace(root, dict.fromkeys(names)), parts)[0] == name
+    laid, folder, task = layout.laid_out(layout.Workspace(root, dict.fromkeys(names)), parts)
+    return laid == name and (task is not None or branch is None or folder == branch)
 
 
 # The folders of a workspace root no branch folder takes, compared ignoring case.
@@ -1102,7 +1105,7 @@ def place_worktrees(
         )
         missing = found.path not in stale and not found.path.exists()
         tree = Worktree(move.name, found, move.source, move.target, source, missing)
-        if tree.peer or at_place(root, names, move.name, source):
+        if tree.peer or at_place(root, names, move.name, source, tree.branch):
             out.append(tree)
             continue
         tree.outside = True
@@ -1112,7 +1115,7 @@ def place_worktrees(
         if not missing and tree.branch:
             with contextlib.suppress(layout.LayoutError):
                 folder = layout.folder(layout.Workspace(root, {}), tree.branch)
-                if folder.name.lower() not in KEPT:
+                if tree.branch.split("/")[0].lower() not in KEPT:
                     tree.target = folder / move.name
         out.append(tree)
     return out
@@ -1189,16 +1192,22 @@ def worktree_refusals(worktrees: list[Worktree], moves: list[Move], then: str) -
     for tree in moving:
         groups.setdefault(str(tree.target).lower(), []).append(tree)
     for group in groups.values():
-        if len(group) > 1:
-            out.append(
-                Refusal(
-                    f"the branches {' and '.join(tree.branch for tree in group)} of the worktrees "
-                    f"{' and '.join(str(tree.path) for tree in group)} share the folder "
-                    f"{group[0].target.parent}",
-                    f"run `git -C <worktree> branch -m <type>/<slug>` for one; then {then}",
-                    user=True,
-                )
+        if len(group) < 2:
+            continue
+        branches = list(dict.fromkeys(str(tree.branch) for tree in group))
+        paths = " and ".join(str(tree.path) for tree in group)
+        shared = len(branches) == 1
+        out.append(
+            Refusal(
+                f"the worktrees {paths} hold the one branch {branches[0]}"
+                if shared
+                else f"the branches {' and '.join(branches)} of the worktrees {paths} share the "
+                f"folder {group[0].target.parent}",
+                f"run `git -C <worktree> {'switch -c' if shared else 'branch -m'} <type>/<slug>` "
+                f"for one; then {then}",
+                user=True,
             )
+        )
     carried = [move.source for move in moves if move.moves] + [tree.source for tree in worktrees]
     carried += [move.common for move in moves if isinstance(move, Bare)]
     homes = [bare_home(move.common) for move in moves if isinstance(move, Bare)]

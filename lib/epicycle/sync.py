@@ -151,8 +151,8 @@ def unstarted(primary: Path, repo: str, branch: str) -> str | None:
     return None
 
 
-def no_one_branch(folder: str) -> str:
-    return f"no one branch of its worktrees takes the folder {folder}"
+def no_branch(folder: str) -> str:
+    return f"the repo of a worktree in it holds no local branch {folder}"
 
 
 def feature_folders(
@@ -176,11 +176,7 @@ def feature_folders(
         )
         if entry and entry.branch:
             branch = entry.branch
-            try:
-                held = layout.branch_folder(branch)
-            except layout.LayoutError:
-                held = None
-            if held != place.folder:
+            if branch != place.folder:
                 others.setdefault(place.folder, []).append(
                     f"{place.root} holds {branch}, of another folder"
                 )
@@ -193,10 +189,10 @@ def feature_folders(
         found = branches.get(folder, set())
         if folder in others:
             out[folder] = (None, "; ".join(others[folder]))
-        elif len(found) != 1 or None in found:
-            out[folder] = (None, no_one_branch(folder))
+        elif None in found:
+            out[folder] = (None, no_branch(folder))
         else:
-            out[folder] = (next(iter(found)), None)
+            out[folder] = (folder, None)
     return out
 
 

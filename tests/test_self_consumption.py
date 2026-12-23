@@ -127,10 +127,10 @@ class SelfConsumptionTest(unittest.TestCase):
             "-q",
             "-b",
             "feat/x",
-            self.kit.parent.parent / "feat-x" / "kit",
+            self.kit.parent.parent / "feat/x" / "kit",
             cwd=self.kit,
         )
-        for cwd in (self.kit.parent.parent, self.kit, self.kit.parent.parent / "feat-x" / "kit"):
+        for cwd in (self.kit.parent.parent, self.kit, self.kit.parent.parent / "feat/x" / "kit"):
             with self.subTest(cwd=cwd):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)

@@ -491,21 +491,21 @@ def upstream_start(ws: layout.Workspace, repo: str) -> str:
 
 
 def check_folder(ws: layout.Workspace, branch: str) -> None:
-    """Refuses a feature whose branch folder matches another folder of ws ignoring case:
+    """Refuses a feature whose branch folder matches a folder beside it ignoring case:
     a case-insensitive disk holds both in one."""
-    folder = layout.folder(ws, branch).name
+    folder = layout.folder(ws, branch)
+    beside = sorted(folder.parent.iterdir()) if folder.parent.is_dir() else []
     twin = next(
         (
-            entry.name
-            for entry in sorted(ws.root.iterdir())
-            if entry.name != folder and entry.name.lower() == folder.lower()
+            entry
+            for entry in beside
+            if entry.name != folder.name and entry.name.lower() == folder.name.lower()
         ),
         None,
     )
     if twin:
         raise Failure(
-            f"the folder {folder} of {branch} matches {ws.root / twin} ignoring case; name the feature "
-            "another branch"
+            f"the folder of {branch} matches {twin} ignoring case; name the feature another branch"
         )
 
 
@@ -845,6 +845,7 @@ def add(
             [repo],
         )
     chosen = chosen_repos(ws, list(repos), cwd)
+    check_branch(branch, layout.path(ws, chosen[0]))
     check_folder(ws, branch)
     placed = [
         repo
@@ -1046,9 +1047,9 @@ def check_feature_folder(repo: str, feature: str, at: Path, fix: str) -> None:
 
 
 def folder_branch(primary: str | Path, folder: str) -> str | None:
-    """None for no branch or several."""
+    """The branch folder names, where the repo of primary holds that local branch; else None."""
     listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=primary)
-    return layout.branch_of_folder(listed.splitlines(), folder)
+    return folder if folder in listed.splitlines() else None
 
 
 def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str] = ()) -> list[str]:
@@ -1071,9 +1072,7 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
     failed = []
     for (folder, task), feature in sorted(folders.items(), key=lambda item: item[0][1] is not None):
         if feature is None:
-            print(
-                f"epc: kept {ws.root / folder} as it is: no one local branch takes the folder {folder}"
-            )
+            print(f"epc: kept {ws.root / folder} as it is: the repo holds no local branch {folder}")
             continue
         if held_config(ws, feature, PEERS_KEY) is not None:
             continue
@@ -1737,30 +1736,16 @@ def replan(ws: layout.Workspace, repo: str, feature: str, task: str) -> None:
 
 
 def task_features(ws: layout.Workspace, repo: str, task: str) -> list[str]:
-    """The features holding task, one deleted by hand included:
-    the one local branch whose branch folder holds the task,
-    else the feature its task branch names."""
-    primary, tasks = layout.path(ws, repo), os.path.realpath(ws.root / layout.TASKS)
+    """The features whose folders hold task, one deleted by hand or its branch gone included."""
+    primary, root = layout.path(ws, repo), ws.root.resolve()
     out = []
     for listed in worktrees(primary):
         place = Path(listed.path)
-        if (
-            listed.peer
-            or place.name != repo
-            or place.parent.name != task_folder(task)
-            or str(place.parent.parent.parent) != tasks
-        ):
+        if listed.peer or root / layout.TASKS not in place.parents:
             continue
-        feature = folder_branch(primary, place.parent.parent.name)
-        suffix = "/" + task_folder(task)
-        if (
-            feature is None
-            and listed.branch
-            and listed.branch.startswith("task/")
-            and listed.branch.endswith(suffix)
-        ):
-            feature = listed.branch[len("task/") : -len(suffix)]
-        if feature is not None and feature not in out:
+        laid, feature, held = layout.laid_out(ws, place.relative_to(root).parts)
+        if laid == repo and held == task_folder(task) and feature not in out:
+            assert feature
             out.append(feature)
     return out
 

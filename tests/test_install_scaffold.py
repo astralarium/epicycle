@@ -82,7 +82,7 @@ class InstallScaffoldTest(unittest.TestCase):
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
-        return self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
+        return self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain"
 
     def test_a_repo_takes_epicycle_json_agents_md_and_claude_md_through_epc_install_and_a_task_finish(
         self,
@@ -98,7 +98,7 @@ class InstallScaffoldTest(unittest.TestCase):
         git("add", "-A", cwd=checkout)
         git("commit", "-qm", "chore: take epicycle", cwd=checkout)
         self.epc("task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)
-        feature = self.ws / "feat-x" / "plain"
+        feature = self.ws / "feat/x" / "plain"
         self.assertEqual(
             git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1"
         )
@@ -112,14 +112,14 @@ class InstallScaffoldTest(unittest.TestCase):
         )
         self.assertEqual(block((feature / "AGENTS.md").read_text(), "core"), "\n" + CORE + "\n")
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-        self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
+        self.assertFalse((self.ws / ".tasks" / "feat/x" / "plain-1.1").exists())
 
     def test_epc_install_outside_a_task_worktree_of_a_repo_without_epicycle_json_names_one(
         self,
     ) -> None:
         self.task(check="true")
         primary = self.ws / "main" / "plain"
-        feature = self.ws / "feat-x" / "plain"
+        feature = self.ws / "feat/x" / "plain"
         refusal = (
             "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
             "then `epc install` in the task worktree\n"

@@ -12,7 +12,6 @@ from . import environment
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from collections.abc import Iterator
     from typing import Any
 
@@ -36,25 +35,6 @@ def cache_folder() -> Path:
 
 class LayoutError(Exception):
     """A layout refusal; the message says why."""
-
-
-def branch_folder(branch: str) -> str:
-    folder = branch.replace("/", "-")
-    if folder in ("", ".", "..", PRIMARY):
-        raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
-    return folder
-
-
-def branch_of_folder(branches: Iterable[str], folder: str) -> str | None:
-    """The branch whose branch folder is folder; None for no branch or several."""
-    found = []
-    for branch in branches:
-        try:
-            if branch_folder(branch) == folder:
-                found.append(branch)
-        except LayoutError:
-            pass
-    return found[0] if len(found) == 1 else None
 
 
 def task_folder(task: str) -> str:
@@ -131,12 +111,15 @@ def read_workspace(root: str | Path) -> Workspace:
 
 
 def folder(workspace: Workspace, branch: str) -> Path:
-    return workspace.root / branch_folder(branch)
+    """Refuses main, which the primaries take, and a name holding an empty, `.` or `..` part."""
+    if branch == PRIMARY or any(part in ("", ".", "..") for part in branch.split("/")):
+        raise LayoutError(f"branch {branch!r} takes the folder {branch!r}, which the layout keeps")
+    return workspace.root / branch
 
 
 def task_home(workspace: Workspace, branch: str) -> Path:
     """The folder of branch's task folders."""
-    return workspace.root / TASKS / branch_folder(branch)
+    return workspace.root / TASKS / folder(workspace, branch).relative_to(workspace.root)
 
 
 def path(
@@ -164,7 +147,7 @@ class Place:
     workspace  the Workspace holding the directory
     root       the checkout's root folder
     repo       the checkout's repo
-    folder     the branch folder: main for a primary
+    folder     the branch folder's path below the root, `/` between its parts: main for a primary
     task       the task folder's name, for a task worktree and the peers beside it
     kind       primary, feature, task or peer
     """
@@ -258,12 +241,35 @@ def admin_records(primary: str | Path) -> list[tuple[Path, Path]]:
     Reads files: each admin folder's gitdir file names the worktree's .git file."""
     out = []
     for admin in sorted((Path(primary) / ".git" / "worktrees").glob("*")):
-        try:
-            dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            continue
-        out.append((admin, Path(os.path.normpath(admin / dotgit)).parent))
+        recorded = recorded_path(admin)
+        if recorded is not None:
+            out.append((admin, recorded))
     return out
+
+
+def recorded_path(admin: Path) -> Path | None:
+    """The worktree path admin's gitdir file records; None where it reads none."""
+    try:
+        dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return Path(os.path.normpath(admin / dotgit)).parent
+
+
+def as_recorded(root: Path, checkout: Path) -> Path:
+    """The path git records for the linked worktree at checkout, where that path is checkout's
+    folder; else checkout.
+    A disk folding case takes a directory in another case than the branch's."""
+    gitdir = gitdir_of(checkout)
+    recorded = None if gitdir is None else recorded_path(gitdir)
+    if recorded is None:
+        return checkout
+    recorded = Path(os.path.realpath(recorded))
+    try:
+        same = os.path.samefile(recorded, checkout)
+    except OSError:
+        return checkout
+    return recorded if same and root in recorded.parents else checkout
 
 
 def linked_worktrees(primary: str | Path) -> list[Path]:
@@ -326,15 +332,18 @@ def laid_out(
     """(repo, branch folder, task) of the checkout at parts, its path under the workspace root,
     where parts match the layout; (None, None, None) elsewhere."""
     nowhere = (None, None, None)
-    if parts[:1] == (TASKS,):
-        if len(parts) < 3:
-            return nowhere
-        folder, task, rest = parts[1], parts[2], parts[3:]
-    elif parts and not parts[0].startswith("."):
-        folder, task, rest = parts[0], None, parts[1:]
-    else:
+    if len(parts) < 2 or parts[-1] not in workspace.repos:
         return nowhere
-    return (rest[0], folder, task) if len(rest) == 1 and rest[0] in workspace.repos else nowhere
+    if parts[0] == TASKS:
+        branch, task = parts[1:-2], parts[-2]
+    else:
+        branch, task = parts[:-1], None
+    # A branch name's parts open with no dot; below main/, only main/<repo> is a place.
+    if not branch or any(part.startswith(".") for part in branch):
+        return nowhere
+    if task is None and branch[0] == PRIMARY and len(branch) > 1:
+        return nowhere
+    return parts[-1], "/".join(branch), task
 
 
 def repo_of(workspace: Workspace, gitdir: Path) -> str | None:
@@ -368,22 +377,20 @@ def kind(
 def place(workspace: Workspace, directory: str | Path) -> Place:
     """A checkout of no kind under a top-level dot folder other than .tasks has no place."""
     root = workspace.root.resolve()
-    parts = Path(directory).resolve().relative_to(root).parts
     checkout = checkout_root(directory, top=root)
-    rel = checkout.relative_to(root).parts if checkout else ()
-    found, repo = kind(workspace, checkout, rel[0] == TASKS) if checkout else (None, None)
-    # .notes, .epicycle and the harness's folders hold no layout checkout;
-    # a branch folder opens with no dot, as git refuses such a branch name.
-    if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
-        if parts[:1] == (TASKS,):
-            return Place(
-                workspace,
-                folder=parts[1] if len(parts) > 1 else None,
-                task=parts[2] if len(parts) > 2 else None,
-            )
-        return Place(workspace, folder=parts[0] if parts and not parts[0].startswith(".") else None)
-    laid, folder, task = laid_out(workspace, rel) if found else (None, None, None)
-    if laid is not None and laid != repo:
+    if checkout is None:
+        return Place(workspace)
+    rel = checkout.relative_to(root).parts
+    found, repo = kind(workspace, checkout, rel[0] == TASKS)
+    if found is None:
+        # .notes, .epicycle and the harness's folders hold no layout checkout.
+        hidden = rel[0].startswith(".") and rel[0] != TASKS
+        return Place(workspace) if hidden else Place(workspace, checkout)
+    if found != "primary":
+        checkout = as_recorded(root, checkout)
+        rel = checkout.relative_to(root).parts
+    laid, folder, task = laid_out(workspace, rel)
+    if laid != repo:
         folder, task = None, None
     return Place(workspace, checkout, repo, folder, task, found)
 
