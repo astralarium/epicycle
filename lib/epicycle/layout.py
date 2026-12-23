@@ -171,6 +171,13 @@ class Place:
         self.folder, self.task, self.kind = folder, task, kind
 
 
+def holds_primary(folder: Path, repo: str) -> bool:
+    """Whether folder's own main/ holds repo's primary checkout.
+    Commits can hold a symlink or a repo name leading to a checkout elsewhere, which is none."""
+    primary = folder.resolve() / PRIMARY / repo
+    return Path(repo).name == repo and (primary / ".git").is_dir() and primary.resolve() == primary
+
+
 def is_workspace(folder: Path) -> bool:
     """A folder inside a checkout, as a fixture sits,
     must also hold a listed repo's primary checkout."""
@@ -179,9 +186,7 @@ def is_workspace(folder: Path) -> bool:
     repos = workspace_repos(folder)
     if repos is None:
         return False
-    return checkout_root(folder) is None or any(
-        (folder / PRIMARY / repo / ".git").exists() for repo in repos
-    )
+    return checkout_root(folder) is None or any(holds_primary(folder, repo) for repo in repos)
 
 
 def find_workspace(directory: str | Path) -> Path | None:
