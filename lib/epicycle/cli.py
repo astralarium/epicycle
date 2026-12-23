@@ -202,6 +202,15 @@ and print the reply's URL.
 Takes the reply's <text> or --file <file>.
 The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
 A reply to a reply goes to the thread's first comment."""
+EDIT = """Replace one passage of the issue's body: the text of --old with that of --new.
+Read the body with `gh issue view <issue> --json body --jq .body` and copy --old from it.
+The body must hold --old once.
+Where --new contains --old, a body already holding --new refuses, a rerun included.
+An empty --old gives --new to an issue without text.
+An empty --new drops the passage.
+Each file's final newline is left out.
+Files differing only in trailing whitespace refuse.
+A PR takes `epc pr body`."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
@@ -753,6 +762,15 @@ def parser() -> Root:
         "--file", required=True, metavar="<file>", help="a file with the Decision's text"
     )
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
+    repo_option(command, "the issue's repo")
+    command = add_command(issue, "edit", "Replace a passage of an issue's body", EDIT)
+    command.argument("item", metavar="<issue>", help="the issue")
+    command.argument(
+        "--old", required=True, metavar="<file>", help="a file with the passage as it is"
+    )
+    command.argument(
+        "--new", required=True, metavar="<file>", help="a file with the text in its place"
+    )
     repo_option(command, "the issue's repo")
     command = add_command(
         pr, "body", "Write a PR's sections", BODY.format(review=REVIEW_FROM_RECORDS)

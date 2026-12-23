@@ -269,6 +269,8 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                     )
                 if args.action == "decide":
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
+                if args.action == "edit":
+                    return items.edit(args.item, args.old, args.new, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
                 if args.action == "reply":

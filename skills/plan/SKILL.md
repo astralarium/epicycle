@@ -119,7 +119,7 @@ each title's form and a feature's fields.
 3. `epc plan move <issue> (--epic <epic> [--before <issue>] | --backlog)`
    re-places a posted feature;
    `epc plan cancel <issue> --reason <text>` ends one, closed as not planned.
-   The epic's prose naming the feature stays yours to edit.
+   The epic's prose naming the feature stays yours to edit, through `epc issue edit`.
 
 A task whose point in `Depends on` is a PR ready or a merge
 takes `epc task block <task> (<issue> | <pr>)`:
