@@ -1069,6 +1069,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
             stderr,
         )
         self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+        self.assertEqual(git("branch", "--list", cwd=self.dir / "plain.git"), "* main")
         self.free()
 
     def test_a_landing_whose_check_exits_75_refuses_as_a_failed_check_exit_status_1_in_its_line(

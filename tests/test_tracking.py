@@ -919,8 +919,11 @@ class TrackingTest(HostCase):
         run = self.epc(
             "task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False
         )
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertTrue(run.stderr.startswith("epc task finish: git -C "), run.stderr)
+        self.assertIn("the remote refuses every push", run.stderr)
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=hook.parents[1]), "")
         self.assertTrue(
             run.stderr.endswith(
                 "; feat/x and the task stay as they were: once origin takes the push, "
