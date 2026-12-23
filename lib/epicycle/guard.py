@@ -254,8 +254,9 @@ FORK_BLOCK = (
     "to run `{0}`"
 )
 DOCTOR_FIX_BLOCK = (
-    "epc doctor --fix changes the user's repository settings on the host; ask the user to run "
-    "`epc doctor --fix` in a terminal outside the agent session"
+    "epc doctor --fix changes the user's repository settings on the host; for the local fixes run "
+    "`epc sync`, and for the settings ask the user to run `epc doctor --fix` in a terminal outside "
+    "the agent session"
 )
 
 RULES = (

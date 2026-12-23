@@ -1074,16 +1074,59 @@ class Worktree(Move):
         return self.path != self.target
 
 
-def at_place(root: Path, names: Iterable[str], name: str, path: Path) -> bool:
+def at_place(root: Path, names: Iterable[str], name: str, path: Path, branch: str | None) -> bool:
+    """Whether path is a place of the repo name: outside .tasks, a worktree holding a branch
+    is at its place in that branch's folder alone."""
     try:
         parts = path.relative_to(root).parts
     except ValueError:
         return False
-    return layout.laid_out(layout.Workspace(root, dict.fromkeys(names)), parts)[0] == name
+    laid, folder, task = layout.laid_out(layout.Workspace(root, dict.fromkeys(names)), parts)
+    return laid == name and (task is not None or branch is None or folder == branch)
 
 
-# The folders of a workspace root no branch folder takes, compared ignoring case.
-KEPT = {folder.lower() for folder in (layout.PRIMARY, layout.TASKS, layout.VERSIONS)}
+def folder_clash(
+    root: Path,
+    branch: str,
+    folders: Iterable[str],
+    leaves: Callable[[Path], bool] = lambda _: False,
+) -> tuple[str, bool] | None:
+    """(what branch's folder under root clashes with, whether that is a path on disk), or None.
+    folders are the other branch folders.
+    leaves tells whether the command moves a path away, which is then no clash."""
+    parts = branch.split("/")
+    for other in sorted(set(folders) - {branch}):
+        differing = next(
+            (pair for pair in zip(parts, other.split("/")) if pair[0] != pair[1]), None
+        )
+        # No differing part: one folder holds the other.
+        if differing is None or differing[0].lower() == differing[1].lower():
+            return f"the folder of the branch {other}", False
+    path = root
+    for part in parts:
+        path /= part
+        if leaves(path):
+            continue
+        # Behind a symlink the worktree would sit outside its place, or outside the workspace.
+        if path.is_symlink():
+            return f"the symlink {path}", True
+        if not path.exists():
+            break
+        if not path.is_dir():
+            return f"the file {path}", True
+        if (path / ".git").exists():
+            return f"the checkout {path}", True
+        if is_bare(path):
+            return f"the bare repo {path}", True
+    return None
+
+
+def branch_folder(root: Path, name: str, path: Path) -> str | None:
+    """The branch folder of a worktree of the repo name at path; None where path is no place."""
+    if root not in path.parents:
+        return None
+    workspace = layout.Workspace(root, {name: None})
+    return layout.laid_out(workspace, path.relative_to(root).parts)[1]
 
 
 def place_worktrees(
@@ -1096,13 +1139,15 @@ def place_worktrees(
     stale: path git records -> the place of the layout holding that worktree."""
     out = []
     for found in listed:
+        if isinstance(move, Bare) and move.fold and move.fold.path == found.path:
+            continue  # a missing one, which fold_refusals names
         # A fold moves after the worktrees, which leave it from where they sit.
         source = stale.get(found.path) or moved_path(
             found.path, [] if isinstance(move, Bare) else [move]
         )
         missing = found.path not in stale and not found.path.exists()
         tree = Worktree(move.name, found, move.source, move.target, source, missing)
-        if tree.peer or at_place(root, names, move.name, source):
+        if tree.peer or at_place(root, names, move.name, source, tree.branch):
             out.append(tree)
             continue
         tree.outside = True
@@ -1111,9 +1156,7 @@ def place_worktrees(
             tree.branch = operation_branch(gitdir) if gitdir else None
         if not missing and tree.branch:
             with contextlib.suppress(layout.LayoutError):
-                folder = layout.branch_folder(tree.branch)
-                if folder.lower() not in KEPT:
-                    tree.target = root / folder / move.name
+                tree.target = layout.folder(layout.Workspace(root, {}), tree.branch) / move.name
         out.append(tree)
     return out
 
@@ -1132,19 +1175,31 @@ def final_path(path: Path, moves: Iterable[Move], worktrees: Iterable[Worktree])
     return moved_path(path, moves)
 
 
-def worktree_refusals(worktrees: list[Worktree], moves: list[Move], then: str) -> list[Refusal]:
+def worktree_refusals(
+    root: Path | None,
+    worktrees: list[Worktree],
+    moves: list[Move],
+    then: str,
+    standing: Iterable[str] = (),
+) -> list[Refusal]:
     """Each Refusal of the linked worktrees: one outside the layout that cannot take a place,
-    one that moves locked or mid-operation, two taking one place, a place taken,
+    one missing where another of its repo moves, one that moves locked or mid-operation,
+    two of one repo on one branch, a place taken,
     a move across filesystems, submodules a move strands,
-    a branch folder that is a checkout or a bare repo the moves leave in place; moves,
-    the primary checkouts'."""
+    a branch folder folder_clash refuses.
+    moves: the primary checkouts'.
+    standing: the branch folders of the workspace's other worktrees."""
     out = []
+    targets = {(tree.name, tree.target) for tree in worktrees if tree.moves}
     for tree in worktrees:
-        if tree.outside and tree.missing:
+        # git would hold two records for one path.
+        if tree.missing and (tree.outside or (tree.name, tree.path) in targets):
+            force = "" if tree.lock is None else "-f -f "
             out.append(
                 Refusal(
                     f"the worktree {tree.path} is missing",
-                    f"bring it back, or run `git {git_at(tree.home)} worktree prune`; then {then}",
+                    f"bring it back, or run `git {git_at(tree.home)} worktree remove "
+                    f"{force}{shlex.quote(str(tree.path))}`; then {then}",
                     user=True,
                 )
             )
@@ -1186,21 +1241,31 @@ def worktree_refusals(worktrees: list[Worktree], moves: list[Move], then: str) -
     moving = [tree for tree in worktrees if tree.moves]
     groups = {}
     for tree in moving:
-        groups.setdefault(str(tree.target).lower(), []).append(tree)
-    for group in groups.values():
+        groups.setdefault((tree.name, tree.branch), []).append(tree)
+    for (_, branch), group in groups.items():
         if len(group) > 1:
+            paths = " and ".join(str(tree.path) for tree in group)
             out.append(
                 Refusal(
-                    f"the branches {' and '.join(tree.branch for tree in group)} of the worktrees "
-                    f"{' and '.join(str(tree.path) for tree in group)} share the folder "
-                    f"{group[0].target.parent}",
-                    f"run `git -C <worktree> branch -m <type>/<slug>` for one; then {then}",
+                    f"the worktrees {paths} hold the one branch {branch}",
+                    f"run `git -C <worktree> switch -c <type>/<slug>` for one; then {then}",
                     user=True,
                 )
             )
     carried = [move.source for move in moves if move.moves] + [tree.source for tree in worktrees]
     carried += [move.common for move in moves if isinstance(move, Bare)]
     homes = [bare_home(move.common) for move in moves if isinstance(move, Bare)]
+
+    def leaves(path: Path) -> bool:
+        return within(path, carried) or any(same_path(path, home) for home in homes)
+
+    # Judging against the earlier worktrees alone refuses a clashing pair once.
+    folders = list(standing)
+    if root is not None:
+        for tree in worktrees:
+            if not tree.moves and not tree.missing:
+                folder = branch_folder(root, tree.name, tree.source)
+                folders += [folder] if folder else []
     for tree in moving:
         out += [
             Refusal(
@@ -1211,29 +1276,17 @@ def worktree_refusals(worktrees: list[Worktree], moves: list[Move], then: str) -
             for other in worktrees
             if other is not tree and not other.moves and tree.path in other.path.parents
         ]
-        folder = tree.target.parent
-        # The conversion owns the root holding folder, or joined refuses it.
-        kept = (
-            folder.exists()
-            and not within(folder, carried)
-            and not any(same_path(folder, home) for home in homes)
-        )
-        repo = (
-            None
-            if not kept
-            else "a checkout"
-            if layout.checkout_root(folder, top=folder.parent)
-            else "a bare repo"
-            if bare_common(None, folder)
-            else None
-        )
-        if repo:
+        assert root is not None and tree.branch is not None
+        found = folder_clash(root, tree.branch, folders, leaves)
+        folders.append(tree.branch)
+        if found:
+            clash, on_disk = found
+            rename = f"run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`"
             out.append(
                 Refusal(
-                    f"the branch folder {folder} of the worktree {tree.path} is {repo} the conversion "
-                    "leaves in place",
-                    f"move it aside, or run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; "
-                    f"then {then}",
+                    f"the folder of the branch {tree.branch} of the worktree {tree.path} clashes "
+                    f"with {clash}",
+                    f"{'move it aside, or ' if on_disk else ''}{rename}; then {then}",
                     user=True,
                 )
             )
@@ -1820,7 +1873,7 @@ class Bare(Move):
 
     def lines(self) -> list[str]:
         out = [
-            f"fold the linked worktree {self.source} into the primary checkout {self.target}, its .git the bare "
+            f"fold the linked worktree {self.fold.path} into the primary checkout {self.target}, its .git the bare "
             f"repo {self.common}"
             if self.fold
             else f"move the bare repo {self.common} to {self.target / '.git'} and check out {self.branch} in "
@@ -2113,7 +2166,10 @@ def bare_move(name: str, common: Path, target: Path, then: str) -> tuple[Bare, l
         ]
     fold = next((found for found in listed if listed_branch(found) == branch), None)
     if fold is not None:
-        move.fold, move.source, move.admin = fold, fold.path, layout.gitdir_of(fold.path)
+        move.fold, move.admin = fold, layout.gitdir_of(fold.path)
+        # A missing one is refused below; the later reads take the bare repo in its place.
+        if move.admin is not None:
+            move.source = fold.path
         out += fold_refusals(move, then)
     out += [
         Refusal(f"{parked} exists", f"move it aside, then {then}", user=True)
@@ -2141,14 +2197,16 @@ def fold_refusals(move: Bare, then: str) -> list[Refusal]:
     sparse-checkout, submodules, per-worktree refs,
     a split index or any admin dir entry outside INERT;
     the primary checkout's own refusals name an operation in progress."""
-    tree, admin, common = move.source, move.admin, move.common
     assert move.fold is not None
+    tree, admin, common = move.fold.path, move.admin, move.common
     reasons = []  # (what, its fix)
-    if move.fold.prunable or not tree.exists() or admin is None:
+    if admin is None:
+        force = "" if move.fold.lock is None else "-f -f "
         reasons.append(
             (
                 "is missing",
-                f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree prune`",
+                f"bring it back, or run `git --git-dir={shlex.quote(str(common))} worktree remove "
+                f"{force}{shlex.quote(str(tree))}`",
             )
         )
     else:
@@ -2211,11 +2269,12 @@ def fold_refusals(move: Bare, then: str) -> list[Refusal]:
                 for found, fix in unknown_entries(tree, admin)
                 if not (refs and admin / "refs" in found.parents)
             ]
+    switch = f"; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`" if admin else ""
     return [
         Refusal(
             f"the worktree {tree} holds the default branch {move.branch} and cannot fold into the primary "
             f"checkout: it {what}",
-            f"{fix}; or run `git -C {shlex.quote(str(tree))} switch -c <branch>`; then {then}",
+            f"{fix}{switch}; then {then}",
             user=True,
         )
         for what, fix in reasons
@@ -2344,7 +2403,12 @@ class Plan:
         self.linked = self.place_worktrees(root) if root is not None else {}
         trees = [tree for listed in self.linked.values() for tree in listed]
         self.strays = inner_first(tree for tree in trees if tree.moves)
-        self.refusals += worktree_refusals(trees, self.moves, "convert")
+        standing = [
+            found.folder
+            for found in (layout.checkouts(workspace) if workspace else ())
+            if found.folder is not None and found.repo not in self.linked
+        ]
+        self.refusals += worktree_refusals(root, trees, self.moves, "convert", standing)
         outside = [tree for tree in trees if tree.outside]
         bares = [move for move in moves if isinstance(move, Bare)]
         for move in bares:
@@ -2544,7 +2608,7 @@ class Plan:
             out.append(f"pin the workspace at {version}")
         for branch, repos in self.peers.items():
             assert self.root
-            folder = self.root / layout.branch_folder(branch)
+            folder = layout.folder(layout.Workspace(self.root, {}), branch)
             out += [
                 f"add a peer of {repo} at {folder / repo}, at its origin's default branch"
                 for repo in repos
@@ -2643,7 +2707,7 @@ class Plan:
             try:
                 plans = worktree.feature_peers(workspace, branch, repos)
                 for plan in plans:
-                    worktree.check_name(plan.primary, plan.name)
+                    worktree.check_gone(workspace, plan.repo, plan.target)
                 problems += worktree.add_all(workspace, plans)
             except Failure as error:
                 problems.append(str(error))

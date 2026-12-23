@@ -792,10 +792,9 @@ def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
     repo = review.repo_of(ws, pull.repo)
     if not (layout.path(ws, repo, pull.head) / ".git").exists():
         return []
-    folder = layout.branch_folder(pull.head)
     out = []
     for place in layout.checkouts(ws):
-        if place.kind != "task" or place.repo != repo or place.folder != folder:
+        if place.kind != "task" or place.repo != repo or place.folder != pull.head:
             continue
         # A task checkout in a branch folder has its task folder.
         assert place.task is not None

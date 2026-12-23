@@ -14,10 +14,12 @@ from unittest import mock
 import hoststub
 import test_epicycle
 from test_clone import snapshot
+from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import KitTest
 from test_epicycle import block
 from test_epicycle import git
+from test_epicycle import git_reporting
 from test_epicycle import run
 from test_epicycle import with_block
 from test_settings import REPO
@@ -25,6 +27,8 @@ from test_settings import HostCase
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
+from epicycle import layout  # noqa: E402
+from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
 
@@ -38,7 +42,7 @@ def tearDownModule() -> None:
 
 class DoctorTest(KitTest):
     def task(self, path: Path, branch: str = "feat/x", task: str = "1.1") -> Path:
-        folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
+        folder = path.parent.parent / ".tasks" / branch / task / path.name
         git(
             "-c",
             "core.hooksPath=/dev/null",
@@ -178,6 +182,97 @@ class DoctorTest(KitTest):
             result.stdout,
         )
         self.assertNotIn(".epicycle/v0.9.0", result.stdout)
+
+    def test_epc_doctor_fix_deletes_an_unpinned_version_folder_and_keeps_a_task_worktrees(
+        self,
+    ) -> None:
+        path = self.consumer()
+        self.epc(self.task(path), "update", "v0.10.0")
+        (path.parent.parent / ".epicycle" / "v0.8.0").mkdir()
+        self.epc(path.parent.parent, "doctor", "--fix", ok=None)
+        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
+
+    def test_epc_doctor_fix_writes_a_missing_harness_file_and_then_prints_doctors_report(
+        self,
+    ) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        link = ws / ".claude" / "skills" / "skill-one"
+        link.unlink()
+        result = self.epc(ws, "doctor", "--fix")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(result.stderr, "")
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[-1], f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok")
+        self.assertIn(".claude/skills", "\n".join(lines[:-1]))
+
+    def test_epc_doctor_fix_counts_a_failed_local_fix_in_its_last_line_and_exits_1(self) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        feature = ws / "feat/x" / "consumer"
+        git(
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/x",
+            feature,
+            cwd=path,
+        )
+        (feature / "epicycle.json").write_text("{ broken")
+        (ws / ".epicycle" / "v0.8.0").mkdir()
+        result = self.epc(ws, "doctor", "--fix", ok=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(feature / "epicycle.json"), result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-1], "epc doctor: 1 failed")
+
+    def test_epc_doctor_fix_of_a_config_epc_sync_refuses_changes_nothing_and_names_the_field(
+        self,
+    ) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        config = ws / "epicycle.json"
+        held = json.loads(config.read_text())
+        (ws / ".epicycle" / "v0.8.0").mkdir()
+        (ws / ".claude" / "skills" / "skill-one").unlink()
+        entry = dict(held["repos"]["consumer"], check=3)
+        for case, data, field, command in (
+            ("check", dict(held, repos={"consumer": entry}), "check", ("doctor", "--fix")),
+            ("version --fix", dict(held, version=7), "version", ("doctor", "--fix")),
+            ("entry", dict(held, repos={"consumer": 3}), "consumer", ("doctor", "--fix")),
+            ("version list", dict(held, version=["v0.9.0"]), "version", ("doctor",)),
+        ):
+            with self.subTest(case=case):
+                config.write_text(json.dumps(data))
+                result = self.epc(ws, *command, ok=False)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertRegex(result.stderr, rf"(?m)^epc doctor: .*{field}")
+                self.assertTrue((ws / ".epicycle" / "v0.8.0").is_dir())
+                self.assertFalse((ws / ".claude" / "skills" / "skill-one").is_symlink())
+
+    def test_epc_doctor_fix_refuses_a_git_below_the_floor(self) -> None:
+        path = self.consumer()
+        env = git_reporting(self.dir / "old-git", self.env)
+        result = run(EPC, "doctor", "--fix", cwd=path.parent.parent, env=env, check=False)
+        self.assertEqual(
+            (result.returncode, result.stderr),
+            (1, "epc doctor: needs git 2.39 or later; found git 2.38.1\n"),
+        )
+
+    def test_a_version_folder_naming_no_release_a_link_or_holding_git_is_not_unused(
+        self,
+    ) -> None:
+        ws = self.dir / "versions"
+        folder = ws / ".epicycle"
+        for name in ("v0.9.0", "v0.10.0", "notes", "v0.11.0/.git", "v0.12.0"):
+            (folder / name).mkdir(parents=True)
+        (folder / "v0.12.0" / ".git").write_text("gitdir: elsewhere\n")
+        (self.dir / "kept").mkdir()
+        (folder / "v0.13.0").symlink_to(self.dir / "kept")
+        found = sync.unused_versions(layout.Workspace(ws, {}, "v0.9.0"))
+        self.assertEqual(found, ([folder / "v0.10.0"], []))
 
     def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(
         self,

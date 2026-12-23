@@ -126,6 +126,10 @@ VARIABLES = (
 )
 
 
+def agent_session() -> bool:
+    return bool(AGENT.read().strip())
+
+
 def copy(without: tuple[str, ...] = ()) -> dict[str, str]:
     """The process's environment as a new dict, less the names given."""
     return {name: value for name, value in os.environ.items() if name not in without}

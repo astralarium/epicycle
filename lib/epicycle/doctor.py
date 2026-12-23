@@ -1,4 +1,4 @@
-"""epc doctor: the workspace's problems and notices, and --fix for the repositories' settings."""
+"""epc doctor: the workspace's problems and notices, and --fix for what it can change."""
 
 from __future__ import annotations
 
@@ -436,7 +436,13 @@ def settings_lines(
     if read is None:
         return []
     _, name, found = read
-    return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+    lines = [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+    if found.changes:
+        lines.append(
+            f"{rel}: to apply these settings, run `epc doctor --fix` in a terminal outside an agent "
+            "session"
+        )
+    return lines
 
 
 def fork_lines(
@@ -471,46 +477,55 @@ def fork_lines(
     ], []
 
 
-def fix_settings(directory: Path, yes: bool) -> int:
-    """Applies the changes once the user answers yes at the terminal, or unasked where yes.
-    Returns 1 where a read or a change failed."""
-    from epicycle import agent
-    from epicycle import provider
-
-    if agent.in_session():
-        raise Failure(
-            "the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
-            "outside the agent session"
-        )
-    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Failure(
-            "--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked"
-        )
+def fix(directory: Path, yes: bool) -> int:
+    """The local fixes, the repositories' settings, then doctor's report.
+    A config failing to load runs no fix.
+    Returns 1 where a fix failed or a problem remains."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(CONVERT)
-    workspace, sessions, planned, failed, unread = place.workspace, {}, [], False, False
+    try:
+        workspace = kit_config.load_workspace(place.workspace.root)
+    except Failure:
+        # The report names the problem.
+        return report(*doctor(directory))
+    failed = sync.local_fixes(workspace)
+    sys.stdout.flush()
+    settled = fix_settings(workspace, yes)
+    sys.stdout.flush()
+    problems, notices, ok = doctor(directory)
+    status = report(failed + problems, notices, ok)
+    return status if settled else 1
+
+
+def fix_settings(workspace: layout.Workspace, yes: bool) -> bool:
+    """Applies the changes once the user answers yes at the terminal, or unasked where yes.
+    Does nothing in an agent session, or without a terminal or yes.
+    Returns False where a read or a change failed."""
+    from epicycle import provider
+
+    if environment.agent_session():
+        return True
+    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return True
+    sessions, planned, settled = {}, [], True
     for repo in workspace.repos:
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
             read = repo_settings(workspace, repo, sessions)
         except provider.HostError as error:
             print(f"epc doctor: {rel}: {error}", file=sys.stderr)
-            failed = True
+            settled = False
             continue
         if read is None:
             continue
         session, name, found = read
-        unread = unread or bool(found.unread)
-        for line in unread_lines(name, found):
-            print(f"epc doctor: {line}")
         for change in found.changes:
             print(f"epc doctor: {change.line}")
         if found.changes:
             planned.append((session, name, found.changes))
     if not planned:
-        print("epc doctor: nothing to fix" + " among the settings read" * unread)
-        return 1 if failed else 0
+        return settled
     if not yes:
         print("epc doctor: Apply these changes? [y/N] ", end="", flush=True)
         try:
@@ -520,15 +535,16 @@ def fix_settings(directory: Path, yes: bool) -> int:
             print()
         if answer.strip().lower() not in ("y", "yes"):
             print("epc doctor: none applied")
-            return 1 if failed else 0
+            return settled
     for session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
             print(f"epc doctor: applied: {line}")
+        sys.stdout.flush()
         for line in refused:
             print(f"epc doctor: failed: {line}", file=sys.stderr)
-        failed = failed or bool(refused)
-    return 1 if failed else 0
+        settled = settled and not refused
+    return settled
 
 
 def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]:
@@ -536,6 +552,9 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
     workspace = layout.Workspace(
         Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
     )
+    shared = sync.shared_line(workspace)
+    if shared is not None:
+        return [shared], []
     problems, tree = workspace_pin_problems(workspace)
     problems += filter(None, [kit_config.git_problem()])
     notices = []
@@ -564,7 +583,8 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
         with contextlib.suppress(Failure):
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
-        notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
+        if not kit_config.repo_problems(repo, workspace.repos[repo]):
+            notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
         if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
             notices.append(f"{rel}: {no_note(workspace, repo)}")
         if (primary / CONFIG).is_file():
@@ -577,6 +597,10 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             if released and pinned and pinned != workspace.version:
                 notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
         problems += moved_worktrees(workspace, repo, rel)
+        problems += [
+            f"{rel}: {layout.gone_line(primary, record)}"
+            for record in layout.missed_worktrees(workspace, repo)
+        ]
         gh_default = gh_default_problem(primary)
         if gh_default:
             problems.append(f"{rel}: {gh_default}")

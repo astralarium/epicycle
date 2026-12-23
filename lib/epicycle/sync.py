@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
@@ -27,8 +28,18 @@ from .workspace import git
 ORIGIN_TIMEOUT = 60
 
 
+def release_folder(entry: Path) -> bool:
+    return (
+        bool(launcher.RELEASE.fullmatch(entry.name))
+        and entry.is_dir()
+        and not entry.is_symlink()
+        and not os.path.lexists(entry / ".git")
+    )
+
+
 def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
+    A version folder is a real folder named as a release and holding no .git.
     Pins come from ws, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
@@ -39,7 +50,9 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
         assert found.root is not None
         roots.add(found.root)
     roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
-    pins, unread = {ws.version}, []
+    # A config epc doctor reports can hold a version that is no string.
+    pins: set[str | None] = {str(ws.version)}
+    unread = []
     for root in sorted(roots):
         try:
             layout.read_config(root)
@@ -49,11 +62,68 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     return [
         entry
         for entry in sorted(folder.iterdir())
-        if entry.is_dir() and not entry.name.startswith(".") and entry.name not in pins
+        if release_folder(entry) and entry.name not in pins
     ], unread
 
 
-def repair(primary: Path, places: list[Path]) -> list[str]:
+def delete_unused_versions(ws: layout.Workspace) -> list[str]:
+    """Deletes none while a checkout's config fails to read."""
+    unused, unread = unused_versions(ws)
+    if unread:
+        return [f"kept every version folder: {'; '.join(unread)}"]
+    failed = []
+    for folder in unused:
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            failed.append(f"cannot delete the version folder {folder}: {error}")
+            continue
+        print(f"epc: deleted {folder}, a version folder no checkout and not the workspace pins")
+    return failed
+
+
+def shared_record(primary: Path) -> tuple[Path, Path, Path] | None:
+    """(record folder, worktree folder, repository) of a record of primary whose folder's .git file
+    names a record of that other repository; None where primary holds none."""
+    for record, folder in layout.admin_records(primary):
+        if not (folder / ".git").is_file():
+            continue
+        named = layout.gitdir_of(folder)
+        if named is None or not layout.is_linked(named):
+            continue
+        common = layout.common_dir(named)
+        if common.is_dir() and not os.path.samefile(common, primary / ".git"):
+            return record, folder, common.parent if common.name == ".git" else common
+    return None
+
+
+def shared_line(ws: layout.Workspace) -> str | None:
+    """The refusal of a workspace recording a worktree folder that belongs to another repository,
+    which a repair of the record would take from that repository."""
+    for primary in present_primaries(ws).values():
+        found = shared_record(primary)
+        if found is None:
+            continue
+        record, folder, owner = found
+        line = f"{primary} records the worktree {folder}, which belongs to {owner}"
+        if ws.root.resolve() in owner.parents:
+            return (
+                f"{line}; where the worktree moved, run `git -C {shlex.quote(str(primary))} worktree "
+                f"repair <its new folder>`, else delete the stale record {record}"
+            )
+        return f"{line}; for a second workspace run `epc clone <url> --dir <folder>`"
+    return None
+
+
+def refuse_shared(ws: layout.Workspace) -> None:
+    line = shared_line(ws)
+    if line is not None:
+        raise Failure(line)
+
+
+def repair(ws: layout.Workspace, repo: str) -> list[str]:
+    primary = layout.path(ws, repo)
+    places = layout.linked_places(ws, repo)
     run = subprocess.run(
         ["git", "worktree", "repair", *map(str, places)],
         cwd=primary,
@@ -151,16 +221,16 @@ def unstarted(primary: Path, repo: str, branch: str) -> str | None:
     return None
 
 
-def no_one_branch(folder: str) -> str:
-    return f"no one branch of its worktrees takes the folder {folder}"
+def no_branch(folder: str) -> str:
+    return f"the repo of a worktree in it holds no local branch {folder}"
 
 
 def feature_folders(
     ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]
-) -> dict[str, tuple[str | None, str | None]]:
-    """Returns {branch folder: (feature branch, None) or (None, why it stays)}.
+) -> dict[str, str | None]:
+    """Returns {branch folder: why it stays}; None for a folder that is its branch's feature.
     listed: repo -> the Listed of its worktrees."""
-    branches, others = {}, {}
+    out, others = {}, {}
     for place in layout.checkouts(ws):
         if (
             place.kind != "feature"
@@ -174,36 +244,22 @@ def feature_folders(
         entry = next(
             (item for item in listed[place.repo] if item.path == str(root.resolve())), None
         )
+        out.setdefault(place.folder, None)
         if entry and entry.branch:
-            branch = entry.branch
-            try:
-                held = layout.branch_folder(branch)
-            except layout.LayoutError:
-                held = None
-            if held != place.folder:
+            if entry.branch != place.folder:
                 others.setdefault(place.folder, []).append(
-                    f"{place.root} holds {branch}, of another folder"
+                    f"{place.root} holds {entry.branch}, of another folder"
                 )
-                continue
-        else:
-            branch = worktree.folder_branch(layout.path(ws, place.repo), place.folder)
-        branches.setdefault(place.folder, set()).add(branch)
-    out = {}
-    for folder in sorted(set(branches) | set(others)):
-        found = branches.get(folder, set())
-        if folder in others:
-            out[folder] = (None, "; ".join(others[folder]))
-        elif len(found) != 1 or None in found:
-            out[folder] = (None, no_one_branch(folder))
-        else:
-            out[folder] = (next(iter(found)), None)
-    return out
+        elif not worktree.has_branch(layout.path(ws, place.repo), place.folder):
+            out[place.folder] = no_branch(place.folder)
+    out.update({folder: "; ".join(reasons) for folder, reasons in others.items()})
+    return dict(sorted(out.items()))
 
 
 def task_names(
-    ws: layout.Workspace, folder: str, branch: str, listed: dict[str, list[worktree.Listed]]
+    ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
 ) -> list[str]:
-    names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
+    names = {task.name for task in layout.subfolders(layout.task_home(ws, branch))}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
     return sorted(worktree.folder_task(name) or name for name in names)
 
@@ -212,9 +268,15 @@ def folder_removals(
     ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
 ) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
     """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
-    Raises Failure with every reason a worktree stays."""
+    Raises Failure with every reason a worktree stays, one whose folder is gone included."""
     refusals, tasks, features = [], [], []
-    for task in task_names(ws, layout.branch_folder(branch), branch, listed):
+
+    def lost(found: worktree.Removal, name: str) -> list[str]:
+        record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
+        remove = f"epc worktree remove {shlex.quote(name)}"
+        return [layout.gone_line(found.primary, record, remove)] if record else []
+
+    for task in task_names(ws, branch, listed):
         for repo in listed:
             try:
                 found = worktree.removal(ws, repo, branch, task, listed[repo])
@@ -223,6 +285,7 @@ def folder_removals(
                 continue
             if found:
                 tasks.append(found)
+                refusals += lost(found, task)
     for repo in listed:
         try:
             found = worktree.removal(
@@ -234,6 +297,7 @@ def folder_removals(
         if found is None:
             continue
         features.append(found)
+        refusals += lost(found, branch)
         if found.branch is not None:
             reason = unstarted(layout.path(ws, repo), repo, branch)
             if reason:
@@ -246,7 +310,7 @@ def folder_removals(
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
     A folder todo keeps stays, reported."""
-    folder = ws.root / layout.branch_folder(branch)
+    folder = layout.folder(ws, branch)
     if branch in todo.kept:
         print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
@@ -271,8 +335,7 @@ class Work:
     kept       feature branch -> why its folder stays
     unread     repo -> why origin went unread
     listed     repo -> the Listed of its worktrees
-    folders    branch folder -> (feature branch, None),
-    or (None, why it stays); as feature_folders gives
+    folders    branch folder -> why it stays, or None; as feature_folders gives
     """
 
     def __init__(self) -> None:
@@ -374,14 +437,10 @@ def work(
     fetching False skips the read of origin.
     A removal is judged on the refs the primaries hold."""
     found = Work()
-    primaries = {
-        repo: layout.path(ws, repo)
-        for repo in ws.repos
-        if (layout.path(ws, repo) / ".git").is_dir()
-    }
+    primaries = present_primaries(ws)
     found.listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     found.folders = feature_folders(ws, found.listed)
-    held = [branch for branch, _ in found.folders.values() if branch is not None]
+    held = [folder for folder, why in found.folders.items() if why is None]
     for repo, primary in primaries.items():
         if fetching and worktree.has_origin(primary):
             branches = [
@@ -469,6 +528,26 @@ def write_harness(ws: layout.Workspace) -> list[str]:
     except config.ConfigError as error:
         return [f"the harness: {error}"]
     return []
+
+
+def present_primaries(ws: layout.Workspace) -> dict[str, Path]:
+    return {
+        repo: layout.path(ws, repo)
+        for repo in ws.repos
+        if (layout.path(ws, repo) / ".git").is_dir()
+    }
+
+
+def local_fixes(ws: layout.Workspace) -> list[str]:
+    """The parts of epc sync that change only this machine's files; returns their failures.
+    Refuses as shared_line says."""
+    refuse_shared(ws)
+    failed = []
+    for repo in present_primaries(ws):
+        failed += repair(ws, repo)
+    failed += write_harness(ws)
+    failed += delete_unused_versions(ws)
+    return failed
 
 
 def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
@@ -590,20 +669,18 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
 
 
 def sync(cwd: str | Path | None = None) -> int:
-    """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
+    """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run.
+    Refuses as shared_line says, first."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
     ws = config.load_workspace(root)
+    refuse_shared(ws)
     failed = clone_missing(ws)
-    primaries = {
-        repo: layout.path(ws, repo)
-        for repo in ws.repos
-        if (layout.path(ws, repo) / ".git").is_dir()
-    }
+    primaries = present_primaries(ws)
     unlisted_checkouts(ws)
-    for repo, primary in primaries.items():
-        failed += repair(primary, layout.linked_places(ws, repo))
+    for repo in primaries:
+        failed += repair(ws, repo)
     sessions, fetched = {}, []
     for repo, primary in primaries.items():
         failed += sync_fork(ws, repo, primary, sessions)
@@ -619,41 +696,29 @@ def sync(cwd: str | Path | None = None) -> int:
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders
     features = {
-        branch: task_names(ws, folder, branch, listed)
-        for folder, (branch, _) in folders.items()
-        if branch is not None
+        folder: task_names(ws, folder, listed) for folder, why in folders.items() if why is None
     }
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
     left = set()
-    for folder, (branch, why) in folders.items():
+    for folder, why in folders.items():
         removed = False
-        if branch is None:
+        if why is not None:
             print(f"epc: kept {ws.root / folder}: {why}")
             left.add(folder)
         else:
-            found, removed = remove_folder(ws, branch, todo)
+            found, removed = remove_folder(ws, folder, todo)
             failed += found
             if found or removed:
                 left.add(folder)
             if removed:
-                features.pop(branch)
+                features.pop(folder)
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
     failed += host_steps(ws, features)
     sys.stdout.flush()
-    unused, unread = unused_versions(ws)
-    if unread:
-        failed.append(f"kept every version folder: {'; '.join(unread)}")
-        unused = []
-    for folder in unused:
-        try:
-            shutil.rmtree(folder)
-        except OSError as error:
-            failed.append(f"cannot delete the version folder {folder}: {error}")
-            continue
-        print(f"epc: deleted {folder}, a version folder no checkout and not the workspace pins")
+    failed += delete_unused_versions(ws)
     sys.stdout.flush()
     # After the removals: a primary lacking its origin uses its local branch this run.
     for repo, primary in primaries.items():
@@ -663,6 +728,12 @@ def sync(cwd: str | Path | None = None) -> int:
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)
+    kept = "; ".join(todo.kept.values())
+    for repo, primary in primaries.items():
+        for record in layout.missed_worktrees(ws, repo):
+            # A kept folder's reason has named its record already.
+            if f"a worktree at {record.recorded}, " not in kept:
+                print(f"epc: {layout.gone_line(primary, record)}")
     sys.stdout.flush()
     for repo, primary in primaries.items():
         try:

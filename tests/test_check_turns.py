@@ -339,7 +339,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         ws, feature = self.feature()
         self.set_check(feature, check)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
         self.commit(checkout)
         return feature, checkout
 
@@ -514,8 +514,8 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         data["repos"]["plain"]["check"] = {"feature": "true", "pr": self.probe()}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.commit(self.ws / "feat-x" / "plain")
-        return self.ws / "feat-x" / "plain"
+        self.commit(self.ws / "feat/x" / "plain")
+        return self.ws / "feat/x" / "plain"
 
     def test_epc_worktree_check_runs_check_pr_in_a_turn_after_a_turn_another_command_holds(
         self,
@@ -642,7 +642,7 @@ class MergeTurnTest(MergeAndFinishCase):
 
     def resolve(self) -> None:
         """Commits the resolution of the conflicting merge of plain."""
-        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "plain"
+        checkout = self.ws / ".tasks" / "feat/x" / "merge" / "plain"
         (checkout / "work.txt").write_text("both\n")
         git("add", "-A", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
@@ -694,7 +694,7 @@ class MergeTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
-        self.assertFalse((self.ws / ".tasks" / "feat-x" / "merge").exists())
+        self.assertFalse((self.ws / ".tasks" / "feat/x" / "merge").exists())
 
     def test_a_merge_whose_steps_are_killed_during_its_check_names_continue_and_abort(
         self,
@@ -818,7 +818,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         ran = shlex.quote(str(self.dir / "ran"))
         feature = self.hooked(f'echo "$(git rev-parse HEAD) $(git write-tree)" >>{ran}')[0]
         self.epc("task", "start", "app#1.2", "feat/x", cwd=self.ws)
-        self.commit(self.ws / ".tasks" / "feat-x" / "app-1.2" / "app", "other.txt")
+        self.commit(self.ws / ".tasks" / "feat/x" / "app-1.2" / "app", "other.txt")
         base = self.head("HEAD", feature)
         (self.dir / "ran").unlink(missing_ok=True)
         results = self.queued(
@@ -867,7 +867,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.set_check(feature, f"{self.probe()} && {self.mover(1)}")
         self.publish(feature)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        self.commit(ws / ".tasks" / "feat-x" / "app-1.1" / "app")
+        self.commit(ws / ".tasks" / "feat/x" / "app-1.1" / "app")
         out = self.finish("app#1.1").stdout
         self.assertIn("building the task again onto its new head", out)
         first, second = records(self.record)
@@ -1013,7 +1013,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         ws, feature = self.feature()
         self.set_check(feature, {"commit": check})
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
         flag.touch()
         self.commit(checkout)
         flag.unlink()

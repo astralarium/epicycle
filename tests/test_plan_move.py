@@ -658,7 +658,7 @@ class PlanLocalTest(PlanMoveCase):
         super().setUp()
         self.workspace("repo")
         self.epc("worktree", "add", "feat/y")
-        self.checkout = self.ws / "feat-y" / "repo"
+        self.checkout = self.ws / "feat/y" / "repo"
 
     def test_epc_plan_move_of_a_started_feature_with_a_local_worktree_within_its_epic_keeps_its_status_in_progress(
         self,
@@ -706,7 +706,7 @@ class PlanLocalTest(PlanMoveCase):
         self.commit(source, "fix: main")
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
         self.assertEqual(self.epc("worktree", "merge", "feat/y", ok=False).returncode, 1)
-        merge = self.ws / ".tasks" / "feat-y" / "merge" / "repo"
+        merge = self.ws / ".tasks" / "feat/y" / "merge" / "repo"
         self.refused(
             "move",
             "13",
@@ -727,7 +727,7 @@ class PlanLocalTest(PlanMoveCase):
         self,
     ) -> None:
         self.epc("task", "start", "repo#13.1")
-        task = self.ws / ".tasks" / "feat-y" / "repo-13.1" / "repo"
+        task = self.ws / ".tasks" / "feat/y" / "repo-13.1" / "repo"
         self.refused(
             "move",
             "13",
@@ -742,7 +742,7 @@ class PlanLocalTest(PlanMoveCase):
         head = self.commit(self.checkout, "feat: y")
         self.host.pull(REPO, 40, "alice", head="feat/y", state="closed", title="feat: y", sha=head)
         run = self.epc("plan", "cancel", "13", "--reason", "x")
-        self.assertFalse((self.ws / "feat-y").exists())
+        self.assertFalse((self.ws / "feat/y").exists())
         self.assertEqual(
             git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main"
         )

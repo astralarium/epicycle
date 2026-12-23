@@ -62,7 +62,7 @@ class StepsCase(HostCase):
         own = f"owner/{repo}"
         self.host.feature(own, number, branch, owner=owner)
         self.epc("worktree", "add", branch, "--repo", repo, "--peers", "none")
-        checkout = self.ws / branch.replace("/", "-") / repo
+        checkout = self.ws / branch / repo
         self.commit(checkout, f"feat: {branch}", name=name or branch.replace("/", "-") + ".txt")
         git("push", "-q", "-u", "origin", branch, cwd=checkout)
         sha = git("rev-parse", "HEAD", cwd=checkout)
@@ -90,7 +90,7 @@ class StepsCase(HostCase):
     def patch(self, branch: str, pull: int, draft: bool = True, base: str = "main") -> None:
         """An open patch of the epic; a ready one is another session's, with no worktree here."""
         self.epc("worktree", "add", branch, "--base", base, "--peers", "none")
-        checkout = self.ws / branch.replace("/", "-") / "repo"
+        checkout = self.ws / branch / "repo"
         self.commit(checkout, f"fix: {branch}", name=branch.replace("/", "-") + ".txt")
         git("push", "-q", "-u", "origin", branch, cwd=checkout)
         self.host.pull(
@@ -264,7 +264,7 @@ class SyncWorkTest(StepsCase):
             git("rev-parse", "main", cwd=self.primary),
             git("rev-parse", "origin/main", cwd=self.primary),
         )
-        self.assertFalse((self.ws / "feat-x").exists())
+        self.assertFalse((self.ws / "feat/x").exists())
 
     def test_epc_sync_fast_forwards_and_removes_no_other_checkout_than_sync_work_names(
         self,
@@ -278,7 +278,7 @@ class SyncWorkTest(StepsCase):
         ):
             sync.sync(self.ws)
         self.assertEqual(git("rev-parse", "main", cwd=self.primary), before)
-        self.assertTrue((self.ws / "feat-x").exists())
+        self.assertTrue((self.ws / "feat/x").exists())
 
 
 class StaleBaseTest(StepsCase):
@@ -587,7 +587,7 @@ class MergeStepTest(StepsCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.epc("task", "start", "repo#12.1", "feat/x")
-        git("switch", "-q", "--detach", cwd=self.ws / ".tasks" / "feat-x" / "repo-12.1" / "repo")
+        git("switch", "-q", "--detach", cwd=self.ws / ".tasks" / "feat/x" / "repo-12.1" / "repo")
         self.advance()
         self.assertEqual(self.merges(), [])
 
@@ -632,7 +632,7 @@ class PlanHoldsTest(StepsCase):
         _, xsha = self.make("feat/x", 12, pull=13, draft=False)
         self.host.feature("owner/repo", 14, "feat/y")
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", "--peers", "none")
-        checkout = self.ws / "feat-y" / "repo"
+        checkout = self.ws / "feat/y" / "repo"
         self.commit(checkout, "feat: y", name="y.txt")
         git("push", "-q", "-u", "origin", "feat/y", cwd=checkout)
         self.host.pull(
@@ -656,7 +656,7 @@ class PlanHoldsTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         self.host.feature("owner/repo", 14, "feat/y")
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", "--peers", "none")
-        checkout = self.ws / "feat-y" / "repo"
+        checkout = self.ws / "feat/y" / "repo"
         self.commit(checkout, "feat: y", name="y.txt")
         git("push", "-q", "-u", "origin", "feat/y", cwd=checkout)
         self.host.pull(
@@ -807,8 +807,8 @@ class PlanTest(StepsCase):
             return [
                 git("for-each-ref", cwd=self.primary),
                 git("worktree", "list", cwd=self.primary),
-                git("status", "--porcelain", cwd=self.ws / "feat-y" / "repo"),
-                git("ls-files", "--stage", cwd=self.ws / "feat-y" / "repo"),
+                git("status", "--porcelain", cwd=self.ws / "feat/y" / "repo"),
+                git("ls-files", "--stage", cwd=self.ws / "feat/y" / "repo"),
             ]
 
         before, writes = state(), list(self.host.writes)
@@ -941,7 +941,7 @@ class TwoReposTest(StepsCase):
     def test_epc_next_prints_its_steps_beside_a_worktree_in_a_folder_named_for_another_repo(
         self,
     ) -> None:
-        misplaced = self.ws / "feat-z" / "repo"
+        misplaced = self.ws / "feat/z" / "repo"
         git("worktree", "add", "-q", "-b", "feat/z", str(misplaced), cwd=self.ws / "main" / "lib")
         self.advance(fetch=False)
         self.assertEqual(self.commands(), ["epc sync"])

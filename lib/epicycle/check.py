@@ -370,16 +370,15 @@ def read_git(checkout: str | Path, *args: str) -> str | None:
 def joined_ref(checkout: str | Path) -> str | None:
     """The ref of the branch the checkout's work joins: a task's feature, a feature's base,
     else origin's default branch.
-    None for a task whose folder names no one branch."""
+    None for a task whose folder names no local branch."""
     try:
         place = layout.locate(checkout)
     except layout.LayoutError:
         return None
     if place is not None and place.kind == "task":
+        ref = f"refs/heads/{place.folder}"
         listed = read_git(checkout, "for-each-ref", "--format=%(refname)", "refs/heads") or ""
-        names = [ref.removeprefix("refs/heads/") for ref in listed.splitlines()]
-        feature = layout.branch_of_folder(names, place.folder) if place.folder else None
-        return f"refs/heads/{feature}" if feature else None
+        return ref if place.folder and ref in listed.splitlines() else None
     if place is not None and place.kind == "feature":
         head = read_git(checkout, "symbolic-ref", "-q", "HEAD")
         if head:

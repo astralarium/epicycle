@@ -21,6 +21,7 @@ SETUP = """Print the folder's state and the questions, each with its default and
 "adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here,
 adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
 Plain setup and --plan write nothing and stop on a missing prerequisite.
+In a workspace they run `epc doctor`, and --apply runs `epc doctor --fix`.
 --apply builds the workspace, adds and moves what the answers name,
 then names the session's restart.
 In the workspace it opens each adopted repo's issue, commits its task,
@@ -66,11 +67,13 @@ Without a version, on the newest release, `epc update` fills the blocks as `epc 
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
-Doctor writes nothing in the workspace or on the host.
---fix asks before applying each change; --yes applies them unasked.
-Without a terminal, --fix needs --yes.
-The user runs --fix, which refuses in an agent session."""
-WORKTREE_ADD = """Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers.
+Without --fix, doctor writes nothing in the workspace or on the host.
+--fix runs `git worktree repair`, writes the harness and deletes unused version folders,
+applies the host settings, then reports.
+It asks before applying the settings' changes; --yes applies them unasked.
+In an agent session, and without a terminal or --yes, it applies no setting.
+The user runs --fix; an agent runs `epc sync` for the same local fixes."""
+WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch is taken as it is.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
@@ -99,7 +102,7 @@ TASK_ADD = """Add a Planned task after the --after task, else last."""
 TASK_EDIT = """Rewrite the task's title and section."""
 TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
-TASK_START = """Add `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
+TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names has a checked line
 and its feature branch holds each one's work, where a branch of its stack holds it.
@@ -549,16 +552,16 @@ def parser() -> Root:
     command = add_command(
         top,
         "doctor",
-        "Check the setup; --fix applies the host settings",
+        "Check the setup; --fix fixes it",
         DOCTOR,
         allow_abbrev=False,
     )
     command.argument(
         "--fix",
         action="store_true",
-        help="print each change bringing the host settings to the kit's",
+        help="run the local fixes and apply the host settings, then report",
     )
-    command.argument("--yes", action="store_true", help="apply the changes of --fix unasked")
+    command.argument("--yes", action="store_true", help="apply the settings' changes unasked")
     actions = add_group(top, "worktree", "Feature worktrees")
     command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
     command.argument(

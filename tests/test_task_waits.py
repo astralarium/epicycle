@@ -74,7 +74,7 @@ class TaskWaitsCase(TaskStartCase):
 
     def worktree(self, branch: str, base: str) -> Path:
         self.epc("worktree", "add", branch, "--base", base)
-        return self.ws / branch.replace("/", "-") / "repo"
+        return self.ws / branch / "repo"
 
     def short_commit(self, checkout: Path, name: str) -> str:
         """Returns the commit's twelve-digit name."""
@@ -170,7 +170,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
             "feat/x lacks the work of repo#17.1, which repo#12.3 waits for and feat/w holds; run "
             "`epc worktree merge feat/x feat/w`"
         )
-        git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat-x" / "repo")
+        git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat/x" / "repo")
         self.starts()
 
     def test_epc_task_start_refuses_a_task_waiting_on_a_task_a_branch_below_its_base_holds_and_its_feature_branch_lacks_naming_epc_worktree_merge(
@@ -201,7 +201,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         base = self.worktree("feat/w", "main")
         self.worktree("feat/x", "feat/w")
         commit = self.short_commit(base, "base work")
-        git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat-x" / "repo")
+        git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat/x" / "repo")
         source = self.ws / ".remotes" / "repo-source"
         squash = self.commit(source, "feat: base work", name="squash.txt")
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
@@ -226,7 +226,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         git("push", "-q", remote, "main", cwd=source)
         if held:
             git("fetch", "-q", "origin", cwd=self.primary())
-            git("merge", "-q", "--no-edit", "origin/main", cwd=self.ws / "feat-x" / "repo")
+            git("merge", "-q", "--no-edit", "origin/main", cwd=self.ws / "feat/x" / "repo")
         commit = self.short_commit(source, "later work")
         git("push", "-q", remote, "main", cwd=source)
         self.issue_of(14, f"- [x] repo#14.1 Other: {commit}", state="closed")
