@@ -185,7 +185,7 @@ or reports running the agent on another model, relaunch the agent at lg size.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
 
-An orchestrator is the sessions of one workspace or of one cloud environment.
+An orchestrator is the sessions of one workspace.
 One orchestrator owns a feature; the feature issue's Owner line names the owner's bot.
 Leave a feature whose Owner line names another bot, and stop work on yours once its line does.
 Take a feature over only when the user asks.

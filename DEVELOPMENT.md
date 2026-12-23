@@ -38,12 +38,6 @@ or with uv:
 uv tool install --force --editable ./main/epicycle
 ```
 
-A cloud environment's setup script:
-
-```sh
-pipx install epicycle && epc convert . && pipx install --force --editable ./main/epicycle
-```
-
 The workspace pins `main`:
 every command runs the working tree of the primary checkout, `main/epicycle`,
 and each checkout of the kit runs its own working tree's hooks

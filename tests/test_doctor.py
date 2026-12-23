@@ -478,7 +478,7 @@ class DoctorTest(KitTest):
 
 class AppTest(HostCase):
     NO_APP = (
-        "epc doctor: no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP "
+        "epc doctor: no agents' app; run `epc agent setup`, or set EPICYCLE_APP "
         "and EPICYCLE_APP_KEY\n"
     )
 

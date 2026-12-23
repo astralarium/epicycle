@@ -316,10 +316,7 @@ class SetupTest(FolderTest):
         self.env = {
             key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")
         }
-        no_app = (
-            "no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and "
-            "EPICYCLE_APP_KEY"
-        )
+        no_app = "no agents' app; run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
         for mode, answers, rerun in (
             ([], None, "`epc setup`"),
             (["--plan"], {}, "`epc setup --plan` with the same answers"),
