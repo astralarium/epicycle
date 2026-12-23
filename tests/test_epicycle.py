@@ -901,7 +901,9 @@ class DefaultVersionTest(KitTest):
         commit(path, "chore: update epicycle")
         result = self.epc(path, "update")
         self.assertEqual(
-            result.stdout, f"epc: already on the newest release v0.10.0 ({KIT_SECOND[:12]})\n"
+            result.stdout,
+            f"epc: already on the newest release v0.10.0 ({KIT_SECOND[:12]})\n"
+            f"epc: installed v0.10.0 ({KIT_SECOND[:12]})\n",
         )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 

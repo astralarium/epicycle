@@ -1,7 +1,11 @@
 # Development
 
+A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
+`bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+Every other path of the kit that this file names is in the kit's repository.
+A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
-Workflow and conventions: `AGENTS.md`.
+Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
 Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
@@ -90,6 +94,9 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
 | `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+
+A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
+since a launcher writes only the entries it knows.
 
 ## The consumer interface
 

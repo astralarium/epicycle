@@ -75,6 +75,8 @@ each title's form and a feature's fields.
   A Spec line is omitted where `AGENTS.md` names no spec.
   A task's release mark and the epic template's Releases section apply
   where `AGENTS.md` names the project's releases, and are left out elsewhere.
+  A task's release mark is "before the next release" for a `!` change
+  and "after" for any other.
 
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
 

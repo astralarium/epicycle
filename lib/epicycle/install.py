@@ -269,7 +269,7 @@ def install_checkout(
     if newest and update:
         if pinned == [version, commit]:
             print(f"epc: already on the newest release {version} ({short(commit)})")
-            return 0
+            update = False  # go on as epc install at this pin
         since, last = release_order(pinned[0]), release_order(version)
         if since > last:
             raise Failure(

@@ -44,9 +44,11 @@ the folder `epc setup` sets up, with an alias that Claude Code takes:
 "models": {"claude": {"xl": "<alias>"}}
 ```
 
+The `models` field takes effect in the next session.
+
 The kit's rules for writing prose and comments are opt-in.
-To adopt them, put two `<!-- epicycle:style -->` lines, one below the other,
-in a repo's `AGENTS.md`, then run `epc install` in that repo.
+To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
+in a repo's `AGENTS.md` and run `epc install`.
 
 ## Codex
 

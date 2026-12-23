@@ -222,6 +222,16 @@ class CoreBlockTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
+    def test_epc_update_on_the_newest_release_fills_a_style_block_placed_since_the_last_update(
+        self,
+    ) -> None:
+        path = self.installed()
+        with open(path / "AGENTS.md", "a") as f:
+            f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
+        result = self.epc(path, "update")
+        self.assertIn("already on the newest release v0.1.0 (", result.stdout)
+        self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
+
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()

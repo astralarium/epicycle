@@ -726,7 +726,7 @@ class ReleaseTreeTest(unittest.TestCase):
             "hooks/pre-commit",
             "skills/plan/SKILL.md",
             "agents/reviewer.md",
-            "blocks/conventions.md",
+            "blocks/core.md",
             "DEVELOPMENT.md",
             "LICENSE",
         )
