@@ -38,7 +38,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
     print("epc lock: the installed epc serves this command; run `epc lock`", file=sys.stderr)
     sys.exit(75)
 
-# guard and hook run on every agent command and git hook: each loads its own modules alone.
+# guard and hook run on every agent command and git hook: each loads only its own modules.
 if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
     from epicycle import guard
 

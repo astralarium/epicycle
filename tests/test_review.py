@@ -396,7 +396,7 @@ class ReviewRecordTest(ReviewCase):
             "1",
             "--md",
             self.file("a", FINDINGS),
-            said="--round takes the rulings alone: run `epc review record 12 --round 1 --file <rulings>`",
+            said="--round takes only the rulings: run `epc review record 12 --round 1 --file <rulings>`",
         )
 
     def test_epc_review_record_33_records_an_epic_review_round_on_the_epic_issue_its_range_opening_at_the_commit_before_the_epics_first_merge(
@@ -848,7 +848,7 @@ class ReviewRecordTest(ReviewCase):
             "repo#12.2",
             "--md",
             self.file("f", FINDINGS),
-            said="repo#12.2 landed; its task review takes rulings alone: run `epc review record repo#12.2 "
+            said="repo#12.2 landed; its task review takes only rulings: run `epc review record repo#12.2 "
             "--round 1 --file <rulings>`",
         )
         run = self.epc(

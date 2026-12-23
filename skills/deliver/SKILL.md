@@ -70,7 +70,7 @@ Tasks in flight run on.
 
 **Starting work.** Start work for the next few open features in the epic's sub-issue order;
 later features stay unstarted.
-Tasks start across the started features alone, in the epic's merge order:
+Tasks start only across the started features, in the epic's merge order:
 the next merge's tasks once their own waits are met;
 a later merge's task only where it merges without a conflict,
 its files clear of every file the open work of the merges ahead of it changes,
@@ -212,7 +212,7 @@ Each route runs once per task:
 - **Stuck check**: a repeated failure or a third red check, after two failed attempts.
   An lg-size `implementer` takes the task.
 - **Re-plan**: the implementer needs files outside the task.
-  Updating a test that fails on a message's wording alone needs no re-plan.
+  Updating a test that fails only on a message's wording needs no re-plan.
   Re-scope it with `epc task edit` or split it with `epc task add` and restart it;
   a patch splits after `epc task finish`, then `epc plan add <epic> --pr <pr>`;
   `epc task cancel <task> --reason <text>` ends a dropped task.

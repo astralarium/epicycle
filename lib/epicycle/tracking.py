@@ -306,8 +306,8 @@ def feature_issue(
             )
             raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
         fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
-        # epc task add takes no --repo:
-        # a qualified item's branch is a fix of `epc worktree add` alone.
+        # A qualified item's fix needs --repo,
+        # which `epc worktree add` takes and `epc task add` does not.
         fixable = not found.fork and (bare or command == "worktree add")
         raise Failure(
             f"{found.reference} is a PR; name its feature issue"

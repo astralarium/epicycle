@@ -28,7 +28,7 @@ from test_layout import off_layout_worktrees
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
-# The Python fixture kit, tagged v1.0.0 alone: its bin/epc imports each module of its lib/.
+# The Python fixture kit, tagged only v1.0.0: its bin/epc imports each module of its lib/.
 BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")

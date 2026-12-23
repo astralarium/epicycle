@@ -223,7 +223,7 @@ class RepoAddTest(RepoAddCase):
             stderr,
         )
         self.assertIn("'unknown'", stderr)
-        # ws/main alone changes its mtime: the clones came and went.
+        # Only ws/main changes its mtime: the clones came and went.
         self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
         self.assertEqual(list(self.config()["repos"]), ["app"])
 

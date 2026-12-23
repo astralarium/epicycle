@@ -234,7 +234,7 @@ class CloneTest(CloneCase):
             before = snapshot(ws)
             self.clone(remote)
             self.assertEqual(snapshot(ws), before)
-        with self.subTest("a checkout holding origin alone takes no gh-resolved"):
+        with self.subTest("a checkout holding only origin takes no gh-resolved"):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
 

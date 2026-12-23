@@ -284,7 +284,7 @@ class SessionSettingsTest(SessionCase):
             [f"{REPO}'s settings unread: required checks: no PR merged into main"],
         )
 
-    SECRET_FIX = "move the secret to an environment deploying from main alone"
+    SECRET_FIX = "move the secret to an environment deploying only from main"
 
     def environment_secret(self, environment: str) -> str:
         return (
@@ -351,8 +351,8 @@ class SessionSettingsTest(SessionCase):
 
     LIMITS = (
         f"{REPO}'s main holds no rule requiring an approval of a PR's last push "
-        "that the repository admin role alone bypasses; require one approval, of the last push too, dismissed "
-        f"by a new push and with the extra approval for unattributed changes off, by a ruleset the repository admin role alone bypasses in {RULESETS}"
+        "that only the repository admin role bypasses; require one approval, of the last push too, dismissed "
+        f"by a new push and with the extra approval for unattributed changes off, by a ruleset only the repository admin role bypasses in {RULESETS}"
     )
     NO_PULL_REQUEST = (
         f"{REPO}'s main takes changes without a pull request; require one in {RULESETS}"
@@ -554,7 +554,7 @@ class SessionSettingsTest(SessionCase):
             self.differs(),
             [
                 self.LIMITS.replace(
-                    "the repository admin role alone bypasses in", "whose bypass list is empty in"
+                    "only the repository admin role bypasses in", "whose bypass list is empty in"
                 )
             ],
         )

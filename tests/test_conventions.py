@@ -269,7 +269,7 @@ class ConventionBlocksTest(unittest.TestCase):
         line = len(claude.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"CLAUDE.md:{line}: block conventions belongs in AGENTS.md alone, which every agent loads",
+            f"CLAUDE.md:{line}: block conventions belongs only in AGENTS.md, which every agent loads",
             result.stderr,
         )
         self.assertIn("epc doctor: 1 failed", result.stderr)

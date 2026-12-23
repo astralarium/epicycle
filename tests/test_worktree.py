@@ -2813,7 +2813,7 @@ class MergeTest(WorktreeTestCase):
         self.commit(checkout, "extra.txt")
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
-            f"task/feat/x/merge holds 2 commits on feat/x, which takes the merge commit alone; run "
+            f"task/feat/x/merge holds 2 commits on feat/x, which takes only the merge commit; run "
             f"`git -C {checkout} reset --soft {merged[:12]}",
             stderr,
         )
@@ -3600,9 +3600,7 @@ class WorktreeListTest(WorktreeTestCase):
             )
             host.edit("example/app", 7, state="closed")
             self.assertEqual(self.row(self.list(env=env), "feat-x/app"), bare)
-        with self.subTest(
-            "the PR into the feature's base, else the newest, reading open PRs alone"
-        ):
+        with self.subTest("the PR into the feature's base, else the newest, reading only open PRs"):
             host.pulls.clear()
             host.requests.clear()
             host.pull("example/app", 7, "alice", head="feat/x", base="feat/old")
@@ -4644,7 +4642,7 @@ class AgentLandingTest(HostCase):
 
     @staticmethod
     def configs(*entries: tuple[str, str]) -> dict[str, str]:
-        """The stub alone is exempt from proxies."""
+        """Only the stub is exempt from proxies."""
         env = {
             "GIT_CONFIG_COUNT": str(len(entries)),
             "NO_PROXY": "127.0.0.1,localhost",
@@ -4752,7 +4750,7 @@ class AgentLandingTest(HostCase):
                 host_git("rev-parse", "--abbrev-ref", "feat/x@{upstream}", cwd=self.primary),
                 "origin/feat/x",
             )
-        with self.subTest("the token reaches the push through a credential helper alone"):
+        with self.subTest("the token reaches the push only through a credential helper"):
             token = self.host.minted[-1]
             pushes = [auth for method, path, auth in self.host.git_requests if method == "POST"]
             self.assertEqual(

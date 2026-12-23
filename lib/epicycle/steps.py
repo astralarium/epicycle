@@ -218,7 +218,7 @@ class Reading:
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         With the agents' app, a feature issue's Owner line names the bot,
-        a patch's PR alone holds it;
+        and only an open PR holds a patch;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
         pulls = sorted(

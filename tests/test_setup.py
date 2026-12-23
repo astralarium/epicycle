@@ -2284,7 +2284,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.host.secret("alice/consumer", "TOKEN")
         item = (
             "main/consumer: alice/consumer's Actions secret TOKEN is readable by a workflow on any branch; move the "
-            "secret to an environment deploying from main alone"
+            "secret to an environment deploying only from main"
         )
         self.assertIn(f"  the user's item: {item}\n", self.plan())
         out = self.setup("--apply", answers={})
@@ -3219,7 +3219,7 @@ class AdoptTest(AdoptTestCase):
             self.assertIn("repos.lib.adopt", self.last(result))
             self.assertIn("the check `false` failed (exit 1)", result.stderr)
             self.assertNotIn("epc setup:", result.stderr)
-        with self.subTest("the task worktree holds the install alone"):
+        with self.subTest("the task worktree holds only the install"):
             self.assertEqual(git("diff", "--cached", "--name-only", cwd=task), "")
             self.assertEqual(
                 self.subject("task/chore/epicycle/lib-1.1", primary),

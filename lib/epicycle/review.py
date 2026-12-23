@@ -505,7 +505,7 @@ def shown(title: str, rounds: list[dict[str, Any]], texts: list[str]) -> str:
 
 
 def bounded(review: Review, text: str, paths: Sequence[str | Path], rerun: str) -> str:
-    """text, a comment holding review's record alone.
+    """text, a comment holding only review's record.
     Refuses text past the host's LIMIT; names the files at paths and the command to run again."""
     if len(text) > LIMIT:
         raise Failure(
@@ -551,7 +551,7 @@ def placed(
     The record goes into home, the Sheet holding it; else the newest Sheet past index at with room;
     else a new comment.
     Each other Sheet drops it.
-    Refuses a record past the host's LIMIT alone; names the files at paths."""
+    Refuses a record that by itself passes the host's LIMIT; names the files at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
     alone = bounded(review, sheet_text({key: record}, {key: part}), paths, rerun)
@@ -629,7 +629,7 @@ def landed_refusal(ws: layout.Workspace, review: Review) -> str:
     _, data, _ = held_record(review)
     if data and data["rounds"]:
         return (
-            f"{review.task} landed; its task review takes rulings alone: run `epc review record {review.task} "
+            f"{review.task} landed; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(data['rounds'])} --file <rulings>`"
         )
     pulls = epic.feature_pulls(review.session, review.holder)
@@ -939,7 +939,7 @@ def located(
         return task_review(ws, item, branch, ranged, again)
     if branch is not None:
         raise Failure(
-            f"<branch> names a patch's task alone; run "
+            f"<branch> names only a patch's task; run "
             f"`epc review record {item} {item_flags(ws, item, cwd)}`"
         )
     return item_review(ws, item, cwd, "record", ranged)
@@ -986,7 +986,8 @@ def record(
     if check_file is not None:
         if outputs or files or round_number is not None:
             raise Failure(
-                "--check records a round alone: run `epc review record <task> --check <file>`"
+                "--check takes no reviewer output, --file or --round: "
+                "run `epc review record <task> --check <file>`"
             )
         if not TASK.fullmatch(item):
             raise Failure(
@@ -995,7 +996,7 @@ def record(
             )
     if round_number is not None and (outputs or not files):
         raise Failure(
-            f"--round takes the rulings alone: run `epc review record {item} --round {round_number} "
+            f"--round takes only the rulings: run `epc review record {item} --round {round_number} "
             "--file <rulings>`"
         )
     if round_number is None and check_file is None and (files or not outputs):

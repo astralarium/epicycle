@@ -159,7 +159,7 @@ class Target:
     # besides comparing them with their start state.
     late: str | None = None
     # With --pr and the agents' app: the numbers of the feature issues the PRs' Closes lines name,
-    # read for their Owner line alone.
+    # read only for their Owner line.
     features: set[int] = field(default_factory=set)
 
     def scoped(self, details: provider.Details) -> bool:

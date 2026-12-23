@@ -40,7 +40,7 @@ MARKER_TEXT = "<!-- epicycle:"
 INSTALLER = "bin/epc"
 
 # Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
-# update lay the checkout out or write the workspace's harness, doctor examines the checkout alone.
+# update lay the checkout out or write the workspace's harness, doctor examines only the checkout.
 HANDED_OFF = launcher.INSTALLER
 
 

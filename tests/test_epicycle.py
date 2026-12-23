@@ -573,7 +573,7 @@ class EpicycleTest(KitTest):
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         shutil.rmtree(remote)
         result = self.epc(path, "doctor")
-        with self.subTest("passes from the folder alone"):
+        with self.subTest("passes with only the folder"):
             self.assertIn(f"epc doctor: v0.9.0 ({KIT_FIRST[:12]}) ok", result.stdout)
         shutil.rmtree(path.parent.parent / ".epicycle")
         folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()

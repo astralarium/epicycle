@@ -216,7 +216,7 @@ NESTED_LFS = [
 ]
 # FEATURE with an untracked .gitattributes setting filter=lfs.
 UNTRACKED_LFS = [*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES)]
-# FEATURE with a tracked .gitattributes naming filter=lfs in a comment alone.
+# FEATURE with a tracked .gitattributes naming filter=lfs only in a comment.
 COMMENTED_LFS = [
     *FEATURE,
     Write(".gitattributes", "# filter=lfs is off here\n  # *.bin filter=lfs\n*.txt text\n"),
@@ -382,8 +382,8 @@ HOOK_CASES = [
         state=UNTRACKED_LFS,
     ),
     NO_LFS._replace(
-        sentence="pre-push runs no git-lfs in a repo whose tracked .gitattributes names filter=lfs in a "
-        "comment alone",
+        sentence="pre-push runs no git-lfs in a repo whose tracked .gitattributes names filter=lfs only in "
+        "a comment",
         state=COMMENTED_LFS,
     ),
     HookCase(

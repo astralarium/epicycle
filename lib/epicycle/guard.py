@@ -567,7 +567,7 @@ GH_WRITES = {
     "upload",
 }
 WORKFLOW_WRITES = {"run", "enable", "disable"}
-# gh groups acting on local config alone.
+# gh groups acting only on local config.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
 
 OPERATOR_CHARS = ";<>|&"
@@ -1024,7 +1024,7 @@ def doctor_fix(args: list[str]) -> bool:
 
 def gh_help(args: list[str]) -> set[str]:
     """The options asking `gh <args>` for help: HELP,
-    but --help alone for gh repo edit and gh repo create (or new), whose -h is --homepage."""
+    but only --help for gh repo edit and gh repo create (or new), whose -h is --homepage."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
     return (

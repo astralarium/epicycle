@@ -101,7 +101,7 @@ def check_blocks(root: Path, texts: dict[str, str], at: str) -> list[str]:
         for block in found:
             if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
                 problems.append(
-                    f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, "
+                    f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs only in {AGENTS_MD}, "
                     "which every agent loads"
                 )
         problems += block_problems(rel, lines, found, texts, at)
@@ -391,7 +391,7 @@ def repo_settings(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
 ) -> tuple[provider.Session, str, provider.Settings] | None:
     """Returns (Session, the repo's name there, its Settings), or None for an origin no host serves.
-    An unmanaged repo, and one whose primary checkout is missing, takes a fork's settings alone.
+    An unmanaged repo, and one whose primary checkout is missing, takes only a fork's settings.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
 

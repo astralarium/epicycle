@@ -1109,7 +1109,7 @@ class ConvertTest(unittest.TestCase):
     ) -> None:
         """stops are (stop, the exception place raises) pairs.
         Each stops a fold and a fresh bare repo after every call place makes;
-        once stops the fold alone, after that call."""
+        once stops only the fold, after that call."""
 
         def fold(proj: Path) -> list[Path]:
             self.bare_project(proj)

@@ -22,7 +22,7 @@ An error message is one line: what failed and the fix.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
-An edit rebreaks its own sentence alone.
+An edit rebreaks only its own sentence.
 Front matter, between its opening `---` lines,
 keeps each field on one line: the harness reads a field from its one line.
 The rule covers Markdown outside fenced blocks and tables, and doc comments.

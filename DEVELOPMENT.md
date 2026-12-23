@@ -148,7 +148,7 @@ A check reads these variables:
   set for the `check.commit` that `pre-commit` runs.
   `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
   lists the files the index changes from `HEAD`.
-  Set `GIT_INDEX_FILE` for that git command alone:
+  Set `GIT_INDEX_FILE` only for that git command:
   a git command in another repository would write into the index.
 
 `epc update` moves the pin in one change on a branch
@@ -258,7 +258,7 @@ the Actions secrets and the Actions approvals takes a token with admin access.
 Doctor names each repo-level Actions secret
 and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
-The fix moves the secret to an environment deploying from the default branch alone.
+The fix moves the secret to an environment deploying only from the default branch.
 
 A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.

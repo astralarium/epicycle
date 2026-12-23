@@ -152,7 +152,7 @@ class Releases:
         return commit
 
     def newest_cached(self) -> Path | None:
-        """The folder of the newest cached release, read from disk alone;
+        """The folder of the newest cached release, read only from disk;
         None where the cache holds none."""
         prefix = self.tag_entry("")[: -len(".commit")]
         found = []
@@ -389,7 +389,7 @@ def version_tree(root: str | Path, version: str) -> Path | None:
 
 
 def pinned_tree(workspace: layout.Workspace) -> Path:
-    """Reads from disk alone."""
+    """Reads only from disk."""
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if not workspace.version:
@@ -407,7 +407,7 @@ def pinned_tree(workspace: layout.Workspace) -> Path:
 
 def guard_tree(directory: str | Path, releases: Releases | None = None) -> Path | None:
     """The workspace's pinned tree; outside a workspace, the newest cached release.
-    Reads from disk alone.
+    Reads only from disk.
     None where the guard passes: an empty cache, or a workspace whose config or pin fails,
     with a warning on stderr."""
     try:

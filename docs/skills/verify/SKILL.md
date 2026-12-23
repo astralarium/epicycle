@@ -52,7 +52,7 @@ Run from the checkout root; `epicycle.json` names them.
   It runs no test.
   The index is `EPICYCLE_CHECK_INDEX`, that of the commit in `check.commit`,
   else the checkout's own.
-  Deletions alone run `tests/lint` without a path.
+  A commit that only deletes files runs `tests/lint` without a path.
   With the variable unset, nothing staged and a tracked file changed, it fails:
   stage by path, then commit.
   Beside staged paths, it names the tracked files whose changes the commit leaves out.
@@ -69,9 +69,10 @@ Run from the checkout root; `epicycle.json` names them.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
   (the build venv: `DEVELOPMENT.md`, Tests), in the background.
-- `tests/lint [--fix] [<path>...]` runs ruff, ty, mdformat, Vale, ShellCheck and actionlint alone
+- `tests/lint [--fix] [<path>...]` runs only the lint:
+  ruff, ty, mdformat, Vale, ShellCheck and actionlint
   (the tools: `DEVELOPMENT.md`, Setup).
-- `tests/run-tests [module | module.Class]...` runs the named script tests alone.
+- `tests/run-tests [module | module.Class]...` runs only the named script tests.
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.
   The usable cores are the CPU affinity, which ignores a cgroup CPU quota:
   in a container with a quota, set `KIT_TEST_JOBS` to the quota's cores.

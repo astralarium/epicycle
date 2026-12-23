@@ -449,7 +449,7 @@ def needs(
         details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(
-                f"{details.reference} is {details.state}; epc lists items on open ones alone"
+                f"{details.reference} is {details.state}; epc lists items only on open ones"
             )
         refusal = tracking.owned_body(session, details)
         if refusal:
@@ -830,7 +830,7 @@ def ready(
         if details.kind != "pr":
             raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")
         if details.state not in ("open", "draft"):
-            raise Failure(f"{details.reference} is {details.state}; epc marks open PRs ready alone")
+            raise Failure(f"{details.reference} is {details.state}; epc marks only open PRs ready")
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(
@@ -1006,7 +1006,7 @@ def draft(
             raise Failure(f"{details.reference} is an issue; epc pr draft takes a PR")
         if details.state not in ("open", "draft"):
             raise Failure(
-                f"{details.reference} is {details.state}; epc returns open PRs to draft alone"
+                f"{details.reference} is {details.state}; epc returns only open PRs to draft"
             )
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
