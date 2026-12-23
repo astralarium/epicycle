@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 import subprocess
 import unittest
@@ -16,7 +15,6 @@ from test_check_turns import TurnCase
 from test_check_turns import records
 from test_epicycle import KIT_BIN
 from test_epicycle import git
-from test_epicycle import run
 
 
 def setUpModule() -> None:
@@ -55,16 +53,6 @@ class CheckCommandTest(TurnCase):
         self.log.unlink(missing_ok=True)
         return checkout
 
-    def standalone(self, config: Mapping[str, object] | None = None) -> Path:
-        path = self.dir / "alone"
-        run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
-        if config is not None:
-            (path / "epicycle.json").write_text(json.dumps(config))
-        (path / "README.md").write_text("# alone\n")
-        git("add", "-A", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: start", cwd=path)
-        return path
-
     def every_check(self) -> dict[str, str]:
         return {kind: self.logged(kind) for kind in ("commit", "feature", "pr")}
 
@@ -100,7 +88,7 @@ class CheckCommandTest(TurnCase):
                 self.assertEqual(result.stderr, "")
 
     def test_epc_check_from_a_subdirectory_runs_the_check_from_the_checkout_root(self) -> None:
-        checkout = self.task_checkout(check=self.logged("commit"))
+        checkout = self.standalone({"check": self.logged("commit")})
         below = checkout / "below" / "deeper"
         below.mkdir(parents=True)
         self.epc_check(cwd=below)
@@ -127,13 +115,13 @@ class CheckCommandTest(TurnCase):
     def test_epc_check_shows_the_launchers_waiting_line_and_waits_while_another_turn_is_held(
         self,
     ) -> None:
-        checkout = self.task_checkout(check=self.probe())
+        checkout = self.standalone({"check": self.probe()})
         status, out, err = self.waits(self.epc_argv("check"), checkout)
         self.assertEqual(status, 0, out + err)
         self.in_turn()
 
     def test_epc_check_run_inside_a_turn_runs_its_check_inside_that_turn(self) -> None:
-        checkout = self.task_checkout(check=self.probe())
+        checkout = self.standalone({"check": self.probe()})
         marker = self.dir / "marker"
         argv = [
             KIT_BIN / "epc",
@@ -163,7 +151,7 @@ class CheckCommandTest(TurnCase):
     def test_epc_check_exits_1_with_one_line_naming_the_failed_check_and_its_exit_status(
         self,
     ) -> None:
-        checkout = self.task_checkout(check="exit 3")
+        checkout = self.standalone({"check": "exit 3"})
         result = self.epc_check(cwd=checkout, ok=False)
         self.assertEqual(result.stderr, "epc check: the check `exit 3` failed (exit 3)\n")
         self.free()
@@ -171,7 +159,7 @@ class CheckCommandTest(TurnCase):
     def test_epc_check_exits_1_on_a_refusal_by_the_lock_with_the_launchers_line_and_one_naming_the_lock(
         self,
     ) -> None:
-        checkout = self.task_checkout(check=self.probe())
+        checkout = self.standalone({"check": self.probe()})
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
         result = self.epc_check(
@@ -190,7 +178,7 @@ class CheckCommandTest(TurnCase):
         self.assertEqual(records(self.record), [])
 
     def test_epc_check_of_a_check_exiting_75_reports_a_failed_check(self) -> None:
-        checkout = self.task_checkout(check="exit 75")
+        checkout = self.standalone({"check": "exit 75"})
         result = self.epc_check(cwd=checkout, ok=False)
         self.assertEqual(result.stderr, "epc check: the check `exit 75` failed (exit 1)\n")
 

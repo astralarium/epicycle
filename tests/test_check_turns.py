@@ -24,6 +24,7 @@ from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import run
 from test_hooks import restricted_path
 from test_tracking import HostCase
 
@@ -344,6 +345,17 @@ class TurnCase(test_worktree.WorktreeTestCase):
         data["check"] = check
         (feature / "epicycle.json").write_text(json.dumps(data))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "chore: set the check", cwd=feature)
+
+    def standalone(self, config: Mapping[str, object] | None = None) -> Path:
+        """A repository outside any workspace, config its epicycle.json."""
+        path = self.dir / "alone"
+        run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
+        if config is not None:
+            (path / "epicycle.json").write_text(json.dumps(config))
+        (path / "README.md").write_text("# alone\n")
+        git("add", "-A", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: start", cwd=path)
+        return path
 
     def plain(self, **entry: object) -> tuple[Path, Path]:
         """(the feature worktree, the task worktree)."""
@@ -1252,7 +1264,7 @@ class CheckTurnTest(TurnCase):
         self,
     ) -> None:
         check, started = self.running()
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started, signal.SIGINT)
         self.ended_before_the_next_take(pid)
 
@@ -1264,7 +1276,7 @@ class CheckTurnTest(TurnCase):
             f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
             "n=0; while [ $n -lt 1000 ]; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; n=$((n + 1)); done"
         )
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         self.until(lambda: self.tagged(head) > 1, "the check's processes")
@@ -1291,11 +1303,13 @@ class CheckTurnTest(TurnCase):
             self.dir / "daemon-release",
         )
         self.releases.append(release)
-        checkout = self.plain(
-            check=shlex.join(
-                [sys.executable, "-B", "-c", DAEMON, str(left), str(started), str(release)]
-            )
-        )[1]
+        checkout = self.standalone(
+            {
+                "check": shlex.join(
+                    [sys.executable, "-B", "-c", DAEMON, str(left), str(started), str(release)]
+                )
+            }
+        )
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         daemon = int(left.read_text())
@@ -1309,7 +1323,7 @@ class CheckTurnTest(TurnCase):
 
     def killed_with_its_group(self, signum: int) -> None:
         check, started = self.running()
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
         self.until(started.exists, "the running check")
         os.killpg(process.pid, signum)
@@ -1359,15 +1373,15 @@ class CheckTurnTest(TurnCase):
         group = self.dir / "group"
         write = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpgrp()))"
         check = shlex.join([sys.executable, "-B", "-c", write, str(group)])
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
         self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
         self.assertEqual(group.read_text(), str(process.pid))
 
     def test_a_check_that_pipes_an_endless_writer_into_head_n_1_finishes_in_the_turn(self) -> None:
-        checkout = self.plain(
-            check=f"while :; do echo y; done | head -n 1 >/dev/null; {self.probe()}"
-        )[1]
+        checkout = self.standalone(
+            {"check": f"while :; do echo y; done | head -n 1 >/dev/null; {self.probe()}"}
+        )
         result = subprocess.run(
             [str(a) for a in self.epc_argv("check")],
             cwd=checkout,
@@ -1380,7 +1394,7 @@ class CheckTurnTest(TurnCase):
         self.in_turn()
 
     def test_a_checks_own_exit_status_75_makes_epc_check_exit_1(self) -> None:
-        checkout = self.plain(check="exit 75")[1]
+        checkout = self.standalone({"check": "exit 75"})
         result = subprocess.run(
             [str(a) for a in self.epc_argv("check")],
             cwd=checkout,
@@ -1406,7 +1420,7 @@ class CheckTurnTest(TurnCase):
         self,
     ) -> None:
         check, started = self.script("ignoring", IGNORING)
-        checkout = self.plain(check=check + "; true")[1]
+        checkout = self.standalone({"check": check + "; true"})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         begun = time.monotonic()
@@ -1419,7 +1433,7 @@ class CheckTurnTest(TurnCase):
 
     def test_a_second_termination_of_epc_check_kills_its_check_at_once(self) -> None:
         check, started = self.script("ignoring", IGNORING)
-        checkout = self.plain(check=check + "; true")[1]
+        checkout = self.standalone({"check": check + "; true"})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         process.terminate()
@@ -1436,7 +1450,7 @@ class CheckTurnTest(TurnCase):
     def cleaned_up_when_its_group_is_signalled(self, signum: int) -> None:
         log = self.dir / "group-cleanup-log"
         check, started = self.script("group-cleanup", CLEANUP, log, 1)
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
         self.until(started.exists, "the running check")
         os.killpg(process.pid, signum)
@@ -1461,7 +1475,7 @@ class CheckTurnTest(TurnCase):
     ) -> None:
         log = self.dir / "cleanup-log"
         check, started = self.script("cleanup", CLEANUP, log, 1)
-        checkout = self.plain(check=check)[1]
+        checkout = self.standalone({"check": check})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
         self.ended_before_the_next_take(pid)
         self.assertEqual(log.read_text(), "TERM\nexit\n")
@@ -1471,7 +1485,7 @@ class CheckTurnTest(TurnCase):
     ) -> None:
         log = self.dir / "outliving-log"
         check, started = self.script("outliving", CLEANUP, log, 2)
-        checkout = self.plain(check=check + "; true")[1]
+        checkout = self.standalone({"check": check + "; true"})
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
         self.ended_before_the_next_take(pid)
         self.assertEqual(log.read_text(), "TERM\nexit\n")

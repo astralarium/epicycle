@@ -1,4 +1,4 @@
-"""bin/check-commit-message, and the commit-msg hook running it."""
+"""bin/check-commit-message and the commit-msg hook."""
 
 from __future__ import annotations
 

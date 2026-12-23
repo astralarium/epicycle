@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -133,6 +134,29 @@ def tree(path: str | Path) -> dict[str, tuple[bool, bool, bytes]]:
         else:
             out[rel] = (False, bool(item.stat().st_mode & 0o100), item.read_bytes())
     return out
+
+
+def copy_tree(source: Path, target: Path) -> None:
+    """Copies the folder source into target, links as links and modes kept.
+    Leaves bytecode out: it names the folder it was compiled in.
+    """
+    shutil.copytree(
+        source,
+        target,
+        symlinks=True,
+        ignore=shutil.ignore_patterns("__pycache__"),
+        dirs_exist_ok=True,
+    )
+
+
+def contents(*folders: Path) -> Iterator[tuple[Path, bytes]]:
+    """(path, link target or bytes) of every link and file under folders."""
+    for folder in folders:
+        for item in folder.rglob("*"):
+            if item.is_symlink():
+                yield item, os.fsencode(os.readlink(item))
+            elif item.is_file():
+                yield item, item.read_bytes()
 
 
 def commit(path: str | Path, message: str) -> None:
