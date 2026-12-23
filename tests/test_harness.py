@@ -674,14 +674,14 @@ class HarnessTest(unittest.TestCase):
                 OWN_SKILL,
                 **{
                     ".claude/settings.json": '{"model": "repo"}\n',
-                    "tools/tool/SKILL.md": "# Tool\n",
+                    "tools/skills/tool/SKILL.md": "# Tool\n",
                     ".gitignore": "*.log\n",
                 },
             )
         )
         main = ws / "main" / "app"
         tool = ws / ".agents/skills/tool"
-        tool.symlink_to("../../main/app/tools/tool")
+        tool.symlink_to("../../main/app/tools/skills/tool")
         (ws / "mine").mkdir()
         shutil.rmtree(ws / ".claude/skills")
         (ws / ".claude/skills").symlink_to("../mine")
@@ -691,7 +691,7 @@ class HarnessTest(unittest.TestCase):
         (ws / ".gitignore").symlink_to("main/app/.gitignore")
         out = self.epc("install", cwd=ws).stdout
         with self.subTest("a link of the user's among the skills"):
-            self.assertEqual(os.readlink(tool), "../../main/app/tools/tool")
+            self.assertEqual(os.readlink(tool), "../../main/app/tools/skills/tool")
         with self.subTest("a harness folder that is a link"):
             self.assertEqual(os.readlink(ws / ".claude/skills"), "../mine")
             self.assertIn(

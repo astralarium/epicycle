@@ -122,8 +122,7 @@ class Feature:
 class Epic:
     """An open epic: its issue, its sub-issues and its open PRs in merge order.
 
-    found    sub-issue key -> the PRs of its feature
-    patches  the open PRs naming the epic that no feature claims
+    places  the merge order in the parts epic.places returns
     """
 
     def __init__(
@@ -134,14 +133,9 @@ class Epic:
         found: dict[tuple[str, int], list[provider.Details]],
         patches: list[provider.Details],
     ) -> None:
-        self.session, self.issue, self.subs, self.found, self.patches = (
-            session,
-            issue,
-            subs,
-            found,
-            patches,
-        )
-        self.pulls = epic.ordered(found, subs, patches)
+        self.session, self.issue, self.subs = session, issue, subs
+        self.places = epic.places(session, found, subs, patches)
+        self.pulls = [pull for part in self.places for pull in part]
 
     def contains(self, pull: provider.Details) -> bool:
         return any(held.key == pull.key for held in self.pulls)
@@ -331,9 +325,8 @@ def ready_ahead(
     feature: Feature, epics: list[Epic], pulls: list[provider.Details]
 ) -> list[provider.Details]:
     """The ready PRs of the feature's repo ahead of it in the merge order of its epic:
-    for a PR its place in the order,
-    else the patches and the PRs of the sub-issues ahead of its feature issue.
-    A PR based on the feature's branch merges after the feature, so it is left out."""
+    for a PR its place in the order, else its feature issue's place.
+    A PR based on the feature's branch is left out: sub-issue order may hold a child first."""
     for held in epics:
         if feature.pull is not None and held.contains(feature.pull):
             at = [pull.key for pull in held.pulls].index(feature.pull.key)
@@ -344,8 +337,7 @@ def ready_ahead(
             and feature.issue.key in (sub.key for sub in held.subs)
         ):
             place = [sub.key for sub in held.subs].index(feature.issue.key)
-            before = held.pulls[: len(held.patches)]
-            before += [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
+            before = [pull for part in held.places[: place + 1] for pull in part]
         else:
             continue
         return [

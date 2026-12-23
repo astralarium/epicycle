@@ -1540,6 +1540,10 @@ class FeaturePullTest(HostCase):
         self.epc("worktree", "add", "feat/x", "--base", base)
         self.land()
 
+    def test_a_landing_opens_the_pr_on_the_base_its_merged_bases_settle_on(self) -> None:
+        self.chained("main")
+        self.assertEqual(self.made()["base"]["ref"], "main")
+
     def test_a_base_whose_merged_pr_names_no_issue_stays_the_base(self) -> None:
         self.chained("feat/w", w_state="open", w_pull={"body": ""})
         self.assertEqual(self.made()["base"]["ref"], "feat/w")

@@ -410,9 +410,28 @@ class MergeStepTest(StepsCase):
         self.advance()
         self.assertEqual(self.merges(), ["epc worktree merge --clean-only fix/p"])
 
-    def test_epc_next_names_no_merge_of_a_ready_patch_into_the_feature_it_is_based_on(self) -> None:
+    def test_epc_next_names_the_clean_merge_of_a_draft_pr_with_a_draft_patch_on_its_branch(
+        self,
+    ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.patch("fix/p", 20, draft=False, base="feat/x")
+        self.patch("fix/p", 20, base="feat/x")
+        self.epic(("repo", 12))
+        self.advance()
+        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+
+    def test_epc_next_names_no_merge_of_a_ready_child_ahead_in_the_epic_into_its_base(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.make("feat/c", 14, pull=15, draft=False)
+        self.host.answers["/repos/owner/repo/pulls/15"]["base"]["ref"] = "feat/x"
+        self.epic(("repo", 14), ("repo", 12))
+        self.assertEqual(self.merges(), [])
+
+    def test_epc_next_names_no_merge_of_a_ready_patch_stacked_on_a_features_branch_into_it(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.patch("fix/q", 19, draft=False, base="feat/x")
+        self.patch("fix/p", 20, draft=False, base="fix/q")
         self.epic(("repo", 12))
         self.assertEqual(self.merges(), [])
 
@@ -634,6 +653,7 @@ class StartStepTest(StepsCase):
     ) -> None:
         self.make("feat/y", 14)
         self.patch("fix/p", 20, draft=False)
+        self.patch("fix/q", 21, draft=False, base="feat/y")
         self.epic(("repo", 14))
         self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/y fix/p"])
 

@@ -46,8 +46,12 @@ if TYPE_CHECKING:
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A finding's opening line: number, kind, location.
 OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
-# A line reading like an opener of another kind.
-PROSE = re.compile(r"F[0-9]+\s+\S.*")
+# A line reading like an opener: number, word, then nothing, a location,
+# or a location with a line number and any text.
+BARE = re.compile(
+    r"(F[0-9]+)\s+([A-Za-z-]+):?"
+    r"(?:\s+\S+:[0-9].*|\s+(?:\S*(?:/|\.[A-Za-z])\S*|#[0-9]+(?:\s+\S+)?)(?:\s+Claim:.*)?)?"
+)
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
@@ -156,8 +160,9 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     first = openers[0][0] if openers else end
     for index in outside:
         stray = lines[index].strip()
-        if index < first and PROSE.fullmatch(stray):
-            number = stray.split()[0]
+        match = BARE.fullmatch(stray)
+        if index < first and match and match.group(2) not in KINDS + RULINGS:
+            number = match.group(1)
             raise Failure(
                 f"{flag}: `{stray}` opens a finding of no kind; open it {number} defect or "
                 f"{number} suggestion"
@@ -208,19 +213,9 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
             for count, kind in zip(held, KINDS)
         ):
             raise fenced(flag, lines, inside[0][0])
-        opened = {index for index, _ in openers}
-        stray = next(
-            (
-                lines[index].strip()
-                for index in outside
-                if index < end and index not in opened and PROSE.fullmatch(lines[index].strip())
-            ),
-            None,
-        )
-        named = f"; `{stray}` opens no finding" if stray else ""
         raise Failure(
             f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and holds {held[0]} and "
-            f"{held[1]}{named}; open each finding F<n> defect or F<n> suggestion"
+            f"{held[1]}; open each finding F<n> defect or F<n> suggestion"
         )
     return out
 

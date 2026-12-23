@@ -218,15 +218,41 @@ def gather(
     return subs, pulls, patches
 
 
+def places(
+    session: provider.Session,
+    pulls: dict[tuple[str, int], list[provider.Details]],
+    subs: list[provider.Details],
+    patches: list[provider.Details],
+) -> list[list[provider.Details]]:
+    """The epic's merge order in parts: the patches ahead of every feature,
+    then for each sub-issue the open PRs of its feature and the patches that follow them.
+    A patch follows a feature where its base, or that of the patches it stacks on,
+    is the branch of a sub-issue that is open or holds an open PR."""
+    opened = [[pull for pull in pulls[sub.key] if pull.state in OPEN] for sub in subs]
+    features = {}
+    for place, (sub, found) in enumerate(zip(subs, opened), 1):
+        branch = feature_head(session, sub)
+        if branch and (found or sub.state == "open"):
+            features.setdefault((sub.repo.lower(), branch), place)
+    stacked = {(patch.repo.lower(), patch.head): patch.base for patch in patches}
+    parts = [[], *opened]
+    for patch in sorted(patches, key=lambda pull: pull.number):
+        repo, base, seen = patch.repo.lower(), patch.base, set()
+        while (repo, base) in stacked and base not in seen:
+            seen.add(base)
+            base = stacked[repo, base]
+        parts[features.get((repo, base), 0)].append(patch)
+    return parts
+
+
 def ordered(
+    session: provider.Session,
     pulls: dict[tuple[str, int], list[provider.Details]],
     subs: list[provider.Details],
     patches: list[provider.Details],
 ) -> list[provider.Details]:
-    """The epic's merge order: its open patches by PR number,
-    then the open PRs of its features in sub-issue order."""
-    opened = [pull for sub in subs for pull in pulls[sub.key] if pull.state in OPEN]
-    return sorted(patches, key=lambda pull: pull.number) + opened
+    """The epic's open PRs and patches in merge order."""
+    return [pull for part in places(session, pulls, subs, patches) for pull in part]
 
 
 class Refresh:
@@ -249,7 +275,7 @@ class Refresh:
         self.claimed = {pull for pulls in self.pulls.values() for pull in pulls}
         self.patches = [pull.key for pull in patches]
         self.remember(patches)
-        self.open_prs = [pull.key for pull in ordered(found, subs, patches)]
+        self.open_prs = [pull.key for pull in ordered(session, found, subs, patches)]
         self.open_items = []
         for repo in repos:
             for milestone in session.milestones(repo):

@@ -165,6 +165,16 @@ class FindingsTest(unittest.TestCase):
                 ": `F1 major` opens a finding of no kind; open it F1 defect or F1 suggestion",
             ),
             (
+                "F1 major lib/x.py:3\nx\nDefects: 1, suggestions: 0\n",
+                ": `F1 major lib/x.py:3` opens a finding of no kind; "
+                "open it F1 defect or F1 suggestion",
+            ),
+            (
+                "F1 major lib/x.py:3 x breaks.\nDefects: 0, suggestions: 0\n",
+                ": `F1 major lib/x.py:3 x breaks.` opens a finding of no kind; "
+                "open it F1 defect or F1 suggestion",
+            ),
+            (
                 "F1 major\nx\nDefects: 0, suggestions: 0\n",
                 ": `F1 major` opens a finding of no kind; open it F1 defect or F1 suggestion",
             ),
@@ -217,12 +227,22 @@ class FindingsTest(unittest.TestCase):
                 path, said = self.refusal(text)
                 self.assertEqual(said, f"--md {path}{message}")
 
-    def test_a_line_opening_f_n_with_another_word_is_part_of_a_findings_text(self) -> None:
-        text = "F1 defect  lib/x.py:3\nClaim: x breaks.\nF1 recurs in lib/y.py.\n\nDefects: 1, suggestions: 0\n"
-        found = review.findings("md", self.path(text))
-        self.assertEqual(
-            [finding["text"] for finding in found], ["Claim: x breaks.\nF1 recurs in lib/y.py."]
-        )
+    def test_a_sentence_or_verdict_opening_f_n_is_text_not_a_finding(self) -> None:
+        for text, held in (
+            (
+                "F1 defect  lib/x.py:3\nClaim: x breaks.\nF1 recurs in lib/y.py.\n\n"
+                "Defects: 1, suggestions: 0\n",
+                ["Claim: x breaks.\nF1 recurs in lib/y.py."],
+            ),
+            (
+                "F1 and F2 share a cause.\nF1 defect\nx\nDefects: 1, suggestions: 0\n",
+                ["x"],
+            ),
+            ("F1 fixed\nF2 fixed\nDefects: 0, suggestions: 0\n", []),
+        ):
+            with self.subTest(text=text):
+                found = review.findings("md", self.path(text))
+                self.assertEqual([finding["text"] for finding in found], held)
 
     def test_rulings_refuses_documented_without_a_reason(self) -> None:
         path = self.path("F1 documented\n")

@@ -24,7 +24,6 @@ from .workspace import Failure
 from .workspace import git
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Mapping
@@ -780,13 +779,12 @@ def base_chain(
     issue: provider.Details | None,
     primary: Path | None,
     repo: str,
-    seen: Collection[tuple[str, int]] = frozenset(),
     branch: str | None = None,
 ) -> Iterator[str]:
     """Each base is the one its Base line names, else the one the branch holds in primary,
     else the default branch (default_of);
     then, while a base's feature merged, that feature's base."""
-    seen, current = set(seen) | ({issue.key} if issue else set()), issue
+    seen, current = {issue.key} if issue else set(), issue
     while True:
         named = base_named(issues, current) if current else None
         if named is None:
