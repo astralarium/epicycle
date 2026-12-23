@@ -565,30 +565,15 @@ REVIEW = "Review"
 class Sections:
     """The sections of a PR body in the file at path:
     Delivers and Verification, and named Decisions.
-    Refuses a section epc writes, an unknown or repeated section, text before the first section,
-    a Decision with no name or a repeated name, and a Closes, Feature or Epic line."""
+    Refuses a section epc writes, an unknown or repeated section, text before the first section
+    and a Decision with no name or a repeated name."""
 
     def __init__(self, path: str | Path) -> None:
-        from epicycle import epic
-        from epicycle import membership
-
         flag = f"--file {path}"
         lines = body.trimmed(
             body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Verification"))[0]
         )
         outside = body.unfenced(lines)
-        for index in outside:
-            line = lines[index].rstrip()
-            if any(
-                pattern.fullmatch(line)
-                for pattern in (
-                    membership.CLOSES_LINE,
-                    epic.PULL_EPIC_LINE,
-                )
-            ):
-                raise Failure(
-                    f"{flag} holds the line {line.strip()!r}, which epc writes; drop the line"
-                )
         starts = [index for index in outside if body.HEADING.match(lines[index])]
         if not starts or starts[0] > 0:
             raise Failure(

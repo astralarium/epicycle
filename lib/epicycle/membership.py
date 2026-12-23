@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import re
-
+from . import fields
 from . import provider
 
 TYPE_CHECKING = False
@@ -12,8 +11,6 @@ if TYPE_CHECKING:
     from typing import TypeVar
 
     R = TypeVar("R", str, None)
-
-CLOSES_LINE = re.compile(r"- Closes (#[0-9]+)")
 
 
 def reference(text: str, repo: R) -> tuple[str | R, int] | None:
@@ -32,8 +29,8 @@ def key(ref: tuple[str, int]) -> tuple[str, int]:
 
 def feature_named(pull: provider.Details) -> tuple[str, int] | None:
     """(owner/repo, number) of the issue the PR's Closes line names, else None."""
-    match = CLOSES_LINE.fullmatch(pull.body.split("\n")[0].rstrip())
-    return reference(match.group(1), pull.repo) if match else None
+    named = fields.closes_in(pull.body.split("\n")[0])
+    return reference(named, pull.repo) if named else None
 
 
 def belongs(session: provider.Session, pull: provider.Details, issue: provider.Details) -> bool:

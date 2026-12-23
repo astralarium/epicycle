@@ -64,7 +64,7 @@ each title's form and a feature's fields.
 - A feature issue, from `templates/feature.md.tmpl`, is its plan, written before work starts.
   It is titled "`<branch>`: summary" and gives its Base:
   a feature of its repo, else its repo's base branch.
-  Its `Epic:` line reads `#<n>`, or `<owner>/<repo>#<n>` for an epic in another repo.
+  `epc plan add` writes its Needs attention section, its Tasks section and its Epic line.
   Each task has a goal, interface, files, acceptance tests named as sentences,
   check and Verified by, and the spec sections and acceptance entries where `AGENTS.md` names them.
   Prose changes need no acceptance tests.
@@ -121,9 +121,6 @@ each title's form and a feature's fields.
    `epc plan cancel <issue> --reason <text>` ends one, closed as not planned.
    The epic's prose naming the feature stays yours to edit.
 
-Once `epc plan add` posts the features,
-replace each `` `<branch>` task <k> `` with the sibling's task id
-through `epc task edit <task> --file <section>`.
 A task whose point in `Depends on` is a PR ready or a merge
 takes `epc task block <task> (<issue> | <pr>)`:
 the named feature's PR, else its feature issue while it has no PR.

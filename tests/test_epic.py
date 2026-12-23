@@ -470,10 +470,11 @@ class EpicTest(unittest.TestCase):
     def test_epc_epic_refresh_lists_an_open_patchs_pr_naming_the_epic(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n\n## Needs attention")
-        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"Epic: {REPO}#33")
+        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
         self.host.pull(REPO, 42, "alice", head="fix/d", body="- Epic: #34")
         self.host.pull(REPO, 43, "bob", head="fix/e", body="- Epic: #33")
         self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
+        self.host.pull(REPO, 45, "alice", head="fix/g", body="## Delivers\n\n- Epic: #33")
         self.refresh()
         self.assertEqual(
             self.lists(),
@@ -1138,7 +1139,7 @@ class EpicTest(unittest.TestCase):
 
     def test_a_closed_epic_holding_an_open_patch_reopens_in_progress(self) -> None:
         self.closed_then_added()
-        self.host.pull(REPO, 40, "alice", head="fix/y", body="Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 40, "alice", head="fix/y", body="- Epic: #33\n\n## Needs attention")
         self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
         self.assertEqual(self.host.answers[EPIC]["state"], "open")
         self.assertEqual(self.statuses(33), ["In progress"])
@@ -1170,7 +1171,7 @@ class EpicTest(unittest.TestCase):
 
     def test_an_epic_stops_short_of_done_while_a_patch_of_it_is_open(self) -> None:
         self.statused((12, "Done"))
-        self.host.pull(REPO, 40, "alice", head="fix/y", body="Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 40, "alice", head="fix/y", body="- Epic: #33\n\n## Needs attention")
         self.refresh()
         self.assertEqual(self.statuses(33), ["In progress"])
 

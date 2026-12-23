@@ -1,0 +1,144 @@
+"""The form of each line `epc` reads back from a host body."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from epicycle import fields  # noqa: E402
+
+COMMIT = "0123456789ab"
+BRANCH = "task/feat/x/repo-12.2"
+
+
+def read(line: str) -> tuple[str, str, str, int]:
+    found = fields.task_line(line)
+    assert found is not None
+    return found.task, found.title, found.status, found.rank
+
+
+class TaskLineTest(unittest.TestCase):
+    def test_a_line_of_each_status_reads_back_with_its_box_or_strike(self) -> None:
+        for status, rank, mark in (
+            (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] repo#12.2 fix: the x:"),
+            (fields.started_status(BRANCH), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
+            (fields.review_status(2, BRANCH), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
+            (fields.blocked_status("#30"), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
+            (COMMIT, fields.DONE, "- [x] repo#12.2 fix: the x:"),
+            (fields.cancelled_status("covered"), fields.CANCELLED, "- ~~repo#12.2 fix: the x~~:"),
+        ):
+            with self.subTest(status=status):
+                line = fields.TaskLine("repo#12.2", "fix: the x", status).text()
+                self.assertEqual(line, f"{mark} {status}")
+                self.assertEqual(read(line), ("repo#12.2", "fix: the x", status, rank))
+
+    def test_the_status_decides_the_reading_whatever_the_box_holds(self) -> None:
+        started = fields.started_status(BRANCH)
+        for line, status, rank in (
+            (f"- [x] repo#12.2 X: {started}", started, fields.STARTED),
+            ("- [x] repo#12.2 X: Planned", "Planned", fields.PLANNED),
+            (f"- [ ] repo#12.2 X: {COMMIT}", COMMIT, fields.DONE),
+            ("- [x] repo#12.2 X", "Planned", fields.PLANNED),
+            ("- [x] repo#12.2 X: checked", "Planned", fields.PLANNED),
+            (f"- [x] repo#12.2 X: {COMMIT} reverted", "Planned", fields.PLANNED),
+            ("- [ ] repo#12.2 X: Cancelled: covered", "Planned", fields.PLANNED),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(read(line)[2:], (status, rank))
+
+    def test_a_note_after_a_started_statuss_opening_words_keeps_the_task_started(self) -> None:
+        for status in (
+            "In progress, on hold",
+            f"{fields.review_status(1, BRANCH)}: waiting: CI",
+            "Blocked by the user's word: see the PR",
+            f"{fields.started_status(BRANCH)}: rebased onto: {COMMIT}",
+            "Blocked by #30, was: Planned",
+        ):
+            with self.subTest(status=status):
+                line = f"- [ ] repo#12.2 fix: the x: {status}"
+                self.assertEqual(read(line)[1:], ("fix: the x", status, fields.STARTED))
+
+    def test_a_title_that_opens_a_status_after_a_colon_holds_a_status(self) -> None:
+        for title, held in (
+            ("Report: Blocked by items", True),
+            ("The guard: Review 2 rounds", True),
+            ("Blocked by lines read whole", False),
+            ("fix: the x: Planned lines", False),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(fields.holds_status(title), held)
+
+    def test_a_struck_line_reads_cancelled_whatever_its_status(self) -> None:
+        for end in ("", " Planned", f" {COMMIT}"):
+            with self.subTest(end=end):
+                self.assertEqual(read(f"- ~~repo#12.2 X~~:{end}")[3], fields.CANCELLED)
+
+
+class HeadingTest(unittest.TestCase):
+    def test_a_task_heading_reads_back_its_task(self) -> None:
+        self.assertEqual(fields.heading_task(fields.heading("repo#12.2", "X")), "repo#12.2")
+        self.assertIsNone(fields.heading_task("## Review"))
+
+
+class WaitsForTest(unittest.TestCase):
+    def test_a_waits_for_reads_the_same_in_any_case_marker_or_bold(self) -> None:
+        for line in (
+            "- **Waits for**: repo#12.1, repo#14.1",
+            "- **Waits for:** repo#12.1, repo#14.1",
+            "- Waits for: repo#12.1, repo#14.1",
+            "- __waits for__ : repo#12.1, repo#14.1",
+            "* **WAITS FOR**: repo#12.1, repo#14.1",
+            "+ Waits For:repo#12.1,repo#14.1",
+            "1. **Waits for**: repo#12.1, repo#14.1",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(fields.waits_for([line]), ["repo#12.1", "repo#14.1"])
+
+    def test_an_indented_item_or_a_sentence_naming_waits_for_is_text(self) -> None:
+        lines = [
+            "  - **Waits for**: repo#12.1",
+            "Waits for: repo#12.1",
+            "- The task Waits for: repo#12.1",
+            "- **Goal**: a Waits for of `none` is refused.",
+        ]
+        self.assertEqual(fields.waits_for(lines), [])
+
+    def test_each_entry_of_every_waits_for_is_read_an_empty_one_too(self) -> None:
+        lines = ["- Waits for:", "- **Waits for**: none,", "  `repo#12.1`", "", "  text"]
+        self.assertEqual(fields.waits_for(lines), ["", "none", "`repo#12.1`"])
+
+
+class HeaderLineTest(unittest.TestCase):
+    def test_each_header_line_reads_back_what_wrote_it(self) -> None:
+        for line, found, value in (
+            (fields.owner_line("agents[bot]"), fields.owner_in, "agents[bot]"),
+            (fields.base_line("feat/x"), fields.base_in, "feat/x"),
+            (fields.base_line(17), fields.base_in, "#17"),
+            (fields.closes_line(17), fields.closes_in, "#17"),
+            (fields.epic_line("owner/repo#17"), fields.epic_in, "owner/repo#17"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(found(line), value)
+
+    def test_a_base_value_bare_or_outside_its_form_reads_as_written(self) -> None:
+        for value in ("main", "#17", "main, after #12", "`main` (merge order)", ""):
+            with self.subTest(value=value):
+                self.assertEqual(fields.base_in(f"- Base: {value}"), value)
+
+    def test_an_owner_of_a_login_and_a_session_reads_whole(self) -> None:
+        self.assertEqual(fields.owner_in("- Owner: `agents[bot]/7`"), "agents[bot]/7")
+
+    def test_an_indented_line_is_no_header_line(self) -> None:
+        for line, found in (
+            ("  - Owner: `x`", fields.owner_in),
+            ("  - Base: main", fields.base_in),
+            ("  - Epic: #17", fields.epic_in),
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(found(line))
+
+
+if __name__ == "__main__":
+    unittest.main()

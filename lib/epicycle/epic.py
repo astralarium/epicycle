@@ -10,6 +10,7 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import fields
 from epicycle import items
 from epicycle import layout
 from epicycle import provider
@@ -24,8 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MARKER = "<!-- epc-lists -->"
-EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
-PULL_EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:\s*(\S+).*")
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
 ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
 NESTED = re.compile(r"(\s+)-\s+(.*)")
@@ -44,8 +43,8 @@ ENDED = ("Done", "Not planned", "Duplicate")
 
 def epics_named(description: str) -> list[tuple[str, int]]:
     """Returns (owner/repo, number) of each epic the description names."""
-    found = (EPIC_LINE.fullmatch(line) for line in description.replace("\r\n", "\n").split("\n"))
-    refs = (reference(match.group(1), None) for match in found if match)
+    found = map(fields.milestone_epic_in, body.lines_of(description)[0])
+    refs = (reference(named, None) for named in found if named)
     return [(repo, number) for repo, number in filter(None, refs) if repo]
 
 
@@ -54,10 +53,9 @@ def pull_lines(session: provider.Session, pull: provider.Details) -> list[tuple[
     Empty unless a core author opened the PR from a branch of its own repo."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
-    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    return [
-        ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref
-    ]
+    lines = body.lines_of(pull.body)[0]
+    found = (fields.epic_in(lines[index]) for index in body.preamble(lines))
+    return [ref for ref in (reference(named, pull.repo) for named in found if named) if ref]
 
 
 def milestone_epics(session: provider.Session, repos: Iterable[str]) -> Iterator[tuple[str, int]]:
