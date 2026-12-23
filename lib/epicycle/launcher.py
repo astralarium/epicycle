@@ -24,6 +24,8 @@ from . import layout
 REMOTE = environment.REMOTE.default
 ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
+# The top-level entries of a release's archive that a consumer runs or reads.
+ENTRIES = ("bin", "lib", "hooks", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
 HOOK = "hook"
 LOCK = "lock"
 LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
@@ -213,8 +215,9 @@ class Releases:
 
 
 def write_tree(data: bytes, commit: str, target: Path) -> None:
-    """Writes the archive's tree without its top directory;
-    refuses a file under an archive symlink."""
+    """Writes the archive's bin/, lib/, hooks/, skills/, agents/, blocks/, DEVELOPMENT.md
+    and LICENSE, without its top directory.
+    Refuses an unsafe path or a file under an archive symlink, in any member."""
     import io
     import tarfile
     import zlib
@@ -237,13 +240,16 @@ def write_tree(data: bytes, commit: str, target: Path) -> None:
                     or any("/".join(parts[:i]) in links for i in range(1, len(parts)))
                 ):
                     raise Failure(f"archive of {short(commit)} holds an unsafe path: {member.name}")
+                if member.issym():
+                    links.add("/".join(parts))
+                if parts[0] not in ENTRIES:
+                    continue
                 path = target.joinpath(*parts)
                 if member.isdir():
                     path.mkdir(parents=True, exist_ok=True)
                 elif member.issym():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     os.symlink(member.linkname, path)
-                    links.add("/".join(parts))
                 elif member.isreg():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     content = tar.extractfile(member)
