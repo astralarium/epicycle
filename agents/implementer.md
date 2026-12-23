@@ -23,6 +23,7 @@ Where the repo names no check, report that under Open.
 - Write the acceptance tests with the code, each named by the behaviour it shows.
   Acceptance lines that share a setup and a run share a test,
   and a line an existing test shows takes no new test.
+  A line that names a rule takes one table test of the rule's function.
   A change that removes a flag, command, output line or write
   removes its tests and assertions and adds none for its absence,
   except for user data a command now keeps.

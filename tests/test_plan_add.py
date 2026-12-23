@@ -682,6 +682,8 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(
             posted.startswith(
                 "- Epic: #33\n- Base: `main`\n\n"
+                + head.split("\n\n")[1]
+                + "\n\n"
                 + written("- [ ] repo#34.2 `epc` second: Planned", "- [ ] repo#34.1 First: Planned")
                 + "## Decisions\n"
             ),
