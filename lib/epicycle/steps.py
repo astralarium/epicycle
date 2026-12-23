@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 
-SYNC, REFRESH, DRAFT, CONTINUE, CONFLICT, CLEAN = range(1, 7)
+SYNC, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN = range(1, 8)
 READY = "open"
 Unread = worktree.Unread
 
@@ -38,7 +38,7 @@ Unread = worktree.Unread
 class Step:
     """One due step.
 
-    number     its place in the order, 1 to 6
+    number     its place in the order, 1 to 7
     item       the item or branch it names
     held       what holds
     args       the arguments of its epc command
@@ -411,14 +411,16 @@ def moves(
 
 def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
     """Whether the feature's draft PR is the first draft of its repo in its epic's merge order,
-    or outside any epic."""
+    other waiting drafts aside, or outside any epic."""
     held = epic_of(epics, feature.opened_pull)
     if held is None:
         return True
     drafts = [
         pull
         for pull in held.pulls
-        if pull.state == "draft" and pull.repo.lower() == feature.own.lower()
+        if pull.state == "draft"
+        and pull.repo.lower() == feature.own.lower()
+        and (pull.key == feature.opened_pull.key or not items.awaited(pull.body))
     ]
     return drafts[0].key == feature.opened_pull.key
 
@@ -474,6 +476,38 @@ def drafts(ws: layout.Workspace, feature: Feature, epics: list[Epic]) -> list[St
     return [Step(DRAFT, pull.reference, held, ["pr", "draft", tracking.fix_item(ws, pull)])]
 
 
+def waits(ws: layout.Workspace, feature: Feature, fetched: bool) -> tuple[bool, list[Step]]:
+    """(kept, steps) of a feature whose draft PR holds a waiting line.
+    kept: the gates pass, so the feature takes no clean move, which would change the checked head.
+    steps: none while a PR its lines name is open, or origin or its recorded base is unread;
+    then the one marking the PR ready, or where a named PR closed or a gate refuses,
+    the orchestrator's."""
+    session, own = feature.session, feature.own
+    with unread(session.host):
+        pull = session.details(own, feature.opened_pull.number)
+        named = [session.details(own, number) for number in items.awaited(pull.body)]
+        if not named:
+            return False, []
+        reasons = [
+            f"{found.reference} closed without a merge"
+            for found in named
+            if found.state == "closed"
+        ]
+        reasons += items.held(session, pull, ws.root)[0]
+    if (
+        any(found.state in ("open", "draft") for found in named)
+        or not fetched
+        or feature.base_stale()
+    ):
+        return not reasons, []
+    item = tracking.fix_item(ws, pull)
+    if reasons:
+        held = "; ".join(reasons).replace("`", "'")
+        return False, [Step(MARK, pull.reference, held, ["pr", "view", item], True)]
+    held = "the PRs it waited for have merged"
+    return True, [Step(MARK, pull.reference, held, ["pr", "ready", item])]
+
+
 def merges(
     ws: layout.Workspace,
     feature: Feature,
@@ -481,7 +515,7 @@ def merges(
     ahead: list[provider.Details],
     left: Container[str] = (),
 ) -> list[Step]:
-    """Steps 4 to 6 of a feature whose PR is a draft or which has none."""
+    """The merge steps of a feature whose PR is a draft or which has none."""
     if feature.merging():
         return [
             Step(
@@ -549,6 +583,16 @@ def plan(ws: layout.Workspace) -> list[Step]:
         for pull in ahead[feature.branch + feature.repo]
     ]
     heads += [(feature.repo, feature.pull.base) for feature in owned if feature.pull is not None]
+    waiting = [
+        feature
+        for feature in owned
+        if feature.pull is not None and not feature.ready() and items.awaited(feature.pull.body)
+    ]
+    heads += [
+        (feature.repo, pull.head)
+        for feature in waiting
+        for pull in reading.pulls(feature.session, feature.own)
+    ]
     todo = sync.work(ws, heads)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
@@ -585,9 +629,18 @@ def plan(ws: layout.Workspace) -> list[Step]:
             steps += found
             if found:
                 named.add(feature.opened_pull.head)
+    kept = set()
+    for feature in waiting:
+        keep, found = waits(ws, feature, feature.repo not in todo.fetch)
+        steps += found
+        if keep:
+            kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready():
-            steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo], named)
+            found = merges(ws, feature, epics, ahead[feature.branch + feature.repo], named)
+            if feature.branch + feature.repo in kept:
+                found = [step for step in found if step.number != CLEAN]
+            steps += found
     if any(step.number == DRAFT for step in steps):
         steps = [step for step in steps if step.number != CLEAN]
     return sorted(steps, key=lambda step: step.number)

@@ -15,6 +15,7 @@ from epicycle import config
 from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
+from epicycle.branches import has_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# The Needs attention line of a draft that waits for another PR, which epc autopilot reads.
+WAITS = "- Ready once #{} merges"
+WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
 
 
 class Failure(workspace.Failure):
@@ -746,6 +750,90 @@ def unopened_base(session: provider.Session, pull: provider.Details) -> str:
     return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
 
+def holders(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> list[provider.Details]:
+    """The open PRs of pull's repo that pull waits for, by number:
+    the PR of its base branch, and each PR it holds a commit of.
+    A PR's own commits are those on its first-parent chain past the default branch and its base,
+    which leaves out what it merged from another branch.
+    Of two that hold each other, the descendant waits, else the higher number.
+    A fork's PR and one by an author outside the core trust level hold nothing back.
+    Fetches origin where the primary lacks a head."""
+    from epicycle import review
+    from epicycle import worktree
+
+    others = sorted(
+        (
+            found
+            for found in session.open_pulls(pull.repo)
+            if found.number != pull.number and not found.fork and session.trusted_open(found)
+        ),
+        key=lambda found: found.number,
+    )
+    root = layout.find_workspace(Path(cwd))
+    if not others or root is None:
+        return []
+    ws = config.load_workspace(root)
+    primary = layout.path(ws, review.repo_of(ws, pull.repo))
+    default = session.default_branch(pull.repo)
+
+    def commits(found: provider.Details, own: bool = False) -> set[str]:
+        if not has_ref(primary, f"{found.sha}^{{commit}}"):
+            workspace.git("fetch", "-q", "origin", cwd=primary)
+            # A head origin lacks after a fetch belongs to a branch deleted or moved meanwhile.
+            if not has_ref(primary, f"{found.sha}^{{commit}}"):
+                return set()
+        args = [found.sha, f"^refs/remotes/origin/{default}"]
+        base = f"refs/remotes/origin/{found.base}"
+        if own and has_ref(primary, base):
+            args = ["--first-parent", *args, f"^{base}"]
+        return set(workspace.git("rev-list", *args, cwd=primary).split())
+
+    def holds(one: provider.Details, other: provider.Details) -> bool:
+        stacked = one.base != default and one.base == other.head
+        return stacked or bool(commits(one) & commits(other, own=True))
+
+    def descends(one: provider.Details, other: provider.Details) -> bool:
+        return one.sha != other.sha and worktree.is_ancestor(primary, other.sha, one.sha)
+
+    def waits_for(other: provider.Details) -> bool:
+        if not holds(pull, other):
+            return False
+        if descends(pull, other):
+            return True
+        if descends(other, pull):
+            return False
+        return pull.number > other.number or not holds(other, pull)
+
+    return [other for other in others if waits_for(other)]
+
+
+def awaited(body_text: str) -> list[int]:
+    """The PR numbers the waiting lines of a PR's Needs attention name."""
+    lines = body.lines_of(body_text)[0]
+    span = body.section(lines, body.NEEDS_ATTENTION)
+    found = lines[span[0] : span[1]] if span else []
+    return [
+        int(line.split("#")[1].split()[0]) for line in found if WAITING.fullmatch(line.rstrip())
+    ]
+
+
+def put_waiting(text: str, numbers: Sequence[int]) -> str:
+    """text with one waiting line for each of numbers closing Needs attention,
+    in place of those it held."""
+    lines, newline = body.lines_of(text)
+    rest = newline.join(line for line in lines if not WAITING.fullmatch(line.rstrip()))
+    return body.put_first(rest, [], [WAITS.format(number) for number in numbers])
+
+
+def put_unwaiting(text: str, line: str) -> str:
+    """body.put_ready without the waiting lines."""
+    lines, newline = body.lines_of(text)
+    rest = newline.join(found for found in lines if not WAITING.fullmatch(found.rstrip()))
+    return body.put_ready(rest, line)
+
+
 def held(
     session: provider.Session, pull: provider.Details, cwd: str | Path
 ) -> tuple[list[str], provider.Checks]:
@@ -820,8 +908,10 @@ def ready(
 ) -> int:
     """Marks the PR named item ready.
     Needs: a body passing tracking.owned_body and the gates held names.
+    A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
+    for each, and nothing else changes.
     Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit ends Needs attention with body.ready_line, naming the base PR;
+    one body edit ends Needs attention with body.ready_line;
     the user is unassigned;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
@@ -845,7 +935,6 @@ def ready(
         if refusal:
             raise tracking.Owned(refusal)
         gates, checks = held(session, details, cwd)
-        base = base_pull(session, details)
         if gates:
             again = shlex.join(
                 ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
@@ -862,6 +951,16 @@ def ready(
             )
         else:
             print(f"{details.reference} checks passed ({checks.described()})", file=out)
+        if details.state == "draft" and (waits := holders(session, details, cwd)):
+            numbers = [found.number for found in waits]
+            session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            print(
+                f"{details.reference} stays a draft: it holds the commits of "
+                f"{', '.join(found.reference for found in waits)}; "
+                "epc autopilot marks it ready after the merge",
+                file=out,
+            )
+            return 0
         unprefixed = session.ready(repo, number)
         print(
             f"{details.reference} ready"
@@ -869,8 +968,8 @@ def ready(
             file=out,
         )
         user = session.user
-        line = body.ready_line(base.number if base else None, approves(details, user))
-        if session.edit_body(repo, number, Edit(details.reference, body.put_ready, line)):
+        line = body.ready_line(approve=approves(details, user))
+        if session.edit_body(repo, number, Edit(details.reference, put_unwaiting, line)):
             print(f"{details.reference} needs attention: {body.unmarked(line)}", file=out)
         if user is None:
             print(
@@ -978,7 +1077,8 @@ def draft(
 ) -> int:
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
-    or whose body fails tracking.owned_body; a draft PR passes unchanged.
+    or whose body fails tracking.owned_body.
+    A draft PR loses its waiting lines, else passes unchanged.
     Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
     unassigns the user and removes the user's review request;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
@@ -1007,6 +1107,11 @@ def draft(
         if refusal:
             raise tracking.Owned(refusal)
         if details.state == "draft":
+            if awaited(details.body):
+                edit = Edit(details.reference, put_unwaiting, body.EMPTY_NEEDS)
+                if session.edit_body(repo, number, edit):
+                    shown = body.unmarked(body.EMPTY_NEEDS)
+                    print(f"{details.reference} needs attention: {shown}", file=out)
             print(f"{details.reference} is a draft already", file=out)
             return 0
         feature = feature_of(session, details)

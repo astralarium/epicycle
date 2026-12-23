@@ -278,6 +278,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
   its sub-bullets what to try, where and what passes.
 - Watching: `epc autopilot` runs in the background at all times, whatever else runs.
   It syncs the workspace after a merge, keeps each epic's Open PRs list,
+  marks ready a draft whose `Ready once` PRs merged and whose gates pass,
+  names one it cannot mark,
   returns a ready PR to draft once work starts on its feature,
   a gate stops passing or its base conflicts with it,
   names each conflict of a feature you own whose PR is a draft or unopened,
@@ -355,6 +357,9 @@ A required CLA is the user's item too.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.
 4. `epc pr ready <pr>` marks the PR ready while its checks run; where it refuses,
    run the fix each gate names.
+   A PR holding another open PR's commits stays a draft, with `Ready once #<n> merges`
+   under Needs attention: `epc autopilot` marks it ready after that merge.
+   Where its head changed since, run `epc worktree check <branch>`, then `epc pr ready <pr>`.
    It refuses while a task worktree of the feature stands or a merge is under way:
    run `epc task finish <task> -m <message>` or `epc task cancel <task> --reason <text>` for a task,
    `epc worktree merge --continue <branch>` or `epc worktree merge --abort <branch>` for a merge.

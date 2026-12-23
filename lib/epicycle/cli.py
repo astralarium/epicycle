@@ -141,7 +141,8 @@ WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR or branch>: <what holds>; run `<command>``, in the order of epc sync, epc epic refresh,
-epc pr draft, epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
+epc pr draft, epc pr ready or view, epc worktree merge --continue, epc worktree merge,
+epc worktree merge --clean-only.
 It prints nothing where no step is due, and writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
@@ -174,8 +175,9 @@ An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge while its checks run,
-its issue In review, after #<base PR> where its base has an open PR,
-and request the user's review where another opened it.
+its issue In review, and request the user's review where another opened it.
+A draft holding another open PR's commits, or whose base is its branch, stays a draft:
+Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
@@ -194,7 +196,7 @@ Needs attention ends with `- Nothing: agents are working` and keeps its items,
 the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
-A draft PR passes unchanged;
+A draft PR loses its `Ready once` lines;
 a merged or closed PR, and a PR whose feature another bot owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.

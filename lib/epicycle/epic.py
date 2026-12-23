@@ -330,17 +330,6 @@ class Refresh:
         item = self.held_item(ref)
         return item_name(item, self.epic.repo) + rest
 
-    def status(self, ref: tuple[str, int]) -> str:
-        """` ready after <base PR>` while the base PR is open, else empty."""
-        item = self.item(ref)
-        if item is None or item.kind != "pr" or item.state != "open":
-            return ""
-        base = items.base_pull(self.session, item)
-        if base is None:
-            return ""
-        self.remember([base])
-        return f" ready after {self.line(base.key)}"
-
     def nested(
         self, lines: Iterable[str], width: int, added: Iterable[tuple[str, int]] = ()
     ) -> list[str]:
@@ -358,11 +347,11 @@ class Refresh:
             elif key(ref) not in held:
                 held.add(key(ref))
                 if self.shown(ref):
-                    out.append(" " * width + "- " + self.line(ref, self.status(ref)))
+                    out.append(" " * width + "- " + self.line(ref))
         for ref in added:
             if key(ref) not in held and self.shown(ref):
                 held.add(key(ref))
-                out.append(" " * width + "- " + self.line(ref, self.status(ref)))
+                out.append(" " * width + "- " + self.line(ref))
         return out
 
     def nested_pull(self, lines: Iterable[str]) -> tuple[str, int] | None:
@@ -429,7 +418,7 @@ class Refresh:
                             (
                                 ordinal,
                                 f"`{found.head}`",
-                                [f"   - {self.line(ref, self.status(ref))}", *lines],
+                                [f"   - {self.line(ref)}", *lines],
                             )
                         )
                     else:
@@ -458,7 +447,7 @@ class Refresh:
                     ]
                 else:
                     out += [
-                        f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
+                        f"{ordinal}. {self.line(ref, rest)}",
                         *self.nested(lines, width, self.pulls.get(ref, ())),
                     ]
         return out
