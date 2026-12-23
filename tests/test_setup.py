@@ -2984,12 +2984,14 @@ class AdoptTest(AdoptTestCase):
             git("rev-parse", "chore/epicycle", cwd=lib), git("rev-parse", "main", cwd=lib)
         )
 
-    def test_epc_setup_apply_lands_and_pushes_nothing_and_its_rerun_changes_nothing(self) -> None:
+    def test_epc_setup_apply_finishes_and_pushes_nothing_and_its_rerun_changes_nothing(
+        self,
+    ) -> None:
         self.adoptable("lib", "web")
         first = self.apply(adopting("lib,web", lib="true"))
         before, writes = snapshot(self.ws), len(self.host.writes)
         result = self.apply(adopting("lib,web", lib="true"))
-        with self.subTest("no run lands or pushes"):
+        with self.subTest("no run finishes or pushes"):
             self.assertFalse(any("finish" in line or "push" in line for line in self.ran(first)))
         with self.subTest("the rerun changes nothing and closes with the same step"):
             self.assertEqual(self.ran(result), [])
@@ -3396,7 +3398,7 @@ class FinishTest(AdoptTestCase):
     LIB = "https://github.com/alice/lib/pull/2"
     WEB = "https://github.com/alice/web/pull/2"
 
-    def landed(self, *names: str, checks: bool = True) -> None:
+    def finished(self, *names: str, checks: bool = True) -> None:
         self.adoptable(*names)
         self.apply(
             adopting(",".join(names), **({name: "true" for name in names} if checks else {}))
@@ -3431,7 +3433,7 @@ class FinishTest(AdoptTestCase):
         self.host.edit(f"alice/{name}", 1, state="closed", state_reason="completed")
         self.host.file(f"alice/{name}", "epicycle.json", "{}")
 
-    def test_epc_setup_apply_takes_no_adoption_step_for_a_repo_whose_task_landed_or_whose_pr_is_open_marks_no_pr_ready_and_reads_no_check(
+    def test_epc_setup_apply_takes_no_step_for_a_finished_task_or_open_pr_readies_none_and_reads_no_check(
         self,
     ) -> None:
         self.adoptable("lib", "web")
@@ -3500,7 +3502,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_names_the_reopen_of_a_pr_the_user_closed_and_hands_the_reopened_pr_to_the_deliver_skill(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.close("lib", 2)
         result = self.apply(adopting("lib"))
         self.assertIn(
@@ -3520,7 +3522,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_with_a_pr_the_user_closed_unmerged_and_its_remote_branch_deleted_names_the_reopen_item_and_pushes_nothing(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.close("lib", 2)
         bare = self.github / "alice" / "lib.git"
         git("update-ref", "-d", "refs/heads/chore/epicycle", cwd=bare)
@@ -3541,7 +3543,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_in_a_workspace_holding_origins_chore_epicycle_alone_reads_a_pr_the_user_closed_with_its_reopen_item_and_asks_for_no_deletion(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.close("lib", 2)
         lib = self.ws / "main" / "lib"
         git("worktree", "remove", "--force", self.ws / "chore-epicycle" / "lib", cwd=lib)
@@ -3562,7 +3564,7 @@ class FinishTest(AdoptTestCase):
         self.assertNotIn("delete lib's remote branch", result.stdout)
 
     def ended(self) -> subprocess.CompletedProcess[str]:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.close("web", 2)
         return self.end("web")
 
@@ -3731,7 +3733,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_closes_the_repos_open_adoption_pr_and_strikes_its_task_line(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         writes = len(self.host.writes)
         result = self.end("web")
         self.assertEqual(self.pulls("alice/web")[0]["state"], "closed")
@@ -3784,7 +3786,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_removes_the_ended_repos_fix_task_worktree_its_peers_and_its_branch_and_epc_sync_then_removes_the_merged_feature_folder(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2").parent
         self.assertTrue((fix / "lib" / ".git").exists())
@@ -3818,7 +3820,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_rerun_after_a_fix_task_peers_teardown_failed_removes_that_folder(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2").parent
         flag = self.dir / "teardown-fails"
@@ -3847,7 +3849,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_rerun_after_a_fix_task_branchs_deletion_failed_deletes_that_branch(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.start_fix("web", "Fix web's checks")
         web = self.ws / "main" / "web"
         lock = web / ".git" / "refs" / "heads" / "task" / "chore" / "epicycle" / "web-1.2.lock"
@@ -3862,7 +3864,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
 
     def test_epc_setup_end_names_only_the_fix_task_lines_it_struck(self) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.start_fix("web", "Fix web's checks")
         web = self.ws / "main" / "web"
         for task in (worktree.MERGE_TASK, "1.4"):
@@ -3891,7 +3893,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_refuses_a_fix_task_worktree_of_the_ended_repo_holding_another_branch(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2")
         git("switch", "-q", "-c", "feat/precious", cwd=fix)
@@ -3945,7 +3947,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_adopting_an_ended_repo_stops_at_the_deletion_item_while_origin_holds_chore_epicycle_and_opens_a_new_issue_once_the_branch_is_gone(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.close("lib", 2)
         self.end("lib")
         lib = self.ws / "main" / "lib"
@@ -4018,7 +4020,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_plan_and_apply_for_an_open_adoptions_repo_with_no_pr_whose_origin_holds_chore_epicycle_name_the_deletion_item(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.without_feature_branch("lib")
         del self.host.pulls["alice/lib"][2]
         lib = self.ws / "main" / "lib"
@@ -4035,10 +4037,10 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.items(result, "user"), [item])
         self.assertEqual(self.ran(result), [])
 
-    def test_epc_setup_plain_plan_and_apply_with_a_landed_repo_whose_prs_github_leaves_unread_stop_naming_it_running_nothing(
+    def test_epc_setup_stops_running_nothing_naming_a_repo_with_a_finished_task_whose_prs_go_unread(
         self,
     ) -> None:
-        self.landed("lib")
+        self.finished("lib")
         self.host.deny("/repos/alice/lib/pulls", 500, "down")
         for args, answers in (
             ([], None),
@@ -4080,7 +4082,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_after_a_repos_pr_merged_runs_epc_sync_and_finds_the_merge_closed_its_adoption_issue(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.merge("lib", 2)
         result = self.apply(adopting("lib,web"))
         self.assertEqual(self.ran(result), ["run: epc sync"])
@@ -4094,7 +4096,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_with_a_merged_repo_stops_before_epc_sync_while_a_set_up_repo_holds_two_adoption_issues(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.merge("lib", 2)
         self.apply(adopting("lib,web"))
         self.host.answers["/repos/alice/lib"].update(ADMIN_READ)
@@ -4108,7 +4110,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_end_of_a_repo_whose_adoption_pr_merged_refuses_in_one_line_changing_nothing(
         self,
     ) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.merge("lib", 2)
         for synced in (False, True):
             with self.subTest(synced=synced):
@@ -4129,7 +4131,7 @@ class FinishTest(AdoptTestCase):
                 self.assertEqual((self.issue()["body"], changes(self.host, writes)), (body, []))
 
     def test_epc_setup_after_one_repo_merged_and_the_other_ended_prints_nothing_to_do(self) -> None:
-        self.landed("lib", "web")
+        self.finished("lib", "web")
         self.merge("lib", 2)
         self.apply(adopting("lib,web"))
         self.end("web")
@@ -4220,7 +4222,7 @@ class RefusedWriteTest(AdoptTestCase):
     def test_epc_setup_end_with_the_prs_closing_refused_prints_one_line_naming_the_rerun_the_lines_unstruck(
         self,
     ) -> None:
-        self.landed_pair()
+        self.finished_pair()
         self.host.refuse("/repos/alice/web/pulls/2", 500)
         result = self.end("web", ok=False)
         self.assertRegex(
@@ -4235,7 +4237,7 @@ class RefusedWriteTest(AdoptTestCase):
     def test_epc_setup_end_of_a_repo_whose_prs_went_unread_prints_one_line_naming_the_reason_and_the_rerun_and_writes_nothing(
         self,
     ) -> None:
-        self.landed_pair()
+        self.finished_pair()
         self.host.deny("/repos/alice/web/pulls", 500)
         writes, before = len(self.host.writes), snapshot(self.ws)
         result = self.end("web", ok=False)
@@ -4247,14 +4249,14 @@ class RefusedWriteTest(AdoptTestCase):
         self.assertEqual(changes(self.host, writes), [])
         self.assertEqual(snapshot(self.ws), before)
 
-    def landed_pair(self) -> None:
+    def finished_pair(self) -> None:
         self.adoptable("lib", "web")
         self.apply(adopting("lib,web"))
         self.finish("lib#1.1")
         self.finish("web#1.1")
 
     def test_epc_setup_end_rerun_after_a_refused_step_completes_it(self) -> None:
-        self.landed_pair()
+        self.finished_pair()
         for path in ("/repos/alice/web/pulls/2", "/repos/alice/web/issues/1"):
             with self.subTest(refused=path):
                 self.host.refuse(path, 500)

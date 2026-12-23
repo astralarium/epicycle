@@ -838,7 +838,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), second)
 
-    def test_a_finish_refuses_in_one_line_a_task_that_landed_during_its_wait_and_its_rerun_passes(
+    def test_a_finish_refuses_in_one_line_a_task_finished_during_its_wait_and_its_rerun_passes(
         self,
     ) -> None:
         feature, checkout = self.plain(check="true")
@@ -854,10 +854,10 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(self.head("HEAD~", feature), head)
         # The refused finish builds nothing.
         self.assertEqual(sum(out.count("switch -q --detach") for _, out in results), 1, results)
-        landed = self.head("HEAD", feature)
+        finished = self.head("HEAD", feature)
         git("worktree", "unlock", str(checkout), cwd=feature)
         self.finish("plain#1.1")
-        self.assertEqual(self.head("HEAD", feature), landed)
+        self.assertEqual(self.head("HEAD", feature), finished)
 
     def test_a_finish_rebuilds_and_checks_once_more_in_the_same_turn_where_origins_branch_moved(
         self,
@@ -1023,19 +1023,19 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.unchanged(feature, checkout, "app#1.1", head, failed.stderr)
         self.assertEqual(self.head("HEAD", checkout), task)
 
-    def test_a_landing_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(
+    def test_a_finish_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(
         self,
     ) -> None:
         feature, checkout = self.plain()
         head = self.head("HEAD", feature)
         self.hold()
-        # A landing that takes no turn needs no epc on PATH.
+        # A finish that takes no turn needs no epc on PATH.
         env = dict(self.env, PATH=restricted_path(self.dir / "tools"))
         result = self.finish("plain#1.1", env=env)
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_whose_check_fails_or_exits_75_refuses_keeping_the_feature_branch_and_frees_the_turn(
+    def test_a_finish_whose_check_fails_or_exits_75_keeps_the_feature_branch_and_frees_the_turn(
         self,
     ) -> None:
         feature, checkout = self.plain(check="exit 3")
@@ -1058,7 +1058,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
                 self.assertEqual(git("branch", "--list", cwd=self.dir / "plain.git"), "* main")
                 self.free()
 
-    def test_a_landing_the_lock_refuses_keeps_the_feature_branch_and_names_the_lock_and_the_rerun_in_one_line(
+    def test_a_finish_the_lock_refuses_keeps_the_feature_branch_and_names_lock_and_rerun_in_one_line(
         self,
     ) -> None:
         feature, checkout = self.plain(check=self.probe())
@@ -1127,7 +1127,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.kept(feature, checkout, "plain#1.1", head)
         self.assertFalse((checkout / late).exists())
 
-    def test_where_epc_is_missing_from_path_a_landing_refuses_naming_pipx_install_epicycle(
+    def test_where_epc_is_missing_from_path_a_finish_refuses_naming_pipx_install_epicycle(
         self,
     ) -> None:
         feature, checkout = self.plain(check=self.probe())
@@ -1144,7 +1144,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
-    def test_a_process_a_check_leaves_running_holds_no_landing(self) -> None:
+    def test_a_process_a_check_leaves_running_holds_no_finish(self) -> None:
         started, release = self.dir / "left-started", self.dir / "left-release"
         left = shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release)])
         feature, checkout = self.plain(check=f"{left} >/dev/null & echo started")
