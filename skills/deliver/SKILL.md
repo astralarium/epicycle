@@ -293,11 +293,12 @@ then a fix review by an lg-size `reviewer` at medium effort.
   stated as current ground truth;
   `epc issue decide <n> <name> --file <file>` records each one an item leaves out.
   A changed Decision another open feature relies on goes to the plan skill's Plan review.
-- Every question for the user is an item on the feature's PR or issue once one exists,
-  the user in the session or not; before, the plan skill's User decisions holds.
+- Every question for the user is an item, on the PR or issue Notes gives,
+  the user in the session or not;
+  before the feature's issue exists, the plan skill's User decisions holds.
   With a sensible default, take it and raise the item to confirm;
   work that depends on no answer goes on.
-- A feature's owner reaches the lead through the user: an item on its PR or feature issue.
+- A feature's owner reaches the lead through the user: an item on the PR or issue Notes gives.
 
 ## The host
 
@@ -371,7 +372,8 @@ Run `epc sync` first each session, then the fix each mismatch or failure names,
 a line opening with an item, a branch or `epc sync:`; a choice of fixes is the user's item.
 `epc:` lines report local work.
 Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`),
-then read the open items on the PRs and issues you own, the feature issues' task lists,
+then read the epic's Decisions, its items and its Open items,
+the open items on the PRs and issues you own, the feature issues' task lists,
 `epc worktree list` and `git log --grep 'Task: '`;
 run the first step `epc next` prints, then `epc next` again, until it prints none,
 then `epc autopilot` from the time noted.
@@ -379,9 +381,16 @@ then `epc autopilot` from the time noted.
 ## Notes
 
 The conventions block gives each kind of note its home.
-Post a follow-up as a task in a feature you own, else as a feature in the backlog;
-the lead moves it into the epic.
-Post an open question as a question issue where you lead,
-else as an item on your feature's PR or issue.
+Post each follow-up and open question where its reader looks:
+
+- work an open feature of yours needs: a task there;
+- other work for the epic: a feature in the epic where you lead,
+  else a feature in the backlog and an item on the epic that names it;
+- other work: a feature in the backlog;
+- a question the merge waits for: an item on the PR;
+  before the PR opens, and for a held task, on the feature issue;
+- another question: a question issue where you lead or no epic holds the work,
+  else an item on the epic.
+
 The plan skill's Issues, Posting and Open features give the templates and commands.
 An answer or a ruling written as a Decision states its reason.

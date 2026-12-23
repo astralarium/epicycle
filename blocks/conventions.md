@@ -53,10 +53,10 @@ Never address the reviewer: no edit justifications, no debugging history.
 | Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad | the session ends; research and plans end when a summary reaches the record |
 | Agent memory: the user's preferences, and rules not yet in the repo | the harness's memory | the repo holds the rule |
 
-Write the rest of what concerns the project to the record:
+What the other rows leave out goes to the record:
 other workspaces and people read no local note.
-Before the session ends, the orchestrator posts each follow-up and open question
-that no issue or PR holds.
+The orchestrator posts each follow-up and open question as it arises,
+where no issue or PR holds it.
 `<ws>` is the workspace folder holding the checkouts; its `.notes/` is untracked.
 Committed docs, issues and PRs name no workspace location, path or note,
 except the `<ws>/…` placeholders.
