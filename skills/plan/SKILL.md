@@ -114,17 +114,19 @@ each title's form and a feature's fields.
    in its repo's milestone of the epic where the question belongs to one.
 2. `epc plan add <epic> <file>...` posts the feature files in merge order,
    each in the repo its task ids name, in that repo's milestone of the epic,
-   as its sub-issues; `--before <item>` places them ahead of a sub-issue.
+   as its sub-issues; `--before <issue>` places them ahead of a sub-issue.
    `epc plan add --backlog <file>...` posts features outside an epic.
-3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted feature;
-   `epc plan cancel <n> --reason <text>` ends one, closed as not planned.
+3. `epc plan move <issue> (--epic <epic> [--before <issue>] | --backlog)`
+   re-places a posted feature;
+   `epc plan cancel <issue> --reason <text>` ends one, closed as not planned.
    The epic's prose naming the feature stays yours to edit.
 
 Once `epc plan add` posts the features,
 replace each `` `<branch>` task <k> `` with the sibling's task id
 through `epc task edit <task> --file <section>`.
-A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`,
-`<n>` the named feature's PR, else its feature issue while it has no PR.
+A task whose point in `Depends on` is a PR ready or a merge
+takes `epc task block <task> (<issue> | <pr>)`:
+the named feature's PR, else its feature issue while it has no PR.
 
 ## Plan review
 
@@ -152,12 +154,12 @@ A finding that turns on the user's choice goes to the user as a decision.
 
 Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;
 a patch's task is `<repo>#0.1`, `<repo>#<n>.1` once its issue opens.
-A line of features merges in the epic's sub-issue order, so inserting a feature renumbers nothing.
+A stack of features merges in the epic's sub-issue order, so inserting a feature renumbers nothing.
 
 ## Open features
 
 A task added to an open feature is a new numbered task section and a Planned task line in its issue:
-`epc task add <n> --title <title> --file <section>` writes both and prints the task.
+`epc task add <issue> --title <title> --file <section>` writes both and prints the task.
 `epc task edit <task> [--title <title>] [--file <section>]` re-plans a task.
 Work folds into an open task where it fits;
 a Planned task a later one covers ends with `epc task cancel <task> --reason <text>`.
@@ -165,5 +167,5 @@ a Planned task a later one covers ends with `epc task cancel <task> --reason <te
 The deliver skill's Stacking asks for a re-judgement:
 an lg-size `planner` at high effort, briefed with the feature,
 its record, the change and an answer file in the session scratchpad.
-`epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file,
+`epc issue decide <issue> "Depends on" --file <file>` writes the Decision's text from that file,
 and `epc task edit` re-plans each task its return names wrong.

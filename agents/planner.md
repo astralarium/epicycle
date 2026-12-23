@@ -42,8 +42,8 @@ A plan holds, in order:
    only where no reader's judgement adds to the command's result.
    A feature's Base names a feature of its repo whose unmerged work it builds on,
    else its repo's base branch, so independent features run in parallel.
-   - Where a feature builds on two unmerged lines, stack one line on the other,
-     so one branch holds both, and say so in the stacked line's `Depends on`.
+   - Where a feature builds on two unmerged stacks, base one stack on the other,
+     so one branch holds both, and say so in the upper stack's `Depends on`.
 
    - Each feature holds the Decision `Depends on`:
      one entry for each open feature that bears on it, in any repo of the epic,

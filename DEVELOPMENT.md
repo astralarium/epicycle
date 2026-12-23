@@ -174,7 +174,7 @@ Its interface holds for every v0.2.x kit and every later launcher:
   A launcher refusal is one line on stderr with exit status 75, the command unrun.
 - Options precede `--`; v0.2.0's only option is `-h`.
   An unknown option refuses in one line naming `pipx upgrade epicycle`.
-- A waiting take says so on stderr and waits without limit.
+- A waiting request says so on stderr and waits without limit.
 - A command in a turn hands the turn to the processes it starts:
   a kit passes its environment to each check it runs and reads no launcher variable.
 - The launcher is `epc` on `PATH`, as the hook shims find it.
@@ -188,13 +188,13 @@ Its interface holds for every v0.2.x kit and every later launcher:
   `lock/holder` holds a line per held turn,
   `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`;
   each launcher writes its own line while it holds `lock/check`.
-  A waiter opens both files without truncating them.
+  A waiting request opens both files without truncating them.
 - The command holds the turn through the `lock/check` descriptor it inherits.
   When the command exits, the launcher removes its line and releases the turn,
   so a process left running holds none.
   If the launcher is killed,
   its line stays and the turn lasts until the last process holding the descriptor exits;
-  a waiting take then names `lsof`, else `fuser`, on `lock/check`.
+  a waiting request then names `lsof`, else `fuser`, on `lock/check`.
 - On a termination or a hangup,
   `epc` ends the whole process tree of a check, a finish or a base merge.
   It reads the tree from `/proc/<pid>/stat` where `/proc` exists,
@@ -204,10 +204,10 @@ Its interface holds for every v0.2.x kit and every later launcher:
   and for a process `epc` cannot signal, those processes run on outside the turn.
 - The command's environment holds the marker `EPICYCLE_TURN`,
   `<pid>:<absolute real path of lock/check>`.
-  A take that finds the lock held runs its command at once, inside that turn,
+  A request that finds the lock held runs its command at once, inside that turn,
   if a line of `lock/holder` holds the pid of a marker naming that lock
-  or of an ancestor of the take,
-  or if the take holds the turn's descriptor; every other take waits.
+  or of an ancestor of the request,
+  or if the request holds the turn's descriptor; every other request waits.
   Every launcher waits for and nests in a turn any launcher holds.
 
 The launcher's own, free to change with it:

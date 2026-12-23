@@ -20,7 +20,7 @@ and scratch files go in a `mktemp -d` folder.
 
 - Review in the worktree `epc task view` prints, else the brief's.
 - Read the task your brief names through `epc task view <task>`,
-  a feature or an epic through `epc review view <n>`:
+  a feature or an epic through `epc review view (<pr> | <epic>)`:
   its current text, range, rulings and Decisions are the plan.
   A patch's brief carries its plan: its goal and acceptance tests.
 - Explore the code yourself; trust only what you verify.
@@ -95,7 +95,7 @@ These findings take the place of the Findings lists, and the review runs no chec
   or a `!` on a change that breaks none, as `AGENTS.md` defines `!`;
 - where `AGENTS.md` names the project's releases,
   a foundational change whose task's Interface field doesn't say
-  whether it lands before or after the next release;
+  whether it comes before or after the next release;
 - a `Depends on` that misses an open feature whose work the feature uses or would redo;
 - a `Depends on` entry that sets a wait without giving the reason;
 - a `Depends on` entry that waits for a merge where a ready PR would do;
