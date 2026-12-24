@@ -551,18 +551,18 @@ class ReviewRecordTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 answered: the user decides\n\nF2 disputed: out of scope\n"),
+            self.file("r", "F1 answered: the user decides\n\nF2 refuted: out of scope\n"),
         )
         self.assertEqual(
-            run.stdout, "owner/repo#13 feature review, round 1: F1 answered, F2 disputed\n"
+            run.stdout, "owner/repo#13 feature review, round 1: F1 answered, F2 refuted\n"
         )
         comment, data = self.record(13, "feature")
         self.assertEqual(
             [(found["ruling"], found["reason"]) for found in data["rounds"][0]["findings"]],
-            [("answered", "the user decides"), ("disputed", "out of scope")],
+            [("answered", "the user decides"), ("refuted", "out of scope")],
         )
         self.assertIn(
-            "**F2 suggestion** lib/y.py:1 (md's F2): disputed: out of scope\n\n```\nClaim: a name.\n"
+            "**F2 suggestion** lib/y.py:1 (md's F2): refuted: out of scope\n\n```\nClaim: a name.\n"
             "Evidence: the line.\n```",
             comment["body"],
         )
@@ -593,7 +593,7 @@ class ReviewRecordTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 disputed: no\n"),
+            self.file("r", "F1 fixed\nF2 refuted: no\n"),
         )
         comment, _ = self.record(13, "feature")
         self.assertIn(
@@ -614,7 +614,7 @@ class ReviewRecordTest(ReviewCase):
             "1",
             "--file",
             path,
-            said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, disputed, stands, refuted, documented, "
+            said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, refuted, documented, "
             "answered or confirmed",
         )
         rulings = self.file("ok", "F1 fixed\n")
@@ -662,7 +662,7 @@ class ReviewRecordTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 disputed: no\n"),
+            self.file("r", "F1 fixed\nF2 refuted: no\n"),
         )
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.epc("review", "record", "12", "--md", self.file("g", FINDINGS))
@@ -671,11 +671,11 @@ class ReviewRecordTest(ReviewCase):
             data["rounds"][0]["findings"],
             [
                 {"kind": "defect", "at": "lib/x.py:3", "ruling": "fixed", "reason": ""},
-                {"kind": "suggestion", "at": "lib/y.py:1", "ruling": "disputed", "reason": "no"},
+                {"kind": "suggestion", "at": "lib/y.py:1", "ruling": "refuted", "reason": "no"},
             ],
         )
         self.assertIn(
-            "- F1 defect lib/x.py:3: fixed\n- F2 suggestion lib/y.py:1: disputed: no\n",
+            "- F1 defect lib/x.py:3: fixed\n- F2 suggestion lib/y.py:1: refuted: no\n",
             comment["body"],
         )
         self.assertEqual(comment["body"].count("Claim: x breaks."), 1)
@@ -714,11 +714,11 @@ class ReviewRecordTest(ReviewCase):
             "first, or run `epc review record 13 --round 1 --file <rulings>`",
         )
 
-    def test_a_round_on_the_head_of_a_round_with_a_defect_ruled_disputed_refuses(self) -> None:
+    def test_a_round_on_the_head_of_a_round_whose_defects_are_all_refuted_refuses(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("r", "F1 disputed: no\n")
+            "review", "record", "12", "--round", "1", "--file", self.file("r", "F1 refuted: no\n")
         )
         self.refused(
             "record",
@@ -1161,7 +1161,7 @@ class TaskRecordTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("s", "F1 disputed: moot\n"),
+            self.file("s", "F1 refuted: moot\n"),
         )
         self.assertEqual((len(self.comments(12)), len(self.comment_posts())), (1, 1))
         _, data = self.record(12, "repo#12.2")
@@ -1169,7 +1169,7 @@ class TaskRecordTest(ReviewCase):
         self.assertEqual(data["rounds"][1]["findings"][0]["ruling"], "fixed")
         comment, data = self.record(12, "repo#12.1")
         self.assertEqual(
-            (len(data["rounds"]), data["rounds"][0]["findings"][0]["ruling"]), (1, "disputed")
+            (len(data["rounds"]), data["rounds"][0]["findings"][0]["ruling"]), (1, "refuted")
         )
         first_part, second_part = comment["body"].split("#### Task review of repo#12.2")
         self.assertIn("```\nClaim: w breaks.\nEvidence: a test.\n```", first_part)
@@ -1645,7 +1645,7 @@ class ReviewViewTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 disputed: no\n"),
+            self.file("r", "F1 fixed\nF2 refuted: no\n"),
         )
         reviewed = self.head("feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
@@ -1660,7 +1660,7 @@ class ReviewViewTest(ReviewCase):
                     "  F1 defect lib/x.py:3: fixed",
                     "    Claim: x breaks.",
                     "    Evidence: a test.",
-                    "  F2 suggestion lib/y.py:1: disputed: no",
+                    "  F2 suggestion lib/y.py:1: refuted: no",
                     "    Claim: a name.",
                     "    Evidence: the line.",
                     "",
@@ -1738,15 +1738,15 @@ class SizesKindsAndRulingsTest(ReviewCase):
         self,
     ) -> None:
         self.feature_pull()
-        seven = "".join(f"F{at} defect\nx\n" for at in range(1, 8))
+        five = "".join(f"F{at} defect\nx\n" for at in range(1, 6))
         self.epc(
             "review",
             "record",
             "12",
             "--md",
-            self.file("f", seven + "\nDefects: 7, suggestions: 0\n"),
+            self.file("f", five + "\nDefects: 5, suggestions: 0\n"),
         )
-        words = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
+        words = ("fixed", "refuted", "documented", "answered", "confirmed")
         self.epc(
             "review",
             "record",
@@ -1775,7 +1775,7 @@ class SizesKindsAndRulingsTest(ReviewCase):
             "1",
             "--file",
             path,
-            said=f"--file {path}: F1 reads 'rejected'; a ruling is fixed, disputed, stands, refuted, "
+            said=f"--file {path}: F1 reads 'rejected'; a ruling is fixed, refuted, "
             "documented, answered or confirmed",
         )
 

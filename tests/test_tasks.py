@@ -1870,7 +1870,7 @@ class TaskViewTest(TaskStartCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 disputed: no\n"),
+            self.file("r", "F1 fixed\nF2 refuted: no\n"),
         )
         reviewed = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkout(), "fix: x", name="fix.txt")
@@ -1884,7 +1884,7 @@ class TaskViewTest(TaskStartCase):
                 "  F1 defect lib/x.py:3: fixed",
                 "    Claim: x breaks.",
                 "    Evidence: a test.",
-                "  F2 suggestion lib/y.py:1: disputed: no",
+                "  F2 suggestion lib/y.py:1: refuted: no",
                 "    Claim: a name.",
                 "    Evidence: the line.",
             ],
