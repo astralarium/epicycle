@@ -142,8 +142,8 @@ commits ahead of its base and open PR by a core author; then the checkouts in tr
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
-epc epic refresh, epc pr draft, epc pr ready or view, epc worktree merge --continue,
-epc worktree merge, epc worktree merge --clean-only.
+epc epic refresh, epc pr draft, the waiting PR's epc pr ready, view or draft,
+epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
 It prints nothing where no step is due, and writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
@@ -183,7 +183,8 @@ Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after 
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
-a conflict with its base, as the host reports it,
+a recorded base that is stale, which epc sync sets again,
+a conflict with its base,
 for a draft, a conflict in text with a ready PR,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,

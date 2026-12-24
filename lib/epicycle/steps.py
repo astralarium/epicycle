@@ -428,16 +428,12 @@ def merge_args(
     ]
 
 
-def drafts(ws: layout.Workspace, feature: Feature, epics: list[Epic]) -> list[Step]:
-    """The step returning a ready PR to draft, where epc pr ready would refuse it
-    or its base conflicts with it."""
+def drafts(ws: layout.Workspace, feature: Feature) -> list[Step]:
+    """The step returning a ready PR to draft, where epc pr ready would refuse the PR."""
     session = feature.session
     with unread(session.host):
         pull = session.details(feature.own, feature.opened_pull.number)
-        reasons = list(items.held(session, pull, ws.root)[0])
-    base = next(iter(moves(ws, feature, [])), None)
-    if base is not None and base.paths:
-        reasons.append(f"conflicts with {base.name} in {', '.join(base.paths)}")
+        reasons = items.held(session, pull, ws.root)[0]
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")
@@ -483,36 +479,35 @@ def broken(
     return out
 
 
-def waits(ws: layout.Workspace, feature: Feature, fetched: bool) -> tuple[bool, list[Step]]:
-    """(kept, steps) of a feature whose draft PR holds a waiting line.
-    kept: the gates pass, so the feature takes no clean move, which would change the checked head.
-    steps: none while a PR its lines name is open, or origin or its recorded base is unread;
-    then the one marking the PR ready, or where a named PR closed or a gate refuses,
-    the orchestrator's."""
+def waits(ws: layout.Workspace, feature: Feature) -> list[Step]:
+    """The step of a draft PR whose waiting line asks for the mark, judged on what holds now;
+    none while it holds another open PR.
+    The orchestrator takes one whose gate refuses or whose named PR closed without a merge.
+    Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
         named = [session.details(own, number) for number in items.awaited(pull.body)]
         if not named:
-            return False, []
-        reasons = [
+            return []
+        closed = [
             f"{found.reference} closed without a merge"
             for found in named
             if found.state == "closed"
         ]
-        reasons += items.held(session, pull, ws.root)[0]
-    if (
-        any(found.state in ("open", "draft") for found in named)
-        or not fetched
-        or feature.base_stale()
-    ):
-        return not reasons, []
+        reasons = closed + items.held(session, pull, ws.root)[0]
+        if not reasons and items.holders(session, pull, ws.root):
+            return []
+        # A base whose PR merged needs a retarget, and pr draft would drop the waiting line.
+        unopened = (
+            pull.base != session.default_branch(own) and items.base_pull(session, pull) is None
+        )
     item = tracking.fix_item(ws, pull)
     if reasons:
         held = "; ".join(reasons).replace("`", "'")
-        return False, [Step(MARK, pull.reference, held, ["pr", "view", item], True)]
-    held = "the PRs it waited for have merged"
-    return True, [Step(MARK, pull.reference, held, ["pr", "ready", item])]
+        args = ["pr", "view" if closed or unopened else "draft", item]
+        return [Step(MARK, pull.reference, held, args, True)]
+    return [Step(MARK, pull.reference, "it holds no other open PR", ["pr", "ready", item])]
 
 
 def merges(
@@ -609,6 +604,7 @@ def plan(
         for feature in owned
         if feature.pull is not None and not feature.ready() and items.awaited(feature.pull.body)
     ]
+    heads += [(feature.repo, feature.opened_pull.head) for feature in owned if feature.ready()]
     heads += [
         (feature.repo, pull.head)
         for feature in waiting
@@ -644,18 +640,21 @@ def plan(
         )
     steps += broken(ws, reading, unpassed)
     steps += refreshes(ws, epics)
+    # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:
-        if feature.ready():
-            found = drafts(ws, feature, epics)
+        if feature.ready() and items.has_commit(feature.primary, feature.opened_pull.sha):
+            found = drafts(ws, feature)
             steps += found
             if found:
                 named.add(feature.opened_pull.head)
+    # A waiting PR with no refusal takes no clean move, which would change the checked head.
     kept = set()
     for feature in waiting:
-        keep, found = waits(ws, feature, feature.repo not in todo.fetch)
+        current = feature.repo not in todo.fetch and not feature.base_stale()
+        found = waits(ws, feature) if current else []
         steps += found
-        if keep:
+        if not any(step.judgement for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready():

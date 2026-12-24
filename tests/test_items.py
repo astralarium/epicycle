@@ -1886,10 +1886,11 @@ class ReadyTest(WriteCase):
         self.workspace("repo")
         self.primary = self.scratch / "main" / "repo"
         git("init", "-q", "-b", "main", str(self.primary), cwd=self.scratch)
-        git("remote", "add", "origin", f"https://github.com/{REPO}.git", cwd=self.primary)
         git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=self.primary)
         self.sha = git("rev-parse", "HEAD", cwd=self.primary)
-        git("update-ref", "refs/remotes/origin/main", self.sha, cwd=self.primary)
+        origin = self.scratch / "origin.git"
+        git("clone", "-q", "--bare", str(self.primary), str(origin), cwd=self.scratch)
+        git("remote", "add", "origin", str(origin), cwd=self.primary)
 
     def pull(
         self, number: int, head: str = "feature", author: str = "alice", **fields: Any

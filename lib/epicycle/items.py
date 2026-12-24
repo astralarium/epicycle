@@ -17,6 +17,7 @@ from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
 from epicycle.branches import has_ref
+from epicycle.branches import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -314,8 +315,13 @@ def fix_item(details: provider.Details, cwd: str | Path) -> str:
 
 
 def merge_command(details: provider.Details, cwd: str | Path, base: str | None = None) -> str:
-    """The `epc worktree merge` of details' head, taking base where given,
-    with --repo in a workspace of several repos."""
+    """The `epc worktree merge` of details' head, taking base where given."""
+    taken = [base] if base else []
+    return worktree_command("merge", details, cwd, *taken)
+
+
+def worktree_command(verb: str, details: provider.Details, cwd: str | Path, *args: str) -> str:
+    """The `epc worktree <verb>` of details' head, with --repo in a workspace of several repos."""
     from epicycle import tracking
 
     root = layout.find_workspace(Path(cwd))
@@ -328,8 +334,7 @@ def merge_command(details: provider.Details, cwd: str | Path, base: str | None =
             if tracking.served(ws, name)[1].lower() == details.repo.lower()
         ]
         named = ["--repo", named[0]] if named else []
-    taken = [base] if base else []
-    return "`" + shlex.join(["epc", "worktree", "merge", details.head, *taken, *named]) + "`"
+    return "`" + shlex.join(["epc", "worktree", verb, details.head, *args, *named]) + "`"
 
 
 def opened(
@@ -776,40 +781,37 @@ def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
     return layout.path(ws, review.repo_of(ws, pull.repo))
 
 
-def fetched(primary: Path, sha: str) -> bool:
-    """Whether the primary holds sha, after a fetch of origin where the sha is missing.
-    A head still missing belongs to a branch deleted or moved meanwhile."""
-    if not has_ref(primary, f"{sha}^{{commit}}"):
-        workspace.git("fetch", "-q", "origin", cwd=primary)
-    return has_ref(primary, f"{sha}^{{commit}}")
+def has_commit(primary: Path, ref: str) -> bool:
+    return has_ref(primary, f"{ref}^{{commit}}")
 
 
-def ready_conflicts(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
+def conflict_gates(
+    session: provider.Session, pull: provider.Details, cwd: str | Path, judged: bool
 ) -> list[str]:
-    """A gate for each ready PR a draft conflicts with in text, a PR based on its branch aside.
-    A ready PR takes none: of two that conflict, the one marked first stays ready."""
+    """A gate for pull's conflict with its base, which the host judged or git finds in text;
+    without one, for a draft, a gate for each ready PR it conflicts with in text,
+    a PR based on its branch aside.
+    A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
+    A commit the primary lacks conflicts with nothing."""
+    primary = primary_of(pull, cwd)
+
+    def paths(ref: str) -> str:
+        if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
+            return ""
+        return ", ".join(conflicts.merge_tree(primary, pull.sha, ref)[1])
+
+    found = paths(f"refs/remotes/origin/{pull.base}")
+    if judged or found:
+        where = f" in {found}" if found else ""
+        return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]
     if pull.state != "draft":
         return []
-    others = [
-        found
-        for found in other_pulls(session, pull)
-        if found.state == "open" and found.base != pull.head
+    return [
+        f"conflicts with {other.reference}, a ready PR, in {found}: "
+        f"run {merge_command(pull, cwd, other.head)}"
+        for other in other_pulls(session, pull)
+        if other.state == "open" and other.base != pull.head and (found := paths(other.sha))
     ]
-    primary = primary_of(pull, cwd)
-    if not others or primary is None or not fetched(primary, pull.sha):
-        return []
-    out = []
-    for other in others:
-        if not fetched(primary, other.sha):
-            continue
-        paths = conflicts.merge_tree(primary, pull.sha, other.sha)[1]
-        if paths:
-            out.append(
-                f"conflicts with {other.reference}, a ready PR, in {', '.join(paths)}: "
-                f"run {merge_command(pull, cwd, other.head)}"
-            )
-    return out
 
 
 def holders(
@@ -820,8 +822,8 @@ def holders(
     A PR's own commits are those on its first-parent chain past the default branch and its base,
     which leaves out what it merged from another branch.
     Of two that hold each other, the descendant waits, else the higher number.
-    A fork's PR and one by an author outside the core trust level hold nothing back.
-    Fetches origin where the primary lacks a head."""
+    A fork's PR, one by an author outside the core trust level
+    and one whose head the primary lacks hold nothing back."""
     from epicycle import worktree
 
     others = other_pulls(session, pull)
@@ -831,7 +833,7 @@ def holders(
     default = session.default_branch(pull.repo)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
-        if not fetched(primary, found.sha):
+        if not has_commit(primary, found.sha):
             return set()
         args = [found.sha, f"^refs/remotes/origin/{default}"]
         base = f"refs/remotes/origin/{found.base}"
@@ -892,8 +894,7 @@ def held(
     an open PR for a base branch other than the default;
     no unchecked item in Needs attention;
     no failed check, pending ones passing;
-    no conflict with its base, as the host reports it;
-    for a draft with no such conflict, none in text with a ready PR (ready_conflicts);
+    no conflict that conflict_gates names;
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
 
@@ -913,11 +914,20 @@ def held(
     failed = [run for run in checks.runs if run.result in provider.FAILED]
     if failed:
         gates.append(f"checks failed: {provider.listed(failed)}")
-    if pull.conflicts or checks.verdict == "conflicting":
-        gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
-    else:
-        gates += ready_conflicts(session, pull, cwd)
+    judged = bool(pull.conflicts) or checks.verdict == "conflicting"
+    gates += conflict_gates(session, pull, cwd, judged)
     return gates, checks
+
+
+def has_worktree(pull: provider.Details, cwd: str | Path) -> bool:
+    """Whether the feature worktree of pull's head stands in the workspace holding cwd."""
+    from epicycle import review
+
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return False
+    ws = config.load_workspace(root)
+    return (layout.path(ws, review.repo_of(ws, pull.repo), pull.head) / ".git").exists()
 
 
 def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
@@ -929,12 +939,10 @@ def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
     from epicycle import worktree
 
     root = layout.find_workspace(Path(cwd))
-    if root is None:
+    if root is None or not has_worktree(pull, cwd):
         return []
     ws = config.load_workspace(root)
     repo = review.repo_of(ws, pull.repo)
-    if not (layout.path(ws, repo, pull.head) / ".git").exists():
-        return []
     out = []
     for place in layout.checkouts(ws):
         if place.kind != "task" or place.repo != repo or place.folder != pull.head:
@@ -959,7 +967,9 @@ def ready(
     item: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
 ) -> int:
     """Marks the PR named item ready.
-    Needs: a body passing tracking.owned_body and the gates held names.
+    Fetches origin first.
+    Needs: a body passing tracking.owned_body, a recorded base that is current
+    and the gates held names.
     A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
     for each, and nothing else changes.
     Then a draft or DRAFT_PREFIX title becomes ready;
@@ -986,11 +996,25 @@ def ready(
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
+        again = shlex.join(
+            ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
+        )
+        primary = primary_of(details, cwd)
+        if primary is not None:
+            workspace.git("fetch", "-q", "origin", cwd=primary)
+            if stale_base(primary, details.sha, details.base, details.base_sha):
+                # epc sync sets the base of a PR with a feature worktree only.
+                add = (
+                    ""
+                    if has_worktree(details, cwd)
+                    else f"{worktree_command('add', details, cwd)}, then "
+                )
+                raise Failure(
+                    f"{details.reference} stays as it is: {host.name} records a stale base for "
+                    f"the PR; run {add}`epc sync`, then `{again}`"
+                )
         gates, checks = held(session, details, cwd)
         if gates:
-            again = shlex.join(
-                ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
-            )
             raise Failure(
                 f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                 "again once these clear"

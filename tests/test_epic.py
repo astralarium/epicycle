@@ -149,7 +149,9 @@ class EpicTest(unittest.TestCase):
         primary = self.scratch / "main" / "lib"
         if not primary.exists():
             git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
-            git("remote", "add", "origin", f"https://github.com/{LIB}.git", cwd=primary)
+            origin = self.scratch / "lib.git"
+            git("init", "-q", "--bare", str(origin), cwd=self.scratch)
+            git("remote", "add", "origin", str(origin), cwd=primary)
             git(
                 "-c",
                 "user.name=t",

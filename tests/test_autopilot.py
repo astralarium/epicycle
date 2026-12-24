@@ -31,6 +31,7 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
 from epicycle import watch  # noqa: E402
+from epicycle.branches import has_ref  # noqa: E402
 from epicycle.workspace import Failure  # noqa: E402
 
 REPO = "owner/repo"
@@ -765,6 +766,109 @@ class WaitingTest(PilotCase):
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
 
+    def test_epc_pr_ready_after_the_awaited_merge_refuses_until_epc_sync_sets_the_base_again(
+        self,
+    ) -> None:
+        self.waiting()
+        self.merge_first()
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("`epc sync`", refused.stderr)
+        self.assertTrue(self.draft())
+        self.assertNotIn("Ready once", self.waiting_body())
+        self.epc("sync")
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+
+    def test_epc_pr_ready_without_the_feature_worktree_names_its_add_before_epc_sync(
+        self,
+    ) -> None:
+        self.waiting()
+        self.merge_first()
+        git("worktree", "remove", str(self.ws / "feat/b" / "repo"), cwd=self.primary)
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertRegex(refused.stderr, "`epc worktree add feat/b`.*`epc sync`")
+        self.epc("worktree", "add", "feat/b", "--repo", "repo", "--peers", "none")
+        self.epc("sync")
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+
+    def test_epc_next_leaves_a_head_the_primary_lacks_unfetched_and_its_prs_gates_to_the_sync(
+        self,
+    ) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", "-b", "feat/a", str(self.origin()), str(scratch), cwd=self.ws)
+        pushed = self.commit(scratch, "feat: more", name="more.txt")
+        git("push", "-q", "origin", "feat/a", cwd=scratch)
+        self.host.pulls[REPO][13]["head"]["sha"] = pushed
+        self.host.commit(REPO, pushed, BEFORE)
+        commands = self.commands()
+        self.assertIn("epc sync", commands)
+        self.assertNotIn("epc pr draft 13", commands)
+        self.assertNotIn("epc pr ready 15", commands)
+        self.assertNotIn("epc pr draft 15", commands)
+        self.assertFalse(has_ref(self.primary, f"{pushed}^{{commit}}"))
+
+    def test_epc_next_names_the_sync_alone_for_a_ready_pr_whose_pushed_head_the_primary_lacks(
+        self,
+    ) -> None:
+        self.make("feat/a", 12, pull=13, draft=False)
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", "-b", "feat/a", str(self.origin()), str(scratch), cwd=self.ws)
+        pushed = self.commit(scratch, "feat: more", name="more.txt")
+        git("push", "-q", "origin", "feat/a", cwd=scratch)
+        self.host.pulls[REPO][13]["head"]["sha"] = pushed
+        self.host.commit(REPO, pushed, BEFORE)
+        self.assertEqual(self.commands(), ["epc sync"])
+
+    def test_epc_next_names_a_view_for_a_waiting_pr_whose_merged_base_pr_left_it_stacked(
+        self,
+    ) -> None:
+        self.waiting()
+        head = self.host.base_head(REPO, "feat/a")
+        self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=head)
+        self.epc("pr", "ready", "15")
+        self.merge_first()
+        self.epc("sync")
+        commands = self.commands()
+        self.assertIn("epc pr view 15", commands)
+        self.assertNotIn("epc pr draft 15", commands)
+
+    def test_epc_autopilot_marks_a_waiting_pr_once_it_holds_no_open_pr_whatever_number_its_line_names(
+        self,
+    ) -> None:
+        self.waiting()
+        self.make("feat/c", 16, pull=17)
+        self.epc("pr", "ready", "15")
+        self.host.edit(REPO, 15, body=self.waiting_body().replace("#13 merges", "#17 merges"))
+        with self.subTest("it holds #13"):
+            self.assertNotIn("epc pr ready 15", self.commands())
+        run = self.pilot(self.merge_first)
+        with self.subTest("#13 merged, #17 open"):
+            self.assertIn("epc pr ready 15", run.ran(), run.err)
+            self.assertFalse(self.draft())
+
+    def test_epc_autopilot_ends_on_a_refused_base_write_naming_the_pr(self) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        self.host.refuse("/repos/owner/repo/pulls/15", 403)
+
+        def merged_and_fetched() -> None:
+            self.merge_first()
+            git("fetch", "-q", "origin", cwd=self.primary)
+            git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+            git("worktree", "remove", str(self.ws / "feat/a" / "repo"), cwd=self.primary)
+
+        # With the merge fetched and no folder to remove, the stale base alone calls for the sync.
+        run = self.pilot(merged_and_fetched)
+        self.assertEqual(run.status, 0, run.err)
+        (line,) = [line for line in run.lines if line.startswith("owner/repo#15: ")]
+        self.assertIn("`gh pr edit 15 -R owner/repo --base main`", line)
+        self.assertTrue(self.draft())
+        self.assertNotIn("epc pr ready 15", self.commands())
+
     def test_of_two_diverged_prs_holding_each_others_commits_only_the_higher_numbered_one_waits(
         self,
     ) -> None:
@@ -823,21 +927,27 @@ class WaitingTest(PilotCase):
     ) -> None:
         checkout, head = self.waiting()
         self.epc("pr", "ready", "15")
+        waiting = self.waiting_body()
+        question = waiting + "\n- [ ] **q.** Which?"
+        with self.subTest("a gate refuses before the merge"):
+            self.host.edit(REPO, 15, body=question)
+            self.assertIn("epc pr draft 15", self.commands())
+            self.host.edit(REPO, 15, body=waiting)
+            self.assertNotIn("epc pr draft 15", self.commands())
         self.merge_first()
         self.epc("sync")
-        waiting = self.waiting_body()
         ready = "epc pr ready 15"
         self.assertIn(ready, self.commands())
         cases = (
             ("the line is missing", waiting.replace("- Ready once #13 merges", "")),
-            ("a gate refuses", waiting + "\n- [ ] **q.** Which?"),
+            ("a gate refuses", question),
         )
         for name, text in cases:
             with self.subTest(name):
                 self.host.edit(REPO, 15, body=text)
                 commands = self.commands()
                 self.assertNotIn(ready, commands)
-                self.assertEqual("epc pr view 15" in commands, name == "a gate refuses")
+                self.assertEqual("epc pr draft 15" in commands, name == "a gate refuses")
         with self.subTest("the head changed"):
             self.host.edit(REPO, 15, body=waiting)
             moved = self.commit(checkout, "feat: more", name="more.txt")

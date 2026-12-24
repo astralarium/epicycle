@@ -250,7 +250,11 @@ class Autopilot:
             raise Stop
         for line in stdout.splitlines():
             opening = OPENING.match(line) if step.number in (steps.SYNC, steps.REFRESH) else None
-            if opening and (opening.group(1) != step.item or EPIC_NOTICE.match(line)):
+            if opening and (
+                step.number == steps.SYNC
+                or opening.group(1) != step.item
+                or EPIC_NOTICE.match(line)
+            ):
                 self.carry.append((line, opening.group(1)))
             else:
                 print(line, file=self.err)

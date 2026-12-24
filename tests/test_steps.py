@@ -492,13 +492,13 @@ class ReadyConflictTest(StepsCase):
         # The PR marked first keeps its mark, and with it the user's approval.
         self.assertNotIn("epc pr draft 13", self.commands())
 
-    def test_a_pr_conflicting_with_its_base_is_told_the_bases_merge_and_no_ready_prs(
+    def test_a_pr_conflicting_with_its_base_is_told_the_bases_merge_and_no_ready_prs_before_the_host_judges_it(
         self,
     ) -> None:
         self.make("feat/y", 14, pull=15, name="shared.txt")
         self.advance(name="shared.txt")
         self.make("feat/x", 12, pull=13, draft=False)
-        self.host.judge("owner/repo", 15, False)
+        self.host.judge("owner/repo", 15, None)
         lines = [line for line in self.next() if line.startswith("feat/y: ")]
         self.assertEqual(self.commands(lines), ["epc worktree merge feat/y"])
         refused = self.epc("pr", "ready", "15", ok=False).stderr
