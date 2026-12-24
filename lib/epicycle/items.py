@@ -632,7 +632,8 @@ class Sections:
         ahead = [line.strip() for line in lines[: starts[0] if starts else 0] if line.strip()]
         if not starts or not all(map(fields.closes_in, ahead)):
             raise Failure(
-                f"{flag} holds text ahead of its first section; put the text under ## Delivers or ## Verification"
+                f"{flag} holds text ahead of its first section; put the text under ## Delivers or "
+                "## Verification, or write `- Closes #<n>`"
             )
         self.closes = ahead
         self.sections = {}
@@ -673,7 +674,7 @@ class Sections:
         """text with these sections, and Needs attention where text lacks one.
         These Decisions replace those of their names;
         a new one goes in the topic group topic names.
-        Each further Closes line text lacks goes under its first line."""
+        Further Closes lines replace those of text."""
         if self.closes:
             text = with_closes(text, self.closes)
         if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
@@ -694,7 +695,8 @@ class Sections:
 
 
 def with_closes(text: str, closes: list[str]) -> str:
-    """text with each of closes its preamble lacks under its first line.
+    """text with the further Closes lines of closes, under its first line,
+    in place of those of its preamble; unchanged where closes names the first line's issue alone.
     Raises ValueError where that line is no Closes or Epic line:
     a Closes line there would name the PR's feature issue."""
     lines, newline = body.lines_of(text)
@@ -703,9 +705,13 @@ def with_closes(text: str, closes: list[str]) -> str:
             "the PR opens with no Closes or Epic line to hold further Closes lines under; "
             "drop them from the file"
         )
-    held = {fields.closes_in(lines[index]) for index in body.preamble(lines)}
-    lines[1:1] = [line for line in dict.fromkeys(closes) if fields.closes_in(line) not in held]
-    return newline.join(lines)
+    first = fields.closes_in(lines[0])
+    further = [line for line in dict.fromkeys(closes) if fields.closes_in(line) != first]
+    if not further:
+        return text
+    old = {index for index in body.preamble(lines)[1:] if fields.closes_in(lines[index])}
+    rest = [line for index, line in enumerate(lines) if index and index not in old]
+    return newline.join([lines[0], *further, *rest])
 
 
 def pr_body(

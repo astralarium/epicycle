@@ -56,7 +56,7 @@ def section_text(path: str | Path) -> list[str]:
         if body.HEADING.match(lines[index]):
             raise Failure(
                 f"--file {path} holds the section opening {lines[index].strip()!r}; "
-                "epc writes the task's opening; drop the line"
+                "epc writes the task's opening; write a ## heading as ###, or drop a <details> line"
             )
     for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
         if not layout.TASK.fullmatch(entry):
@@ -87,14 +87,10 @@ def put_section(
     lines: list[str], task: str, name: str, text: list[str], after: str | None = None
 ) -> list[str]:
     """lines with task's section, named name, written whole, collapsed and closed.
-    Raises ValueError where text's <details> tags do not pair."""
+    Raises ValueError as body.check_closed does."""
+    body.check_closed(text, f"the section of {task}")
     sections = task_sections(lines)
     block = fields.collapsed(name, text)
-    if body.block_ends(block, (0, len(block)))[0] != len(block) - 1:
-        raise ValueError(
-            f"the section of {task} holds unpaired <details> tags; "
-            "give each <details> line its </details> line"
-        )
     if task in sections:
         tail = lines[body.block_ends(lines, sections[task])[1] :]
         gap = [""] if tail and tail[0].strip() else []

@@ -114,17 +114,10 @@ def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[
 
 def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
     """Adds Needs attention, then Tasks with a Planned line for each of headings,
-    ahead of text's first section, and collapses Decisions and each section of headings."""
+    ahead of text's first section."""
     lines = text.split("\n")
-    starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
-    names = {index: f"{task} {title}" for index, task, title in headings}
-    sections = []
-    for start, end in zip(starts, [*starts[1:], len(lines)]):
-        name = names.get(start, body.title(lines[start]))
-        if start in names or name == body.DECISIONS:
-            sections.append(fields.collapsed(name, body.content(lines, (start, end))))
-        else:
-            sections.append(body.trimmed(lines[start:end]))
+    cut = next(index for index in body.unfenced(lines) if body.HEADING.match(lines[index]))
+    head = body.trimmed(lines[:cut])
     added = [
         f"## {body.NEEDS_ATTENTION}",
         "",
@@ -136,8 +129,43 @@ def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
             fields.TaskLine(task, title, fields.PLANNED_STATUS).text()
             for _, task, title in headings
         ),
+        "",
     ]
-    return "\n".join([*body.blocks(body.trimmed(lines[: starts[0]]), added, *sections), ""])
+    return "\n".join([*head, "", *added, *lines[cut:]])
+
+
+def with_blocks(text: str) -> str:
+    """text with its Decisions and each task section collapsed."""
+    lines = text.split("\n")
+    starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
+    parts = [body.trimmed(lines[: starts[0]])]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        name = body.title(lines[start])
+        if name == body.DECISIONS or fields.heading_task(TASK_ID.sub("1.", lines[start])):
+            parts.append(fields.collapsed(name, body.content(lines, (start, end))))
+        else:
+            parts.append(body.trimmed(lines[start:end]))
+    return "\n".join([*body.blocks(*parts), ""])
+
+
+def check_plain(path: str | Path, lines: list[str], first: int) -> None:
+    """Refuses a collapsed Decisions or task section,
+    and a section that leaves a fenced or <details> block open.
+    first: the file's line number of lines[0]."""
+    for index in body.unfenced(lines):
+        found = fields.COLLAPSED.fullmatch(TASK_ID.sub("1.", lines[index]))
+        if found:
+            form = SECTION if found[2] else f"## {body.DECISIONS}"
+            raise items.Failure(
+                f"{path}:{first + index}: the collapsed section {lines[index].strip()!r}; "
+                f"write its opening as {form} and drop its </details> line"
+            )
+    starts = body.sections(lines)
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        try:
+            body.check_closed(lines[start:end], f"{path}:{first + start}: the section")
+        except ValueError as error:
+            raise items.Failure(str(error)) from None
 
 
 def read_file(path: str | Path) -> Plan:
@@ -163,6 +191,7 @@ def read_file(path: str | Path) -> Plan:
     text = "\n".join(lines[2:]).strip("\n") + "\n"
     first = next((number for number, line in enumerate(lines[2:], 3) if line), 3)
     held = text.split("\n")
+    check_plain(path, held, first)
     base = base_index(text)
     if base is None:
         raise items.Failure(
@@ -307,7 +336,8 @@ def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], 
             return found[0]
         return f"{earlier.name}#{number}.{found[2]}"
 
-    filled_in = fields.SIBLING.sub(task_id, text)
+    # Collapsed once filled in: a summary line holds its code spans as <code>.
+    filled_in = with_blocks(fields.SIBLING.sub(task_id, text))
     return with_epic(rebased(filled_in, same_repo(numbers, plan.repo)), epic_ref)
 
 
@@ -768,6 +798,10 @@ def patch_plan(patch: Patch) -> Plan:
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
     held = body.content(lines, span) if span else []
+    try:
+        body.check_closed(held, f"{pull.reference}: the {body.DECISIONS} section")
+    except ValueError as error:
+        raise items.Failure(str(error)) from None
     text = "\n".join(
         [
             fields.base_line(pull.base),
@@ -775,7 +809,7 @@ def patch_plan(patch: Patch) -> Plan:
             f"## {tracking.TASKS}",
             "",
             fields.TaskLine(f"{patch.name}#N.1", summary, patch.commit).text(),
-            *(["", *fields.collapsed(body.DECISIONS, held)] if held else []),
+            *(["", f"## {body.DECISIONS}", "", *held] if held else []),
             "",
         ]
     )

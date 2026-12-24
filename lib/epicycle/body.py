@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 # A section's opening line: a # or ## heading, or a collapsed section's.
 HEADING = re.compile(rf"#{{1,2}}\s|(?:{fields.COLLAPSED.pattern})\Z")
 COMMENT = re.compile(r"<!--.*-->\s*")
-FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
+# Backticks after the opening ones make a code span.
+FENCE = re.compile(r"\s{0,3}(`{3,}(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
@@ -166,6 +167,18 @@ def content(lines: list[str], span: tuple[int, int]) -> list[str]:
     """The text of the section at span, without its opening and a collapsed block's tags."""
     text, past = block_ends(lines, span)
     return blocks(trimmed(lines[span[0] + 1 : text]), trimmed(lines[past : span[1]]))
+
+
+def check_closed(lines: list[str], of: str) -> None:
+    """Raises ValueError, naming the section of,
+    where lines leave a fenced block open or their <details> tags do not pair."""
+    if len(lines) not in unfenced([*lines, ""]):
+        raise ValueError(f"{of} holds an unclosed fenced block; add its closing fence")
+    block = fields.collapsed(DECISIONS, lines)
+    if block_ends(block, (0, len(block)))[0] != len(block) - 1:
+        raise ValueError(
+            f"{of} holds unpaired <details> tags; give each <details> line its </details> line"
+        )
 
 
 def marker_lines(lines: list[str], marker: str) -> list[int]:
@@ -431,12 +444,12 @@ ORDERED = re.compile(r"\d+[.)]\s+.*")
 def decision_lines(name: str, text: str) -> list[str]:
     """The lines of the Decision name holding text:
     the first line after `- **<name>.** `, later lines indented two spaces,
-    a table after a blank line."""
+    a first line that opens a fence among them, a table after a blank line."""
     held = trimmed(text.replace("\r\n", "\n").split("\n"))
     if not held:
         raise ValueError("the Decision's text is empty; pass its text")
-    first, *rest = held
-    out = [f"- **{name}.** {first.strip()}"]
+    first, *rest = ["", *held] if FENCE.match(held[0]) else held
+    out = [f"- **{name}.** {first.strip()}".rstrip()]
     later = textwrap.dedent("\n".join(rest)).split("\n") if rest else []
     free = set(unfenced(later))
     for index, line in enumerate(later):
@@ -515,12 +528,16 @@ def put_decision(
     It replaces the Decision of name, else goes last, or last in the topic group topic names
     where the Decisions hold groups.
     A missing section opens collapsed where collapse, else as a heading.
-    Raises ValueError, naming the groups, for a new name when topic names no group."""
+    Raises ValueError as check_closed does,
+    and, naming the groups, for a new name when topic names no group."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     if ending:
         lines.pop()
     new = decision_lines(name, held)
+    # The indented lines hide an open tag, and can hide a closing fence.
+    for part in (lines_of(held)[0], new):
+        check_closed(part, f"the Decision {name}")
     span = section(lines, DECISIONS)
     if span is None and topic is not None:
         raise ValueError("the Decisions hold no topic group; drop --topic")

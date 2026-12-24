@@ -21,6 +21,7 @@ from test_tracking import HostCase
 from test_tracking import git
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import body  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tasks  # noqa: E402
@@ -147,6 +148,7 @@ class TaskAddTest(TaskCase):
                 self.assertEqual(run.returncode, 1, run.stdout)
                 self.assertIn(f"--file {path}", run.stderr)
                 self.assertIn(repr(heading), run.stderr)
+                self.assertIn("###", run.stderr)
         for title in ("", " ", "Fix\nx"):
             with self.subTest(title=title):
                 self.refused(
@@ -477,22 +479,34 @@ class TaskTextTest(unittest.TestCase):
 
     def test_an_edit_and_a_cancel_take_a_block_by_its_tags_at_the_left_margin(self) -> None:
         nested = ["- a", "", "  </details>", "", "  <details>", "", "<details>", "b", "</details>"]
-        later = "\n## Later\n\nA note.\n"
+        later = "\nTyped under the block.\n\n## Later\n\nA note.\n"
         text, task = self.added(BODY, section=nested)
         plain = self.added(BODY, section=["New."])[0] + later
         self.assertEqual(self.edited(text + later, task, section=["New."]), plain)
+        lines = plain.split("\n")
+        self.assertEqual(
+            body.content(lines, tasks.task_sections(lines)[task]),
+            ["New.", "", "Typed under the block."],
+        )
         cancelled = {
             tasks.struck(held, "owner/repo#12", task, "12", "Cancelled: covered")
             for held in (text + later, plain)
         }
         self.assertEqual(len(cancelled), 1, cancelled)
-        self.assertNotIn(f"<b>{task} ", cancelled.pop())
+        cancelled_body = cancelled.pop()
+        self.assertNotIn(f"<b>{task} ", cancelled_body)
+        self.assertIn(later, cancelled_body)
 
-    def test_added_refuses_a_section_whose_tags_do_not_pair(self) -> None:
-        for held in (["</details>"], ["<details>", "more"]):
+    def test_added_refuses_a_section_it_cannot_close_naming_what_is_open(self) -> None:
+        for held, named in (
+            (["</details>"], "</details>"),
+            (["<details>", "more"], "</details>"),
+            (["```", "code"], "fence"),
+        ):
             with self.subTest(held=held), self.assertRaises(ValueError) as raised:
                 self.added(BODY, section=held)
             self.assertIn("repo#12.3", str(raised.exception))
+            self.assertIn(named, str(raised.exception))
 
     def test_with_status_of_a_blocked_task_replaces_its_blocker(self) -> None:
         self.assertEqual(

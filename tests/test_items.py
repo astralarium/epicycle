@@ -1782,17 +1782,16 @@ class PrBodyTest(WriteCase):
         self.write(held)
         self.assertEqual(self.body(), OPENING + "\n" + held)
 
-    def test_epc_pr_body_writes_further_closes_lines_under_the_first_keeping_them(self) -> None:
+    def test_epc_pr_body_replaces_the_further_closes_lines_with_the_files(self) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
         run = self.write("- Closes #9\n- Closes #7\n\n" + SECTIONS)
         self.assertIn("Closes #9", run.stdout)
         self.write("- Closes #10\n\n" + SECTIONS)
         self.write(SECTIONS)
+        self.write("- Closes #7\n\n" + SECTIONS)
         self.assertEqual(
             self.body(),
-            OPENING.replace("- Closes #7\n", "- Closes #7\n- Closes #10\n- Closes #9\n")
-            + "\n"
-            + SECTIONS,
+            OPENING.replace("- Closes #7\n", "- Closes #7\n- Closes #10\n") + "\n" + SECTIONS,
         )
 
     def test_epc_pr_body_refuses_closes_lines_on_a_pr_whose_first_line_takes_none(self) -> None:
@@ -3615,8 +3614,8 @@ class SectionsTest(unittest.TestCase):
                 ),
                 (
                     "- Epic: #33\n\n" + SECTIONS,
-                    " holds text ahead of its first section; "
-                    "put the text under ## Delivers or ## Verification",
+                    " holds text ahead of its first section; put the text under ## Delivers or "
+                    "## Verification, or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Notes\n\n- x\n",
@@ -3625,8 +3624,8 @@ class SectionsTest(unittest.TestCase):
                 ),
                 (
                     "The fix.\n\n" + SECTIONS,
-                    " holds text ahead of its first section; "
-                    "put the text under ## Delivers or ## Verification",
+                    " holds text ahead of its first section; put the text under ## Delivers or "
+                    "## Verification, or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Decisions\n\n- Unnamed.\n",

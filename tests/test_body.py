@@ -230,6 +230,19 @@ class DecisionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "the Decision's text is empty"):
             body.put_decision(DECISIONS, "a", "\n \n")
 
+    def test_a_decision_that_leaves_a_block_open_is_refused(self) -> None:
+        for held in ("A\n\n```sh\nx\n", "A\n\n<details>\nx\n", "A\n\n```\nx\n  ```\n"):
+            with self.subTest(held=held), self.assertRaisesRegex(ValueError, "the Decision a"):
+                body.put_decision(DECISIONS, "a", held)
+
+    def test_a_decision_can_open_with_a_fence_or_a_code_span(self) -> None:
+        text = body.put_decision(DECISIONS, "a", "```sh\nx\n```")
+        self.assertEqual(text, f"{DECISIONS}- **a.**\n  ```sh\n  x\n  ```\n")
+        self.assertEqual(
+            body.put_decision(text, "a", "```x``` is a span."),
+            f"{DECISIONS}- **a.** ```x``` is a span.\n",
+        )
+
     def test_a_body_keeps_its_crlf_line_ends(self) -> None:
         self.assertEqual(
             body.put_decision("## Decisions\r\n\r\n- **a.** A\r\n", "a", "B"),

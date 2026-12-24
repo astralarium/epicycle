@@ -218,7 +218,7 @@ Each file's final newline is left out.
 Files differing only in trailing whitespace refuse.
 A PR takes `epc pr body`."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
-`- Closes #<n>` lines ahead of the file's first section go under the PR's first line."""
+`- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
 A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
