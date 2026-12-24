@@ -1225,7 +1225,8 @@ def draft(
     A draft PR loses its waiting lines and gains Needs attention where it lacks one,
     else passes unchanged.
     Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
-    unassigns the user and removes the user's review request;
+    unassigns the user and removes the user's review request,
+    printing one line where the host refuses the second;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
     A patch's PR has no feature issue.
     Leaves the epic's lists alone.
@@ -1274,8 +1275,18 @@ def draft(
             if user.lower() in (
                 login.lower() for login in session.requested_reviewers(repo, number)
             ):
-                session.unrequest_review(repo, number, user)
-                print(f"{details.reference} removed the review request of {user}", file=out)
+                # GitHub refuses to withdraw a review request
+                # where the PR also asks a team that the app cannot see.
+                try:
+                    session.unrequest_review(repo, number, user)
+                    print(f"{details.reference} removed the review request of {user}", file=out)
+                except provider.HostError as error:
+                    if error.status != 422:
+                        raise
+                    print(
+                        f"{details.reference} left the review request of {user} as it was: {error}",
+                        file=out,
+                    )
         if feature is not None and feature.state == "open" and feature.status in provider.STATUSES:
             try:
                 if session.set_status(feature, "In progress"):
