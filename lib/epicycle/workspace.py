@@ -928,7 +928,7 @@ def clone_all(
             entries[found.name] = {"origin": origin}
             if found.name in upstreams:
                 git("remote", "add", config.UPSTREAM, upstreams[found.name], cwd=target)
-                git("fetch", "-q", config.UPSTREAM, cwd=target)
+                fetch_remote(target, config.UPSTREAM)
                 entries[found.name][config.UPSTREAM] = git(
                     "remote", "get-url", config.UPSTREAM, cwd=target
                 )

@@ -618,7 +618,8 @@ class ConvertTest(unittest.TestCase):
             run("git", "clone", "-q", "--bare", remote, folder / f"{name}.git", cwd=self.dir)
         ws = self.outside / "ws"
         lines = self.refused(cwd=folder).splitlines()
-        for first, line in zip((True, False), lines, strict=True):
+        self.assertEqual(len(lines), 2)
+        for first, line in zip((True, False), lines):
             (name,) = [n for n in remotes if f"{folder / n}.git is a bare repo" in line]
             # The second needs no epc init: the workspace stands.
             todo = commands(line)[0 if first else 1 : -2]
