@@ -27,12 +27,18 @@ The rule covers Markdown outside fenced blocks and tables, and doc comments.
 
 ### Comments
 
-Most functions take no doc comment: the name, the signature and the body say what one does.
-A doc comment states what a caller reads in none of them:
-a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
-A fact the code states is dropped, never moved to another comment.
-A file's top doc is its one-line essence;
-a script run as a command adds its usage and environment,
+Most functions need no doc comment: the name, the signature and the body are enough.
+Write one where a careful reader would still guess wrong.
+Say first what the thing is for, as a full thought that stands without the code.
+Then add only what the code leaves open: what an argument or a result holds,
+a side effect, an odd value, a reason.
+Leave out a refusal whose message says the same.
+Name the parts of a result in the code where the language allows, else in the comment.
+Rewrite a comment that a reader must read twice: use more words, or simpler code.
+Drop any other fact the code states; never move it to another comment.
+
+A file opens with one line on what it is for.
+A script run as a command adds its usage and environment,
 or names the command that prints one the code generates.
 
 Comments follow the prose rules.
