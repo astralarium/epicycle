@@ -172,6 +172,20 @@ def listed(runs: Iterable[Check]) -> str:
     return ", ".join(f"{run.name} {run.result}" for run in runs)
 
 
+def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
+    """The Checks of a head with runs."""
+    if any(run.result in PENDING for run in runs):
+        return Checks(sha, runs, "pending", (), "")
+    verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
+    return Checks(sha, runs, verdict, (), max(run.time for run in runs))
+
+
+def quiet_until(began: str) -> str:
+    return (datetime.datetime.strptime(began, STAMP) + datetime.timedelta(seconds=QUIET)).strftime(
+        STAMP
+    )
+
+
 class HostError(Exception):
     """status: the HTTP status, None without one.
     detail: the answer's body.
@@ -1547,10 +1561,7 @@ class Session:
         pending while the host has yet to judge it and for QUIET seconds, then passed."""
         runs = self.commit_checks(repo, pull.sha)
         if runs:
-            if any(run.result in PENDING for run in runs):
-                return Checks(pull.sha, runs, "pending", (), "")
-            verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
-            return Checks(pull.sha, runs, verdict, (), max(run.time for run in runs))
+            return ran(pull.sha, runs)
         committed, workflows = self.head(repo, pull.sha)
         if not workflows:
             return Checks(pull.sha, (), "passed", (), "")
@@ -1561,12 +1572,28 @@ class Session:
         conflicts = self.pull(repo, pull.number).conflicts
         if conflicts:
             return Checks(pull.sha, (), "conflicting", workflows, began)
-        until = (
-            datetime.datetime.strptime(began, STAMP) + datetime.timedelta(seconds=QUIET)
-        ).strftime(STAMP)
+        until = quiet_until(began)
         if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def branch_checks(self, repo: str, branch: str) -> Checks | None:
+        """The Checks of the head the host holds for branch; None where it holds none.
+        A head with no checks is pending for QUIET seconds where it holds a workflow file."""
+        url = self.host.statuses_url(repo, urllib.parse.quote(branch, safe=""))
+        try:
+            status = self.get(url)[0]
+        except HostError as error:
+            if error.status not in (404, 409, 422):
+                raise
+            return None
+        sha = status["sha"]
+        runs = self.commit_checks(repo, sha, status)
+        if runs:
+            return ran(sha, runs)
+        committed, workflows = self.head(repo, sha)
+        young = bool(workflows) and self.now is not None and self.now < quiet_until(committed)
+        return Checks(sha, (), "pending" if young else "passed", workflows, "")
 
     def required_reads(self, repo: str, branch: str) -> tuple[frozenset[str], str | None]:
         """(required_checks of branch, the error of a read of them that failed, or None)."""
@@ -1824,15 +1851,17 @@ class Session:
             return Unread(f"no PR merged into {branch}")
         return {run.name for run in self.commit_checks(repo, sha)}
 
-    def commit_checks(self, repo: str, sha: str) -> tuple[Check, ...]:
+    def commit_checks(
+        self, repo: str, sha: str, status: dict[str, Any] | None = None
+    ) -> tuple[Check, ...]:
+        """status: the host's combined status of sha, where already read."""
         runs = tuple(
             self.host.check_run(data)
             for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
         )
-        return runs + tuple(
-            self.host.status(data)
-            for data in self.get(self.host.statuses_url(repo, sha))[0].get("statuses") or ()
-        )
+        if status is None:
+            status = self.get(self.host.statuses_url(repo, sha))[0]
+        return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
 
     def head(self, repo: str, sha: str) -> tuple[str, tuple[str, ...]]:
         """(the commit's time, its workflow files), each read once."""

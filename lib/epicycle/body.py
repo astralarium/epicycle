@@ -23,33 +23,19 @@ NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
 EMPTY_NEEDS = "- Nothing: agents are working"
 EMPTY_READY = "- Nothing: ready to merge"
 EMPTY_APPROVE = "- Nothing: ready to approve and merge"
-# {} takes the number of the PR whose branch the PR merges into.
-AFTER = EMPTY_READY + " (after #{})"
-APPROVE_AFTER = EMPTY_APPROVE + " (after #{})"
-EMPTY_AFTER = re.compile(
-    "|".join(r"\d+".join(map(re.escape, line.split("{}"))) for line in (AFTER, APPROVE_AFTER))
-)
 # The empty-section line of a list with no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
 PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions")
 EMPTY = re.compile(
-    "|".join(
-        [
-            *map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_APPROVE, EMPTY_LIST, EMPTY_AGAIN)),
-            EMPTY_AFTER.pattern,
-        ]
-    )
+    "|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_APPROVE, EMPTY_LIST, EMPTY_AGAIN)))
 )
 
 
-def ready_line(after: int | None = None, approve: bool = False) -> str:
-    """after: the number of the open PR whose branch the PR merges into.
-    approve: the user approves the PR before the merge."""
-    if after is None:
-        return EMPTY_APPROVE if approve else EMPTY_READY
-    return (APPROVE_AFTER if approve else AFTER).format(after)
+def ready_line(approve: bool = False) -> str:
+    """approve: the user approves the PR before the merge."""
+    return EMPTY_APPROVE if approve else EMPTY_READY
 
 
 def lines_of(body: str) -> tuple[list[str], str]:

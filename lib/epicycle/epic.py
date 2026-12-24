@@ -216,13 +216,13 @@ def gather(
     return subs, pulls, patches
 
 
-def places(
+def ordered(
     session: provider.Session,
     pulls: dict[tuple[str, int], list[provider.Details]],
     subs: list[provider.Details],
     patches: list[provider.Details],
-) -> list[list[provider.Details]]:
-    """The epic's merge order in parts: the patches ahead of every feature,
+) -> list[provider.Details]:
+    """The epic's open PRs and patches in merge order: the patches ahead of every feature,
     then for each sub-issue the open PRs of its feature and the patches that follow them.
     A patch follows a feature where its base, or that of the patches it stacks on,
     is the branch of a sub-issue that is open or holds an open PR.
@@ -245,17 +245,7 @@ def places(
     parts = [[], *opened]
     for _, place, patch in sorted(chains, key=lambda found: found[0]):
         parts[place].append(patch)
-    return parts
-
-
-def ordered(
-    session: provider.Session,
-    pulls: dict[tuple[str, int], list[provider.Details]],
-    subs: list[provider.Details],
-    patches: list[provider.Details],
-) -> list[provider.Details]:
-    """The epic's open PRs and patches in merge order."""
-    return [pull for part in places(session, pulls, subs, patches) for pull in part]
+    return [pull for part in parts for pull in part]
 
 
 class Refresh:
@@ -330,17 +320,6 @@ class Refresh:
         item = self.held_item(ref)
         return item_name(item, self.epic.repo) + rest
 
-    def status(self, ref: tuple[str, int]) -> str:
-        """` ready after <base PR>` while the base PR is open, else empty."""
-        item = self.item(ref)
-        if item is None or item.kind != "pr" or item.state != "open":
-            return ""
-        base = items.base_pull(self.session, item)
-        if base is None:
-            return ""
-        self.remember([base])
-        return f" ready after {self.line(base.key)}"
-
     def nested(
         self, lines: Iterable[str], width: int, added: Iterable[tuple[str, int]] = ()
     ) -> list[str]:
@@ -358,11 +337,11 @@ class Refresh:
             elif key(ref) not in held:
                 held.add(key(ref))
                 if self.shown(ref):
-                    out.append(" " * width + "- " + self.line(ref, self.status(ref)))
+                    out.append(" " * width + "- " + self.line(ref))
         for ref in added:
             if key(ref) not in held and self.shown(ref):
                 held.add(key(ref))
-                out.append(" " * width + "- " + self.line(ref, self.status(ref)))
+                out.append(" " * width + "- " + self.line(ref))
         return out
 
     def nested_pull(self, lines: Iterable[str]) -> tuple[str, int] | None:
@@ -429,7 +408,7 @@ class Refresh:
                             (
                                 ordinal,
                                 f"`{found.head}`",
-                                [f"   - {self.line(ref, self.status(ref))}", *lines],
+                                [f"   - {self.line(ref)}", *lines],
                             )
                         )
                     else:
@@ -458,7 +437,7 @@ class Refresh:
                     ]
                 else:
                     out += [
-                        f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
+                        f"{ordinal}. {self.line(ref, rest)}",
                         *self.nested(lines, width, self.pulls.get(ref, ())),
                     ]
         return out

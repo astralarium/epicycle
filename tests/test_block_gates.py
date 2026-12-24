@@ -315,6 +315,8 @@ class PlainRepoTest(HostedCase):
         )
         main = self.ws / "main" / "kit"
         git("init", "-q", "-b", "main", main, cwd=self.ws)
+        git("init", "-q", "--bare", self.ws / "origin.git", cwd=self.ws)
+        git("remote", "add", "origin", self.ws / "origin.git", cwd=main)
         self.write(main, files)
         return main
 

@@ -1886,9 +1886,11 @@ class ReadyTest(WriteCase):
         self.workspace("repo")
         self.primary = self.scratch / "main" / "repo"
         git("init", "-q", "-b", "main", str(self.primary), cwd=self.scratch)
-        git("remote", "add", "origin", f"https://github.com/{REPO}.git", cwd=self.primary)
         git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=self.primary)
         self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+        origin = self.scratch / "origin.git"
+        git("clone", "-q", "--bare", str(self.primary), str(origin), cwd=self.scratch)
+        git("remote", "add", "origin", str(origin), cwd=self.primary)
 
     def pull(
         self, number: int, head: str = "feature", author: str = "alice", **fields: Any
@@ -1952,13 +1954,9 @@ class ReadyTest(WriteCase):
         self.host.check_run(REPO, self.sha, "docs", time=T1)
         self.host.required(REPO, "feat/x", ruleset=["build"])
         run = self.ready(f"{REPO}#8")
-        self.assertFalse(self.draft())
         self.assertEqual(
-            run.stdout.splitlines()[:2],
-            [
-                "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)",
-                "owner/repo#8 ready",
-            ],
+            run.stdout.splitlines()[0],
+            "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)",
         )
 
     def test_epc_pr_ready_passes_pending_checks_where_the_base_rules_are_unreadable(self) -> None:
@@ -2128,36 +2126,8 @@ class ReadyTest(WriteCase):
             f"- Closes #18\n\n{NEEDS}- Nothing: ready to merge\n\n## Notes\n\nText.",
         )
 
-    def test_epc_pr_ready_of_a_stacked_pr_names_its_base_pr_in_the_ready_line(self) -> None:
+    def test_epc_pr_ready_leaves_a_stacked_pr_a_draft_naming_its_base_pr(self) -> None:
         self.host.pull(REPO, 40, "bob", head="feat/a", draft=True)
-        for number, head, author in ((41, "feat/b", "alice"), (42, "feat/c", "bob")):
-            self.pull(
-                number,
-                head=head,
-                base="feat/a",
-                author=author,
-                draft=True,
-                body=f"{NEEDS}- Nothing: agents are working\n",
-            )
-        for number, line in (
-            (41, "- Nothing: ready to merge (after #40)"),
-            (42, "- Nothing: ready to approve and merge (after #40)"),
-        ):
-            with self.subTest(line):
-                run = self.ready(str(number), "-R", REPO)
-                self.assertFalse(self.host.pulls[REPO][number]["draft"])
-                self.assertEqual(
-                    self.body(f"/repos/{REPO}/issues/{number}"),
-                    f"{NEEDS}{line}\n",
-                )
-                self.assertIn(
-                    f"owner/repo#{number} needs attention: {body.unmarked(line)}\n", run.stdout
-                )
-
-    def test_epc_pr_ready_after_needs_and_done_on_a_stacked_pr_writes_the_after_line_below_the_checked_item_and_a_new_ask_drops_it(
-        self,
-    ) -> None:
-        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
         self.pull(
             41,
             head="feat/b",
@@ -2168,29 +2138,15 @@ class ReadyTest(WriteCase):
         for args in (("--ask", "q", "Which?"), ("--done", "q")):
             run = self.epc("pr", "needs", "41", "-R", REPO, *args, env={"PATH": self.path})
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        ready = f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: ready to merge (after #40)\n"
-        self.ready("41", "-R", REPO)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
-        run = self.ready("41", "-R", REPO)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
-        self.assertNotIn("needs attention:", run.stdout)
-        run = self.epc("pr", "draft", "41", "-R", REPO, env={"PATH": self.path})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(
-            self.body(f"/repos/{REPO}/issues/41"),
-            f"{NEEDS}- [x] **q.** Which?\n\n- Nothing: agents are working\n",
-        )
-        run = self.epc(
-            "pr", "needs", "41", "-R", REPO, "--ask", "r", "Another", env={"PATH": self.path}
-        )
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(
-            self.body(f"/repos/{REPO}/issues/41"),
-            f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n",
-        )
+        waiting = f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges\n"
+        for _ in range(2):
+            run = self.ready("41", "-R", REPO)
+            self.assertIn("owner/repo#40", run.stdout)
+            self.assertTrue(self.host.pulls[REPO][41]["draft"])
+            self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), waiting)
 
     def test_epc_pr_ready_of_a_pr_into_main_writes_nothing_ready_to_merge(self) -> None:
-        self.host.pull(REPO, 40, "alice", head="main", draft=True)
+        self.host.pull(REPO, 40, "alice", head="main", draft=True, sha=self.sha)
         self.pull(41, head="feat/b", draft=True, body=f"{NEEDS}- Nothing: agents are working\n")
         self.ready("41", "-R", REPO)
         self.assertEqual(
@@ -3726,9 +3682,8 @@ class NeedsBodyTest(unittest.TestCase):
             "- Nothing: agents are working",
             "Nothing yet.",
             "Nothing open.",
-            "- Nothing: ready to merge (after #40)",
+            "- Nothing: ready to merge",
             "- Nothing: ready to approve and merge",
-            "- Nothing: ready to approve and merge (after #40)",
         ):
             with self.subTest(empty=empty):
                 self.assertEqual(
@@ -3738,15 +3693,11 @@ class NeedsBodyTest(unittest.TestCase):
 
     def test_the_ready_line_follows_a_checked_list_once_and_gives_way_to_a_new_item(self) -> None:
         checked = f"{NEEDS}- [x] **a.** A\n\n## Next"
-        after = f"{NEEDS}- [x] **a.** A\n\n- Nothing: ready to merge (after #40)\n\n## Next"
-        self.assertEqual(body.put_ready(checked, body.ready_line(40)), after)
-        self.assertEqual(body.put_ready(after, body.ready_line(40)), after)
+        ready = f"{NEEDS}- [x] **a.** A\n\n- Nothing: ready to merge\n\n## Next"
+        self.assertEqual(body.put_ready(checked, body.ready_line()), ready)
+        self.assertEqual(body.put_ready(ready, body.ready_line()), ready)
         self.assertEqual(
-            body.put_ready(after, body.ready_line()),
-            f"{NEEDS}- [x] **a.** A\n\n- Nothing: ready to merge\n\n## Next",
-        )
-        self.assertEqual(
-            body.put_need(after, "b", "B"), f"{NEEDS}- [x] **a.** A\n- [ ] **b.** B\n\n## Next"
+            body.put_need(ready, "b", "B"), f"{NEEDS}- [x] **a.** A\n- [ ] **b.** B\n\n## Next"
         )
 
     def test_body_put_ready_replaces_a_ready_line_with_an_approval_line_and_an_approval_line_with_a_ready_line(
@@ -3755,8 +3706,6 @@ class NeedsBodyTest(unittest.TestCase):
         for held, line in (
             ("- Nothing: ready to merge", body.ready_line(approve=True)),
             ("- Nothing: ready to approve and merge", body.ready_line()),
-            ("- Nothing: ready to merge (after #40)", body.ready_line(40, approve=True)),
-            ("- Nothing: ready to approve and merge (after #40)", body.ready_line(40)),
         ):
             with self.subTest(held=held):
                 self.assertEqual(
@@ -3766,13 +3715,7 @@ class NeedsBodyTest(unittest.TestCase):
                     body.put_ready(f"{NEEDS}- [x] **a.** A\n\n{held}\n\n## Next", line),
                     f"{NEEDS}- [x] **a.** A\n\n{line}\n\n## Next",
                 )
-        self.assertEqual(
-            (body.ready_line(approve=True), body.ready_line(40, approve=True)),
-            (
-                "- Nothing: ready to approve and merge",
-                "- Nothing: ready to approve and merge (after #40)",
-            ),
-        )
+        self.assertEqual(body.ready_line(approve=True), "- Nothing: ready to approve and merge")
 
     def test_an_empty_section_line_inside_a_fenced_block_stays(self) -> None:
         fenced = "```\nNothing yet.\n```"

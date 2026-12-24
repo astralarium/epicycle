@@ -7,7 +7,6 @@ import fcntl
 import json
 import re
 import shlex
-import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
@@ -1402,19 +1401,9 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     with its fix.
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
-    Fetches a head primary lacks first; a head still missing passes here,
-    and ready_gates names it."""
-    if not pull.sha:
+    A head primary lacks passes here; ready_gates names that head."""
+    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
         return []
-    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
-        subprocess.run(
-            ["git", "fetch", "-q", "origin", pull.sha],
-            cwd=primary,
-            capture_output=True,
-            env=config.project_env(),
-        )
-        if not has_ref(primary, f"{pull.sha}^{{commit}}"):
-            return []
     try:
         version, own = check.commit_pin(primary, pull.sha)
         kit = (

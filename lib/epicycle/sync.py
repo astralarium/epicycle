@@ -643,7 +643,7 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
             if str(error) in agent.REFUSED:
                 agent.REFUSED.remove(str(error))
             print(
-                f"epc: the host left the base {pull.base} of {pull.reference} stale: "
+                f"{pull.reference}: the host left the base {pull.base} stale: "
                 f"{agent.answer(error)}; "
                 f"run `gh pr edit {pull.number} -R {pull.repo} --base {shlex.quote(pull.base)}`"
             )
