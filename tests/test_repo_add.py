@@ -449,6 +449,9 @@ class ForkTest(RepoAddCase):
             f"run `epc repo add --fork {UPSTREAM}` again\n",
         )
         self.assertNotIn("lib", self.config()["repos"])
+        self.host.deny("/repos/alice/lib/branches/main", 401, "Bad credentials")
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        self.assertEqual(refusal.count("gh auth login"), 1, refusal)
 
     def test_epc_repo_add_fork_reads_a_fork_it_makes_whose_answer_names_no_parent(self) -> None:
         self.host.forkable("up/lib", "alice/lib", parentless=True)

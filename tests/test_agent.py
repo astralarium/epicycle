@@ -417,7 +417,10 @@ class RefusalTest(AgentCase):
         self.host.app(installed=[REPO])
         path = f"/repos/{REPO}/installation"
         for status, said in (
-            (401, "the host refused the app's JWT: 401 Bad credentials"),
+            (
+                401,
+                "401 Bad credentials: GitHub refused the app's token; check the app's ID and key",
+            ),
             (503, f"the host gave no installation for {REPO}: 503 unavailable"),
         ):
             with self.subTest(status=status):

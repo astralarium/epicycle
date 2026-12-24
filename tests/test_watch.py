@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
+from test_tracking import git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
@@ -34,6 +35,8 @@ from epicycle import sync  # noqa: E402
 from epicycle import watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
+# A body whose Needs attention leaves the user nothing to do.
+SETTLED = "## Needs attention\n\n- [x] A question, answered.\n"
 BOT = "agents[bot]"
 OTHER_BOT = "peer[bot]"
 T0 = "2026-03-01T12:00:00Z"
@@ -1048,7 +1051,7 @@ class WatchTest(unittest.TestCase):
             (503, "", {"Retry-After": "90"}, False, 90, "00:01:30"),
             (403, "", {**empty, "X-RateLimit-Reset": str(now + 600)}, True, 600, "00:10:00"),
             (403, "", {**empty, "X-RateLimit-Reset": str(now - 600)}, True, 0, "00:00:00"),
-            (403, "", {**empty, "X-RateLimit-Reset": str(now + 10**6)}, True, 3600, "01:00:00"),
+            (403, "", {**empty, "X-RateLimit-Reset": str(now + 7200)}, True, 7200, "02:00:00"),
             (403, "You have exceeded a secondary rate limit.", {}, True, 60, ""),
             (403, "Resource not accessible", {"X-RateLimit-Remaining": "9"}, False, 0, ""),
             (401, "Bad credentials", {}, False, 0, ""),
@@ -1061,7 +1064,8 @@ class WatchTest(unittest.TestCase):
                 until = f"2001-01-01T{ends}Z" if ends else ""
                 self.assertEqual((error.limited, error.wait, error.until), (limited, wait, until))
                 self.assertEqual("rate limit" in str(error), limited)
-                self.assertIn(until, str(error) if limited else until)
+                if limited:
+                    self.assertIn(until, str(error))
 
     def test_epc_watch_reads_again_after_the_wait_the_host_names(self) -> None:
         self.host.issue(REPO, 1, "alice", created=at(-60))
@@ -1079,6 +1083,28 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(err.count("retrying after"), 1, err)
         self.assertIn(f"rate limit reached until {at(3)}", err)
 
+    def test_epc_watch_says_a_lasting_failure_once_and_a_later_limit_again(self) -> None:
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        path = f"/repos/{REPO}/issues"
+        down = partial(self.host.deny, path, 503, headers={"Retry-After": "5"})
+
+        def limit(minutes: float) -> None:
+            reset = str(int(epoch(at(minutes))))
+            headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset}
+            self.host.deny(path, headers=headers)
+
+        def back() -> None:
+            self.host.deny(path, None)
+            self.host.edit(REPO, 1, state="closed")
+
+        limits = [partial(limit, minutes) for minutes in (10, 10, 20)]
+        status, _, err = self.watch(down, down, *limits, back)
+        self.assertEqual((status, self.waits[1:3]), (0, [30, 30]), err)
+        said = [line for line in err.splitlines() if "retrying after" in line]
+        self.assertEqual(len(said), 3, err)
+        self.assertIn(at(10), said[1])
+        self.assertIn(at(20), said[2])
+
     def test_epc_watch_ends_on_a_403_that_names_no_limit(self) -> None:
         self.host.issue(REPO, 1, "alice", created=at(-60))
         status, _, err = self.watch(partial(self.host.deny, f"/repos/{REPO}/issues"))
@@ -1095,11 +1121,80 @@ class WatchTest(unittest.TestCase):
             with self.subTest(status=status):
                 for repo in (REPO, LIB):
                     self.host.deny(f"/repos/{repo}/milestones", status, headers=headers)
-                with mock.patch.dict(os.environ, self.host.env()):
+                out = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, self.host.env()),
+                    contextlib.redirect_stdout(out),
+                ):
                     failed = sync.host_steps(config.load_workspace(self.ws), {})
+                # A refused user read names no missing login.
+                self.assertNotIn("EPICYCLE_USER", out.getvalue())
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
+
+    def sync_steps(self) -> tuple[list[str], str]:
+        """(the failures, stdout) of epc sync's host steps with the app on REPO and LIB."""
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env()}),
+            contextlib.redirect_stdout(out),
+        ):
+            failed = sync.host_steps(config.load_workspace(self.ws), {})
+        return failed, out.getvalue()
+
+    def feature_checkout(self, name: str, branch: str) -> tuple[str, str]:
+        """(old, head) of the feature worktree of branch in the repo name,
+        whose head and origin/main sit one commit past old."""
+        primary = self.ws / "main" / name
+        primary.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=primary)
+        for message in ("old", "head"):
+            git("commit", "-q", "--allow-empty", "-m", f"chore: {message}", cwd=primary)
+        git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=primary)
+        git("worktree", "add", "-q", "-b", branch, str(self.ws / branch / name), cwd=primary)
+        return git("rev-parse", "HEAD~", cwd=primary), git("rev-parse", "HEAD", cwd=primary)
+
+    def test_epc_syncs_host_steps_name_one_limit_of_two_tokens_once(self) -> None:
+        self.workspace(repo=REPO, lib=LIB)
+        self.host.app(installed=[REPO, LIB], expires=10**8)
+        for repo in (REPO, LIB):
+            self.host.deny(f"/repos/{repo}/milestones", headers={"Retry-After": "600"})
+        failed, _ = self.sync_steps()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn("rate limit reached until", failed[0])
+
+    def test_epc_syncs_host_steps_go_on_past_a_401_for_a_repo_another_token_reads(self) -> None:
+        self.workspace(repo=REPO, lib=LIB)
+        self.host.app(installed=[REPO])
+        title = "`feat/done`: a merged feature"
+        self.host.issue(
+            REPO, 1, "alice", title=title, assignees=["alice"], body=SETTLED, created=at(-60)
+        )
+        self.host.pull(REPO, 2, "alice", head="feat/done", body="- Closes #1")
+        self.host.edit(REPO, 2, state="closed", merged=True)
+        # The refused repo's feature comes first; the other's PR records a stale base.
+        self.feature_checkout("lib", "feat/a")
+        old, head = self.feature_checkout("repo", "feat/b")
+        self.host.pull(REPO, 3, "alice", head="feat/b", sha=head)
+        self.host.pulls[REPO][3]["base"]["sha"] = old
+        for listed in ("milestones", "issues", "pulls"):
+            self.host.deny(f"/repos/{LIB}/{listed}", 401)
+        failed, out = self.sync_steps()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertEqual(failed[0].count("gh auth login"), 1, failed)
+        self.assertIn(f"set the base main of {REPO}#3 again", out)
+        self.assertIn(f"{REPO}#1 is open and its PR merged", out)
+        self.assertIn(f"{REPO}#1 lists no unchecked item", out)
+
+    def test_epc_syncs_host_steps_name_a_refused_app_key_in_one_failure(self) -> None:
+        self.workspace(repo=REPO, lib=LIB)
+        self.host.app(installed=[REPO, LIB])
+        for repo in (REPO, LIB):
+            self.host.deny(f"/repos/{repo}/installation", 401, "Bad credentials")
+        failed, _ = self.sync_steps()
+        self.assertEqual(len(failed), 1, failed)
+        self.assertEqual(failed[0].count("check the app's ID and key"), 1, failed)
 
     def test_epc_watch_reports_once_across_two_watches_an_item_of_another_repo_closed_between_the_two_lists(
         self,

@@ -760,29 +760,30 @@ class Waiter:
         # open sets both before any read.
         self.session: provider.Session | None = None
         self.watch: Watch | None = None
+        self.said: set[str] = set()
 
     def pause(self, wait: float = 0) -> None:
         self.sleep(max(INTERVAL, wait))
 
-    def wait_after(self, error: provider.HostError) -> float:
-        """The wait the host names after a refused read; raises an error no rerun clears."""
-        if error.status == 200 or (self.session is not None and self.session.host.refused(error)):
-            raise error
-        return error.wait
+    def retrying(self, line: object, error: provider.HostError | None) -> None:
+        """Prints a failure to be retried once: a limit once for each end, else once for each
+        error, or line without one."""
+        key = str(line if error is None else error.note if error.limited else error)
+        if key not in self.said:
+            self.said.add(key)
+            print(f"{self.label}: retrying after {line}", file=self.err)
 
     def attempt(self, action: Callable[..., T], *args: object) -> T:
-        """Prints the first failure, and each that names a later end of a wait past INTERVAL."""
-        told: str | None = None
         while True:
             try:
                 return action(*args)
             except provider.HostError as error:
-                wait = self.wait_after(error)
-                until = error.until if wait > INTERVAL else ""
-                if told is None or until > told:
-                    print(f"{self.label}: retrying after {error}", file=self.err)
-                    told = until
-                self.pause(wait)
+                if error.status == 200 or (
+                    self.session is not None and self.session.host.refused(error)
+                ):
+                    raise
+                self.retrying(error, error)
+                self.pause(error.wait)
 
     def open(
         self, prs: Sequence[str], repo_option: str | None, since: str | None, cwd: str | Path
