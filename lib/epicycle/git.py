@@ -8,7 +8,6 @@ import subprocess
 from pathlib import Path
 
 from . import config
-from . import hooks
 from .layout import task_folder
 
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -72,6 +71,22 @@ def has_ref(primary: str | Path, ref: str) -> bool:
     )
 
 
+def is_ancestor(primary: str | Path, older: str, newer: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", older, newer],
+            cwd=primary,
+            capture_output=True,
+            env=config.project_env(),
+        ).returncode
+        == 0
+    )
+
+
+def has_commit(primary: Path, ref: str) -> bool:
+    return has_ref(primary, f"{ref}^{{commit}}")
+
+
 def stale_base(primary: str | Path, head: str, base: str, recorded: str) -> bool:
     """Whether head's merge base with origin's base differs from its merge base with recorded,
     the base commit the host holds for a PR.
@@ -91,9 +106,45 @@ def stale_base(primary: str | Path, head: str, base: str, recorded: str) -> bool
     return found[0] != found[1]
 
 
+def symref_target(output: str) -> str | None:
+    for line in output.splitlines():
+        match = re.fullmatch(r"ref: refs/heads/(\S+)\s+HEAD", line.strip())
+        if match:
+            return match.group(1)
+    return None
+
+
+def default_branch(
+    remote: str, url: str | None = None, cwd: str | Path | None = None
+) -> str | None:
+    """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD;
+    None when neither names one.
+    A cwd runs git there, the hooks' git variables aside."""
+    env = config.project_env() if cwd is not None else None
+    local = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    prefix = f"refs/remotes/{remote}/"
+    if local.returncode == 0 and local.stdout.strip().startswith(prefix):
+        return local.stdout.strip()[len(prefix) :]
+    asked = subprocess.run(
+        ["git", "ls-remote", "--symref", url or remote, "HEAD"],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    return symref_target(asked.stdout) if asked.returncode == 0 else None
+
+
 def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
     """(origin's default branch, its ref) in the checkout at primary."""
-    found = hooks.default_branch("origin", cwd=primary)
+    found = default_branch("origin", cwd=primary)
     if not found:
         raise Failure(
             f"cannot read the default branch of the origin of {primary}; run "

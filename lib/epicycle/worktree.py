@@ -30,7 +30,6 @@ from . import commit_message
 from . import config
 from . import environment
 from . import fields
-from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -43,8 +42,11 @@ from .config import BASE_KEY
 from .git import Failure
 from .git import branch_config
 from .git import default_base
+from .git import default_branch
 from .git import git
+from .git import has_commit
 from .git import has_ref
+from .git import is_ancestor
 from .git import steps_clean
 from .git import task_branch
 from .layout import TASK
@@ -117,21 +119,9 @@ def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
         )
     if len(held) == 1:
         return name, held[0]
-    if name == hooks.default_branch("origin", cwd=primary) or is_ancestor(primary, local, remote):
+    if name == default_branch("origin", cwd=primary) or is_ancestor(primary, local, remote):
         return name, remote
     return name, local
-
-
-def is_ancestor(primary: str | Path, older: str, newer: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", older, newer],
-            cwd=primary,
-            capture_output=True,
-            env=config.project_env(),
-        ).returncode
-        == 0
-    )
 
 
 def held_configs(ws: layout.Workspace, branch: str, key: str) -> Iterator[tuple[Path, str]]:
@@ -351,7 +341,7 @@ def upstream_start(ws: layout.Workspace, repo: str) -> str:
             f"{repo}; run `epc sync`"
         )
     git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    found = hooks.default_branch(config.UPSTREAM, cwd=primary)
+    found = default_branch(config.UPSTREAM, cwd=primary)
     if not found:
         raise Failure(
             f"cannot read the default branch of the upstream of {primary}; run "
@@ -501,7 +491,7 @@ def feature_plan(
     if (
         config.upstream(ws.repos[repo]) is not None
         and found[1] == f"refs/remotes/origin/{found[0]}"
-        and found[0] == hooks.default_branch("origin", cwd=primary)
+        and found[0] == default_branch("origin", cwd=primary)
     ):
         start_ref = upstream_start(ws, repo)
         source = start_ref[len("refs/remotes/") :]
@@ -1234,7 +1224,7 @@ def check_past(
     primary: Path, target: Path, branch: str, revs: list[str], pull: provider.Details
 ) -> None:
     """Refuses revs holding commits past the head of pull, or where primary lacks that head."""
-    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not has_commit(primary, pull.sha):
         raise Failure(
             f"{pull.reference}, the PR of {branch} closed unmerged, has its head {pull.sha[:12]} outside "
             f"{primary}; run `git -C {shlex.quote(str(primary))} fetch origin pull/{pull.number}/head`"

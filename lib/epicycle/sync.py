@@ -25,9 +25,13 @@ from . import worktree
 from .git import Failure
 from .git import branch_config
 from .git import default_base
+from .git import default_branch
 from .git import git
+from .git import has_commit
 from .git import has_ref
+from .git import is_ancestor
 from .git import read_git
+from .git import symref_target
 from .git import task_branch
 
 ORIGIN_TIMEOUT = 60
@@ -396,7 +400,7 @@ def origin_default(primary: Path, ask: bool = True) -> str | None:
     if head or not ask:
         return head.removeprefix("refs/remotes/origin/") if head else None
     try:
-        return hooks.symref_target(ls_remote(primary, "--symref", "origin", "HEAD"))
+        return symref_target(ls_remote(primary, "--symref", "origin", "HEAD"))
     except Failure:
         return None
 
@@ -410,7 +414,7 @@ def fetch_reasons(
 ) -> list[str]:
     """Why a fetch into primary is due: each origin's branch among origin's default branch,
     the bases of the repo's local features and heads that holds a commit the primary lacks."""
-    wanted = {hooks.default_branch("origin", cwd=primary)}
+    wanted = {default_branch("origin", cwd=primary)}
     for branch in branches:
         wanted.add(branch_config(primary, branch, worktree.BASE_KEY))
     wanted |= {branch for named, branch in heads if named == repo}
@@ -418,7 +422,7 @@ def fetch_reasons(
     return [
         f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
         for branch, commit in tips.items()
-        if not has_ref(primary, f"{commit}^{{commit}}")
+        if not has_commit(primary, commit)
     ]
 
 
@@ -447,9 +451,9 @@ def forwarding(primary: Path, default: str | None) -> tuple[str | None, str | No
     head, tip = git("rev-parse", "HEAD", cwd=primary), git("rev-parse", "@{upstream}", cwd=primary)
     if head == tip:
         return None, None
-    if worktree.is_ancestor(primary, head, tip):
+    if is_ancestor(primary, head, tip):
         return upstream, None
-    if worktree.is_ancestor(primary, tip, head):
+    if is_ancestor(primary, tip, head):
         return None, None
     return (
         None,

@@ -36,7 +36,7 @@ from . import provider
 from . import tracking
 from . import workspace
 from . import worktree
-from .git import Failure as GitFailure
+from .git import Failure as WorkspaceRefusal
 from .git import git
 from .git import has_ref
 from .git import read_git
@@ -733,7 +733,7 @@ def called(label: str, command: Callable[[], int]) -> int:
     its errors printed as the command's own process prints them."""
     try:
         return command()
-    except (config.ConfigError, GitFailure, launcher.Failure, layout.LayoutError) as error:
+    except (config.ConfigError, WorkspaceRefusal, launcher.Failure, layout.LayoutError) as error:
         for line in filter(None, str(error).splitlines()):
             print(f"epc {label}: {line}", file=sys.stderr)
     except Exception:
@@ -1522,7 +1522,7 @@ def end_command(name: str) -> str:
 def clone_arg(name: str, url: str) -> str:
     try:
         same = workspace.repo_name(url) == name
-    except GitFailure:
+    except WorkspaceRefusal:
         same = False
     return url if same else f"{name}={url}"
 
@@ -1820,7 +1820,7 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
             if setup
             else 0
         )
-    except GitFailure:
+    except WorkspaceRefusal:
         git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise
     if code:
@@ -2057,7 +2057,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     rerun = end_command(name)
     try:
         folders = worktree.ending(state.workspace, name, FEATURE, rerun) if repo.local else []
-    except GitFailure as error:
+    except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
     pull = repo.pull
     if pull is not None and pull.state in ("open", "draft"):
