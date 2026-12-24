@@ -1349,7 +1349,8 @@ def replayed(
     parents: Sequence[str],
 ) -> bool:
     """Whether the merge commit holds what epc worktree merge makes of its parents, cleanly."""
-    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
+    repo = repo_of(ws, pull.repo)
+    squashes = worktree.counted_squashes(ws, repo, *parents, branches=worktree.pull_branches(pull))
     with worktree.replacing(primary, squashes) as env:
         return clean_merge(primary, commit, parents, env)
 

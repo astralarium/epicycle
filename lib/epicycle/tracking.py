@@ -1071,7 +1071,8 @@ def task_commits(
     """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first,
     task's alone where given.
     Follows first parents only: the commits of a merged branch belong to another feature.
-    A squash-merged PR's commits count as base's. Raises HostError and Failure.
+    A squash-merged PR's commits count as base's, save branch's own while it has an open PR.
+    Raises HostError and Failure.
     base: a ref, or a list of refs whose commits stay out."""
     from . import worktree
 
@@ -1106,11 +1107,19 @@ def task_commits(
     found = read({})
     # Read where they could take a commit out: patches share their task's name, other tasks do not.
     shared = found and (task is None or is_patch(task))
-    squashes = worktree.counted_squashes(ws, repo, tip, *bases) if shared else []
-    if not squashes:
+    if not shared:
         return found
-    with worktree.replacing(primary, squashes) as env:
-        return read(env)
+
+    def counted(branches: Sequence[str] = ()) -> list[tuple[str, str, str]]:
+        squashes = worktree.counted_squashes(ws, repo, tip, *bases, branches=branches)
+        with worktree.replacing(primary, squashes) as env:
+            return read(env)
+
+    left = counted()
+    # As in worktree.removal: a branch with an open PR is not merged by an earlier PR of its own.
+    if left != found and worktree.has_open_pull(ws, repo, branch):
+        return counted([branch])
+    return left
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> str:

@@ -1204,7 +1204,10 @@ def removal(
                 f"{task_fixes(task, feature)}"
             )
         try:
-            squashes = counted_squashes(ws, repo, *revs, *refs)
+            unmerged = commits_outside(ws, repo, revs, refs)
+            # A branch with an open PR is not merged by an earlier PR of its own.
+            if not unmerged and has_open_pull(ws, repo, branch):
+                unmerged = commits_outside(ws, repo, revs, refs, [branch])
         except (provider.HostError, Failure) as error:
             # epc sync alone holds a base to origin's.
             rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
@@ -1212,8 +1215,6 @@ def removal(
                 f"{branch} of {repo} holds commits outside {holders}, the merged PRs unread: "
                 f"{one_line(error)}; run `{rerun}` again"
             ) from None
-        with replacing(primary, squashes) as env:
-            unmerged = git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env)
         if unmerged:
             pull = closed_pull(ws, repo, branch) if closed else None
             if pull is None:
@@ -1225,6 +1226,26 @@ def removal(
     if task is not None and not squashed and has_ref(primary, f"refs/heads/{branch}"):
         check_squashed(primary, repo, feature, task, branch)
     return Removal(repo, primary, target, branch)
+
+
+def commits_outside(
+    ws: layout.Workspace,
+    repo: str,
+    revs: Sequence[str],
+    refs: Sequence[str],
+    branches: Sequence[str] = (),
+) -> bool:
+    """Whether revs hold a commit outside refs, a squash merge counting as a merge
+    (counted_squashes, which takes branches). Raises HostError and Failure."""
+    primary = layout.path(ws, repo)
+    with replacing(primary, counted_squashes(ws, repo, *revs, *refs, branches=branches)) as env:
+        return bool(git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env))
+
+
+def has_open_pull(ws: layout.Workspace, repo: str, branch: str) -> bool:
+    """False for an origin without a provider. Raises HostError."""
+    host, own = tracking.served(ws, repo)
+    return host is not None and bool(provider.session_of(host).head_pulls(own, branch, "open"))
 
 
 def closed_pull(ws: layout.Workspace, repo: str, branch: str) -> provider.Details | None:
@@ -2869,12 +2890,14 @@ def squash_parent(primary: Path, squash: str, held: Sequence[str]) -> str | None
 
 
 def counted_squashes(
-    ws: layout.Workspace, repo: str, *sides: str
+    ws: layout.Workspace, repo: str, *sides: str, branches: Sequence[str] = ()
 ) -> list[tuple[str, list[str], set[str]]]:
     """(squash commit, the parents to read it with: its own, then its PR's head,
     the commits that head shares with sides past the default branch)
     for each PR squash-merged into origin's default branch that a merge of sides must know:
     a side holds the squash commit, and the PR's head shares such a commit.
+    branches: those merged. None where the PR of one is among those, for git's plain merge,
+    so that a revert on the default branch keeps that branch's work.
     Fetches such a head the primary lacks, raising Unread where that fails.
     A side naming no commit is left out.
     None without an origin that a provider serves,
@@ -2913,6 +2936,8 @@ def counted_squashes(
     for pull, parent in found:
         shared = outside.keys() & git("rev-list", pull.sha, "--not", ref, cwd=primary).split()
         if shared:
+            if pull.head in branches and not pull.fork:
+                return []
             squashes.append((pull.merge_commit_sha, [parent, pull.sha], shared))
     return squashes
 
@@ -2957,12 +2982,18 @@ def replacement_refs(primary: Path, folder: str) -> list[str]:
     return git("for-each-ref", "--format=%(refname)", folder, cwd=primary).splitlines()
 
 
+def pull_branches(pull: provider.Details) -> list[str]:
+    """The branches of this repo that the PR merges: its base, and its head unless a fork's."""
+    return [pull.base] if pull.fork else [pull.base, pull.head]
+
+
 def stale(ws: layout.Workspace, repo: str, pull: provider.Details) -> bool:
     """Whether the base the host records for pull is stale (git.stale_base),
     a squash-merged PR's commits counting as merged. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
     sides = (pull.sha, f"refs/remotes/origin/{pull.base}", pull.base_sha)
-    with replacing(primary, counted_squashes(ws, repo, *sides)) as env:
+    squashes = counted_squashes(ws, repo, *sides, branches=pull_branches(pull))
+    with replacing(primary, squashes) as env:
         return stale_base(primary, pull.sha, pull.base, pull.base_sha, env=env)
 
 
@@ -2975,7 +3006,9 @@ def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> 
         return []
     return [
         squash
-        for squash, _, shared in counted_squashes(ws, repo, pull.sha, base)
+        for squash, _, shared in counted_squashes(
+            ws, repo, pull.sha, base, branches=pull_branches(pull)
+        )
         if is_ancestor(primary, squash, base)
         and not is_ancestor(primary, squash, pull.sha)
         # A shared commit the head holds.
@@ -3184,7 +3217,9 @@ def merge_base_steps(
             raise Failure("; ".join(failed))
         return None
     try:
-        squashes = counted_squashes(ws, repo, f"refs/heads/{feature}", ref)
+        squashes = counted_squashes(
+            ws, repo, f"refs/heads/{feature}", ref, branches=[feature, name]
+        )
     except (provider.HostError, Failure) as error:
         raise Failure(
             f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"

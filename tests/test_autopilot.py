@@ -1133,6 +1133,60 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.assertFalse(self.draft())
 
+    def test_a_reverted_prs_branch_stays_for_its_new_pr_which_takes_main_and_is_ready(
+        self,
+    ) -> None:
+        checkout, head = self.make("feat/a", 12, pull=13)
+        self.squash_first("git revert --no-commit HEAD")
+        self.host.edit(REPO, 12, state="open")
+        body = "- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working"
+        self.host.pull(REPO, 19, "alice", head="feat/a", draft=True, sha=head, body=body)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        self.assertNotIn("epc sync", self.commands(self.next()))
+        self.epc("sync")
+        self.assertTrue(checkout.is_dir())
+        # The new PR changes again the file main's revert removed.
+        (checkout / "feat-a.txt").write_text("again\n")
+        git("commit", "-qam", "feat: a again", cwd=checkout)
+        git("push", "-q", "origin", "feat/a", cwd=checkout)
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        self.host.commit(REPO, head, BEFORE)
+        self.host.push(REPO, 19, head, BOT, T0)
+        self.host.review_record(REPO, 19, head)
+        self.assertIn("epc worktree merge --clean-only feat/a", self.commands(self.next()))
+        self.epc("worktree", "merge", "feat/a")
+        self.assertEqual(
+            git("diff", "--name-only", "origin/main...feat/a", cwd=self.primary), "feat-a.txt"
+        )
+        self.epc("worktree", "check", "feat/a")
+        merged = git("rev-parse", "feat/a", cwd=self.primary)
+        self.host.commit(REPO, merged, BEFORE)
+        self.host.push(REPO, 19, merged, BOT, T0)
+        self.epc("sync")
+        self.epc("pr", "ready", "19")
+        self.assertFalse(self.draft(19))
+
+    def test_epc_pr_ready_passes_a_feature_that_took_a_reverted_prs_branch(self) -> None:
+        _, first = self.make("feat/a", 12, pull=13)
+        self.squash_first("git revert --no-commit HEAD")
+        # The reverted PR's branch has a new PR.
+        self.host.edit(REPO, 12, state="open")
+        self.host.pull(REPO, 19, "alice", head="feat/a", sha=first, body="- Closes #12")
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        checkout, head = self.make("feat/c", 16, pull=17)
+        tip = git("rev-parse", "origin/feat/a", cwd=self.primary)
+        self.host.pulls[REPO][17]["base"] |= {"ref": "feat/a", "sha": tip}
+        self.host.review_record(REPO, 17, head)
+        self.epc("worktree", "merge", "feat/c", "feat/a")
+        self.epc("worktree", "check", "feat/c")
+        git("push", "-q", "origin", "feat/c", cwd=checkout)
+        merged = git("rev-parse", "HEAD", cwd=checkout)
+        self.host.commit(REPO, merged, BEFORE)
+        self.host.push(REPO, 17, merged, BOT, T0)
+        self.assertIn("owner/repo#19", self.epc("pr", "ready", "17").stdout)
+
     def test_epc_pr_ready_asks_for_a_review_of_a_merge_unlike_the_one_made_again(self) -> None:
         for name, then, merge in (
             ("other files", "", ["epc"]),

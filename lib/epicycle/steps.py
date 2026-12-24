@@ -372,7 +372,9 @@ def moves(
     found = []
     for name, argument, ref in heads:
         with unread(feature.session.host):
-            squashes = worktree.counted_squashes(ws, feature.repo, local, ref)
+            squashes = worktree.counted_squashes(
+                ws, feature.repo, local, ref, branches=[feature.branch, name]
+            )
         with worktree.replacing(primary, squashes) as env:
             if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
                 continue
