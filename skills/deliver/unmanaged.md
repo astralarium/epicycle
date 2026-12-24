@@ -1,7 +1,6 @@
 # Unmanaged repos
 
 An unmanaged repo's default branch holds no `epicycle.json`.
-Its commits and PRs follow its own conventions.
 Its PR template's content goes under Delivers and Verification.
 
 ## The conventions note
@@ -30,10 +29,11 @@ Name the source of each rule.
 A sign-off is the user's own statement, so the kit never adds one.
 If the note records a required sign-off, raise the item `Sign-off` on each feature's PR.
 Name the rule that asks for it.
+The user signs off the commits that go upstream.
 If the repo's entry lists no `upstream`, the item also gives the user these steps:
 
 1. Fork the repo.
-2. In `epicycle.json`, under `repos.<repo>.remotes`, set the fork as `origin`
+2. In the workspace's `epicycle.json`, under `repos.<repo>.remotes`, set the fork as `origin`
    and the repo as `upstream`.
 3. Run `git -C <primary> remote set-url origin <fork>`, then `epc sync`.
 

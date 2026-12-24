@@ -5,8 +5,8 @@ description: "Plan scope as Decisions, tasks, features or an epic in issues: siz
 
 # Plan
 
-You orchestrate planning; a `planner` researches and writes the plan and its issue files:
-an xl-size one at high effort for an epic, an lg-size one at high effort for a feature or a change.
+You orchestrate planning; a `planner` researches and writes the plan and its issue files.
+The deliver skill's table gives the size and effort of each planner and reviewer.
 Plans follow the spec, increments and accepted designs `AGENTS.md` names.
 
 ## Sizing
@@ -15,6 +15,7 @@ Scope takes the smallest form that fits:
 
 - a Decision only;
 - a task in an open feature;
+- a patch: one task outside every open feature, without an issue;
 - a new feature;
 - an epic: features planned together, as an increment where `AGENTS.md` names increments.
 
@@ -38,7 +39,8 @@ Until then, in an epic or in the backlog, its issue is an outline:
 
 When the feature is next:
 
-1. Brief an lg-size `planner` to write its tasks against the code as it is.
+1. Brief a `planner` to write its tasks against the code as it is,
+   and name a folder for the section files.
    The outline's open questions go to the user first, as User decisions says.
 2. Rewrite the outline's task with `epc task edit` and add each other task with `epc task add`.
    Drop the open questions and the interface line with `epc issue edit`.
@@ -85,7 +87,7 @@ Where it builds on two unmerged stacks, base one stack on the other.
 A task section holds the template's fields:
 
 - **Waits for** lists each task whose work this one uses or would redo, in any feature.
-  A shared file is no reason to wait.
+  A shared file is no reason for this line.
   A task that waits for none has no such line.
   A wait for a merge, or for a PR without an issue, is `epc task block`, once the task is posted.
 - **Interface** marks a breaking change `!`.
@@ -114,15 +116,14 @@ A task section holds the template's fields:
 
 ## Plan review
 
-`reviewer`s review the posted issues in plan mode, at high effort and in parallel:
+`reviewer`s review the posted issues in plan mode, in parallel:
 
-- a new epic, for its order and its Decisions: one xl-size and one lg-size;
-- a feature whose tasks are written: one lg-size and one md-size, who also try its risky parts.
+- a new epic, for its order and its Decisions;
+- a feature whose tasks are written, trying its risky parts too;
+- a plan's edits: an epic's rest planned again,
+  or a changed Decision that another open feature relies on.
+  One review covers the changes made together.
 
-The smaller one runs on another model family where the harness offers one.
-One lg-size reviewer at medium effort reviews an epic's rest planned again,
-or a changed Decision that another open feature relies on;
-one review covers the changes made together.
 A patch, an outline and a task added to an open feature take no review of their own.
 
 The brief names the epic, the feature issues, any changed Decisions,

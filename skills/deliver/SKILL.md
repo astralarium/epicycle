@@ -15,7 +15,7 @@ Where `epc` refuses, do what the refusal says.
 | Plan an epic | `planner` | xl | high |
 | Plan a feature or a change | `planner` | lg | high |
 | Review a new epic's plan | two `reviewer`s | xl and lg | high |
-| Review a new feature's plan | two `reviewer`s | lg and md | high |
+| Review a feature's tasks before it starts | two `reviewer`s | lg and md | high |
 | Review a plan's edits | `reviewer` | lg | medium |
 | Implement a task | `implementer` | md; lg after two failed attempts | medium |
 | Review a task or a fix task | `reviewer` | md | medium |
@@ -56,7 +56,7 @@ If the next feature is an outline, first have its tasks written, as the plan ski
 
 Finish what is closest to a merge first: a PR's checks, reviews and fixes come before a new task.
 Then start tasks of the next few features, in the epic's order.
-Start a task of a later feature only if no earlier open feature changes the same files
+Start a task of a later feature only if no earlier draft changes the same files
 and no check is waiting for its turn.
 Wait only when everything left needs the user.
 
@@ -66,12 +66,12 @@ Wait only when everything left needs the user.
 - Before the first task, the repo's check passes on the base,
   and the preconditions `AGENTS.md` names hold.
 - If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs.
+  The design skill `AGENTS.md` names proposes a missing one.
 - If `epc` warns that a repo has no check, raise the item `check` and propose a `check.feature`.
   Until then, a task's check is its own tests.
 
 A feature starts from the default branch,
 or from another feature's branch if it builds on that work.
-Work that waits for a feature can start once its PR is ready, on that PR's branch.
 
 A draft takes another PR's commits in two cases:
 
@@ -91,7 +91,7 @@ and run the tests it touches.
    Record its output: `epc review record <task> --md <output>`.
    If the task's Verified by is `check: <command>`, run the command instead of a review
    and record it: `epc review record <task> --check <file>`.
-   If it is `user`, raise an item that says what to test.
+   If it is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
    Record a ruling for each defect and each suggestion you take:
    `epc review record <task> --round <n> --file <rulings>`.
@@ -110,13 +110,15 @@ A resolution review covers that merge; then finish again.
 
 A patch is the task `<repo>#0.1`, and its commands also take its branch.
 Its brief carries its goal and acceptance tests.
-It takes one review, or two if it is `!` or touches security-sensitive code.
 Review and settle it before its finish.
 After the finish, record each round and its rulings on the PR, in order.
 The first finish also writes the PR, with sections in the order of `templates/pr.md.tmpl`:
-`epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`.
-Then follow Finish a feature, without steps 3 to 5.
-A second task needs an issue first: `epc plan add <epic> --pr <pr>`.
+`epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`,
+without the last option for a patch outside an epic.
+It documents its lasting Decisions itself.
+Then follow steps 2, 6 and 7 of Finish a feature.
+A second task needs an issue first: `epc plan add <epic> --pr <pr>`,
+or `epc plan add --backlog --pr <pr>` for a patch outside an epic.
 
 ## Settle findings
 
@@ -124,9 +126,8 @@ A review has two rounds: the review, then one fix review by a fresh reviewer.
 A review without defects ends after round one.
 
 - Fix a suggestion that changes behaviour or makes the code clearer.
-  Drop nits.
 - A fix that a test or a command confirms is `confirmed` and needs no fix review.
-- Every other fix goes to the fix review.
+- Every other fix of a defect goes to the fix review.
 - The implementer may contest a finding with spec text, a test or a measurement.
   If that evidence holds, rule the finding `refuted`; without it, the defect is fixed.
   If the answer is a choice, ask the user.
@@ -154,9 +155,7 @@ Take each of these steps once per task:
 If the task is still open after that, raise the finding with `epc issue needs`,
 and go on with other tasks.
 
-A task that needs another task's work lists it in its Waits for line.
-For a merge, or a PR without an issue, run `epc task block <task> (<issue> | <pr>)`,
-and `epc task unblock <task>` once the wait is over.
+Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 
 ## Finish a feature
 
@@ -183,6 +182,7 @@ If merges brought conflicts since the last review, one resolution review covers 
 
 When the epic's last feature has merged, `epc epic refresh` says that the epic is closed.
 The lead then runs the epic review, before any release: one round, and one fix review.
+Record it: `epc review record <epic> --xl <output> --lg <output>`.
 Its defects become patches or features.
 
 ## User items

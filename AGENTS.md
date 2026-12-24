@@ -83,10 +83,10 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 ## Git
 
+These rules hold in every repo.
 A repo whose default branch holds no `epicycle.json`
-keeps its own commit, PR and merge conventions and its own hooks:
+also keeps its own commit, PR and merge conventions and its own hooks:
 read `<ws>/.notes/unmanaged/<repo>.md`.
-The other rules hold in every repo.
 
 - A feature is a branch `<type>/<slug>` with an issue `<n>` and a PR.
 - A task, `<repo>#<n>.<k>`, reaches its feature as one commit.
@@ -95,7 +95,7 @@ The other rules hold in every repo.
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.
 Commit each step whose check passes, and stage files by path.
-Commit messages follow Conventional Commits.
+In a repo with `epicycle.json`, commit messages follow Conventional Commits.
 Leave uncommitted edits in the primary checkout, a feature worktree or a peer,
 another repo's checkout beside it, unless the user asks for a change to them.
 Copy edits the user made to show an idea into a task worktree and commit them there;
