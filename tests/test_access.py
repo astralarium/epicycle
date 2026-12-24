@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import subprocess
 import unittest
 from pathlib import Path
 from typing import Any
 
 import hoststub
 import test_epicycle
+from test_epicycle import EPC
 from test_settings import REPO
 from test_settings import HostCase
 from test_settings import SessionCase
+from test_settings import on_terminal
 
 from epicycle import agent
 from epicycle import config
@@ -193,6 +197,10 @@ class UnreadTest(AccessCase):
                 )
                 self.assertEqual(found.differs, ())
                 self.refused(path, [f"unread {what}: {why}" for what, why in found.unread], setting)
+                [step] = found.steps
+                self.assertNotIn("403", step)
+                self.assertIn("Write or less", step)
+                self.assertIn(f"https://github.com/organizations/{ORG}/settings/", step)
                 self.host.deny(path, None)
 
 
@@ -281,6 +289,95 @@ class AccountTest(AccessCase):
                 )
 
 
+class ChangeTest(AccessCase):
+    def changes(self) -> list[str]:
+        session = provider.Session(provider.GitHub(), "token")
+        found = session.access(REPO, session.repo(REPO), [AGENT], None)
+        removals = session.host.team_changes(found.faults)
+        return [change.line for change in [*found.changes, *removals]]
+
+    def test_a_role_below_write_and_each_role_on_a_persons_repo_stay(self) -> None:
+        self.host.team_approval(REPO, 1)
+        for role in ("write", "triage", "read", "none"):
+            with self.subTest(role=role):
+                self.host.permission(REPO, AGENT, role)
+                self.assertEqual(self.changes(), [])
+        self.host.answers[f"/repos/{REPO}"]["owner"]["type"] = "User"
+        for role in ("admin", "maintain"):
+            with self.subTest(person=role):
+                self.host.permission(REPO, AGENT, role)
+                self.assertEqual(self.changes(), [])
+
+    def test_a_teams_role_stays_while_the_team_may_hold_an_agent_account(self) -> None:
+        self.host.team_approval(REPO, 1)
+        raised = f"{REPO}: give the team captains the role Write"
+        removed = f"{ORG}: remove the agent account {AGENT} from the team captains"
+        self.host.team(REPO, 1, "captains", role=None)
+        self.assertEqual(self.changes(), [raised])
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        self.host.team(REPO, 1, "captains", members=("carol", AGENT), role="read")
+        self.assertEqual(self.changes(), [removed])
+        self.host.deny(f"/orgs/{ORG}/teams/captains/members", 403)
+        self.assertEqual(self.changes(), [])
+
+    def test_an_account_leaves_a_team_of_two_repos_by_one_change(self) -> None:
+        fault = provider.TeamFault(ORG, "captains", "captains", f"{REPO}'s main", (AGENT,))
+        other = dataclasses.replace(fault, asked=f"{ORG}/other's main")
+        self.assertEqual(len(provider.GitHub().team_changes([fault, other])), 1)
+
+
+class SettleTest(AccessCase):
+    def test_a_change_is_not_made_once_what_the_question_named_no_longer_holds(self) -> None:
+        self.host.team_approval(REPO, 1)
+        self.host.permission(REPO, AGENT, "admin")
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        self.host.team(REPO, 1, "captains", members=("carol", AGENT), role="read")
+        session = provider.Session(provider.GitHub(), "token")
+        found = session.access(REPO, session.repo(REPO), [AGENT], None)
+        [removal] = session.host.team_changes(found.faults)
+        [role] = found.changes
+        self.host.member(ORG, AGENT, "admin")
+        anew = provider.Session(provider.GitHub(), "token")
+        [owner] = anew.organization_access(ORG, [AGENT]).changes
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        self.host.team(REPO, 1, "captains", role="read")
+        session = provider.Session(provider.GitHub(), "token")
+        [raised] = session.access(REPO, session.repo(REPO), [], APP).changes
+        membership = f"/orgs/{ORG}/teams/captains/memberships/{AGENT}"
+        for name, change, between in (
+            (
+                "owner gone",
+                owner,
+                lambda: self.host.answers.pop(f"/orgs/{ORG}/memberships/{AGENT}"),
+            ),
+            ("role lowered", role, lambda: self.host.permission(REPO, AGENT, "none")),
+            ("left the team", removal, lambda: self.host.answers.pop(membership)),
+            (
+                "team raised",
+                raised,
+                lambda: self.host.team_role(
+                    REPO, f"/orgs/{ORG}/teams/captains/repos/{REPO}", "admin"
+                ),
+            ),
+        ):
+            with self.subTest(name):
+                between()
+                step = session.settle(change)
+                assert step is not None
+                self.assertIn("changed since it was read", step)
+                self.assertEqual(self.host.writes, [])
+
+    def test_a_team_that_took_an_agent_account_in_keeps_its_role(self) -> None:
+        self.host.team_approval(REPO, 1)
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        self.host.team(REPO, 1, "captains", role="read")
+        session = provider.Session(provider.GitHub(), "token")
+        [raised] = session.access(REPO, session.repo(REPO), [AGENT], None).changes
+        self.host.answers[f"/orgs/{ORG}/teams/captains/members"].append({"login": AGENT})
+        self.assertIsNotNone(session.settle(raised))
+        self.assertEqual(self.host.writes, [])
+
+
 class AccountsFieldTest(unittest.TestCase):
     def test_accounts_that_is_no_list_of_logins_is_refused_with_its_form(self) -> None:
         for value, refused in (
@@ -313,7 +410,7 @@ class AppPermissionsTest(unittest.TestCase):
                 self.assertTrue(line.endswith(" PAGE"), line)
 
 
-class DoctorAccessTest(HostCase):
+class DoctorCase(HostCase):
     def setUp(self) -> None:
         super().setUp()
         self.host.settings(REPO, reported=["test"])
@@ -360,6 +457,8 @@ class DoctorAccessTest(HostCase):
             if (ORG in line or "agents' app" in line) and "no agents' app" not in line
         ]
 
+
+class DoctorAccessTest(DoctorCase):
     def test_epc_doctor_prints_no_line_where_every_setting_is_right(self) -> None:
         self.app()
         self.organization()
@@ -443,6 +542,249 @@ class DoctorAccessTest(HostCase):
                 "https://github.com/settings/installations/100",
             ],
         )
+
+
+class DoctorFixAccessTest(DoctorCase):
+    """The account AGENT, admin of the repo, in an organization with a team of the role Read."""
+
+    ASK = "[y/N] "
+    TEAM = f"/orgs/{ORG}/teams/release-captains"
+    REMOVAL: tuple[str, dict[str, Any]] = (f"{TEAM}/memberships/{AGENT}", {})
+    BASE = (f"/orgs/{ORG}", {"default_repository_permission": "write"})
+    CREATION = (
+        f"/orgs/{ORG}",
+        {
+            "members_can_create_public_repositories": False,
+            "members_can_create_private_repositories": False,
+        },
+    )
+    MEMBER = (f"/orgs/{ORG}/memberships/{AGENT}", {"role": "member"})
+    TEAM_ROLE = (f"{TEAM}/repos/{REPO}", {"permission": "push"})
+    ACCOUNT_ROLE = (f"/repos/{REPO}/collaborators/{AGENT}", {"permission": "push"})
+
+    def wrong(self, member: str = "admin", agent_in_team: bool = True, **fields: object) -> None:
+        """Each organization setting and role wrong, but for what the arguments set right."""
+        settings: dict[str, object] = {
+            "default_repository_permission": "admin",
+            "members_can_create_public_repositories": True,
+            "members_can_create_private_repositories": True,
+        }
+        self.organization(**{**settings, **fields})
+        self.host.member(ORG, AGENT, member)
+        self.host.permission(REPO, AGENT, "admin")
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        members = ("carol", AGENT) if agent_in_team else ("carol",)
+        self.host.team(REPO, 1, "release-captains", members=members, role="read")
+        self.edit_config(self.primary, accounts=[AGENT])
+
+    def fix(
+        self, *args: str, answers: tuple[str, ...] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """epc doctor --fix at a terminal, typing one of answers at each question."""
+        command = [str(EPC), "doctor", "--fix", *args]
+        env = dict(self.env, NO_COLOR="1")
+        typed = None if answers is None else [f"{answer}\n" for answer in answers]
+        run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, env, typed))
+        self.assertEqual((run.returncode, run.stderr), (0, ""), run.stdout)
+        return run
+
+    def piped(self) -> subprocess.CompletedProcess[str]:
+        """epc doctor --fix without a terminal, y typed ahead for each question."""
+        run = subprocess.run(
+            [str(EPC), "doctor", "--fix"],
+            cwd=self.ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            input="y\n" * 6,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def written(self) -> list[tuple[str, Any]]:
+        """The host's writes since the last call."""
+        writes = list(self.host.writes)
+        del self.host.writes[:]
+        return writes
+
+    def test_epc_doctor_fix_asks_each_organization_change_and_then_the_repos_once(self) -> None:
+        self.wrong()
+        run = self.fix(answers=("y",) * 5)
+        self.assertEqual(run.stdout.count(self.ASK), 5, run.stdout)
+        for held in (
+            f"{ORG} team release-captains, {AGENT}: member",
+            f"reaches {AGENT}, in each repo of the team release-captains",
+            f"{ORG} base permission: admin",
+            f"reaches every member, in each repo of {ORG}",
+            f"{ORG} role of {AGENT}: owner",
+            f"reaches {AGENT}, in the whole organization",
+            f"{REPO} role of the team release-captains: read",
+            f"{REPO} role of {AGENT}: admin",
+        ):
+            self.assertIn(held, run.stdout)
+        self.assertEqual(
+            self.written(),
+            [
+                self.REMOVAL,
+                self.BASE,
+                self.CREATION,
+                self.MEMBER,
+                self.TEAM_ROLE,
+                self.ACCOUNT_ROLE,
+            ],
+        )
+        self.assertEqual(self.found(), [])
+
+    def test_epc_doctor_fix_leaves_an_organization_setting_on_no_and_asks_the_next(self) -> None:
+        for answer in ("n", ""):
+            with self.subTest(answer=answer):
+                self.wrong(member="member", agent_in_team=False)
+                run = self.fix(answers=(answer, "y", "n"))
+                self.assertEqual(self.written(), [self.CREATION])
+                self.assertIn(f"{ORG} gives its members the base permission admin", run.stdout)
+
+    def test_epc_doctor_fix_yes_applies_the_repos_changes_and_writes_no_organization(self) -> None:
+        for held, writes in ((False, [self.TEAM_ROLE, self.ACCOUNT_ROLE]), (True, None)):
+            with self.subTest(agent_in_team=held):
+                self.wrong(member="member", agent_in_team=held)
+                run = self.fix("--yes")
+                self.assertNotIn(self.ASK, run.stdout)
+                self.assertEqual(self.written(), writes or [self.ACCOUNT_ROLE])
+                for line in ("base permission admin", "lets its members create"):
+                    self.assertIn(line, run.stdout)
+
+    def test_epc_doctor_fix_in_an_agent_session_or_piped_without_yes_writes_nothing(self) -> None:
+        self.wrong()
+        env = self.env
+        for name, args, agent_session, terminal in (
+            ("piped", (), False, False),
+            ("an agent session at a terminal", (), True, True),
+            ("an agent session with --yes", ("--yes",), True, True),
+        ):
+            with self.subTest(name):
+                self.env = dict(env, EPICYCLE_AGENT="1") if agent_session else env
+                if terminal:
+                    output = self.fix(*args).stdout
+                else:
+                    output = self.piped().stdout
+                self.assertNotIn(self.ASK, output)
+                self.assertEqual(self.written(), [])
+
+    def test_epc_doctor_fix_names_a_role_another_grant_keeps_above_write_as_a_step(self) -> None:
+        self.wrong(member="member", agent_in_team=False)
+        self.host.server.puts[self.ACCOUNT_ROLE[0]] = lambda data: (204, None)
+        lines = self.fix("--yes").stdout.splitlines()
+        [step] = [line for line in lines if "another grant keeps the role admin" in line]
+        self.assertIn(f"the role Write on {REPO} at {ACCESS}", step)
+        self.assertEqual([line for line in lines if "applied:" in line and AGENT in line], [])
+
+    def test_epc_doctor_fix_prints_a_refused_or_unread_change_as_a_step_and_goes_on(self) -> None:
+        self.wrong(member="member", members_can_create_private_repositories=None)
+        self.host.refuse(self.REMOVAL[0], 403)
+        self.host.refuse(self.ACCOUNT_ROLE[0], 422)
+        run = self.fix(answers=("y",) * 4)
+        lines = run.stdout.splitlines()
+        privileges = f"https://github.com/organizations/{ORG}/settings/member_privileges"
+        for words, page in (
+            ("create no private repos", privileges),
+            ("remove the agent account", f"https://github.com/orgs/{ORG}/teams/release-captains"),
+            ("the role Write", ACCESS),
+        ):
+            with self.subTest(words):
+                steps = [line for line in lines if words in line and page in line]
+                self.assertTrue(any(line.startswith("! ") for line in steps), run.stdout)
+        self.assertEqual(
+            self.written(),
+            [
+                self.REMOVAL,
+                self.BASE,
+                (f"/orgs/{ORG}", {"members_can_create_public_repositories": False}),
+                self.ACCOUNT_ROLE,
+            ],
+        )
+
+    def test_epc_doctor_names_epc_doctor_fix_for_the_lines_it_can_settle(self) -> None:
+        self.wrong()
+        lines = self.found()
+        apply = "to apply these settings, run `epc doctor --fix`"
+        self.assertIn(f"epc doctor: needs user: {ORG}: {apply}", "\n".join(lines))
+        self.wrong(member="member", agent_in_team=False)
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual(run.stdout.count(f"main/consumer: {apply}"), 1, run.stdout)
+
+    def test_epc_doctor_fix_keeps_the_role_of_a_team_holding_another_repos_account(self) -> None:
+        self.app()
+        self.second_repo()
+        self.organization()
+        self.edit_config(self.primary, accounts=[])
+        self.host.answers[f"/orgs/{ORG}/teams"] = []
+        self.host.team(REPO, 1, "release-captains", members=("carol", AGENT), role="read")
+        lines = self.fix("--yes").stdout
+        self.assertEqual(self.written(), [])
+        self.assertIn(f"holds the agent account {AGENT}", lines)
+
+    def test_epc_doctor_fix_prints_a_step_for_each_unread_role_and_team_setting(self) -> None:
+        self.wrong(member="member", agent_in_team=False)
+        role = f"/repos/{REPO}/collaborators/{AGENT}/permission"
+        for path, words, page in (
+            (role, f"give the agent account {AGENT} the role Write", ACCESS),
+            (f"{self.TEAM}/repos/{REPO}", "give the team release-captains the role Write", ACCESS),
+            (
+                f"{self.TEAM}/members",
+                "no agent account in the team",
+                f"https://github.com/orgs/{ORG}/teams/release-captains",
+            ),
+            (f"/orgs/{ORG}", "base permission to Write or less", "settings/member_privileges"),
+        ):
+            for name in ("--yes", "piped"):
+                with self.subTest(path, form=name):
+                    self.wrong(member="member", agent_in_team=False)
+                    self.host.deny(path, 403)
+                    run = self.fix("--yes") if name == "--yes" else self.piped()
+                    lines = run.stdout.splitlines()
+                    steps = [line for line in lines if words in line and "it is unread" in line]
+                    self.assertEqual(len(steps), 1, lines)
+                    self.assertIn(page, steps[0])
+                    written = [written for written, _ in self.written()]
+                    self.assertNotIn(self.BASE[0], written)
+                    if name == "piped":
+                        self.assertEqual(written, [])
+                    self.host.deny(path, None)
+
+    def test_epc_doctor_fix_names_a_lowered_role_it_cannot_read_back_as_a_step(self) -> None:
+        self.wrong(member="member", agent_in_team=False)
+        permission = f"/repos/{REPO}/collaborators/{AGENT}/permission"
+        self.host.server.puts[self.ACCOUNT_ROLE[0]] = lambda data: (
+            self.host.deny(permission, 403) or (204, None)
+        )
+        lines = self.fix("--yes").stdout.splitlines()
+        [step] = [line for line in lines if "the role is unread after the change" in line]
+        self.assertIn(ACCESS, step)
+        self.assertEqual([line for line in lines if "applied:" in line and AGENT in line], [])
+
+    def test_epc_doctor_fix_prints_a_step_for_an_organization_change_not_taken(self) -> None:
+        self.wrong(member="member", agent_in_team=False)
+        path = f"/orgs/{ORG}"
+        self.host.server.patches[path] = lambda data: (200, self.host.answers[path])
+        output = self.fix(answers=("y", "y", "n")).stdout
+        self.assertEqual(output.count("the host did not take the change"), 2, output)
+        self.assertNotIn("applied:", output)
+
+    def test_epc_doctor_fix_leaves_the_login_that_runs_it(self) -> None:
+        self.wrong()
+        self.host.login = "Octo-Agent"
+        output = self.fix(answers=("y", "y", "y")).stdout
+        self.assertEqual(self.written(), [self.BASE, self.CREATION, self.TEAM_ROLE][:2])
+        self.assertIn("is your own login", output)
+        self.host.answers[f"/orgs/{ORG}/teams/release-captains/members"] = [{"login": "carol"}]
+        self.host.member(ORG, AGENT)
+        self.fix("--yes")
+        self.assertEqual(self.written(), [self.TEAM_ROLE])
+        self.host.deny("/user", 403)
+        output = self.fix("--yes").stdout
+        self.assertEqual(self.written(), [])
+        self.assertIn("your own login is unread", output)
 
 
 if __name__ == "__main__":

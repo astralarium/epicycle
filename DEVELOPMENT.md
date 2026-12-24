@@ -298,13 +298,23 @@ expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does, then applies the first table's settings.
-It prints each change and asks `Apply these changes? [y/N]` before applying them;
-`--yes` applies them unasked.
+and deletes the unused version folders, as `epc sync` does, then changes the host:
+
+- First each organization change, after a question of its own:
+  a listed account out of the required team, the base permission to Write,
+  members creating no repos, and a listed account from owner to member.
+- Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
+  the first table's settings, the required team's role up to Write,
+  and a listed account's role down from Admin or Maintain to Write.
+  It creates or updates the repo's rulesets `default branch rules`,
+  `required checks` and `agent limits`, and turns the Actions approvals off.
+
+`--yes` applies the repos' changes unasked and changes no organization.
 The user runs it in a terminal;
-in an agent session, and without a terminal or `--yes`, it applies no setting.
-It creates or updates the repo's rulesets `default branch rules`,
-`required checks` and `agent limits`, and turns the Actions approvals off.
+in an agent session, and without a terminal or `--yes`, it changes nothing on the host.
+It never lowers or removes the login running it.
+For a change of a role, team or organization that the host refuses or does not take,
+and for such a setting it leaves unread, it prints the step for the user.
 It ends with doctor's report.
 
 ## Tests

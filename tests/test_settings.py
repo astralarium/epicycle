@@ -12,6 +12,7 @@ import subprocess
 import threading
 import unittest
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -627,10 +628,11 @@ def on_terminal(
     command: list[str],
     cwd: str | Path,
     env: Mapping[str, str],
-    answer: str | None = None,
+    answer: str | Sequence[str] | None = None,
     merged: bool = False,
 ) -> tuple[int, str, str]:
     """Returns (exit status, what the terminal shows, stderr).
+    answer is typed at each [y/N] question; a sequence answers one question each, in order.
     merged puts stderr on the terminal too, and returns none."""
     main, terminal = pty.openpty()
     try:
@@ -644,7 +646,8 @@ def on_terminal(
         )
     finally:
         os.close(terminal)
-    shown, typed = b"", answer is None
+    shown = b""
+    typed = [answer] if isinstance(answer, str) else list(answer or ())
     try:
         while True:
             ready, _, _ = select.select([main], [], [], 60)
@@ -658,10 +661,8 @@ def on_terminal(
             if not chunk:
                 break
             shown += chunk
-            if not typed and shown.endswith(b"[y/N] "):
-                assert answer is not None
-                os.write(main, answer.encode())
-                typed = True
+            if typed and shown.endswith(b"[y/N] "):
+                os.write(main, typed.pop(0).encode())
     finally:
         os.close(main)
     stderr = ""
@@ -1561,9 +1562,9 @@ class SessionApplyTest(FixLines, SessionCase):
         self.differing(actions_approve=True)
         self.host.refuse(WORKFLOW, 403)
         changes = self.changes()
-        workflow = [change for change in changes if change.workflow]
+        workflow = [change for change in changes if change.request]
         done, failed = self.session.apply(
-            REPO, workflow + [change for change in changes if not change.workflow]
+            REPO, workflow + [change for change in changes if not change.request]
         )
         self.assertEqual(
             failed,

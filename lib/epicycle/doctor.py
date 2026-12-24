@@ -455,12 +455,17 @@ def settings_lines(
     kind = style.NEEDS if admin else style.NOTE
     lines += [(kind, f"{rel}: {line}") for line in unread_lines(name, found)]
     if found.changes:
-        apply = (
-            f"{rel}: to apply these settings, run `epc doctor --fix` in a terminal outside an agent "
-            "session"
-        )
-        lines.append((style.NEEDS, apply))
+        lines.append(apply_line(rel))
     return lines
+
+
+def apply_line(label: str) -> tuple[str, str]:
+    """The notice that epc doctor --fix changes some settings of label."""
+    apply = (
+        f"{label}: to apply these settings, run `epc doctor --fix` in a terminal outside an agent "
+        "session"
+    )
+    return style.NEEDS, apply
 
 
 def judged_lines(
@@ -474,45 +479,75 @@ def judged_lines(
     return lines + [(kind, f"{label}{line}") for line in unread_lines(name, found)]
 
 
-def access_lines(
-    workspace: layout.Workspace,
-    repo: str,
-    rel: str,
-    sessions: dict[str, provider.Session | str],
-    app: agent.Installed | None,
-    organizations: dict[str, tuple[provider.Session, str, dict[str, str]]],
-    faults: list[provider.TeamFault],
-) -> list[tuple[str, str]]:
-    """The notices of the agent accounts on a repo holding epicycle.json that is no fork.
-    Adds the accounts of an organization's repo to organizations, keyed by its login lowercased,
-    and the faults of its required teams to faults.
-    Nothing for a repo whose settings fail to read, which settings_lines names."""
+def access_repo(workspace: layout.Workspace, repo: str) -> tuple[Path, provider.GitHub, str] | None:
+    """(primary checkout, host, name there) of a repo holding epicycle.json that has an origin
+    on a host, whose agent accounts doctor checks unless it is a fork; else None."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
     primary = layout.path(workspace, repo)
-    if kit_config.repo_problems(repo, entry) or harness.unmanaged(primary):
-        return []
+    if (
+        not (primary / CONFIG).is_file()
+        or kit_config.repo_problems(repo, entry)
+        or harness.unmanaged(primary)
+    ):
+        return None
     host, name = provider.provider(kit_config.origin(entry))
     if host is None:
-        return []
+        return None
     assert name is not None
+    return primary, host, name
+
+
+def organization_accounts(workspace: layout.Workspace) -> dict[str, list[str]]:
+    """Each owner's login lowercased -> the accounts its repos in the workspace list."""
+    found = {}
+    for repo in workspace.repos:
+        checked = access_repo(workspace, repo)
+        if checked is None:
+            continue
+        primary, _, name = checked
+        with contextlib.suppress(Failure):
+            listed = kit_config.accounts(kit_config.read_object(primary)) or []
+            held = found.setdefault(name.split("/")[0].lower(), {})
+            held.update((login.lower(), login) for login in listed)
+    return {owner: list(held.values()) for owner, held in found.items()}
+
+
+def repo_access(
+    workspace: layout.Workspace,
+    repo: str,
+    sessions: dict[str, provider.Session | str],
+    app: agent.Installed | None,
+    known: dict[str, list[str]],
+    organizations: dict[str, tuple[provider.Session, str, dict[str, str]]],
+) -> tuple[provider.Session, str, provider.Settings] | None:
+    """Returns (Session, the repo's name there, its agent accounts' Settings)
+    for a repo holding epicycle.json that is no fork, else None.
+    known: organization_accounts' answer.
+    Adds the accounts of an organization's repo to organizations, keyed by its login lowercased.
+    None too for a repo whose settings fail to read, which settings_lines names."""
+    from epicycle import provider
+
+    checked = access_repo(workspace, repo)
+    if checked is None:
+        return None
+    primary, host, name = checked
     try:
         accounts = kit_config.accounts(kit_config.read_object(primary)) or []
         session = user_session(host, sessions)
         data = session.repo(name)
         if not isinstance(data, dict) or data.get("fork") is True:
-            return []
+            return None
     except (Failure, provider.HostError):
-        return []
+        return None
     bot = app.bot if app is not None and name in app.repos else None
     owner = host.owner_of(data)
     if accounts and owner is not None and owner[1]:
         held = organizations.setdefault(owner[0].lower(), (session, owner[0], {}))[2]
         held.update((login.lower(), login) for login in accounts)
-    found = session.access(name, data, accounts, bot)
-    faults += found.faults
-    return judged_lines(session, f"{rel}: ", name, found)
+    others = known.get(name.split("/")[0].lower(), [])
+    return session, name, session.access(name, data, accounts, bot, others)
 
 
 def fork_lines(
@@ -568,49 +603,117 @@ def fix(directory: Path, yes: bool) -> int:
 
 
 def fix_settings(workspace: layout.Workspace, yes: bool) -> list[str]:
-    """Applies the changes once the user answers yes at the terminal, or unasked where yes.
-    Does nothing in an agent session, or without a terminal or yes.
+    """Unless yes, asks each organization change at the terminal first.
+    Then applies the repos' changes once the user answers yes, or unasked where yes.
+    Prints a step for each unread setting of a role, team or organization.
+    Changes nothing without a terminal or yes.
+    Does nothing in an agent session, which holds no token of the user.
     Returns a line per failed read or change, for the report."""
     from epicycle import provider
 
     if environment.agent_session():
         return []
-    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return []
-    sessions, planned, failed = {}, [], []
+    changing = yes or sys.stdin.isatty() and sys.stdout.isatty()
+    app = app_lines(workspace)[2]
+    known = organization_accounts(workspace)
+    fix_organizations(workspace, app, known, ask=changing and not yes)
+    # New sessions read the repos again, after the organizations' changes.
+    sessions, planned, failed, steps = {}, [], [], {}
     for repo in workspace.repos:
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
-        try:
-            read = repo_settings(workspace, repo, sessions)
-        except provider.HostError as error:
-            failed.append(f"{rel}: {error}")
-            continue
+        read = None
+        if changing:
+            try:
+                read = repo_settings(workspace, repo, sessions)
+            except provider.HostError as error:
+                failed.append(f"{rel}: {error}")
+                continue
+        access = repo_access(workspace, repo, sessions, app, known, {})
+        if access:
+            steps.update(dict.fromkeys(access[2].steps))
         if read is None:
             continue
         session, name, found = read
-        for change in found.changes:
+        changes = []
+        for change in [*found.changes, *(access[2].changes if access else ())]:
+            left = session.left(change)
+            if left is None:
+                changes.append(change)
+            else:
+                steps[left] = None
+        if changes:
+            planned.append((rel, session, name, changes))
+    for step in steps:
+        style.doctor(style.NEEDS, step)
+    for *_, changes in planned:
+        for change in changes:
             show_change(change)
-        if found.changes:
-            planned.append((rel, session, name, found.changes))
     if not planned:
         return failed
-    if not yes:
-        ask = "Apply these changes? [y/N] "
-        print(style.line(ask, style.NEEDS, sys.stdout), end="", flush=True)
-        try:
-            answer = input()
-        except EOFError:
-            answer = ""
-            print()
-        if answer.strip().lower() not in ("y", "yes"):
-            style.say("none applied")
-            return failed
+    if not yes and not agreed("Apply these changes? [y/N] "):
+        style.say("none applied")
+        return failed
     for rel, session, name, changes in planned:
-        done, refused = session.apply(name, changes)
+        done, refused = session.apply(name, [change for change in changes if not change.step])
         for line in done:
             style.doctor(style.OK, f"applied: {line}")
         failed += [f"{rel}: {line}" for line in refused]
+        for change in changes:
+            if change.step:
+                settle(session, change)
     return failed
+
+
+def fix_organizations(
+    workspace: layout.Workspace,
+    app: agent.Installed | None,
+    known: dict[str, list[str]],
+    ask: bool,
+) -> None:
+    """Prints a step for each unread setting of the organizations.
+    Where ask, for a user at a terminal, asks each change of the organizations and their
+    required teams, and makes each agreed one."""
+    sessions, organizations, faults = {}, {}, []
+    for repo in workspace.repos:
+        access = repo_access(workspace, repo, sessions, app, known, organizations)
+        if access:
+            faults += access[2].faults
+    for key, (session, org, logins) in organizations.items():
+        found = session.organization_access(org, list(logins.values()))
+        for step in found.steps:
+            style.doctor(style.NEEDS, step)
+        if not ask:
+            continue
+        held = [fault for fault in faults if fault.org.lower() == key]
+        for change in [*session.host.team_changes(held), *found.changes]:
+            left = session.left(change)
+            if left is not None:
+                style.doctor(style.NEEDS, left)
+                continue
+            show_change(change)
+            if agreed("Apply this change? [y/N] "):
+                settle(session, change)
+            else:
+                style.say("not applied")
+
+
+def settle(session: provider.Session, change: provider.Change) -> None:
+    """Makes a change that holds a step, and prints it as applied or the step."""
+    step = session.settle(change)
+    if step is None:
+        style.doctor(style.OK, f"applied: {change.line}")
+    else:
+        style.doctor(style.NEEDS, step)
+
+
+def agreed(question: str) -> bool:
+    print(style.line(question, style.NEEDS, sys.stdout), end="", flush=True)
+    try:
+        answer = input()
+    except EOFError:
+        answer = ""
+        print()
+    return answer.strip().lower() in ("y", "yes")
 
 
 def show_change(change: provider.Change) -> None:
@@ -649,6 +752,7 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple
     released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
     sessions, organizations, faults = {}, {}, []
     app_problems, app_notices, app = app_lines(workspace)
+    known = organization_accounts(workspace)
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         rel = Path(os.path.relpath(primary, workspace.root)).as_posix()
@@ -688,8 +792,13 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple
         if gh_default:
             problems.append(f"{rel}: {gh_default}")
         notices += settings_lines(workspace, repo, rel, sessions)
-        if (primary / CONFIG).is_file():
-            notices += access_lines(workspace, repo, rel, sessions, app, organizations, faults)
+        access = repo_access(workspace, repo, sessions, app, known, organizations)
+        if access:
+            session, name, found = access
+            faults += found.faults
+            notices += judged_lines(session, f"{rel}: ", name, found)
+            if found.changes and apply_line(rel) not in notices:
+                notices.append(apply_line(rel))
         forked = fork_lines(workspace, repo, rel, sessions)
         problems += forked[0]
         notices += forked[1]
@@ -697,9 +806,12 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple
         from epicycle import provider
 
         notices += [(style.NEEDS, line) for line in provider.GitHub().team_lines(faults)]
-    for session, org, logins in organizations.values():
+    for key, (session, org, logins) in organizations.items():
         found = session.organization_access(org, list(logins.values()))
         notices += judged_lines(session, "", org, found)
+        held = [fault for fault in faults if fault.org.lower() == key]
+        if found.changes or session.host.team_changes(held):
+            notices.append(apply_line(org))
     problems += app_problems
     notices += app_notices + unused_versions(workspace)
     return problems, notices

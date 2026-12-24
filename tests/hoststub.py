@@ -18,6 +18,7 @@ import urllib.parse
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
+from functools import partial
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
@@ -76,6 +77,11 @@ def app_key() -> str:
         )
         KEY.append((folder / "app.pem").read_text())
     return KEY[0]
+
+
+def pushed(data: Json) -> str:
+    """The role of a write's permission, which names Write push."""
+    return "write" if data["permission"] == "push" else data["permission"]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1579,8 +1585,10 @@ sys.exit(answer["status"])
         self.answers[f"/orgs/{org}/teams"] = []
 
     def member(self, org: str, login: str, role: str = "member") -> None:
-        """role: member or admin, an owner."""
-        self.answers[f"/orgs/{org}/memberships/{login}"] = {"role": role, "state": "active"}
+        """role: member or admin, an owner. A PUT of the membership sets its role."""
+        path = f"/orgs/{org}/memberships/{login}"
+        self.answers[path] = {"role": role, "state": "active"}
+        self.server.puts[path] = lambda data: self.update(path, data)
 
     def team(
         self,
@@ -1590,24 +1598,45 @@ sys.exit(answer["status"])
         members: Sequence[str] = ("carol",),
         role: str | None = "write",
     ) -> None:
-        """The team numbered number of repo's organization, with role on repo (None: none)."""
+        """The team numbered number of repo's organization, with role on repo (None: none).
+        A PUT of its role on repo sets it, and a DELETE of a member's membership removes them."""
         org = repo.split("/")[0]
         self.answers[f"/orgs/{org}/teams"].append({"id": number, "slug": slug, "name": slug})
-        self.answers[f"/orgs/{org}/teams/{slug}/members"] = [user(login) for login in members]
+        held = f"/orgs/{org}/teams/{slug}/members"
+        self.answers[held] = [user(login) for login in members]
+        for login in members:
+            membership = f"/orgs/{org}/teams/{slug}/memberships/{login}"
+            self.answers[membership] = {"role": "member", "state": "active"}
+            self.server.deletes[membership] = partial(self.leave_team, held, login, membership)
         path = f"/orgs/{org}/teams/{slug}/repos/{repo}"
         self.server.media[path] = REPOSITORY_TYPE
+        self.server.puts[path] = lambda data: self.team_role(repo, path, pushed(data))
         self.answers.pop(path, None)
         if role is not None:
-            self.answers[path] = {
-                "full_name": repo,
-                "role_name": role,
-                "permissions": {
-                    "admin": role == "admin",
-                    "maintain": role == "maintain",
-                    "push": role in ("admin", "maintain", "write"),
-                    "pull": True,
-                },
-            }
+            self.team_role(repo, path, role)
+
+    def team_role(self, repo: str, path: str, role: str) -> Reply:
+        """Sets the role the team repository path answers."""
+        self.answers[path] = {
+            "full_name": repo,
+            "role_name": role,
+            "permissions": {
+                "admin": role == "admin",
+                "maintain": role == "maintain",
+                "push": role in ("admin", "maintain", "write"),
+                "pull": True,
+            },
+        }
+        return 204, None
+
+    def leave_team(self, members: str, login: str, membership: str, data: Json) -> Reply:
+        del self.answers[membership]
+        self.answers[members] = [m for m in self.answers[members] if m["login"] != login]
+        return 204, None
+
+    def update(self, path: str, data: Json) -> Reply:
+        self.answers[path].update(data)
+        return 200, self.answers[path]
 
     def team_approval(
         self,
@@ -1859,12 +1888,20 @@ sys.exit(answer["status"])
         return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo: str, login: str, role: str) -> None:
-        """role: admin, maintain, write, triage, read or none."""
+        """role: admin, maintain, write, triage, read or none.
+        A PUT of the collaborator sets it."""
+        self.server.puts[f"/repos/{repo}/collaborators/{login}"] = lambda data: self.set_role(
+            repo, login, pushed(data)
+        )
         legacy = {"maintain": "write", "triage": "read"}.get(role, role)
         self.answers[f"/repos/{repo}/collaborators/{login}/permission"] = {
             "permission": legacy,
             "role_name": role,
         }
+
+    def set_role(self, repo: str, login: str, role: str) -> Reply:
+        self.permission(repo, login, role)
+        return 204, None
 
     def permission_requests(self, repo: str, login: str) -> int:
         return sum(

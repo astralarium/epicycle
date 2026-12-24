@@ -168,6 +168,7 @@ class Settings:
     unread: tuple[tuple[str, str], ...]  # (name, why) of each setting the token cannot read
     changes: tuple[Change, ...] = ()  # each Change bringing a differing setting to the kit's
     faults: tuple[TeamFault, ...] = ()  # printed by GitHub.team_lines, once for all repos
+    steps: tuple[str, ...] = ()  # what epc doctor --fix leaves the user for an unread setting
 
 
 @dataclass(frozen=True)
@@ -179,8 +180,8 @@ class Change:
         str, Any
     ]  # the ruleset it creates, or merges into the existing one; empty for the others
     existing: int | None = None  # the id of the repo's ruleset of the kit's name, which it updates
-    workflow: dict[str, str | bool] | None = (
-        None  # the Actions workflow permissions it PUTs; None for the others
+    request: tuple[str, str, dict[str, Any] | None] | None = (
+        None  # the (method, URL, body) of the one request making it; None for the others
     )
     # What epc doctor --fix asks of it at a terminal: the setting, its value now and after,
     # and whom the change reaches.
@@ -188,6 +189,14 @@ class Change:
     now: str = ""
     new: str = ""
     reach: str = ""
+    # What the user does where the host refuses the request; empty for a change whose
+    # refusal fails epc doctor --fix.
+    step: str = ""
+    lowers: str = ""  # the permission URL of an account's role it lowers, read again after it
+    account: str = ""  # the login whose role or place it lowers or removes
+    # Reads anew whether what the question named still holds; None where no account or team's
+    # state decides the change.
+    unchanged: Callable[[Session], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -1005,10 +1014,14 @@ class GitHub:
                     f"{repo}: turn {self.ACTIONS_APPROVALS} off",
                     {},
                     {},
-                    workflow={
-                        "default_workflow_permissions": default,
-                        "can_approve_pull_request_reviews": False,
-                    },
+                    request=(
+                        "PUT",
+                        self.workflow_url(repo),
+                        {
+                            "default_workflow_permissions": default,
+                            "can_approve_pull_request_reviews": False,
+                        },
+                    ),
                     setting=f"{repo} {self.ACTIONS_APPROVALS}",
                     now="on",
                     new="off",
@@ -1142,6 +1155,18 @@ class GitHub:
     def team_repo_url(self, org: str, slug: str, repo: str) -> str:
         return f"{self.organization_url(org)}/teams/{slug}/repos/{repo}"
 
+    def team_membership_url(self, org: str, slug: str, login: str) -> str:
+        return f"{self.organization_url(org)}/teams/{slug}/memberships/{login}"
+
+    def collaborator_url(self, repo: str, login: str) -> str:
+        return f"{self.api(repo)}/collaborators/{login}"
+
+    def team_page(self, org: str, slug: str) -> str:
+        return f"https://github.com/orgs/{org}/teams/{slug}"
+
+    def people_page(self, org: str) -> str:
+        return f"https://github.com/orgs/{org}/people"
+
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
 
@@ -1202,7 +1227,7 @@ class GitHub:
             entry[2].update((name.lower(), name) for name in fault.agents)
         lines = []
         for fault, asked, agents in found.values():
-            page = f"https://github.com/orgs/{fault.org}/teams/{fault.slug}"
+            page = self.team_page(fault.org, fault.slug)
             held = (
                 f"holds the agent account {', '.join(agents.values())}; remove it at {page}"
                 if agents
@@ -1213,6 +1238,123 @@ class GitHub:
                 f"{' and '.join(asked)} {verb} the approval of the team {fault.team}, which {held}"
             )
         return lines
+
+    def unread_step(self, what: str) -> str:
+        """The step for the user where a setting is unread."""
+        return f"{what}; it is unread"
+
+    def role_step(self, repo: str, account: str) -> str:
+        return (
+            f"give the agent account {account} the role Write on {repo} at {self.access_page(repo)}"
+        )
+
+    def team_role_step(self, repo: str, team: str) -> str:
+        return f"give the team {team} the role Write on {repo} at {self.access_page(repo)}"
+
+    def approval_step(self, repo: str, branch: str) -> str:
+        return (
+            f"require one approval of a team for every file on {repo}'s {branch} by a ruleset "
+            f"that only admins bypass, at https://github.com/{repo}/settings/rules"
+        )
+
+    def team_changes(self, faults: Iterable[TeamFault]) -> list[Change]:
+        """Each agent account's removal from each team of faults holding it."""
+        found = {}
+        for fault in faults:
+            for account in fault.agents:
+                url = self.team_membership_url(fault.org, fault.slug, account)
+                found[url.lower()] = Change(
+                    f"{fault.org}: remove the agent account {account} from the team {fault.team}",
+                    {},
+                    {},
+                    request=("DELETE", url, None),
+                    setting=f"{fault.org} team {fault.team}, {account}",
+                    now="member",
+                    new="no member",
+                    reach=f"{account}, in each repo of the team {fault.team}",
+                    step=f"remove the agent account {account} from the team {fault.team} at "
+                    f"{self.team_page(fault.org, fault.slug)}",
+                    account=account,
+                    unchanged=partial(
+                        Session.in_team, org=fault.org, slug=fault.slug, account=account
+                    ),
+                )
+        return list(found.values())
+
+    def role_change(self, repo: str, account: str, role: str) -> Change:
+        """Lowers the role of account on repo to Write."""
+        return Change(
+            f"{repo}: lower the agent account {account}'s role from {role} to Write",
+            {},
+            {},
+            request=("PUT", self.collaborator_url(repo, account), {"permission": "push"}),
+            setting=f"{repo} role of {account}",
+            now=role,
+            new="write",
+            reach=f"{account}, in {repo}",
+            step=self.role_step(repo, account),
+            lowers=self.permission_url(repo, account),
+            account=account,
+            unchanged=partial(Session.has_role, repo=repo, account=account, role=role),
+        )
+
+    def team_role_change(
+        self, repo: str, org: str, slug: str, team: str, role: str, agents: frozenset[str]
+    ) -> Change:
+        """Gives the team, holding none of agents, the role Write on repo, up from role."""
+        return Change(
+            f"{repo}: give the team {team} the role Write",
+            {},
+            {},
+            request=("PUT", self.team_repo_url(org, slug, repo), {"permission": "push"}),
+            setting=f"{repo} role of the team {team}",
+            now=role,
+            new="write",
+            reach=f"the members of the team {team}, in {repo}",
+            step=self.team_role_step(repo, team),
+            unchanged=partial(
+                Session.team_below, repo=repo, org=org, slug=slug, role=role, agents=agents
+            ),
+        )
+
+    def organization_change(
+        self,
+        org: str,
+        line: str,
+        fields: dict[str, Any],
+        setting: str,
+        now: str,
+        new: str,
+        reach: str,
+        step: str,
+    ) -> Change:
+        return Change(
+            f"{org}: {line}",
+            {},
+            {},
+            request=("PATCH", self.organization_url(org), fields),
+            setting=f"{org} {setting}",
+            now=now,
+            new=new,
+            reach=reach,
+            step=f"{step} at {self.settings_page(org, True, 'member_privileges')}",
+        )
+
+    def owner_change(self, org: str, account: str) -> Change:
+        """Makes account, an owner of org, a member."""
+        return Change(
+            f"{org}: make the agent account {account} a member, no owner",
+            {},
+            {},
+            request=("PUT", self.membership_url(org, account), {"role": "member"}),
+            setting=f"{org} role of {account}",
+            now="owner",
+            new="member",
+            reach=f"{account}, in the whole organization",
+            step=f"make the agent account {account} a member of {org} at {self.people_page(org)}",
+            account=account,
+            unchanged=partial(Session.owns, org=org, account=account),
+        )
 
     def team_writes(self, data: object) -> bool | None:
         """Whether a team's repository answer gives push; None where it names no role."""
@@ -2044,12 +2186,18 @@ class Session:
         return "owner" if role == "admin" else "member"
 
     def access(
-        self, repo: str, data: dict[str, Any], accounts: Sequence[str], app: str | None
+        self,
+        repo: str,
+        data: dict[str, Any],
+        accounts: Sequence[str],
+        app: str | None,
+        known: Sequence[str] = (),
     ) -> Settings:
         """Reads only: the agent accounts' roles on repo, a repo answer data, and for an
         organization's repo the team approval its default branch asks.
         accounts: the machine accounts of epicycle.json.
-        app: the agents' app's bot login where the app is installed on repo."""
+        app: the agents' app's bot login where the app is installed on repo.
+        known: the accounts of the organization's other repos, which no required team holds."""
         agents = [*([app] if app else ()), *accounts]
         if not agents:
             return Settings((), ())
@@ -2057,7 +2205,7 @@ class Session:
         if owner is None:
             return Settings((), (("agent accounts", "the repo answer names no owner type"),))
         org, organization = owner
-        differs, unread = [], []
+        differs, unread, changes, steps = [], [], [], []
         page = self.host.access_page(repo)
         if not organization and len(agents) > 1:
             differs.append(
@@ -2082,6 +2230,7 @@ class Session:
             if role is None:
                 reason = found.reason if isinstance(found, Unread) else f"{url}: malformed answer"
                 unread.append((f"{account}'s role", reason))
+                steps.append(self.host.unread_step(self.host.role_step(repo, account)))
                 writes = True
                 continue
             writes = writes or role in self.host.WRITE_ROLES
@@ -2089,12 +2238,16 @@ class Session:
                 differs.append(
                     f"{repo} gives the agent account {account} the role {role}; give it Write in {page}"
                 )
+                if organization and role in ("admin", "maintain"):
+                    changes.append(self.host.role_change(repo, account, role))
         if organization and writes:
-            found = self.team_approval(repo, data.get("default_branch"), org, accounts)
+            found = self.team_approval(repo, data.get("default_branch"), org, [*accounts, *known])
+            steps += found.steps
             differs += found.differs
             unread += found.unread
             faults = found.faults
-        return Settings(tuple(differs), tuple(unread), faults=faults)
+            changes[:0] = found.changes  # the team's role before the accounts'
+        return Settings(tuple(differs), tuple(unread), tuple(changes), faults, tuple(steps))
 
     def team_approval(
         self, repo: str, branch: object, org: str, accounts: Sequence[str]
@@ -2102,14 +2255,16 @@ class Session:
         """One sound team passes; else each team asked gives its lines."""
         name = self.host.TEAM_APPROVAL
         if not isinstance(branch, str) or not branch:
-            return Settings((), ((name, "the repo names no default branch"),))
+            step = self.host.unread_step(self.host.approval_step(repo, "default branch"))
+            return Settings((), ((name, "the repo names no default branch"),), steps=(step,))
         url = self.host.rules_url(repo, branch)
         rules, failed = self.read(lambda: self.pages(url), url)
         if not failed and self.host.rule_types(rules) is None:
             failed = Unread(f"{url}: malformed answer")
+        unruled = self.host.unread_step(self.host.approval_step(repo, branch))
         if failed:
-            return Settings((), ((name, failed.reason),))
-        differs, unread, faults, judged = [], [], [], set()
+            return Settings((), ((name, failed.reason),), steps=(unruled,))
+        differs, unread, faults, changes, steps, judged = [], [], [], [], [], set()
         for number, team in self.host.team_entries(rules):
             if team in judged:
                 continue
@@ -2119,26 +2274,34 @@ class Session:
             only = self.host.only_admins(ruleset)
             if only is None:
                 unread.append((name, failed.reason if failed else self.host.ADMIN_READ))
+                steps.append(unruled)
                 continue
             if not only:
                 continue
             assert isinstance(ruleset, dict)
             judged.add(team)
             page = self.host.ruleset_page(repo, ruleset, number)
-            lines, held, reason = self.team_problems(repo, branch, org, team, accounts, page)
-            if not lines and not held and reason is None:
+            found = self.team_problems(repo, branch, org, team, accounts, page)
+            if not found.differs and not found.faults and not found.unread:
                 return Settings((), ())
-            differs += lines
-            faults += held
-            if reason is not None:
-                unread.append((name, reason))
+            differs += found.differs
+            faults += found.faults
+            changes += found.changes
+            unread += found.unread
+            steps += found.steps
         if not judged and not unread:
             differs.append(
                 f"{repo}'s {branch} asks no team's approval of every file; require one approval of a "
                 "team for the pattern * by a ruleset that only admins bypass, "
                 f"https://github.com/{repo}/settings/rules"
             )
-        return Settings(tuple(differs), tuple(dict.fromkeys(unread)), faults=tuple(faults))
+        return Settings(
+            tuple(differs),
+            tuple(dict.fromkeys(unread)),
+            tuple(changes),
+            tuple(faults),
+            tuple(steps),
+        )
 
     def team_problems(
         self,
@@ -2148,32 +2311,36 @@ class Session:
         number: int,
         accounts: Sequence[str],
         ruleset_page: str,
-    ) -> tuple[list[str], list[TeamFault], str | None]:
-        """(the lines of the team numbered number, its members' faults,
-        why it is unread or None)."""
+    ) -> Settings:
+        """Of the team numbered number: its lines, its members' faults and the change of its role.
+        The role stays where the team may hold an agent account, which it would raise."""
+        name = self.host.TEAM_APPROVAL
         url = self.host.teams_url(org)
         teams = self.listed(url)
         if isinstance(teams, Unread):
-            return [], [], teams.reason
+            step = self.host.unread_step(
+                f"give {org}'s team number {number}, holding a person and no agent account, the "
+                f"role Write on {repo} at https://github.com/orgs/{org}/teams"
+            )
+            return Settings((), ((name, teams.reason),), steps=(step,))
         team = next((entry for entry in teams if entry.get("id") == number), None)
         asked = f"{repo}'s {branch} asks the approval of"
         if team is None:
-            return (
-                [
-                    f"{asked} team {number}, which is not among {org}'s teams you see, as a deleted or "
-                    f"hidden one; name a team of persons in {ruleset_page}"
-                ],
-                [],
-                None,
+            line = (
+                f"{asked} team {number}, which is not among {org}'s teams you see, as a deleted or "
+                f"hidden one; name a team of persons in {ruleset_page}"
             )
+            return Settings((line,), ())
         slug = team.get("slug")
         if not isinstance(slug, str):
-            return [], [], f"{url}: malformed answer"
-        name = team.get("name") or slug
-        asked = f"{asked} the team {name}"
-        lines, reason = [], None
+            step = self.host.unread_step(self.host.approval_step(repo, branch))
+            return Settings((), ((name, f"{url}: malformed answer"),), steps=(step,))
+        title = team.get("name") or slug
+        asked = f"{asked} the team {title}"
+        lines, unread, steps, lower = [], [], [], None
         url = self.host.team_repo_url(org, slug, repo)
         held = self.lookup(url, self.host.REPOSITORY_TYPE)
+        reason = None
         if isinstance(held, Unread) and not isinstance(held, Absent):
             reason = held.reason
         else:
@@ -2182,53 +2349,101 @@ class Session:
                 reason = f"{url}: malformed answer"
             elif not writes:
                 role = held.get("role_name") if isinstance(held, dict) else "none"
+                lower = str(role or "below write")
                 lines.append(
                     f"{asked}, which has the role {role}; give it Write in "
                     f"{self.host.access_page(repo)}"
                 )
+        if reason is not None:
+            unread.append((name, reason))
+            steps.append(self.host.unread_step(self.host.team_role_step(repo, title)))
         url = self.host.team_members_url(org, slug)
         members = self.listed(url)
         if isinstance(members, Unread):
-            return lines, [], members.reason
+            unread.append((name, members.reason))
+            steps.append(
+                self.host.unread_step(
+                    f"keep a person and no agent account in the team {title} at "
+                    f"{self.host.team_page(org, slug)}"
+                )
+            )
+            return Settings(tuple(lines), tuple(unread), steps=tuple(steps))
         logins = [login(member) for member in members]
-        agents = {account.lower() for account in accounts}
+        agents = frozenset(account.lower() for account in accounts)
         held_agents = tuple(member for member in logins if member.lower() in agents)
         faults = []
         if held_agents or not logins:
-            faults.append(TeamFault(org, slug, name, f"{repo}'s {branch}", held_agents))
-        return lines, faults, reason
+            faults.append(TeamFault(org, slug, title, f"{repo}'s {branch}", held_agents))
+        changes = []
+        if lower is not None and not held_agents:
+            changes.append(self.host.team_role_change(repo, org, slug, title, lower, agents))
+        return Settings(tuple(lines), tuple(unread), tuple(changes), tuple(faults), tuple(steps))
 
     def organization_access(self, org: str, accounts: Sequence[str]) -> Settings:
         """Reads only: the organization's settings that reach the accounts that are members."""
-        differs, unread, member = [], [], False
+        differs, unread, steps, owners, member = [], [], [], [], False
+        privileges = self.host.settings_page(org, True, "member_privileges")
+        people = self.host.people_page(org)
         for account in accounts:
             found = self.membership(org, account)
             if isinstance(found, Unread):
                 unread.append(("agent accounts' membership", found.reason))
+                steps.append(
+                    self.host.unread_step(
+                        f"check at {people} that {account} is no owner of {org}; where it is a "
+                        "member, set the base permission to Write or less and let members create "
+                        f"no repos at {privileges}"
+                    )
+                )
                 continue
             member = member or found is not None
             if found == "owner":
                 differs.append(
                     f"{org} counts the agent account {account} as an owner; make it a member at "
-                    f"https://github.com/orgs/{org}/people"
+                    f"{people}"
                 )
+                owners.append(self.host.owner_change(org, account))
         if not member:
-            return Settings(tuple(differs), tuple(unread))
+            return Settings(tuple(differs), tuple(unread), steps=tuple(steps))
         url = self.host.organization_url(org)
         data = self.lookup(url)
         if isinstance(data, Unread) or not isinstance(data, dict):
             reason = data.reason if isinstance(data, Unread) else f"{url}: malformed answer"
             unread.append(("base permission, repository creation", reason))
-            return Settings(tuple(differs), tuple(unread))
-        page = self.host.settings_page(org, True, "member_privileges")
+            steps.append(
+                self.host.unread_step(
+                    f"set {org}'s base permission to Write or less and let its members create no "
+                    f"repos at {privileges}"
+                )
+            )
+            return Settings(tuple(differs), tuple(unread), tuple(owners), steps=tuple(steps))
+        changes = []
         base = data.get("default_repository_permission")
         if not isinstance(base, str):
             unread.append(("base permission", self.host.OWNER_READ))
+            steps.append(
+                self.host.unread_step(
+                    f"set {org}'s base permission to Write or less at {privileges}"
+                )
+            )
         elif base == "admin":
             differs.append(
-                f"{org} gives its members the base permission admin; set Write or less in {page}"
+                f"{org} gives its members the base permission admin; set Write or less in "
+                f"{privileges}"
             )
-        created = []
+            changes.append(
+                self.host.organization_change(
+                    org,
+                    "set the base permission to Write",
+                    {"default_repository_permission": "write"},
+                    "base permission",
+                    "admin",
+                    "write",
+                    f"every member, in each repo of {org}",
+                    f"set {org}'s base permission to Write",
+                )
+            )
+        created, unknown = [], []
         for kind in ("public", "private", "internal"):
             field = f"members_can_create_{kind}_repositories"
             held = data.get(field)
@@ -2244,13 +2459,33 @@ class Session:
                 continue
             if not isinstance(held, bool):
                 unread.append((f"{kind} repository creation", self.host.OWNER_READ))
+                unknown.append(kind)
             elif held:
                 created.append(kind)
-        if created:
-            differs.append(
-                f"{org} lets its members create {' and '.join(created)} repos; allow none in {page}"
+        if unknown:
+            steps.append(
+                self.host.unread_step(
+                    f"let {org}'s members create no {' or '.join(unknown)} repos at {privileges}"
+                )
             )
-        return Settings(tuple(differs), tuple(unread))
+        if created:
+            kinds = " and ".join(created)
+            differs.append(
+                f"{org} lets its members create {kinds} repos; allow none in {privileges}"
+            )
+            changes.append(
+                self.host.organization_change(
+                    org,
+                    f"let members create no {kinds} repos",
+                    {f"members_can_create_{kind}_repositories": False for kind in created},
+                    f"members create {kinds} repos",
+                    "on",
+                    "off",
+                    f"every member of {org}",
+                    f"let {org}'s members create no {kinds} repos",
+                )
+            )
+        return Settings(tuple(differs), tuple(unread), tuple(changes + owners), steps=tuple(steps))
 
     def secrets(self, repo: str, branch: str) -> list[str] | Unread:
         url = self.host.secrets_url(repo)
@@ -2305,7 +2540,7 @@ class Session:
 
     def apply(self, repo: str, changes: Sequence[Change]) -> tuple[list[str], list[str]]:
         """Applies changes: the repo fields in one PATCH, each new ruleset by a POST,
-        each existing one by a PUT of it merged, the Actions workflow permissions by a PUT.
+        each existing one by a PUT of it merged, each other one by its request.
         A failed change leaves the rest to run.
         Returns (a line per change made, a ruleset's naming its id;
         a line per failed change with its error)."""
@@ -2322,9 +2557,10 @@ class Session:
             except HostError as error:
                 failed += [f"{change.line}: {error}" for change in fields]
         for change in changes:
-            if change.workflow:
+            if change.request:
+                method, url, data = change.request
                 try:
-                    self.get(self.host.workflow_url(repo), "PUT", change.workflow)
+                    self.get(url, method, data)
                     done.append(change.line)
                 except HostError as error:
                     failed.append(f"{change.line}: {error}")
@@ -2348,6 +2584,84 @@ class Session:
             number = answer.get("id") if isinstance(answer, dict) else None
             done.append(f"{change.line}: ruleset {number}")
         return done, failed
+
+    def current(self, url: str, accept: str | None = None) -> dict[str, Any]:
+        """The answer of url read anew, empty for a 404."""
+        try:
+            data = self.get(url, accept=accept)[0]
+        except HostError as error:
+            if error.status == 404:
+                return {}
+            raise
+        if not isinstance(data, dict):
+            raise HostError(f"{url}: malformed answer", 200)
+        return data
+
+    def has_role(self, repo: str, account: str, role: str) -> bool:
+        return self.host.role(self.current(self.host.permission_url(repo, account))) == role
+
+    def owns(self, org: str, account: str) -> bool:
+        return self.current(self.host.membership_url(org, account)).get("role") == "admin"
+
+    def in_team(self, org: str, slug: str, account: str) -> bool:
+        return bool(self.current(self.host.team_membership_url(org, slug, account)))
+
+    def team_below(self, repo: str, org: str, slug: str, role: str, agents: frozenset[str]) -> bool:
+        """Whether the team still has role on repo and holds none of agents, in lower case."""
+        url = self.host.team_repo_url(org, slug, repo)
+        held = self.current(url, self.host.REPOSITORY_TYPE)
+        now = str(held.get("role_name") or "below write") if held else "none"
+        members = self.pages(self.host.team_members_url(org, slug))
+        return now == role and not any(login(member).lower() in agents for member in members)
+
+    def left(self, change: Change) -> str | None:
+        """Why --fix leaves a change that lowers or removes an account:
+        the account is the token's own login, or that login is unread."""
+        if not change.account:
+            return None
+        try:
+            own = self.token_user.get("login")
+        except HostError:
+            own = None
+        if not own:
+            return f"{change.step}; not made, as your own login is unread"
+        if own.lower() == change.account.lower():
+            return f"{change.step}; {own} is your own login, so another owner or admin has to do it"
+        return None
+
+    def settle(self, change: Change) -> str | None:
+        """Makes a change that holds a step, by its request.
+        Returns None, or the step where the state changed since the question,
+        the host refuses or does not take the change, or a lowered role stays."""
+        assert change.request and change.step
+        method, url, data = change.request
+        if change.unchanged:
+            try:
+                same = change.unchanged(self)
+            except HostError as error:
+                return f"{change.step}; not made, as reading it again failed: {error}"
+            if not same:
+                return f"{change.step}; not made, as it changed since it was read"
+        try:
+            answer = self.get(url, method, data)[0]
+        except HostError as error:
+            return f"{change.step}; the change was refused: {error}"
+        if method == "PATCH" and not (
+            isinstance(answer, dict)
+            and all(answer.get(field) == value for field, value in (data or {}).items())
+        ):
+            return f"{change.step}; the host did not take the change"
+        if not change.lowers:
+            return None
+        try:
+            role = self.host.role(self.get(change.lowers)[0])
+        except HostError as error:
+            return f"{change.step}; the role is unread after the change: {error}"
+        if role is None:
+            return f"{change.step}; the role is unread after the change: malformed answer"
+        if role in ("admin", "maintain"):
+            return f"{change.step}; another grant keeps the role {role}"
+        return None
 
     def read(
         self, call: Callable[[], object], url: str, admin: bool = False, unprotected: bool = False
