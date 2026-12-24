@@ -20,7 +20,6 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
-from . import privacy
 from . import sync
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
@@ -569,10 +568,6 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             notices += [f"the harness: {note}" for note in dry.notes]
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
-    try:
-        notices.append(privacy.notice(workspace.root))
-    except (OSError, UnicodeError) as error:
-        problems.append(f"{privacy.LIST} fails to read: {error}")
     released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
     sessions = {}
     for repo in workspace.repos:

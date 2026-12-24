@@ -260,12 +260,3 @@ def refusals(
         if not found:
             return []
     return [*found, ", ".join(filter(None, [fix, then]))]
-
-
-def notice(root: str | Path) -> str:
-    """The number of terms the list at root holds, never a term.
-    Raises OSError or UnicodeError where the list fails to read."""
-    held = listed(root)
-    if held is None:
-        return f"{LIST} is missing, so no push is scanned for private terms"
-    return f"{LIST} holds {len(held)} private {'term' if len(held) == 1 else 'terms'}"
