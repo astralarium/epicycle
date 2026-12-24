@@ -169,6 +169,12 @@ class Change:
     workflow: dict[str, str | bool] | None = (
         None  # the Actions workflow permissions it PUTs; None for the others
     )
+    # What epc doctor --fix asks of it at a terminal: the setting, its value now and after,
+    # and whom the change reaches.
+    setting: str = ""
+    now: str = ""
+    new: str = ""
+    reach: str = ""
 
 
 @dataclass(frozen=True)
@@ -560,6 +566,13 @@ class GitHub:
             fixes.append("add the default branch to the ruleset's targets")
         return fixes
 
+    def ruleset_holds(self, ruleset: dict[str, Any]) -> str:
+        """The enforcement and rule types of ruleset, in words."""
+        rules = ", ".join(
+            str(rule.get("type")).replace("_", " ") for rule in ruleset.get("rules") or ()
+        )
+        return f"{ruleset.get('enforcement')}, with {rules or 'no rules'}"
+
     def ruleset_change(
         self,
         repo: str,
@@ -569,8 +582,28 @@ class GitHub:
         gives: str,
     ) -> Change:
         existing = named.get(wanted["name"])
+        written = self.merged_ruleset(existing, wanted) if existing else wanted
+        but = (
+            ""  # the answer leaves the bypass list out, and the write keeps it
+            if "bypass_actors" not in written
+            else ", admins included"
+            if not written["bypass_actors"]
+            else ", but its admins"
+            if self.admins_alone(written)
+            else ", but those on its bypass list"
+        )
+        setting = f"{repo}'s {branch} ruleset {wanted['name']}"
+        reach = f"everyone who pushes to {repo}'s {branch}{but}"
         if existing is None:
-            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
+            return Change(
+                f"{repo}'s {branch}: create a ruleset requiring {gives}",
+                {},
+                wanted,
+                now="none",
+                new=f"requiring {gives}",
+                setting=setting,
+                reach=reach,
+            )
         fixes = "".join(f"; {fix}" for fix in self.ruleset_fixes(existing))
         return Change(
             f"{repo}'s {branch}: update ruleset {existing['id']}, {wanted['name']}, to require {gives}"
@@ -578,6 +611,10 @@ class GitHub:
             {},
             wanted,
             existing["id"],
+            now=self.ruleset_holds(existing),
+            new=f"requiring {gives}{fixes}",
+            setting=setting,
+            reach=reach,
         )
 
     def approvals(self, parameters: dict[str, Any]) -> int:
@@ -661,11 +698,23 @@ class GitHub:
                 if setting == "squash_merge_commit_message":
                     # The host takes a squash commit's message only along with its title.
                     fields["squash_merge_commit_title"] = "PR_TITLE"
+                now, new = data[setting], value
                 if isinstance(value, bool):
-                    change = f"turn {name} {'on' if value else 'off'}"
+                    now, new = ("on" if held else "off" for held in (now, new))
+                    change = f"turn {name} {new}"
                 else:
                     change = f"set the {name} to {value}"
-                changes.append(Change(f"{repo}: {change}", fields, {}))
+                changes.append(
+                    Change(
+                        f"{repo}: {change}",
+                        fields,
+                        {},
+                        setting=f"{repo} {name}",
+                        now=str(now),
+                        new=str(new),
+                        reach=f"everyone working in {repo}",
+                    )
+                )
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
@@ -942,6 +991,10 @@ class GitHub:
                         "default_workflow_permissions": default,
                         "can_approve_pull_request_reviews": False,
                     },
+                    setting=f"{repo} {self.ACTIONS_APPROVALS}",
+                    now="on",
+                    new="off",
+                    reach=f"every workflow of {repo}",
                 )
             ],
         )

@@ -21,6 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 from . import agent
 from . import body
@@ -33,6 +34,7 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import provider
+from . import style
 from . import tracking
 from . import workspace
 from . import worktree
@@ -488,6 +490,16 @@ class Host:
             return None, f"PRs are unread on GitHub: {error}"
         return (found[-1] if found else None), None
 
+    def parent(self, url: str) -> str | None:
+        """The key of the repo the one at url forks, from what offer read of it;
+        None where it read none."""
+        host, name = provider.provider(url)
+        if host is None or name is None or self.user_session is None:
+            return None
+        data = self.user_session.repos.get(name.lower())
+        parent = host.parent(data) if data else None
+        return workspace.repo_key(host.name, parent) if parent else None
+
 
 def prerequisite_lines(
     host: Host, cwd: Path, python: tuple[int, ...] = tuple(sys.version_info[:2])
@@ -683,7 +695,7 @@ def target_dir(folder: Path, answers: Answers) -> str | None:
 
 def examine(folder: Path, answers: Answers) -> State:
     top = layout.checkout_root(folder)
-    bare = convert.bare_refusal(top, folder) is not None
+    bare = convert.bare_repo(top, folder) is not None
     if top is not None and not bare and not convert.is_primary(top):
         primary = linked_primary(top)
         if primary is not None:
@@ -740,8 +752,7 @@ def called(label: str, command: Callable[[], int]) -> int:
     try:
         return command()
     except (config.ConfigError, WorkspaceRefusal, launcher.Failure, layout.LayoutError) as error:
-        for line in filter(None, str(error).splitlines()):
-            print(f"epc {label}: {line}", file=sys.stderr)
+        style.error(f"epc {label}", str(error))
     except Exception:
         traceback.print_exc()
     return 1
@@ -831,7 +842,7 @@ def stop_at_issues(state: State, repos: list[Repo]) -> None:
         if repo.offered and repo.workspace is None and repo.adoption is not None
     ]
     if held or unread or elsewhere:
-        print("\n".join(found_lines(state, repos)), flush=True)
+        show(found_lines(state, repos))
     if held:
         raise Failure(SEVERAL.format(refs=joined(held)))
     if unread:
@@ -971,7 +982,11 @@ def refusals(state: State) -> list[convert.Refusal]:
 
 def refusal_lines(found: list[convert.Refusal]) -> list[str]:
     return [
-        f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)" for refusal in found
+        style.Marked(
+            style.NEEDS if refusal.user else style.FAILED,
+            f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)",
+        )
+        for refusal in found
     ]
 
 
@@ -1073,21 +1088,99 @@ def found_lines(state: State, repos: list[Repo]) -> list[str]:
     return out + [f"  {repo.line()}" for repo in repos]
 
 
-def ask(state: State, repos: list[Repo]) -> list[str]:
-    """The lines of plain setup: the state, the repos without a check, the action items,
+class Checkout(NamedTuple):
+    """A checkout of the folder as one_project compares it, by the keys of workspace.url_key.
+
+    own     the key of its folder
+    forked  the keys of the repos its origin forks
+    keys    those and the keys of its remotes
+    """
+
+    move: convert.Move
+    origin: str
+    own: str
+    forked: set[str]
+    keys: set[str]
+
+
+def one_project(state: State, host: Host) -> list[str]:
+    """The note on each set of checkouts of the folder that look like one project,
+    as the keys of one meet those of another.
+    It names the one that stays and the commands combining the others with it.
+    Clones of one origin alone get no note, as convert refuses them."""
+    if state.kind != CHECKOUTS or state.plan is None:
+        return []
+    groups: list[tuple[set[str], list[Checkout]]] = []
+    for move in state.plan.moves:
+        remotes = state.plan.remotes.get(move.name, {})
+        if "origin" not in remotes:
+            continue
+        keys = {name: workspace.url_key(url, move.source) for name, url in remotes.items()}
+        forked = {k for k in (keys.get(config.UPSTREAM), host.parent(remotes["origin"])) if k}
+        own = str(move.source.resolve())
+        found = Checkout(move, keys["origin"], own, forked, forked | set(keys.values()))
+        meets = found.keys | {own}
+        group = next((group for group in groups if group[0] & meets), None)
+        if group is None:
+            groups.append((meets, [found]))
+        else:
+            group[0].update(meets)
+            group[1].append(found)
+    projects = []  # (the checkout that stays, those to combine with it)
+    for _, group in groups:
+        if len({found.origin for found in group}) > 1:
+            # The one the most others point to, by its origin or its folder.
+            stays = max(
+                group,
+                key=lambda s: sum(bool({s.origin, s.own} & o.keys) for o in group if o is not s),
+            )
+            projects.append((stays, [found for found in group if found is not stays]))
+    combined = [found.move for _, others in projects for found in others]
+    kept = [shlex.quote(str(move.source)) for move in state.plan.moves if move not in combined]
+    command = " ".join(["epc convert", *kept, "--dir", shlex.quote(str(state.folder))])
+    out = []
+    for stays, others in projects:
+        base = stays.move.source
+        name = "<name>"
+        with contextlib.suppress(WorkspaceRefusal):
+            name = workspace.repo_name(state.plan.remotes[stays.move.name]["origin"])
+        steps, why = [], []
+        for found in others:
+            step = f"epc repo combine {shlex.quote(str(found.move.source))} --repo {name}"
+            fork = bool(found.forked & (stays.forked | {stays.origin}))
+            reason = (
+                "is a fork of the same project" if fork else "shares a remote or its folder with it"
+            )
+            if fork:
+                step += " --remote <origin if this is your fork, else a name>"
+            steps.append(f"`{step}`")
+            why.append(f"{found.move.source} {reason}")
+        first = f"run `{command}`, then there" if not out else "once that convert ran, run there"
+        out.append(
+            f"note: {base} and {', '.join(str(found.move.source) for found in others)} "
+            f"look like one project: {'; '.join(why)}; to make them one repo where {base} stays, "
+            f"{first} {', '.join(steps)}, then `epc setup`"
+        )
+    return out
+
+
+def ask(state: State, repos: list[Repo], notes: Sequence[str] = ()) -> list[str]:
+    """The lines of plain setup: the state, the notes, the repos without a check, the action items,
     then the questions as one block and the default answers where the closing runs --plan;
     nothing to do where the workspace is settled and setup asks no question."""
-    out = found_lines(state, repos)
+    out = found_lines(state, repos) + list(notes)
     found = refusals(state)
     if found:
         line = closing(state, repos, Answers(), ASK)
         assert line
+        if notes:
+            line += " Where a note names the checkouts of a refusal, the user picks one of the two."
         return out + refusal_lines(found) + [line]
     out += no_check_lines(state, repos) + item_lines(repos)
     asked = questions(state, repos)
     line = closing(state, repos, Answers(), ASK, asked)
     if line is None:
-        return out + [NOTHING]
+        return out + [style.Marked(style.OK, NOTHING)]
     if asked:
         out += ["Questions:"] + [
             f"  {number}. {text}. Default: {default}. Key: {key}"
@@ -1096,16 +1189,6 @@ def ask(state: State, repos: list[Repo]) -> list[str]:
     if "--plan" in line:
         out.append(f"Default answers: {defaults(state, repos, Answers()).json()}")
     return out + [line]
-
-
-def same_repo(url: str, origin: str | None) -> bool:
-    if not origin:
-        return False
-    (host, name), (held, held_name) = provider.provider(url), provider.provider(origin)
-    if host is not None and held is not None:
-        assert name is not None and held_name is not None
-        return host == held and name.lower() == held_name.lower()
-    return url == origin
 
 
 def why_unoffered(repo: Repo) -> str:
@@ -1133,10 +1216,9 @@ def check_answers(state: State, answers: Answers, repos: list[Repo], mode: str) 
             raise misfit(
                 f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop the url", mode
             )
-        if name in here and not same_repo(url, named[name].url):
-            held = (
-                f"'s origin here is {named[name].url}" if named[name].url else " here has no origin"
-            )
+        origin = named[name].url if name in here else None
+        if name in here and not (origin and workspace.same_origin(url, origin, folder)):
+            held = f"'s origin here is {origin}" if origin else " here has no origin"
             raise misfit(f"repos.{name}.url: {name}{held}", "drop the url", mode)
     for name in answers.repos:
         if name not in named:
@@ -1630,7 +1712,8 @@ def apply(state: State, given: Answers, repos: list[Repo], env: dict[str, str] |
 
 
 def resume_line(env: dict[str, str] | None, root: Path, folder: Path, answers: Answers) -> str:
-    return f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
+    text = f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
+    return style.Marked(style.NEEDS, text)
 
 
 def apply_workspace(
@@ -1664,7 +1747,7 @@ def apply_workspace(
                 for repo in deleting
             ],
             "action items:",
-            *[f"  the user: {delete_item(repo)}" for repo in deleting],
+            *[user_item(delete_item(repo)) for repo in deleting],
             line,
         ]
     if state.update:
@@ -1677,7 +1760,7 @@ def apply_workspace(
         try:
             adopt(state, repos, answers, host, AGAIN)
         except Stopped as stop:
-            return [*([DOCTOR_FAILED] if status else []), str(stop)]
+            return [*([style.Marked(style.FAILED, DOCTOR_FAILED)] if status else []), str(stop)]
         state, repos = reread(held, host)
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
@@ -1686,8 +1769,8 @@ def apply_workspace(
     out += no_check_lines(state, repos) + item_lines(repos)
     line = closing(state, repos, answers, APPLY)
     if status:
-        return out + [DOCTOR_FAILED, *filter(None, [line])]
-    return out + [line or NOTHING]
+        return out + [style.Marked(style.FAILED, DOCTOR_FAILED), *filter(None, [line])]
+    return out + [line or style.Marked(style.OK, NOTHING)]
 
 
 def no_check_item(name: str) -> str:
@@ -1932,7 +2015,11 @@ def delete_item(repo: Repo, verb: str = "run") -> str:
 def item_lines(repos: list[Repo]) -> list[str]:
     """The action items in a workspace: the user's reopening of each closed PR."""
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
-    return ["action items:", *[f"  the user: {item}" for item in user]] if user else []
+    return ["action items:", *map(user_item, user)] if user else []
+
+
+def user_item(item: str) -> str:
+    return style.Marked(style.NEEDS, f"  the user: {item}")
 
 
 def deletion(held: Sequence[Repo]) -> str:
@@ -1944,7 +2031,7 @@ def deletion(held: Sequence[Repo]) -> str:
 def confirm_line(answers: Answers, held: Sequence[Repo] = (), install: bool = False) -> str:
     then = "they install the agents' app and confirm" if install else "they confirm"
     then += f" and {deletion(held)}" if held else ""
-    return f"{CONFIRM} {then}, run:\n{apply_command(answers)}"
+    return style.Marked(style.NEEDS, f"{CONFIRM} {then}, run:\n{apply_command(answers)}")
 
 
 def closing(
@@ -1965,17 +2052,17 @@ def closing(
     command = {ASK: ASK_COMMAND, PLAN: PLAN_COMMAND}.get(mode, AGAIN)
     outside = state.kind != WORKSPACE
     if outside and refusals(state):
-        return {
-            ASK: "Fix each refusal, then run `epc setup` again.",
-            PLAN: "Fix each refusal, then run `epc setup --plan` again.",
-            APPLY: f"Fix each refusal, then run {command}",
-        }[mode]
+        then = {ASK: "`epc setup` again", PLAN: "`epc setup --plan` again", APPLY: command}[mode]
+        return (
+            f"Tell the user each refusal, ask them for each <…>, run the fixes, then run {then}, "
+            "in the workspace a fix names if it names one."
+        )
     if asked:
         return ASK_LINE
     if held:
         if mode == PLAN and starts(repos, answers):
             return confirm_line(answers, held)
-        return f"Next, once {deletion(held)}, run {command}"
+        return style.Marked(style.NEEDS, f"Next, once {deletion(held)}, run {command}")
     if outside or (mode == PLAN and starts(repos, answers)):
         return confirm_line(answers)
     ending = [repo.name for repo in repos if repo.stage == ENDING]
@@ -1992,7 +2079,7 @@ def closing(
         return f"Next, {REVIEW_DELIVER if any(repo.stage == TASK for repo in left) else DELIVER}"
     closed = [repo.name for repo in repos if repo.stage == CLOSED]
     if closed:
-        return f"Next, once {reopen_waits(closed)}, run {command}"
+        return style.Marked(style.NEEDS, f"Next, once {reopen_waits(closed)}, run {command}")
     if settled(state, repos):
         return None
     return f"Next, run {command}"
@@ -2105,8 +2192,17 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
         f"closed {name}'s adoption issue {adoption.url} as {NOT_PLANNED}",
     ]
     if remote_branch(repo):
-        out += ["action items:", f"  the user: {delete_item(repo)}"]
+        out += ["action items:", user_item(delete_item(repo))]
     return out + ["Next, run `epc setup`"]
+
+
+def show(lines: list[str]) -> None:
+    """Prints setup's lines; at a terminal the first line of a style.Marked one takes its mark."""
+    for entry in lines:
+        first, *rest = entry.split("\n")
+        style.say(first, getattr(entry, "kind", None))
+        for part in rest:
+            style.say(part)
 
 
 def main(
@@ -2119,7 +2215,9 @@ def main(
         raise Failure(missing[0])
     if missing:
         rerun = "`epc setup --plan` with the same answers" if args.plan else "`epc setup`"
-        print("\n".join(missing + [f"Then run {rerun}."]))
+        for line in missing:
+            style.say(line, style.NEEDS)
+        style.say(f"Then run {rerun}.")
         return 0
     answers = read_answers("plan" if args.plan else "apply") if args.plan or args.apply else None
     held = layout.find_workspace(cwd)
@@ -2149,14 +2247,14 @@ def main(
             ) from None
         except layout.LayoutError as error:
             raise Failure(str(error)) from None
-        print("\n".join(lines))
+        show(lines)
         return 0
     if args.end:
         raise Failure("--end goes with an adoption, in a workspace; run `epc setup` there")
     state = examine(cwd, answers or Answers())
     if state.kind == LINKED:
-        print(f"found: {cwd}, {LINKED}")
-        print(f"Run `cd {shlex.quote(str(state.primary))} && epc setup`")
+        style.say(f"found: {cwd}, {LINKED}")
+        style.say(f"Run `cd {shlex.quote(str(state.primary))} && epc setup`", style.NEEDS)
         return 0
     repos = read_repos(state, answers or Answers(), host)
     stop_at_issues(state, repos)
@@ -2166,7 +2264,7 @@ def main(
         lines = (
             plan_lines(state, resolved(state, answers or Answers(), repos), repos, env)
             if args.plan
-            else ask(state, repos)
+            else ask(state, repos, one_project(state, host))
         )
-    print("\n".join(lines))
+    show(lines)
     return 0

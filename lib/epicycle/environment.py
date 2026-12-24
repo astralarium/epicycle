@@ -96,6 +96,8 @@ GIT_CEILING_DIRECTORIES = Variable(
 )
 GIT_INDEX_FILE = Variable("GIT_INDEX_FILE", "the index git names to a hook", listed=False)
 PATH = Variable("PATH", "the shell's command search path", listed=False)
+NO_COLOR = Variable("NO_COLOR", "set, drops the color of a terminal's output", listed=False)
+TERM = Variable("TERM", "the terminal's kind; dumb takes no color", listed=False)
 
 VARIABLES = (
     REMOTE,
@@ -123,6 +125,8 @@ VARIABLES = (
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
     PATH,
+    NO_COLOR,
+    TERM,
 )
 
 

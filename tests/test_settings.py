@@ -122,21 +122,21 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO} allows merge commits; turn them off in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO} refuses squash merging; allow it in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO} takes a squash commit's title from elsewhere than the PR's title; "
+                f"epc doctor: needs user: main/consumer: {REPO} allows merge commits; turn them off in {PULL_REQUESTS}",
+                f"epc doctor: needs user: main/consumer: {REPO} refuses squash merging; allow it in {PULL_REQUESTS}",
+                f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's title from elsewhere than the PR's title; "
                 f"{SQUASH_DEFAULT}",
-                f"epc doctor: main/consumer: {REPO} takes a squash commit's message from elsewhere than the PR's "
+                f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's message from elsewhere than the PR's "
                 f"description; {SQUASH_DEFAULT}",
-                f"epc doctor: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO} allows auto-merge; turn it off in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
+                f"epc doctor: needs user: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
+                f"epc doctor: needs user: main/consumer: {REPO} allows auto-merge; turn it off in {PULL_REQUESTS}",
+                f"epc doctor: needs user: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
                 f"branches in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
-                f"epc doctor: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
-                f"epc doctor: main/consumer: {REPO}'s main lets admins bypass its protection; turn on Do not allow "
+                f"epc doctor: needs user: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
+                f"epc doctor: needs user: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
+                f"epc doctor: needs user: main/consumer: {REPO}'s main lets admins bypass its protection; turn on Do not allow "
                 "bypassing the above settings in Settings > Branches, or give the rules by a ruleset",
-                f"epc doctor: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+                f"epc doctor: needs user: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
                 f"require them in a ruleset, {RULESETS}",
             ],
         )
@@ -144,10 +144,10 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO}'s main takes changes without a pull request; require one in {RULESETS}",
-                f"epc doctor: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
-                f"epc doctor: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
-                f"epc doctor: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+                f"epc doctor: needs user: main/consumer: {REPO}'s main takes changes without a pull request; require one in {RULESETS}",
+                f"epc doctor: needs user: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
+                f"epc doctor: needs user: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
+                f"epc doctor: needs user: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
                 f"require them in a ruleset, {RULESETS}",
             ],
         )
@@ -157,7 +157,7 @@ class SettingsTest(HostCase):
     ) -> None:
         differing(self.host)
         self.assertIn(
-            "epc doctor: main/consumer: to apply these settings, run `epc doctor --fix` in a terminal "
+            "epc doctor: needs user: main/consumer: to apply these settings, run `epc doctor --fix` in a terminal "
             "outside an agent session\n",
             self.epc(self.ws, "doctor").stdout,
         )
@@ -181,7 +181,7 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO}'s settings unread: merge commits, squash merging, "
+                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: merge commits, squash merging, "
                 "squash commit title, squash commit message, rebase merging, "
                 "auto-merge, head branch deletion, pull request required, force pushes blocked, deletion restricted, "
                 "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
@@ -199,7 +199,7 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO}'s settings unread: admins included: a token with admin access reads "
+                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: admins included: a token with admin access reads "
                 "these settings"
             ],
         )
@@ -207,9 +207,20 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO}'s settings are unread: 503 Service Unavailable from {self.host.url}"
+                f"epc doctor: note: main/consumer: {REPO}'s settings are unread: 503 Service Unavailable from {self.host.url}"
                 f"/repos/{REPO}"
             ],
+        )
+
+    def test_epc_doctor_notes_a_setting_a_host_error_leaves_unread(self) -> None:
+        self.host.settings(REPO, reported=["test"])
+        self.host.deny(f"/repos/{REPO}/commits/{SHA}/check-runs", 503)
+        [line] = self.doctor()
+        self.assertTrue(
+            line.startswith(
+                f"epc doctor: note: main/consumer: {REPO}'s settings unread: required checks: 503 "
+            ),
+            line,
         )
 
     def test_epc_doctor_prints_no_settings_line_for_a_repo_whose_settings_match(self) -> None:
@@ -616,13 +627,23 @@ class SessionSettingsTest(SessionCase):
 
 
 def on_terminal(
-    command: list[str], cwd: str | Path, env: Mapping[str, str], answer: str | None = None
+    command: list[str],
+    cwd: str | Path,
+    env: Mapping[str, str],
+    answer: str | None = None,
+    merged: bool = False,
 ) -> tuple[int, str, str]:
-    """Returns (exit status, what the terminal shows, stderr)."""
+    """Returns (exit status, what the terminal shows, stderr).
+    merged puts stderr on the terminal too, and returns none."""
     main, terminal = pty.openpty()
     try:
         process = subprocess.Popen(
-            command, cwd=cwd, env=env, stdin=terminal, stdout=terminal, stderr=subprocess.PIPE
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal if merged else subprocess.PIPE,
         )
     finally:
         os.close(terminal)
@@ -646,9 +667,10 @@ def on_terminal(
                 typed = True
     finally:
         os.close(main)
-    assert process.stderr is not None
-    stderr = process.stderr.read().decode()
-    process.stderr.close()
+    stderr = ""
+    if process.stderr is not None:
+        stderr = process.stderr.read().decode()
+        process.stderr.close()
     return process.wait(60), shown.decode().replace("\r\n", "\n"), stderr
 
 
@@ -671,13 +693,26 @@ class FixLines:
         BRANCH_RULES,
         CHECKS,
     ]
-    ASK = "epc doctor: Apply these changes? [y/N] "
+    ASK = "! Apply these changes? [y/N] "
+    PLANNED = [f"epc doctor: ok: to apply: {change}" for change in CHANGES]
     APPLIED = [
-        f"epc doctor: applied: {REPO}: turn merge commits off",
-        f"epc doctor: applied: {REPO}: turn auto-merge off",
-        f"epc doctor: applied: {BRANCH_RULES}: ruleset 2",
-        f"epc doctor: applied: {CHECKS}: ruleset 3",
+        f"epc doctor: ok: applied: {REPO}: turn merge commits off",
+        f"epc doctor: ok: applied: {REPO}: turn auto-merge off",
+        f"epc doctor: ok: applied: {BRANCH_RULES}: ruleset 2",
+        f"epc doctor: ok: applied: {CHECKS}: ruleset 3",
     ]
+    # The same changes and their outcomes at a terminal.
+    ASKED = [
+        f"! {REPO} merge commits: on → off",
+        f"  reaches everyone working in {REPO}",
+        f"! {REPO} auto-merge: on → off",
+        f"  reaches everyone working in {REPO}",
+        f"! {REPO}'s main ruleset default branch rules: none → requiring {GIVES}",
+        f"  reaches everyone who pushes to {REPO}'s main, admins included",
+        f"! {REPO}'s main ruleset required checks: none → requiring the checks lint, test",
+        f"  reaches everyone who pushes to {REPO}'s main, admins included",
+    ]
+    DONE = [line.replace("epc doctor: ok:", "✓") for line in APPLIED]
     APPROVES = "one approval, of the last push too and dismissed by a new push"
     CREATE_LIMITS = (
         f"{REPO}'s main: create a ruleset requiring {APPROVES}, the repository admin role its one bypass "
@@ -691,7 +726,8 @@ class DoctorFixTest(FixLines, HostCase):
         self, *args: str, answer: str | None = None, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
         command = [str(EPC), "doctor", "--fix", *args]
-        run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, self.env, answer))
+        env = dict(self.env, NO_COLOR="1")
+        run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, env, answer))
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
         return run
 
@@ -715,15 +751,23 @@ class DoctorFixTest(FixLines, HostCase):
         """The lines doctor prints after --fix."""
         return self.epc(self.ws, "doctor").stdout.splitlines()
 
+    def shown(self) -> list[str]:
+        """report's lines as a terminal marks them."""
+        return [
+            line.replace("epc doctor: needs user:", "!")
+            .replace("epc doctor: note: ", "")
+            .replace("epc doctor: ok:", "✓")
+            for line in self.report()
+        ]
+
     def test_epc_doctor_fix_on_a_terminal_prints_each_change_asks_apply_these_changes_y_n_and_applies_them_on_y(
         self,
     ) -> None:
         self.differing()
         run = self.fix(answer="y\n")
-        changes = [f"epc doctor: {change}" for change in self.CHANGES]
         self.assertEqual(
             run.stdout.splitlines(),
-            [*changes, f"{self.ASK}y", *self.APPLIED, *self.report()],
+            [*self.ASKED, f"{self.ASK}y", *self.DONE, *self.shown()],
         )
         self.assertEqual(run.stderr, "")
         writes = self.host.writes
@@ -753,38 +797,35 @@ class DoctorFixTest(FixLines, HostCase):
                 self.differing(fork=True, has_issues=False)
                 del self.host.writes[:]
                 run = self.fix(answer=f"{answer}\n")
-                self.assertIn(f"epc doctor: applied: {REPO}: turn issues on\n", run.stdout)
+                self.assertIn(f"✓ applied: {REPO}: turn issues on\n", run.stdout)
                 self.assertEqual(self.host.writes, [(f"/repos/{REPO}", {"has_issues": True})])
 
     def test_epc_doctor_fix_prints_none_applied_and_writes_nothing_on_n_on_an_empty_answer_and_at_the_end_of_input(
         self,
     ) -> None:
         self.differing()
-        report = self.report()
+        report = self.shown()
         for name, answer in (("n", "n\n"), ("an empty answer", "\n"), ("the end of input", "\x04")):
             with self.subTest(answer=name):
                 run = self.fix(answer=answer)
                 self.assertIn(self.ASK, run.stdout)
                 self.assertEqual(
                     run.stdout.splitlines()[-len(report) - 1 :],
-                    ["epc doctor: none applied", *report],
+                    ["none applied", *report],
                 )
                 self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_yes_applies_the_changes_unasked(self) -> None:
         self.differing()
         run = self.fix("--yes")
-        self.assertEqual(
-            run.stdout.splitlines(),
-            [*(f"epc doctor: {change}" for change in self.CHANGES), *self.APPLIED, *self.report()],
-        )
+        self.assertEqual(run.stdout.splitlines(), [*self.ASKED, *self.DONE, *self.shown()])
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
         self.differing(fork=True, has_issues=False)
         lines = self.piped("--yes").stdout.splitlines()
         issues = [
-            f"epc doctor: {REPO}: turn issues on",
-            f"epc doctor: applied: {REPO}: turn issues on",
+            f"epc doctor: ok: to apply: {REPO}: turn issues on",
+            f"epc doctor: ok: applied: {REPO}: turn issues on",
         ]
         self.assertEqual(lines, [*issues, *self.report()])
 
@@ -863,7 +904,7 @@ class DoctorFixTest(FixLines, HostCase):
         run = self.epc(self.ws, "doctor", "--yes", ok=False)
         self.assertEqual(
             (run.returncode, run.stdout, run.stderr),
-            (2, "", "epc doctor: --yes needs --fix; epc doctor -h prints its usage\n"),
+            (2, "", "epc doctor: failed: --yes needs --fix; epc doctor -h prints its usage\n"),
         )
         self.assertEqual(self.host.authorizations, [])
 
@@ -886,7 +927,7 @@ class DoctorFixTest(FixLines, HostCase):
             protection=False,
         )
         run = self.fix()
-        self.assertEqual(run.stdout.splitlines(), self.report())
+        self.assertEqual(run.stdout.splitlines(), self.shown())
         self.assertIn(f"{REPO}'s settings unread: admins included", run.stdout)
         self.assertEqual(self.host.writes, [])
 
@@ -906,11 +947,11 @@ class DoctorFixTest(FixLines, HostCase):
         run = self.fix("--yes", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(
-            f"epc doctor: main/broken: {broken}'s settings are unread: 500 Internal Server "
+            f"epc doctor: failed: main/broken: {broken}'s settings are unread: 500 Internal Server "
             f"Error from {self.host.url}/repos/{broken}\n",
             run.stderr,
         )
-        self.assertLessEqual(set(self.APPLIED), set(run.stdout.splitlines()))
+        self.assertLessEqual(set(self.DONE), set(run.stdout.splitlines()))
 
     def test_epc_doctor_fix_asks_and_writes_nothing_for_a_repo_holding_the_kits_settings(
         self,
@@ -918,7 +959,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.settings(REPO, reported=["test"])
         self.host.status(REPO, SHA, "test", "success")
         run = self.fix(answer=None)
-        self.assertEqual(run.stdout.splitlines(), self.report())
+        self.assertEqual(run.stdout.splitlines(), self.shown())
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_reads_and_changes_settings_with_the_users_token_where_an_app_is_configured(
@@ -927,7 +968,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.differing()
         self.host.app(installed=[REPO])
         self.env = dict(self.env, **self.host.app_env(), GH_TOKEN="gho_user")
-        self.assertIn(f"epc doctor: applied: {self.CHECKS}: ruleset 3", self.piped("--yes").stdout)
+        self.assertIn(self.APPLIED[3], self.piped("--yes").stdout)
         self.assertEqual(self.host.minted, [])
         # The report's checks of the app read with the app's own token, and writes do not.
         self.assertEqual(
@@ -946,11 +987,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                f"epc doctor: failed: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
+                f"epc doctor: failed: main/consumer: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
                 for name in ("merge commits", "auto-merge")
             ],
         )
-        self.assertLessEqual(set(self.APPLIED[2:]), set(run.stdout.splitlines()))
+        self.assertLessEqual(set(self.DONE[2:]), set(run.stdout.splitlines()))
+        self.assertNotIn("✓ v", run.stdout)
 
     def test_epc_doctor_fix_sets_the_merge_settings_to_squash_merging_alone_with_the_prs_title_and_description(
         self,
@@ -993,12 +1035,13 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(
             run.stdout.splitlines(),
             [
-                f"epc doctor: {REPO}: turn merge commits off",
-                f"epc doctor: {REPO}: turn Actions approvals off",
+                *self.ASKED[:2],
+                f"! {REPO} Actions approvals: on → off",
+                f"  reaches every workflow of {REPO}",
                 f"{self.ASK}y",
-                f"epc doctor: applied: {REPO}: turn merge commits off",
-                f"epc doctor: applied: {REPO}: turn Actions approvals off",
-                *self.report(),
+                f"✓ applied: {REPO}: turn merge commits off",
+                f"✓ applied: {REPO}: turn Actions approvals off",
+                *self.shown(),
             ],
         )
         self.assertEqual(
@@ -1021,7 +1064,7 @@ class DoctorFixTest(FixLines, HostCase):
     ) -> None:
         self.host.settings(REPO, reported=["test"], fork=True, actions_approve=True)
         self.assertEqual(self.doctor(), [])
-        self.assertEqual(self.fix().stdout.splitlines(), self.report())
+        self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
@@ -1032,7 +1075,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.settings(REPO, reported=["test"], actions_approve=True)
         self.unmanaged()
         self.assertEqual(self.doctor(), [])
-        self.assertEqual(self.fix().stdout.splitlines(), self.report())
+        self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
@@ -1051,7 +1094,7 @@ class DoctorFixTest(FixLines, HostCase):
     def test_epc_doctor_fix_plans_no_change_to_a_repo_without_epicycle_json(self) -> None:
         self.differing()
         self.unmanaged()
-        self.assertEqual(self.fix().stdout.splitlines(), self.report())
+        self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_whose_primary_checkout_holds_an_untracked_epicycle_json(
@@ -1078,7 +1121,7 @@ class DoctorFixTest(FixLines, HostCase):
     ) -> None:
         self.differing(fork=True, has_issues=False)
         line = (
-            f"epc doctor: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > "
+            f"epc doctor: needs user: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > "
             "Features"
         )
         self.assertEqual(self.doctor(), [line])
@@ -1086,11 +1129,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(self.doctor(), [line])
         lines = self.fix(answer="n\n").stdout.splitlines()
         declined = [
-            f"epc doctor: {REPO}: turn issues on",
+            f"! {REPO} issues: off → on",
+            f"  reaches everyone working in {REPO}",
             f"{self.ASK}n",
-            "epc doctor: none applied",
+            "none applied",
         ]
-        self.assertEqual(lines, [*declined, *self.report()])
+        self.assertEqual(lines, [*declined, *self.shown()])
 
     def test_epc_doctor_names_none_of_a_forks_merge_protection_or_ruleset_settings(self) -> None:
         self.differing(fork=True, allow_merge_commit=False, delete_branch_on_merge=False)
@@ -1102,11 +1146,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.differing(fork=True, has_issues=False)
         run = self.fix(answer="y\n")
         applied = [
-            f"epc doctor: {REPO}: turn issues on",
+            f"! {REPO} issues: off → on",
+            f"  reaches everyone working in {REPO}",
             f"{self.ASK}y",
-            f"epc doctor: applied: {REPO}: turn issues on",
+            f"✓ applied: {REPO}: turn issues on",
         ]
-        self.assertEqual(run.stdout.splitlines(), [*applied, *self.report()])
+        self.assertEqual(run.stdout.splitlines(), [*applied, *self.shown()])
         self.assertEqual(self.host.writes, [(f"/repos/{REPO}", {"has_issues": True})])
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
@@ -1527,8 +1572,50 @@ class SessionApplyTest(FixLines, SessionCase):
             [f"{REPO}: turn Actions approvals off: 403 Forbidden from {self.host.url}{WORKFLOW}"],
         )
         self.assertEqual(
-            done, [line.removeprefix("epc doctor: applied: ") for line in self.APPLIED]
+            done, [line.removeprefix("epc doctor: ok: applied: ") for line in self.APPLIED]
         )
+
+
+class ShownChangeTest(unittest.TestCase):
+    def test_a_ruleset_change_shows_what_the_ruleset_holds_and_whom_the_written_bypass_list_reaches(
+        self,
+    ) -> None:
+        host = provider.GitHub()
+        approval = {"type": "pull_request", "parameters": dict(host.PULL_REQUEST, **host.APPROVAL)}
+        checks = {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "lint"}]},
+        }
+        admins = [host.ADMIN_ROLE]
+        for name, rules, bypass, existing, now, reach in (
+            (
+                host.AGENT_RULESET,
+                [approval],
+                admins,
+                {"enforcement": "active", "rules": [], "bypass_actors": []},
+                "active, with no rules",
+                ", admins included",
+            ),
+            (
+                host.CHECKS_RULESET,
+                [checks],
+                [],
+                {
+                    "enforcement": "disabled",
+                    "rules": [{"type": "deletion"}, {"type": "pull_request"}],
+                    "bypass_actors": admins,
+                },
+                "disabled, with deletion, pull request",
+                ", but its admins",
+            ),
+        ):
+            with self.subTest(name):
+                wanted = host.ruleset(name, rules, bypass)
+                change = host.ruleset_change(
+                    REPO, "main", wanted, {name: dict(existing, id=7)}, "it"
+                )
+                self.assertEqual(change.now, now)
+                self.assertEqual(change.reach, f"everyone who pushes to {REPO}'s main{reach}")
 
 
 class BranchRulesetsTest(unittest.TestCase):

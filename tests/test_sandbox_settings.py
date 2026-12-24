@@ -115,7 +115,7 @@ class SandboxSettingsTest(KitTest):
         self.assertEqual(self.codex.read_text(), text)
         self.assertIn(f"epc: {report}\n", result.stdout)
         doctor = self.doctor()
-        self.assertIn(f"epc doctor: the harness: {report}\n", doctor.stdout)
+        self.assertIn(f"epc doctor: needs user: the harness: {report}\n", doctor.stdout)
 
     def test_the_harness_leaves_a_codex_config_naming_the_table_and_reports_the_lines_to_add(
         self,
@@ -172,19 +172,19 @@ class SandboxSettingsTest(KitTest):
         result = self.doctor(ok=False)
         fix = "; run `epc install` at the workspace root\n"
         self.assertIn(
-            f"epc doctor: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
+            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
             f"entry {self.lock}{fix}",
             result.stderr,
         )
         self.assertIn(
-            f"epc doctor: the harness's {harness.CODEX_CONFIG} lacks the table [sandbox_workspace_write] "
+            f"epc doctor: failed: the harness's {harness.CODEX_CONFIG} lacks the table [sandbox_workspace_write] "
             f"holding the lock folder {self.lock} in writable_roots{fix}",
             result.stderr,
         )
-        self.assertIn("epc doctor: 2 failed\n", result.stderr)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
         self.codex.unlink()
         self.assertIn(
-            f"epc doctor: the harness's {harness.CODEX_CONFIG} is missing{fix}",
+            f"epc doctor: failed: the harness's {harness.CODEX_CONFIG} is missing{fix}",
             self.doctor(ok=False).stderr,
         )
 
@@ -206,8 +206,8 @@ class SandboxSettingsTest(KitTest):
         self.assertIn(f"allow writes to {self.lock}", refusal)
         result = self.doctor(ok=False)
         lines = [line for line in result.stderr.splitlines() if "lock" in line]
-        self.assertEqual(lines, [f"epc doctor: the check lock refuses: {refusal}"])
-        self.assertIn("epc doctor: 1 failed\n", result.stderr)
+        self.assertEqual(lines, [f"epc doctor: failed: the check lock refuses: {refusal}"])
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
     def test_epc_doctor_passes_while_another_turn_is_held_within_its_two_seconds_and_leaves_the_queue(
         self,
