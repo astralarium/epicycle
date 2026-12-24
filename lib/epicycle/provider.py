@@ -2016,8 +2016,6 @@ class Session:
         A fork and an unmanaged repo take only FORK_SETTINGS.
         Raises HostError where the repo itself fails to read."""
         data = self.repo(repo)
-        if not isinstance(data, dict):
-            raise HostError(f"{self.host.repo_url(repo)}: malformed answer", 200)
         repo = self.host.full_name(data, repo)
         if unmanaged and data.get("fork") is not True:
             return Settings((), ())
@@ -2155,6 +2153,7 @@ class Session:
         writes, own = app is not None, {account.lower() for account in listed}
         for account in accounts:
             if organization and self.membership(org, account) == "owner":
+                standing.append((f"{repo} role of {account}", None))
                 writes = True
                 continue
             url = self.host.permission_url(repo, account)
@@ -3167,7 +3166,11 @@ class Session:
 
     def repo(self, repo: str) -> dict[str, Any]:
         if repo.lower() not in self.repos:
-            self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
+            url = self.host.repo_url(repo)
+            data = self.get(url)[0]
+            if not isinstance(data, dict):
+                raise HostError(f"{url}: malformed answer", 200)
+            self.repos[repo.lower()] = data
         return self.repos[repo.lower()]
 
     def holds(self, repo: str, path: str, ref: str) -> bool:

@@ -528,10 +528,9 @@ def access_checks(
         with contextlib.suppress(provider.HostError):
             session = user_session(host, sessions)
             data = session.repo(name)
-            if isinstance(data, dict):
-                owner, organization = host.owner_of(data) or (owner, False)
-                read = not host.fork(data)
-                name = host.full_name(data, name)
+            owner, organization = host.owner_of(data) or (owner, False)
+            read = not host.fork(data)
+            name = host.full_name(data, name)
         if accounts is None:
             file = Path(os.path.relpath(primary / CONFIG, workspace.root)).as_posix()
             unknown.setdefault(owner.lower(), []).append(file)
