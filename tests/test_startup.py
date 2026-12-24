@@ -27,6 +27,7 @@ WORKSPACE_COMMANDS = tuple(
     f"epicycle.{name}"
     for name in (
         "workspace",
+        "convert",
         "worktree",
         "sync",
         "listing",

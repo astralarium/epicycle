@@ -138,7 +138,7 @@ def log(
     *options: str,
 ) -> Iterator[bytes]:
     """git log's output as read yields it. Raises OSError after the last where git failed."""
-    command = ["git", *config.bare_args(checkout), "--no-replace-objects"]
+    command = ["git", "--no-replace-objects"]
     command += ["-c", "core.quotePath=false", "log", "--no-color", "--no-show-signature"]
     command += ["--encoding=UTF-8", "--root", "-M", *options, *revisions, "--"]
     with tempfile.TemporaryFile() as errors:

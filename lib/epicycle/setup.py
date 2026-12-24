@@ -25,6 +25,7 @@ from typing import Any
 from . import agent
 from . import body
 from . import config
+from . import convert
 from . import environment
 from . import fields
 from . import harness
@@ -35,14 +36,16 @@ from . import provider
 from . import tracking
 from . import workspace
 from . import worktree
-from .git import Failure as GitFailure
+from .git import Failure as WorkspaceRefusal
 from .git import git
 from .git import has_ref
+from .git import is_ancestor
 from .git import read_git
 from .git import task_branch
 
 if TYPE_CHECKING:
-    from .workspace import Plan
+    from .convert import Plan
+    from .convert import Refusal
 
 KIT = Path(__file__).resolve().parents[2]
 FEATURE = "chore/epicycle"
@@ -62,7 +65,7 @@ TAKES = {
     FILES: ("dir", "move", "url", "adopt"),
     CHECKOUTS: ("dir", "move", "url", "adopt"),
     CLONE: ("url", "adopt"),
-    BARE: ("url", "adopt"),
+    BARE: (),
     LINKED: (),
     WORKSPACE: ("move", "url", "adopt"),
 }
@@ -625,6 +628,7 @@ class State:
     primary  a linked worktree's primary checkout
     others   the folder's other entries, dotfiles and the workspace's own aside
     top      the checkout's top, where folder sits in a checkout
+    unfit    the Refusals of the workspace folder, where the folder holds no checkout
 
     In a workspace, folder is its root, and:
     workspace  its layout.Workspace
@@ -640,6 +644,7 @@ class State:
     primary: Path | None = None
     others: list[str] = field(default_factory=list)
     top: Path | None = None
+    unfit: list[Refusal] = field(default_factory=list)
     workspace: layout.Workspace | None = None
     doctor: int | None = None
     update: str | None = None
@@ -678,61 +683,44 @@ def target_dir(folder: Path, answers: Answers) -> str | None:
 
 def examine(folder: Path, answers: Answers) -> State:
     top = layout.checkout_root(folder)
-    common = workspace.bare_common(top, folder)
-    if top is not None and common is None and not workspace.is_primary(top):
+    bare = convert.bare_refusal(top, folder) is not None
+    if top is not None and not bare and not convert.is_primary(top):
         primary = linked_primary(top)
         if primary is not None:
             return State(LINKED, folder, primary=primary)
-    if common is not None or top is not None:
-        return State(
-            BARE if common is not None else CLONE, folder, plan=in_place_plan(folder), top=top
-        )
+    if bare or top is not None:
+        return State(BARE if bare else CLONE, folder, plan=in_place_plan(folder), top=top)
     names = entries(folder)
+    target = target_dir(folder, answers)
+    unfit = convert.folder_refusals((folder / (target or ".")).resolve())
     if not names:
-        return State(EMPTY, folder)
-    held = workspace.held_checkouts(folder)
-    bares = bare_folders(folder)
+        return State(EMPTY, folder, unfit=unfit)
+    held = convert.held_checkouts(folder)
+    bares = convert.bare_in_folder(folder)
     if not held and not bares:
         return State(
             FILES,
             folder,
             others=[name for name in names if not name.startswith(".") and name not in OWN],
+            unfit=unfit,
         )
-    kept = checkout_folders(folder, held + bares)
+    kept = checkout_folders(folder, held)
     others = [
         name for name in names if not name.startswith(".") and name not in kept and name not in OWN
     ]
-    target = target_dir(folder, answers)
     if target is None:
         return State(CHECKOUTS, folder, plan=in_place_plan(folder), others=others)
     paths = [os.path.relpath(found, folder) for found in held]
     command = shlex.join(["epc", "convert", "--worktrees", *paths, "--dir", target])
     specs = [workspace.spec(path, url=False) for path in paths]
-    plan = workspace.Plan(*workspace.joined(specs, target, folder), worktrees=True, rerun=command)
-    plan.refusals = list(
-        {
-            str(refusal): refusal for refusal in [*workspace.bare_in_folder(folder), *plan.refusals]
-        }.values()
-    )
+    plan = convert.Plan(*convert.joined(specs, target, folder), worktrees=True, rerun=command)
+    plan.refusals = list({str(refusal): refusal for refusal in [*bares, *plan.refusals]}.values())
     return State(CHECKOUTS, folder, plan=plan, convert=command, others=others)
 
 
-def bare_folders(folder: Path) -> list[Path]:
-    primary = folder / layout.PRIMARY
-    held = layout.subfolders(folder, dot=False)
-    held += [] if workspace.is_primary(primary) else layout.subfolders(primary, dot=False)
-    return [
-        sub
-        for sub in held
-        if workspace.bare_common(sub if (sub / ".git").exists() else None, sub) is not None
-    ]
-
-
 def in_place_plan(folder: Path) -> Plan:
-    root, moves, refused = workspace.in_place(folder)
-    return workspace.Plan(
-        root, None, moves, refused, worktrees=True, rerun="epc convert --worktrees"
-    )
+    root, moves, refused = convert.in_place(folder)
+    return convert.Plan(root, None, moves, refused, worktrees=True, rerun="epc convert --worktrees")
 
 
 def runs_here(held: layout.Workspace) -> bool:
@@ -751,7 +739,7 @@ def called(label: str, command: Callable[[], int]) -> int:
     its errors printed as the command's own process prints them."""
     try:
         return command()
-    except (config.ConfigError, GitFailure, launcher.Failure, layout.LayoutError) as error:
+    except (config.ConfigError, WorkspaceRefusal, launcher.Failure, layout.LayoutError) as error:
         for line in filter(None, str(error).splitlines()):
             print(f"epc {label}: {line}", file=sys.stderr)
     except Exception:
@@ -945,7 +933,7 @@ def unoriginal(state: State) -> list[Path]:
         assert state.top
         held = [state.top]
     elif state.kind == CHECKOUTS:
-        held = workspace.held_checkouts(state.folder)
+        held = convert.held_checkouts(state.folder)
     else:
         held = []
     return [path for path in held if read_git("remote", "get-url", "origin", cwd=path) is None]
@@ -977,11 +965,11 @@ def workspace_root(state: State, answers: Answers) -> Path | None:
     return state.plan.root if state.plan is not None else None
 
 
-def refusals(state: State) -> list[workspace.Refusal]:
-    return list(state.plan.refusals) if state.plan is not None else []
+def refusals(state: State) -> list[convert.Refusal]:
+    return list(state.plan.refusals) if state.plan is not None else state.unfit
 
 
-def refusal_lines(found: list[workspace.Refusal]) -> list[str]:
+def refusal_lines(found: list[convert.Refusal]) -> list[str]:
     return [
         f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)" for refusal in found
     ]
@@ -1540,7 +1528,7 @@ def end_command(name: str) -> str:
 def clone_arg(name: str, url: str) -> str:
     try:
         same = workspace.repo_name(url) == name
-    except GitFailure:
+    except WorkspaceRefusal:
         same = False
     return url if same else f"{name}={url}"
 
@@ -1838,7 +1826,7 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
             if setup
             else 0
         )
-    except GitFailure:
+    except WorkspaceRefusal:
         git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise
     if code:
@@ -1927,7 +1915,7 @@ def owned(repo: Repo, pull: provider.Details) -> bool:
     ref = f"refs/heads/{FEATURE}"
     if not has_ref(repo.primary, ref):
         ref = f"refs/remotes/origin/{FEATURE}"
-    return read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary) is not None
+    return is_ancestor(repo.primary, pull.sha, ref)
 
 
 def blocked(state: State, repos: list[Repo]) -> list[Repo]:
@@ -2075,7 +2063,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     rerun = end_command(name)
     try:
         folders = worktree.ending(state.workspace, name, FEATURE, rerun) if repo.local else []
-    except GitFailure as error:
+    except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
     pull = repo.pull
     if pull is not None and pull.state in ("open", "draft"):

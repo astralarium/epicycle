@@ -14,6 +14,8 @@ from pathlib import Path
 
 from . import config
 from . import privacy
+from .git import default_branch
+from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -56,42 +58,6 @@ def lfs_on(root: str | Path) -> bool:
         ).returncode
         == 0
     )
-
-
-def symref_target(output: str) -> str | None:
-    for line in output.splitlines():
-        match = re.fullmatch(r"ref: refs/heads/(\S+)\s+HEAD", line.strip())
-        if match:
-            return match.group(1)
-    return None
-
-
-def default_branch(
-    remote: str, url: str | None = None, cwd: str | Path | None = None
-) -> str | None:
-    """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD;
-    None when neither names one.
-    A cwd runs git there, the hooks' git variables aside."""
-    env = config.project_env() if cwd is not None else None
-    local = subprocess.run(
-        ["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    prefix = f"refs/remotes/{remote}/"
-    if local.returncode == 0 and local.stdout.strip().startswith(prefix):
-        return local.stdout.strip()[len(prefix) :]
-    asked = subprocess.run(
-        ["git", "ls-remote", "--symref", url or remote, "HEAD"],
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
-    return symref_target(asked.stdout) if asked.returncode == 0 else None
 
 
 def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> list[str]:
@@ -201,20 +167,8 @@ def is_lfs_hook(name: str, text: str) -> bool:
     )
 
 
-def git_output(root: str | Path, *args: str) -> str | None:
-    """stdout, None where git fails."""
-    run = subprocess.run(
-        ["git", *config.bare_args(root), *args],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    return run.stdout.strip() if run.returncode == 0 else None
-
-
 def hooks_dir(root: str | Path) -> Path:
-    common = git_output(root, "rev-parse", "--git-common-dir")
+    common = read_git("rev-parse", "--git-common-dir", cwd=root)
     if not common:
         raise config.ConfigError(f"{root} is no git checkout")
     return (Path(root) / common).resolve() / "hooks"
@@ -250,7 +204,7 @@ def turned_aside(root: str | Path, *scope: str) -> str | None:
     where it turns the shims aside.
     Only an absolute path to the hooks folder leaves them on:
     a relative one names another folder in a linked worktree."""
-    held = git_output(root, "config", *scope, "--get", "core.hooksPath")
+    held = read_git("config", *scope, "--get", "core.hooksPath", cwd=root)
     if held is None or Path(held).is_absolute() and Path(held).resolve() == hooks_dir(root):
         return None
     return held
@@ -262,7 +216,7 @@ def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> b
     Returns False where it failed and no value of scope turns the shims aside any longer;
     raises ConfigError naming the command where one still does."""
     for wait in (0.05, 0.1, 0.2, 0.4, None):
-        if git_output(root, "config", "--local", *args) is not None:
+        if read_git("config", "--local", *args, cwd=root) is not None:
             return True
         if turned_aside(root, *scope) is None:
             return False
@@ -277,8 +231,8 @@ def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> b
 def hooks_path_source(root: str | Path) -> tuple[str, str]:
     """The scope and origin of the core.hooksPath git reads in root;
     both empty where another run has just unset it."""
-    found = git_output(
-        root, "config", "--show-scope", "--show-origin", "-z", "--get", "core.hooksPath"
+    found = read_git(
+        "config", "--show-scope", "--show-origin", "-z", "--get", "core.hooksPath", cwd=root
     )
     scope, origin = (found or "\0").split("\0")[:2]
     return scope, origin
