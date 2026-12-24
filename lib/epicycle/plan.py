@@ -662,7 +662,7 @@ def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: 
     base = tracking.base_ref(primary, name, pull.base)
     found = [
         commit
-        for held, commit, _ in tracking.task_commits(primary, base, pull.head, pull.sha)
+        for held, commit, _ in tracking.task_commits(ws, name, base, pull.head, pull.sha)
         if held == task
     ]
     if not found:

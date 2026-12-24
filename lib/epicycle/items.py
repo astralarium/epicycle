@@ -19,7 +19,6 @@ from epicycle.git import Failure as GitFailure
 from epicycle.git import git
 from epicycle.git import has_ref
 from epicycle.git import merge_tree
-from epicycle.git import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -804,15 +803,21 @@ def other_pulls(session: provider.Session, pull: provider.Details) -> list[provi
     )
 
 
-def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
-    """The primary checkout of pull's repo; None outside a workspace."""
+def placed(pull: provider.Details, cwd: str | Path) -> tuple[layout.Workspace, str] | None:
+    """(the workspace holding cwd, its name of pull's repo); None outside a workspace."""
     from epicycle import review
 
     root = layout.find_workspace(Path(cwd))
     if root is None:
         return None
     ws = config.load_workspace(root)
-    return layout.path(ws, review.repo_of(ws, pull.repo))
+    return ws, review.repo_of(ws, pull.repo)
+
+
+def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
+    """The primary checkout of pull's repo; None outside a workspace."""
+    held = placed(pull, cwd)
+    return layout.path(*held) if held else None
 
 
 def has_commit(primary: Path, ref: str) -> bool:
@@ -861,10 +866,14 @@ def holders(
     from epicycle import worktree
 
     others = other_pulls(session, pull)
-    primary = primary_of(pull, cwd)
-    if not others or primary is None:
+    held = placed(pull, cwd)
+    if not others or held is None:
         return []
+    ws, repo = held
+    primary = layout.path(ws, repo)
     default = session.default_branch(pull.repo)
+    sides = [pull.sha, *(other.sha for other in others), f"refs/remotes/origin/{default}"]
+    squashes = worktree.counted_squashes(ws, repo, *sides)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
         if not has_commit(primary, found.sha):
@@ -873,7 +882,7 @@ def holders(
         base = f"refs/remotes/origin/{found.base}"
         if own and has_ref(primary, base):
             args = ["--first-parent", *args, f"^{base}"]
-        return set(git("rev-list", *args, cwd=primary).split())
+        return set(git("rev-list", *args, cwd=primary, env=env).split())
 
     def holds(one: provider.Details, other: provider.Details) -> bool:
         stacked = one.base != default and one.base == other.head
@@ -891,7 +900,8 @@ def holders(
             return False
         return pull.number > other.number or not holds(other, pull)
 
-    return [other for other in others if waits_for(other)]
+    with worktree.replacing(primary, squashes) as env:
+        return [other for other in others if waits_for(other)]
 
 
 def awaited(body_text: str) -> list[int]:
@@ -1045,16 +1055,18 @@ def ready(
         again = shlex.join(
             ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
         )
-        primary = primary_of(details, cwd)
-        if primary is not None:
+        held_in = placed(details, cwd)
+        if held_in is not None:
+            from epicycle import worktree
+
             try:
-                git("fetch", "-q", "origin", cwd=primary)
+                git("fetch", "-q", "origin", cwd=layout.path(*held_in))
             except GitFailure as error:
                 raise Failure(
                     f"{details.reference} stays as it is: {' '.join(str(error).split())}; "
                     f"run `{again}` again once origin answers"
                 ) from None
-            if stale_base(primary, details.sha, details.base, details.base_sha):
+            if worktree.stale(*held_in, details):
                 # epc sync sets the base of a PR with a feature worktree only.
                 add = (
                     ""

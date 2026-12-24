@@ -42,6 +42,10 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
+# (A list of merged PRs' first URL, the branch's commit) -> (its entries read, the next page's
+# URL or None): each page is read once a command until a fetch moves the branch,
+# a plan of epc next starting afresh.
+MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
@@ -2283,6 +2287,20 @@ class Session:
             (pull for pull in found if not pull.fork and pull.head == branch),
             key=lambda pull: pull.number,
         )
+
+    def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
+        """The merged PRs into branch, fetched at the commit tip,
+        updated at since or later (MERGED)."""
+        first = self.host.merged_pulls_url(repo, branch)
+        entries, url = MERGED.get((first, tip), ([], first))
+        # The newest updated come first.
+        while url and (not entries or entries[-1].get("updated_at", "") >= since):
+            data, url = self.get(url, repo=repo)
+            entries = entries + data
+            MERGED[first, tip] = entries, url
+        recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
+        found = (self.host.pull_details(repo, entry) for entry in recent)
+        return [pull for pull in found if pull.state == "merged"]
 
     def open_pulls(self, repo: str) -> list[Details]:
         return [

@@ -19,8 +19,9 @@ class Failure(Exception):
     """The message is the user-facing reason; the command exits 1."""
 
 
-def git(*args: str, cwd: str | Path) -> str:
+def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
     """git's stdout; a failing git raises Failure with its stderr.
+    env: variables added to git's environment.
     An interrupt waits for git, which clears a half-made worktree before it ends."""
     run = subprocess.Popen(
         ["git", *config.bare_args(cwd), *args],
@@ -28,7 +29,7 @@ def git(*args: str, cwd: str | Path) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=config.project_env(),
+        env=dict(config.project_env(), **(env or {})),
     )
     try:
         out, err = run.communicate()
@@ -85,7 +86,14 @@ def has_ref(primary: str | Path, ref: str) -> bool:
     )
 
 
-def stale_base(primary: str | Path, head: str, base: str, recorded: str) -> bool:
+def stale_base(
+    primary: str | Path,
+    head: str,
+    base: str,
+    recorded: str,
+    *,
+    env: dict[str, str] | None = None,
+) -> bool:
     """Whether head's merge base with origin's base differs from its merge base with recorded,
     the base commit the host holds for a PR.
     False where the primary lacks a commit."""
@@ -96,7 +104,7 @@ def stale_base(primary: str | Path, head: str, base: str, recorded: str) -> bool
             cwd=primary,
             capture_output=True,
             text=True,
-            env=config.project_env(),
+            env=dict(config.project_env(), **(env or {})),
         )
         if run.returncode != 0:
             return False
@@ -117,12 +125,18 @@ def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
     return found, f"refs/remotes/origin/{found}"
 
 
-def merge_tree(primary: str | Path, ours: str, theirs: str) -> tuple[str, list[str]]:
+def merge_tree(
+    primary: str | Path, ours: str, theirs: str, *, env: dict[str, str] | None = None
+) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs]
     run = subprocess.run(
-        ["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env()
+        ["git", *args],
+        cwd=primary,
+        capture_output=True,
+        text=True,
+        env=dict(config.project_env(), **(env or {})),
     )
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
@@ -131,7 +145,12 @@ def merge_tree(primary: str | Path, ours: str, theirs: str) -> tuple[str, list[s
     return tree, list(dict.fromkeys(name for name in names if name)) if run.returncode else []
 
 
-def steps_clean(primary: str | Path, head: str, steps: list[tuple[str, str | None]]) -> list[str]:
+def steps_clean(
+    primary: str | Path,
+    head: str,
+    steps: list[tuple[str, str | None]],
+    env: dict[str, str] | None = None,
+) -> list[str]:
     """The paths the first conflicting step conflicts in, none for a clean list.
     steps: (commit, strategy) pairs, strategy OURS or None, merged in order.
     Each step merges into a commit object of the steps before it;
@@ -141,7 +160,7 @@ def steps_clean(primary: str | Path, head: str, steps: list[tuple[str, str | Non
         if strategy == OURS:
             tree = git("rev-parse", f"{current}^{{tree}}", cwd=primary)
         else:
-            tree, paths = merge_tree(primary, current, theirs)
+            tree, paths = merge_tree(primary, current, theirs, env=env)
             if paths:
                 return paths
         if at == len(steps) - 1:

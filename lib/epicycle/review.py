@@ -610,7 +610,10 @@ def epic_spans(
         for pull in pulls:
             present = pull.sha and has_ref(primary, f"{pull.sha}^{{commit}}")
             reached = present and worktree.is_ancestor(primary, pull.sha, ref)
-            if present and not reached and pull.base != name:
+            squash = pull.merge_commit_sha
+            if reached or not worktree.squash_parent(primary, squash, [ref]):
+                squash = None
+            if present and not (reached or squash) and pull.base != name:
                 raise Failure(
                     f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
                     f"origin/{name}: it merged into {pull.base}; bring {pull.base} into {name} through its "
@@ -618,21 +621,25 @@ def epic_spans(
                     f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>`; once "
                     f"{pull.base} is in origin/{name}, run `epc sync`"
                 )
-            if not reached:
+            if not (reached or squash):
                 raise Failure(
                     f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
                     f"origin/{name}; run `epc sync`"
                 )
             found = git(
-                "rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary
+                "rev-list",
+                "--first-parent",
+                "--ancestry-path",
+                f"{squash or pull.sha}..{ref}",
+                cwd=primary,
             ).split()
-            if found:
-                merges.append(
-                    (
-                        int(git("rev-list", "--count", "--first-parent", found[-1], cwd=primary)),
-                        found[-1],
-                    )
-                )
+            merge = found[-1] if found else None
+            # A squash commit on the first-parent line is itself the PR's merge.
+            if squash and (not merge or rev(primary, f"{merge}^1") == squash):
+                merge = squash
+            if merge:
+                count = int(git("rev-list", "--count", "--first-parent", merge, cwd=primary))
+                merges.append((count, merge))
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
@@ -1184,11 +1191,13 @@ def ruling_fix(item: str, number: int) -> str:
     )
 
 
-def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
+def clean_merge(
+    primary: Path, commit: str, parents: Sequence[str], env: dict[str, str] | None = None
+) -> bool:
     """Whether the tree of commit is the one git merges parents to, cleanly.
     A git error raises Failure (git.merge_tree)."""
     try:
-        tree, paths = merge_tree(primary, *parents)
+        tree, paths = merge_tree(primary, *parents, env=env)
     except GitFailure as error:
         raise Failure(str(error)) from None
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
@@ -1271,7 +1280,7 @@ def unreviewed(
         if len(parents) == 2:
             if base is None or not worktree.is_ancestor(primary, parents[1], base):
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
-            elif not clean_merge(primary, commit, parents):
+            elif not replayed(ws, pull, primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
             why = finished_task(ws, pull, named[0], primary, commit, parents[0])
@@ -1280,6 +1289,19 @@ def unreviewed(
         else:
             out.append(f"{short(commit)} (neither a task commit nor a merge of {pull.base})")
     return out
+
+
+def replayed(
+    ws: layout.Workspace,
+    pull: provider.Details,
+    primary: Path,
+    commit: str,
+    parents: Sequence[str],
+) -> bool:
+    """Whether the merge commit holds what epc worktree merge makes of its parents, cleanly."""
+    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
+    with worktree.replacing(primary, squashes) as env:
+        return clean_merge(primary, commit, parents, env)
 
 
 def feature_rounds(session: provider.Session, pull: provider.Details) -> list[dict[str, Any]]:
@@ -1465,6 +1487,11 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             else f"on no head of {pull.head}"
         )
         held.append(f"check.pr passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`")
+    if lacked := worktree.lacked_squashes(ws, repo, pull):
+        held.append(
+            f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, the squash commit "
+            f"of a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
+        )
     rounds = feature_rounds(session, pull)
     if not rounds:
         return held + [

@@ -22,7 +22,6 @@ from . import worktree
 from .git import Failure
 from .git import git
 from .git import has_ref
-from .git import stale_base
 from .git import steps_clean
 
 if TYPE_CHECKING:
@@ -95,6 +94,7 @@ class Feature:
         session: provider.Session,
         tasks: list[layout.Place],
     ) -> None:
+        self.ws = ws
         self.repo, self.own, self.branch, self.root, self.session, self.tasks = (
             repo,
             own,
@@ -117,13 +117,13 @@ class Feature:
     def ready(self) -> bool:
         return self.pull is not None and self.pull.state == READY
 
-    def base_stale(self) -> bool:
-        """Whether this workspace owns the feature and its PR's recorded base is stale."""
-        return (
-            self.owned
-            and self.pull is not None
-            and stale_base(self.primary, self.pull.sha, self.pull.base, self.pull.base_sha)
-        )
+    def base_stale(self, command: str = "epc next") -> bool:
+        """Whether this workspace owns the feature and its PR's recorded base is stale.
+        Raises Unread, naming command as the rerun."""
+        if not self.owned or self.pull is None:
+            return False
+        with unread(self.session.host, command):
+            return worktree.stale(self.ws, self.repo, self.pull)
 
     def merging(self) -> bool:
         return any(place.task == worktree.MERGE_TASK for place in self.tasks)
@@ -366,16 +366,16 @@ def moves(
             continue
         if worktree.is_ancestor(primary, pull.sha, ref):
             heads.append((name, pull.head, ref))
-    return [
-        Move(
-            name,
-            argument,
-            git("rev-parse", ref, cwd=primary),
-            steps_clean(primary, local, worktree.merge_steps(ref)),
-        )
-        for name, argument, ref in heads
-        if git("rev-list", "-1", ref, "--not", local, cwd=primary)
-    ]
+    found = []
+    for name, argument, ref in heads:
+        with unread(feature.session.host):
+            squashes = worktree.counted_squashes(ws, feature.repo, local, ref)
+        with worktree.replacing(primary, squashes) as env:
+            if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
+                continue
+            paths = steps_clean(primary, local, worktree.merge_steps(ref), env)
+        found.append(Move(name, argument, git("rev-parse", ref, cwd=primary), paths))
+    return found
 
 
 def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
@@ -394,10 +394,20 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
     return drafts[0].key == feature.opened_pull.key
 
 
-def takes_clean(feature: Feature, epics: list[Epic]) -> bool:
+def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
+    """Whether a waiting PR's feature takes its base before the mark:
+    its head lacks a squash commit of the base, and it holds no other open PR."""
+    session, pull = feature.session, feature.opened_pull
+    with unread(session.host):
+        return bool(worktree.lacked_squashes(ws, feature.repo, pull)) and not items.holders(
+            session, pull, ws.root
+        )
+
+
+def takes_clean(feature: Feature, epics: list[Epic], due: bool = False) -> bool:
     """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
-    no finish is under way, and it is at its start (no PR, no task branch)
-    or its draft PR is next to merge."""
+    no finish is under way, and it is at its start (no PR, no task branch),
+    its draft PR is next to merge, or due, as takes_base judges."""
     root = feature.root
     if git("branch", "--show-current", cwd=root) != feature.branch or git(
         "status", "--porcelain", cwd=root
@@ -406,7 +416,7 @@ def takes_clean(feature: Feature, epics: list[Epic]) -> bool:
     if any(place.root and worktree.is_detached(place.root) for place in feature.tasks):
         return False
     if feature.pull is not None:
-        return next_to_merge(feature, epics)
+        return due or next_to_merge(feature, epics)
     return not git(
         "for-each-ref",
         "--format=%(refname)",
@@ -513,8 +523,10 @@ def merges(
     epics: list[Epic],
     ready: list[provider.Details],
     left: Container[str] = (),
+    due: bool = False,
 ) -> list[Step]:
-    """The merge steps of a feature whose PR is a draft or which has none."""
+    """The merge steps of a feature whose PR is a draft or which has none.
+    due: as for takes_clean."""
     if feature.merging():
         return [
             Step(
@@ -541,7 +553,7 @@ def merges(
     ]
     # Only the base's commits move clean; a ready PR's head moves where it conflicts.
     clean = [move for move in found if not move.paths and move.argument is None] if not out else []
-    if clean and takes_clean(feature, epics):
+    if clean and takes_clean(feature, epics, due):
         out += [
             Step(
                 CLEAN,
@@ -564,6 +576,7 @@ def due(
     unpassed is broken's.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
+    provider.MERGED.clear()
     try:
         return plan(ws, [] if unpassed is None else unpassed)
     except provider.HostError as error:
@@ -645,18 +658,23 @@ def plan(
             steps += found
             if found:
                 named.add(feature.opened_pull.head)
-    # A waiting PR with no refusal takes no clean move, which would change the checked head.
-    kept = set()
+    # A waiting PR with no refusal takes no clean move, which would change the checked head,
+    # save the one that takes a squashed parent's commits from its base.
+    kept, behind = set(), set()
     for feature in waiting:
         current = feature.repo not in todo.fetch and not feature.base_stale()
+        if current and takes_base(ws, feature):
+            behind.add(feature.branch + feature.repo)
+            continue
         found = waits(ws, feature) if current else []
         steps += found
         if not any(step.judgement for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready():
-            found = merges(ws, feature, epics, ready[feature.branch + feature.repo], named)
-            if feature.branch + feature.repo in kept:
+            key = feature.branch + feature.repo
+            found = merges(ws, feature, epics, ready[key], named, key in behind)
+            if key in kept:
                 found = [step for step in found if step.number != CLEAN]
             steps += found
     if any(step.number == DRAFT for step in steps):

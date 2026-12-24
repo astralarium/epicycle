@@ -443,6 +443,43 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(self.spans(data), [((before, head),)])
         self.assertIn("### Epic review", comment["body"])
 
+    def squashed(self, number: int, pull: int) -> tuple[str, str]:
+        """A feature squash-merged into main, its head unfetched.
+        Returns (main's commit before the squash, the squash)."""
+        self.host.issue(
+            REPO,
+            number,
+            "alice",
+            title=f"`feat/s{number}`: a feature",
+            body=FEATURE,
+            state="closed",
+        )
+        before = self.head("main")
+        squash = self.commit(self.primary, f"feat: squash (#{pull})", name=f"{number}.txt")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        self.host.pull(
+            REPO,
+            pull,
+            "alice",
+            head=f"feat/s{number}",
+            merged=True,
+            body=f"- Closes #{number}",
+            sha="ab" * 20,
+            merge_commit=squash,
+        )
+        return before, squash
+
+    def test_epc_review_record_of_an_epic_merged_both_ways_starts_before_the_earliest_merge(
+        self,
+    ) -> None:
+        before, _ = self.squashed(14, 15)
+        self.epic()
+        self.squashed(16, 17)
+        self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 12), (REPO, 16))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
     def test_epc_review_record_of_an_epic_reads_a_merged_patch_its_features_list_holds_as_finished(
         self,
     ) -> None:

@@ -3476,7 +3476,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
             "task/feat/x/merge holds no merge of main on the head of feat/x; run "
-            f"`git -C {checkout} reset -q --hard feat/x",
+            "`epc worktree merge --abort feat/x`, then `epc worktree merge feat/x main`",
             stderr,
         )
         self.assertEqual(self.head("HEAD", feature), head)
@@ -3578,7 +3578,8 @@ class MergeTest(WorktreeTestCase):
     def test_epc_worktree_merge_of_a_feature_whose_prs_the_host_leaves_unread_warns_once_and_merges(
         self,
     ) -> None:
-        feature, head, main = self.moved_main()
+        ws, feature = self.feature()
+        head, main = self.head("HEAD", feature), self.push_commit("app")
         host = self.hosted(self.ws)
         host.deny("/repos/example/app/pulls", 503, "unavailable")
         out = self.merge("feat/x").stdout
@@ -3624,10 +3625,9 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
             "task/feat/x/merge holds no merge of main on the head of feat/x; run "
-            f"`git -C {checkout} reset -q --hard feat/x && git -C {checkout} -c merge.conflictStyle=zdiff3 merge --no-ff -m ",
+            "`epc worktree merge --abort feat/x`, then `epc worktree merge feat/x main`",
             stderr,
         )
-        self.assertIn(f" {main}`, then `epc worktree merge --continue feat/x`", stderr)
         self.assertEqual(self.head("HEAD", feature), head)
 
     def stacked(self, merged_into: str = "feat/mid") -> tuple[Path, str, str, HostStub]:
@@ -3889,10 +3889,10 @@ class MergeTest(WorktreeTestCase):
         self.assertEqual(len(stderr.splitlines()), 1, stderr)
         self.assertIn("origin/feat/x moved: ", stderr)
         self.assertIn(
-            f"; the merge stays in {checkout}: run `git -C {checkout} reset -q --hard feat/x && ",
+            f"; the merge stays in {checkout}: run `epc worktree merge --abort feat/x`, then "
+            "`epc worktree merge feat/x main`",
             stderr,
         )
-        self.assertIn("`, then `epc worktree merge --continue feat/x`", stderr)
         self.assertTrue(checkout.is_dir())
         self.assertEqual(
             self.head("feat/x", ws / "main" / "app"),
@@ -3935,7 +3935,7 @@ class MergeTest(WorktreeTestCase):
             "feat/x` again",
             stderr,
         )
-        self.assertNotIn("reset -q --hard", stderr)
+        self.assertNotIn("--abort", stderr)
         self.assertEqual(self.head("HEAD", feature), head)
 
     def test_epc_worktree_merge_whose_feature_worktree_blocks_the_fast_forward_after_the_push_names_the_cause_and_finishes_on_continue(
@@ -3978,7 +3978,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
             "task/feat/x/merge holds no merge of main on the head of feat/x; run "
-            f"`git -C {checkout} reset -q --hard feat/x && ",
+            "`epc worktree merge --abort feat/x`, then `epc worktree merge feat/x main`",
             stderr,
         )
         self.assertNotIn("already", stderr)
@@ -3997,12 +3997,366 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
             "task/feat/x/merge holds no merge of main on the head of feat/x; run "
-            f"`git -C {checkout} reset -q --hard feat/x && ",
+            "`epc worktree merge --abort feat/x`, then `epc worktree merge feat/x main`",
             stderr,
         )
-        self.assertIn("`, then `epc worktree merge --continue feat/x`", stderr)
         self.assertEqual(self.head("HEAD", feature), moved)
         self.assertTrue(checkout.is_dir())
+
+
+class SquashTest(WorktreeTestCase):
+    """A base that squash-merged a parent: the merged PRs of a host stub, origin a bare repo."""
+
+    LINES = "one\ntwo\nthree\nfour\nfive\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("app")
+        self.main = self.ws / "main" / "app"
+        self.bare = self.dir / "app.git"
+        self.other = self.scratch()
+        self.write(self.other, "lines.txt", self.LINES)
+        git("push", "-q", "origin", "main", cwd=self.other)
+        git("pull", "-q", "origin", "main", cwd=self.main)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.host.repo("example/app")
+        self.env = dict(self.env, **self.host.env())
+
+    def write(self, checkout: Path, name: str, text: str) -> str:
+        (checkout / name).write_text(text)
+        git("add", "-A", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: write {name}", cwd=checkout)
+        return self.head("HEAD", checkout)
+
+    def line(self, checkout: Path, old: str, new: str) -> str:
+        text = (checkout / "lines.txt").read_text()
+        return self.write(checkout, "lines.txt", text.replace(f"{old}\n", f"{new}\n"))
+
+    def branch(self, name: str, start: str = "main") -> Path:
+        """A clone holding the new branch name from origin's start, pushed."""
+        clone = self.scratch()
+        git("checkout", "-q", "-b", name, f"origin/{start}", cwd=clone)
+        git("push", "-q", "origin", name, cwd=clone)
+        return clone
+
+    def pushed(self, clone: Path) -> None:
+        git("push", "-q", "origin", "HEAD", cwd=clone)
+
+    def taken(self, name: str) -> Path:
+        """The feature worktree of the branch name, origin's where it holds one."""
+        on_origin = git("branch", "--list", name, cwd=self.bare)
+        self.epc("worktree", "add", name, *(["--take"] if on_origin else []), cwd=self.ws)
+        return self.ws / name / "app"
+
+    def squash(self, number: int, clone: Path, fork: bool = False) -> str:
+        """Squash-merges the head of clone into main as PR number; returns the squash commit."""
+        head, name = self.head("HEAD", clone), git("branch", "--show-current", cwd=clone)
+        git("push", "-q", "origin", f"HEAD:refs/pull/{number}/head", cwd=clone)
+        lander = self.scratch()
+        git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=lander)
+        git("merge", "-q", "--squash", "FETCH_HEAD", cwd=lander)
+        git(
+            "-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: land (#{number})", cwd=lander
+        )
+        git("push", "-q", "origin", "main", cwd=lander)
+        squash = self.head("HEAD", lander)
+        self.merged_pull(number, name, head, squash, head_repo="bob/app" if fork else None)
+        return squash
+
+    def merged_pull(
+        self, number: int, name: str, head: str, commit: str, head_repo: str | None = None
+    ) -> None:
+        self.host.pull(
+            "example/app",
+            number,
+            "alice",
+            head=name,
+            head_repo=head_repo,
+            merged=True,
+            sha=head,
+            merge_commit=commit,
+        )
+        self.host.stamp("example/app", number, "2999-01-01T00:00:00Z")
+
+    def on_main(self, old: str, new: str) -> str:
+        clone = self.scratch()
+        self.line(clone, old, new)
+        self.pushed(clone)
+        return self.head("HEAD", clone)
+
+    def merge(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        result = self.epc("worktree", "merge", *args, cwd=self.ws, check=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
+        self.assertEqual(git("for-each-ref", "refs/epicycle", "refs/replace", cwd=self.main), "")
+        return result
+
+    def lines(self, checkout: Path) -> list[str]:
+        return (checkout / "lines.txt").read_text().split()
+
+    def changed(self, checkout: Path) -> list[str]:
+        """The files the feature's PR shows."""
+        git("fetch", "-q", "origin", cwd=checkout)
+        return git("diff", "--name-only", "origin/main...HEAD", cwd=checkout).split()
+
+    def stacked(self) -> tuple[Path, Path]:
+        """Returns (the parent's clone, the child's worktree): the parent changes line one,
+        the child holds that change and its own file."""
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "parent")
+        self.pushed(parent)
+        child = self.branch("feat/x", "feat/parent")
+        self.write(child, "child.txt", "child\n")
+        self.pushed(child)
+        return parent, self.taken("feat/x")
+
+    def test_a_child_takes_its_squashed_parent_in_one_merge_keeping_mains_later_change(
+        self,
+    ) -> None:
+        parent, child = self.stacked()
+        head = self.head("HEAD", child)
+        # A commit of the PR that the child never fetched, then main undoes the parent's line.
+        fork = self.scratch()
+        git("checkout", "-q", "feat/parent", cwd=fork)
+        later = self.line(fork, "parent", "later")
+        self.squash(7, fork, fork=True)
+        main = self.on_main("later", "one")
+        self.merge("feat/x")
+        self.assertEqual(git("cat-file", "-t", later, cwd=self.main), "commit")
+        self.assertEqual(
+            git("rev-list", "--parents", "-n", "1", "HEAD", cwd=child).split()[1:], [head, main]
+        )
+        self.assertEqual(self.lines(child)[0], "one")
+        self.assertEqual(self.changed(child), ["child.txt"])
+
+    def test_a_command_sees_a_squash_merge_fetched_after_its_first_read(self) -> None:
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "parent")
+        self.pushed(parent)
+        git("fetch", "-q", "origin", cwd=self.main)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            ws = config.load_workspace(self.ws)
+            sides = ("origin/feat/parent", "origin/main")
+            self.assertEqual(worktree.counted_squashes(ws, "app", *sides), [])
+            squash = self.squash(7, parent)
+            git("fetch", "-q", "origin", cwd=self.main)
+            found = worktree.counted_squashes(ws, "app", *sides)
+        self.assertEqual([commit for commit, _, _ in found], [squash])
+
+    def test_the_merge_keeps_mains_change_wherever_the_squash_commit_comes_from(self) -> None:
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "parent")
+        self.pushed(parent)
+        with self.subTest("a ready PR's head taken before its squash merge"):
+            child = self.taken("feat/early")
+            self.write(child, "early.txt", "early\n")
+            git("merge", "-q", "--no-ff", "--no-edit", "origin/feat/parent", cwd=child)
+            self.pushed(child)
+            stacked = self.branch("feat/y", "feat/parent")
+            self.write(stacked, "y.txt", "y\n")
+            self.pushed(stacked)
+            self.squash(7, parent)
+            self.on_main("parent", "one")
+            self.merge("feat/early")
+            self.assertEqual(self.lines(child)[0], "one")
+        with self.subTest("another feature brings the squash commit"):
+            through = self.branch("feat/through")
+            self.pushed(through)
+            child = self.taken("feat/y")
+            self.merge("feat/y", "feat/through")
+            self.assertEqual(self.lines(child)[0], "one")
+        with self.subTest("the feature holds the squash commit, the base the parent's commits"):
+            child = self.taken("feat/after")
+            self.write(child, "after.txt", "after\n")
+            sibling = self.branch("feat/z", "feat/parent")
+            self.write(sibling, "z.txt", "z\n")
+            self.pushed(sibling)
+            self.merge("feat/after", "feat/z")
+            self.assertEqual(self.lines(child)[0], "one")
+
+    def test_two_features_that_took_main_merge_without_a_conflict(self) -> None:
+        parent, child = self.stacked()
+        sibling = self.branch("feat/s", "feat/parent")
+        self.write(sibling, "s.txt", "s\n")
+        self.pushed(sibling)
+        self.squash(7, parent)
+        self.on_main("five", "main")
+        self.taken("feat/s")
+        self.merge("feat/x")
+        self.merge("feat/s")
+        self.line(child, "parent", "child")
+        self.merge("feat/x", "feat/s")
+        self.assertEqual(self.lines(child)[0], "child")
+        self.assertTrue((child / "s.txt").is_file())
+
+    def test_a_conflict_stops_the_merge_once_abort_drops_it_and_continue_finishes_it(self) -> None:
+        parent, child = self.stacked()
+        self.squash(7, parent)
+        self.on_main("parent", "main")
+        self.line(child, "parent", "child")
+        head = self.head("HEAD", child)
+        checkout = self.ws / ".tasks" / "feat/x" / "merge" / "app"
+        self.assertIn("conflicts in lines.txt", self.merge("feat/x", ok=False).stderr)
+        self.merge("--abort", "feat/x")
+        self.assertEqual(self.head("HEAD", child), head)
+        self.assertFalse(checkout.exists())
+        self.merge("feat/x", ok=False)
+        self.write(checkout, "lines.txt", self.LINES.replace("one", "both"))
+        self.merge("--continue", "feat/x")
+        self.assertEqual(self.lines(child)[0], "both")
+        self.assertEqual(self.changed(child), ["child.txt", "lines.txt"])
+
+    def test_a_merge_whose_base_holds_unread_merged_prs_refuses_leaving_the_feature(self) -> None:
+        parent, child = self.stacked()
+        self.squash(7, parent)
+        head = self.head("HEAD", child)
+        self.host.deny("/repos/example/app/pulls", 503, "unavailable")
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertIn("the merged PRs of app went unread", stderr)
+        self.assertIn("run `epc worktree merge feat/x --repo app` again", stderr)
+        self.assertEqual(self.head("HEAD", child), head)
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_a_parent_merged_by_a_merge_commit_gives_a_plain_merge(self) -> None:
+        parent, child = self.stacked()
+        head = self.head("HEAD", parent)
+        lander = self.scratch()
+        git("merge", "-q", "--no-ff", "--no-edit", "origin/feat/parent", cwd=lander)
+        self.pushed(lander)
+        self.merged_pull(7, "feat/parent", head, self.head("HEAD", lander))
+        main = self.on_main("parent", "main")
+        self.merge("feat/x")
+        self.assertEqual(self.lines(child)[0], "main")
+        self.assertEqual(self.head("HEAD^2", child), main)
+
+    def test_epc_sync_removes_a_squash_merged_feature_and_keeps_one_holding_a_later_commit(
+        self,
+    ) -> None:
+        done, further = self.taken("feat/done"), self.taken("feat/further")
+        for number, checkout in enumerate((done, further), 7):
+            self.write(checkout, f"{number}.txt", "work\n")
+            git("push", "-q", "-u", "origin", f"feat/{checkout.parent.name}", cwd=checkout)
+            self.squash(number, checkout)
+        self.write(further, "later.txt", "later\n")
+        self.epc("sync", cwd=self.ws, check=False)
+        self.assertFalse(done.exists())
+        self.assertTrue(further.exists())
+        self.assertEqual(
+            self.branches(self.ws),
+            ["feat/further", "main"],
+        )
+
+    def test_epc_sync_and_worktree_remove_keep_a_branch_while_the_merged_prs_go_unread(
+        self,
+    ) -> None:
+        done = self.taken("feat/done")
+        self.write(done, "done.txt", "work\n")
+        git("push", "-q", "-u", "origin", "feat/done", cwd=done)
+        self.host.deny("/repos/example/app/pulls", 503, "unavailable")
+        self.epc("sync", cwd=self.ws, check=False)
+        stderr = self.refused("feat/done", cwd=self.ws, action="remove")
+        self.assertIn("the merged PRs unread", stderr)
+        self.assertIn("run `epc worktree remove feat/done` again", stderr)
+        self.assertIn("feat/done", self.branches(self.ws))
+        self.assertTrue(done.is_dir())
+
+    def test_a_merge_refuses_where_git_reads_no_replacement(self) -> None:
+        parent, child = self.stacked()
+        self.squash(7, parent)
+        self.on_main("parent", "main")
+        head = self.head("HEAD", child)
+        git("config", "core.useReplaceRefs", "false", cwd=self.main)
+        self.assertIn("core.useReplaceRefs", self.merge("feat/x", ok=False).stderr)
+        self.assertEqual(self.head("HEAD", child), head)
+
+    def test_a_patch_stacked_on_a_squash_merged_patch_finishes_its_own_work(self) -> None:
+        parent = self.taken("fix/p")
+        (parent / "p.txt").write_text("parent\n")
+        git("add", "-A", cwd=parent)
+        git(
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qm",
+            "fix: parent\n\nTask: app#0.1",
+            cwd=parent,
+        )
+        git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
+        self.epc("worktree", "add", "fix/c", "--base", "fix/p", cwd=self.ws)
+        self.epc("task", "start", "app#0.1", "fix/c", cwd=self.ws)
+        task = self.ws / ".tasks" / "fix/c" / "app-0.1" / "app"
+        self.commit(task, "c.txt")
+        self.squash(7, parent)
+        git("branch", "-qD", "fix/p", cwd=self.bare)
+        self.epc("sync", cwd=self.ws, check=False)
+        sections = self.dir / "sections.md"
+        sections.write_text("## Delivers\n\n- the child's work\n")
+        args = ["app#0.1", "fix/c", "-m", "fix: child", "--file", sections]
+        run = self.epc("task", "finish", *args, cwd=self.ws, check=False)
+        self.assertNotIn("already", run.stdout)
+        self.assertEqual(
+            git("show", "fix/c:c.txt", cwd=self.main), "c.txt", run.stdout + run.stderr
+        )
+
+    def test_epc_sync_names_no_parents_task_on_a_child(self) -> None:
+        for number, branch in ((18, "feat/parent"), (19, "feat/x")):
+            self.host.issue(
+                "example/app",
+                number,
+                "alice",
+                title=f"`{branch}`: a feature",
+                body=f"## Tasks\n\n- [ ] app#{number}.1 One: Planned",
+                state="closed" if number == 18 else "open",
+            )
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "parent")
+        git(
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "feat: parent\n\nTask: app#18.1",
+            cwd=parent,
+        )
+        self.pushed(parent)
+        child = self.branch("feat/x", "feat/parent")
+        self.write(child, "child.txt", "child\n")
+        self.pushed(child)
+        self.taken("feat/x")
+        self.squash(7, parent)
+        self.host.edit("example/app", 7, "2999-01-01T00:00:00Z", body="- Closes #18")
+        run = self.epc("sync", cwd=self.ws, check=False)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertIn("feat/x", run.stdout)
+        self.assertNotIn("app#18.1", run.stdout + run.stderr)
+
+    def test_a_merge_killed_after_its_replacements_are_written_finishes_when_run_again(
+        self,
+    ) -> None:
+        parent, child = self.stacked()
+        self.squash(7, parent)
+        self.on_main("parent", "main")
+        shim = self.dir / "shim" / "git"
+        shim.parent.mkdir()
+        # Kills epc's process as git starts the merge under replacements.
+        shim.write_text(
+            "#!/bin/sh\n"
+            'case "$GIT_REPLACE_REF_BASE $*" in "refs/epicycle/"*" merge -q "*) kill -9 $PPID; exit 1;; esac\n'
+            f'exec {shutil.which("git")} "$@"\n'
+        )
+        shim.chmod(0o755)
+        path, self.env = self.env, dict(self.env, PATH=f"{shim.parent}:{self.env['PATH']}")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.assertNotEqual(git("for-each-ref", "refs/epicycle", cwd=self.main), "")
+        self.env = path
+        self.merge("feat/x")
+        self.assertEqual(self.lines(child)[0], "main")
 
 
 class WorktreeCheckTest(WorktreeTestCase):
