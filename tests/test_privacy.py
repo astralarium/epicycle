@@ -48,20 +48,8 @@ TERMS = [
     ),
     ("AcmePortal", ["acme-portal", "ACME_PORTAL"], ["acme"]),
     ("@acme", ["to user@acme."], ["@acmes"]),
-]
-# (local path, texts that hold it, texts that leave it)
-PATHS = [
-    (
-        "/home/dev",
-        [
-            "/home/dev",
-            "at /home/dev.",
-            "HOME=/home/dev/x",
-            "file:///home/dev",
-            "cc -L/home/dev/lib",
-        ],
-        ["/home/devon", "/home/dev-2", "/home/dev.old", "tests/home/dev", "example.com/home/dev"],
-    ),
+    ("c#", ["in c#.", "C# code"], ["abc#"]),
+    ("/home/dev", ["HOME=/home/dev/x", "at /home/dev."], ["/home/devon"]),
 ]
 
 
@@ -74,27 +62,23 @@ class MatcherTest(unittest.TestCase):
                 with self.subTest(term=text, line=line):
                     self.assertEqual(privacy.holds(held, line), line in matched)
 
-    def test_a_local_path_matches_as_a_path_prefix(self) -> None:
-        for path, matched, left in PATHS:
-            for line in matched + left:
-                with self.subTest(line=line):
-                    self.assertEqual(privacy.holds(privacy.path_term(path), line), line in matched)
-
-    def test_a_path_fewer_than_two_folders_deep_is_no_term(self) -> None:
-        held = privacy.local_paths(Path("/"), Path("/nowhere"), Path("/nowhere/dev"))
-        self.assertIn("/nowhere/dev", [term.text for term in held])
-        self.assertNotIn("/nowhere", [term.text for term in held])
-
     def test_the_list_holds_a_term_a_line_with_comments_left_out(self) -> None:
+        cases: list[tuple[str, str, list[str]]] = [
+            ("a comment line", "# globex\n  # more\n\n--\n", []),
+            ("a comment after a term", "acme  # the client\ninitech\t#2\r\n", ["acme", "initech"]),
+            ("a term holding #", "c#\nf# # the language\n", ["c#", "f#"]),
+            ("a path", "/home/dev\n", ["/home/dev"]),
+            ("a byte order mark", "\ufeffacme\n", ["acme"]),
+        ]
         with tempfile.TemporaryDirectory() as folder:
             self.assertIsNone(privacy.listed(folder))
             (Path(folder) / ".epicycle").mkdir()
-            (Path(folder) / privacy.LIST).write_bytes(
-                b"\xef\xbb\xbfacme  # the client\n# globex\n\n--\ninitech\r\n"
-            )
-            held = privacy.listed(folder)
-            assert held is not None
-            self.assertEqual([term.text for term in held], ["acme", "initech"])
+            for name, text, terms in cases:
+                with self.subTest(name):
+                    (Path(folder) / privacy.LIST).write_bytes(text.encode())
+                    held = privacy.listed(folder)
+                    assert held is not None
+                    self.assertEqual([term.text for term in held], terms)
 
 
 class ScanTest(unittest.TestCase):
@@ -193,9 +177,9 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.scan(), [])
 
     def test_a_list_or_commits_that_fail_to_read_refuse(self) -> None:
-        self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"])[0])
+        self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0])
         self.list.write_bytes(b"\xff\n")
-        self.assertIn("cannot scan", privacy.refusals(self.repo, ["HEAD"])[0])
+        self.assertIn("cannot scan", privacy.refusals(self.repo, ["HEAD"], "fix")[0])
 
 
 if __name__ == "__main__":

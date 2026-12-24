@@ -212,7 +212,7 @@ v0.2.0's launcher holds one turn at a time per user and machine.
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` or a local path in a commit that neither `origin` nor `upstream` holds |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a commit that neither `origin` nor `upstream` holds |
 
 In the kit, each of the three checks verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,

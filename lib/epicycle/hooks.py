@@ -149,9 +149,12 @@ def pre_push(args: list[str], refs: str) -> int:
     refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
     if not refusals:
         tips = [f[1] for f in map(str.split, refs.splitlines()) if f and not ZERO.fullmatch(f[1])]
-        refusals = privacy.refusals(root, tips)
-        if refusals:
-            refusals.append("the user's override is `git push --no-verify`")
+        refusals = privacy.refusals(
+            root,
+            tips,
+            "rewrite that commit of your branch without the term, a later commit does not drop it",
+            "then push again; the user's override is `git push --no-verify`",
+        )
     for reason in refusals:
         print(f"{hook}: {reason}", file=sys.stderr)
     if refusals:

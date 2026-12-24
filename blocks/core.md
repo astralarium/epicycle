@@ -4,10 +4,11 @@ The project's record is on the code host: issues, PRs, commits and docs.
 It holds status, follow-ups, open questions, and each decision with its reason.
 Post a follow-up or a question when it comes up; a subagent puts it in its report.
 
-Two kinds of text stay out of the record:
+These stay out of the record:
 
-- This machine's setup, and names that must not appear in a repo: `<ws>/.notes/`, untracked.
-  `<ws>/.epicycle/private-terms` lists those names, one a line.
+- This machine's setup: `<ws>/.notes/`, untracked.
+- Names that must not appear in a repo: `<ws>/.epicycle/private-terms`, one a line.
+  The user keeps the list; ask them to add a name.
 - Logs, drafts, probes, research and plans: the session scratchpad.
   Research and plans end with a summary in the record.
 

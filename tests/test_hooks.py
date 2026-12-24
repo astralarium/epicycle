@@ -840,6 +840,12 @@ class HookTest(unittest.TestCase):
         self.assertIn("pre-push: the message of ", refused.stderr)
         self.assertIn("'acme'", refused.stderr)
         self.assertEqual(held(), before)
+        self.assertIn("rewrite that commit of your branch", refused.stderr)
+        git(
+            "commit", "-q", "--amend", "--allow-empty", "-m", "feat: add", cwd=outside, env=self.env
+        )
+        passed = push()
+        self.assertEqual(passed.returncode, 0, passed.stderr)
 
     def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_an_unknown_field(
         self,

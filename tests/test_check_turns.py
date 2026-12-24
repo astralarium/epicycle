@@ -234,10 +234,6 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.record = self.dir / "record"
         self.probe_script = self.dir / "probe.py"
         self.probe_script.write_text(PROBE)
-        # A check committed naming the interpreter, under the home folder, would refuse the push.
-        self.python = self.dir / "python"
-        self.python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B "$@"\n')
-        self.python.chmod(0o755)
         self.releases, self.processes = [], []
         self.addCleanup(self.stop_all)
 
@@ -260,7 +256,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
 
     def probe(self) -> str:
         return shlex.join(
-            [str(self.python), str(self.probe_script), str(self.record), str(self.check)]
+            [sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)]
         )
 
     def start(

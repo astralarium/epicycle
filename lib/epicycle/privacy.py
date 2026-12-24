@@ -27,7 +27,6 @@ CHUNK = 1 << 16
 class Term(NamedTuple):
     text: str
     pattern: re.Pattern[str]
-    path: bool
 
 
 def hump(text: str, at: int) -> bool:
@@ -46,12 +45,7 @@ def term(text: str) -> Term | None:
     if not words:
         return None
     joined = f"{SEPARATORS}?".join(map(re.escape, words))
-    return Term(text, re.compile(joined, re.IGNORECASE), False)
-
-
-def path_term(path: str) -> Term:
-    path = unicodedata.normalize("NFC", path)
-    return Term(path, re.compile(re.escape(path), re.IGNORECASE), True)
+    return Term(text, re.compile(joined, re.IGNORECASE))
 
 
 def edge(text: str, at: int) -> bool:
@@ -62,20 +56,11 @@ def edge(text: str, at: int) -> bool:
 
 
 def holds(term: Term, text: str) -> bool:
-    """A path matches as a path prefix: neither inside a longer name nor after one,
-    an option's flag such as -L aside."""
     match = term.pattern.search(text)
     while match:
-        start, end = match.span()
-        if not term.path:
-            if edge(text, start) and edge(text, end):
-                return True
-        elif not re.compile(r"[\w-]|\.[\w-]").match(text, end):
-            before = re.search(r"[\w.-]*\Z", text[:start])
-            assert before is not None
-            if not before[0] or before[0].startswith("-"):
-                return True
-        match = term.pattern.search(text, start + 1)
+        if edge(text, match.start()) and edge(text, match.end()):
+            return True
+        match = term.pattern.search(text, match.start() + 1)
     return False
 
 
@@ -85,19 +70,14 @@ def found(terms: Sequence[Term], text: str) -> list[Term]:
 
 
 def listed(root: str | Path) -> list[Term] | None:
-    """The terms of the list of the workspace at root; None where it holds no list."""
+    """The terms of the list of the workspace at root; None where it holds no list.
+    A # opens a comment at the start of a line or after a space."""
     try:
         text = (Path(root) / LIST).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return None
-    lines = (line.split("#", 1)[0].strip() for line in text.splitlines())
+    lines = (re.sub(r"(?<!\S)#.*", "", line).strip() for line in text.splitlines())
     return [held for held in map(term, lines) if held]
-
-
-def local_paths(*folders: Path) -> list[Term]:
-    """A term for each folder, as given and resolved, that lies two or more folders deep."""
-    paths = dict.fromkeys(path for folder in folders for path in (folder, folder.resolve()))
-    return [path_term(str(path)) for path in paths if len(path.parts) > 2]
 
 
 def holding(checkout: str | Path) -> Path | None:
@@ -105,13 +85,6 @@ def holding(checkout: str | Path) -> Path | None:
     gitdir = layout.gitdir_of(Path(checkout))
     found = gitdir and layout.find_workspace(layout.common_dir(gitdir))
     return found or layout.find_workspace(checkout)
-
-
-def terms(root: Path | None) -> list[Term]:
-    """The terms of the list of the workspace at root, and the local paths."""
-    if root is None:
-        return local_paths(Path.home())
-    return [*(listed(root) or []), *local_paths(root, Path.home())]
 
 
 def decoded(data: bytes) -> str:
@@ -218,7 +191,8 @@ def scan(
 ) -> list[str]:
     """One line for each private term in the commits of tips that origin, upstream and skipped lack.
     workspace: the root whose list holds the terms; None finds it from checkout."""
-    held = terms(workspace or holding(checkout))
+    root = workspace or holding(checkout)
+    held = (listed(root) if root else None) or []
     if not tips or not held:
         return []
     revisions = [*tips, "--not", "--remotes=origin", f"--remotes={config.UPSTREAM}", *skipped]
@@ -226,12 +200,9 @@ def scan(
 
     def keep(near: Sequence[Term], place: str, text: str) -> None:
         for term in found(near, text):
-            kind = "local path" if term.path else "private term"
             # The first line of a file that holds a term stands for the rest.
             key = (re.sub(r":\d+ in ", " in ", place), term.text)
-            out.setdefault(
-                key, f"{place} holds the {kind} {term.text!r}; take it out of that commit"
-            )
+            out.setdefault(key, f"{place} holds the private term {term.text!r}")
 
     # -z ends a path with a NUL, so the names are read whole, which lines_of would cut.
     names = log(
@@ -274,14 +245,21 @@ def scan(
 def refusals(
     checkout: str | Path,
     tips: Sequence[str],
+    fix: str,
+    then: str = "",
     skipped: Sequence[str] = (),
     workspace: Path | None = None,
 ) -> list[str]:
-    """scan's lines; a list or commits that fail to read give a line too."""
+    """scan's lines and after them one line, fix and then; [] where scan finds nothing.
+    A list or commits that fail to read give one line, ending in then."""
     try:
-        return scan(checkout, tips, skipped, workspace)
+        found = scan(checkout, tips, skipped, workspace)
     except (OSError, UnicodeError, layout.LayoutError) as error:
-        return [f"cannot scan for private terms: {error}; fix that, then push again"]
+        found, fix = [], f"cannot scan for private terms: {error}; fix that"
+    else:
+        if not found:
+            return []
+    return [*found, ", ".join(filter(None, [fix, then]))]
 
 
 def notice(root: str | Path) -> str:
@@ -289,5 +267,5 @@ def notice(root: str | Path) -> str:
     Raises OSError or UnicodeError where the list fails to read."""
     held = listed(root)
     if held is None:
-        return f"{LIST} is missing, so a push is scanned for only local paths"
+        return f"{LIST} is missing, so no push is scanned for private terms"
     return f"{LIST} holds {len(held)} private {'term' if len(held) == 1 else 'terms'}"
