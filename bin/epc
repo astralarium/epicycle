@@ -103,6 +103,7 @@ from epicycle import listing  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
+from epicycle.git import Failure as GitFailure  # noqa: E402
 
 
 def check(pr: bool) -> int:
@@ -333,7 +334,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         from epicycle import install
 
         return install.install(Path.cwd(), args.version, update=args.command == "update")
-    except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
+    except (Failure, GitFailure, launcher.Failure, layout.LayoutError) as error:
         refuse(label, error)
         return 1
 

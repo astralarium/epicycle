@@ -10,9 +10,7 @@ from typing import TYPE_CHECKING
 from typing import TextIO
 
 from . import body
-from . import branches
 from . import config
-from . import conflicts
 from . import epic
 from . import items
 from . import launcher
@@ -21,9 +19,11 @@ from . import provider
 from . import sync
 from . import tracking
 from . import worktree
-from .branches import has_ref
-from .workspace import Failure
-from .workspace import git
+from .git import Failure
+from .git import git
+from .git import has_ref
+from .git import stale_base
+from .git import steps_clean
 
 if TYPE_CHECKING:
     from collections.abc import Container
@@ -122,7 +122,7 @@ class Feature:
         return (
             self.owned
             and self.pull is not None
-            and branches.stale_base(self.primary, self.pull.sha, self.pull.base, self.pull.base_sha)
+            and stale_base(self.primary, self.pull.sha, self.pull.base, self.pull.base_sha)
         )
 
     def merging(self) -> bool:
@@ -370,7 +370,7 @@ def moves(
             name,
             argument,
             git("rev-parse", ref, cwd=primary),
-            conflicts.steps_clean(primary, local, worktree.merge_steps(ref)),
+            steps_clean(primary, local, worktree.merge_steps(ref)),
         )
         for name, argument, ref in heads
         if git("rev-list", "-1", ref, "--not", local, cwd=primary)

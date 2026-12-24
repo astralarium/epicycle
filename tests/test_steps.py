@@ -22,14 +22,14 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
-from epicycle import branches  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
-from epicycle import workspace  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
+from epicycle.git import stale_base  # noqa: E402
 
 CHECKED = "epc-checked"
 
@@ -326,7 +326,7 @@ class StaleBaseTest(StepsCase):
         )
         for name, tip, base_sha, stale in cases:
             with self.subTest(name):
-                self.assertEqual(branches.stale_base(self.primary, tip, "main", base_sha), stale)
+                self.assertEqual(stale_base(self.primary, tip, "main", base_sha), stale)
 
     def test_epc_next_names_epc_sync_for_a_stale_pr_base(self) -> None:
         self.stale()
@@ -850,7 +850,7 @@ class RefusalTest(StepsCase):
             mock.patch.dict(os.environ, {**ENV, **self.host.env()}),
             mock.patch.object(tracking, "feature_base", side_effect=error),
         ):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
         self.assertIn("went unread", str(raised.exception))
         self.assertEqual(len(str(raised.exception).splitlines()), 1)
@@ -886,7 +886,7 @@ class RefusalTest(StepsCase):
             ),
             mock.patch.object(sync, "ORIGIN_TIMEOUT", 1),
         ):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
         self.assertIn("origin of repo went unread", str(raised.exception))
 

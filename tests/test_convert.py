@@ -34,6 +34,7 @@ from test_epicycle import run
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
@@ -911,7 +912,7 @@ class ConvertTest(unittest.TestCase):
             mock.patch.object(workspace, "stage_version", return_value=None),
             mock.patch.object(workspace, "place", side_effect=KeyboardInterrupt),
         ):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 plan.run(None)
         self.assertEqual(str(raised.exception), "interrupted; moved none")
 
@@ -939,7 +940,7 @@ class ConvertTest(unittest.TestCase):
             mock.patch.object(workspace, "stage_version", return_value=None),
             mock.patch.object(workspace, "place", side_effect=signalled),
         ):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 plan.run(None)
         self.assertEqual(
             str(raised.exception),
@@ -976,7 +977,7 @@ class ConvertTest(unittest.TestCase):
             mock.patch.object(workspace, "stage_version", return_value=None),
             mock.patch.object(workspace, "place", side_effect=signalled),
         ):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 plan.run(None)
         primary = clone / "main" / "app"
         self.assertEqual(
@@ -1194,7 +1195,7 @@ class ConvertTest(unittest.TestCase):
                         try:
                             workspace.place(plan.moves, plan.strays, plan.linked)
                         except raised as error:
-                            if raised is workspace.Failure:
+                            if raised is Failure:
                                 self.assertTrue(
                                     str(error).startswith(
                                         "cannot move the checkouts, and moved none: "
@@ -1246,9 +1247,7 @@ class ConvertTest(unittest.TestCase):
         def interrupted() -> NoReturn:
             raise KeyboardInterrupt
 
-        self.rolls_back(
-            [(failing, workspace.Failure), (self.stopping(interrupted), KeyboardInterrupt)]
-        )
+        self.rolls_back([(failing, Failure), (self.stopping(interrupted), KeyboardInterrupt)])
 
     def test_a_sigterm_during_a_fold_leaves_the_bare_repo_and_its_worktrees_as_they_were(
         self,
@@ -1468,7 +1467,7 @@ class ConvertTest(unittest.TestCase):
             workspace.Move("lib", lib, folder / "main" / "lib"),
         ]
         with mock.patch.object(workspace.os, "rename", failing):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 workspace.move_checkouts(moves)
         self.assertEqual(
             str(raised.exception),
@@ -1516,7 +1515,7 @@ class ConvertTest(unittest.TestCase):
 
         parked = self.outside / ".app.epicycle-move"
         with mock.patch.object(workspace.os, "rename", failing):
-            with self.assertRaises(workspace.Failure) as raised:
+            with self.assertRaises(Failure) as raised:
                 workspace.move_checkouts([workspace.Move("app", app, app / "main" / "app")])
         self.assertEqual(
             str(raised.exception),

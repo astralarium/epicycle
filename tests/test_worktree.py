@@ -45,6 +45,7 @@ from epicycle import listing  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 # Runs KIT_TEST_STOP, a shell command a test sets, then logs the setup.
@@ -515,7 +516,7 @@ class UnfinishedTest(unittest.TestCase):
                 if said is None:
                     self.assertTrue(worktree.unfinished(folder, target))
                     continue
-                with self.assertRaises(workspace.Failure) as caught:
+                with self.assertRaises(Failure) as caught:
                     worktree.unfinished(folder, target)
                 self.assertIn(said, str(caught.exception))
         (admin / "locked").write_text(layout.PEER_LOCK)

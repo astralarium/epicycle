@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import shlex
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -17,12 +16,13 @@ from . import items
 from . import layout
 from . import membership
 from . import provider
-from .branches import default_base
-from .branches import has_ref
-from .branches import task_branch
+from .git import Failure
+from .git import branch_config
+from .git import default_base
+from .git import git
+from .git import has_ref
+from .git import task_branch
 from .layout import TASK
-from .workspace import Failure
-from .workspace import git
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -716,14 +716,7 @@ def default_of(issues: Issues, repo: str, primary: Path | None) -> str:
 
 
 def held_base(primary: Path, branch: str | None) -> str | None:
-    run = subprocess.run(
-        ["git", "config", "--get", f"branch.{branch}.{config.BASE_KEY}"],
-        cwd=primary,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    return run.stdout.strip() or None if run.returncode == 0 else None
+    return (branch_config(primary, branch, config.BASE_KEY) or None) if branch else None
 
 
 def base_chain(

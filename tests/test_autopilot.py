@@ -31,8 +31,8 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle.branches import has_ref  # noqa: E402
-from epicycle.workspace import Failure  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
+from epicycle.git import has_ref  # noqa: E402
 
 REPO = "owner/repo"
 BOT = "agents[bot]"

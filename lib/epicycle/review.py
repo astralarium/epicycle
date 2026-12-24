@@ -18,7 +18,6 @@ from typing import TextIO
 from . import body
 from . import check
 from . import config
-from . import conflicts
 from . import epic
 from . import fields
 from . import items
@@ -27,15 +26,17 @@ from . import membership
 from . import provider
 from . import tasks
 from . import tracking
-from . import workspace
 from . import worktree
-from .branches import default_base
-from .branches import has_ref
-from .branches import task_branch
+from .git import Failure as GitFailure
+from .git import branch_config
+from .git import default_base
+from .git import git
+from .git import has_ref
+from .git import merge_tree
+from .git import task_branch
 from .items import Failure
 from .items import file_text
 from .layout import TASK
-from .workspace import git
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -1318,10 +1319,10 @@ def ruling_fix(item: str, number: int) -> str:
 
 def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
     """Whether the tree of commit is the one git merges parents to, cleanly.
-    A git error raises Failure (conflicts.merge_tree)."""
+    A git error raises Failure (git.merge_tree)."""
     try:
-        tree, paths = conflicts.merge_tree(primary, *parents)
-    except workspace.Failure as error:
+        tree, paths = merge_tree(primary, *parents)
+    except GitFailure as error:
         raise Failure(str(error)) from None
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
@@ -1335,7 +1336,7 @@ def finished_task(ws: layout.Workspace, pull: provider.Details, task: str) -> st
         return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
-    except workspace.Failure:
+    except GitFailure:
         return f"{task}, its task review unread"
     if review.branch != pull.head:
         return f"{task}, a task of {review.branch}"
@@ -1361,7 +1362,7 @@ def unreviewed(
     and a merge of its base that clean_merge passes."""
     try:
         base = worktree.base_of(primary, pull.repo, pull.base)[1]
-    except workspace.Failure:
+    except GitFailure:
         base = None
     log = git(
         "log",
@@ -1438,7 +1439,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
     held = block_gate(ws, primary, pull)
-    checked = worktree.branch_config(primary, pull.head, worktree.CHECKED_KEY)
+    checked = branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_ref(primary, f"{pull.sha}^{{commit}}")
     pushable = (

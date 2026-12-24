@@ -18,6 +18,8 @@ from . import config
 from . import environment
 from . import launcher
 from . import layout
+from .git import branch_config
+from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -359,14 +361,6 @@ def verification(
     return problems
 
 
-def read_git(checkout: str | Path, *args: str) -> str | None:
-    """The line or lines git prints; None where it fails."""
-    run = subprocess.run(
-        ["git", *args], cwd=checkout, capture_output=True, text=True, env=config.project_env()
-    )
-    return run.stdout.strip() if run.returncode == 0 else None
-
-
 def joined_ref(checkout: str | Path) -> str | None:
     """The ref of the branch the checkout's work joins: a task's feature, a feature's base,
     else origin's default branch.
@@ -377,15 +371,15 @@ def joined_ref(checkout: str | Path) -> str | None:
         return None
     if place is not None and place.kind == "task":
         ref = f"refs/heads/{place.folder}"
-        listed = read_git(checkout, "for-each-ref", "--format=%(refname)", "refs/heads") or ""
+        listed = read_git("for-each-ref", "--format=%(refname)", "refs/heads", cwd=checkout) or ""
         return ref if place.folder and ref in listed.splitlines() else None
     if place is not None and place.kind == "feature":
-        head = read_git(checkout, "symbolic-ref", "-q", "HEAD")
+        head = read_git("symbolic-ref", "-q", "HEAD", cwd=checkout)
         if head:
             branch = head.removeprefix("refs/heads/")
-            base = read_git(checkout, "config", "--get", f"branch.{branch}.{config.BASE_KEY}")
+            base = branch_config(checkout, branch, config.BASE_KEY)
             for ref in (f"refs/remotes/origin/{base}", f"refs/heads/{base}") if base else ():
-                if read_git(checkout, "rev-parse", "--verify", "-q", ref) is not None:
+                if read_git("rev-parse", "--verify", "-q", ref, cwd=checkout) is not None:
                     return ref
     return "refs/remotes/origin/HEAD"
 
@@ -404,7 +398,7 @@ def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
         # git names it relative to the hook's folder or absolutely, by the form of the commit
         env[environment.CHECK_INDEX.name] = os.path.abspath(index)
     ref = joined_ref(checkout)
-    base = read_git(checkout, "merge-base", "HEAD", ref) if ref else None
+    base = read_git("merge-base", "HEAD", ref, cwd=checkout) if ref else None
     if base:
         env[environment.CHECK_BASE.name] = base
     return env

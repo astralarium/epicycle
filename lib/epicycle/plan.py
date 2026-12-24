@@ -24,11 +24,11 @@ from epicycle import provider
 from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
-from epicycle.branches import has_ref
-from epicycle.branches import task_branch
+from epicycle.git import git
+from epicycle.git import has_ref
+from epicycle.git import task_branch
 from epicycle.membership import key
 from epicycle.tracking import title_branch
-from epicycle.workspace import git
 
 if TYPE_CHECKING:
     from collections.abc import Callable

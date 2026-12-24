@@ -23,7 +23,7 @@ from . import provider
 from . import steps
 from . import watch
 from . import worktree
-from .workspace import Failure
+from .git import Failure
 
 if TYPE_CHECKING:
     from collections.abc import Callable
