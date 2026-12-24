@@ -3103,7 +3103,7 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            "round 1 of the feature review holds defects F1 unruled",
+            "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
             "`epc review record 13 --commit <sha> --lg <file>`",
             "`epc review record 13 --round 1 --file <rulings>`",
         ):
@@ -3114,13 +3114,13 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round(("lg", FINDINGS))
         self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n")
+            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
         )
         self.checked()
         refused = self.ready_refused()
         with self.subTest("the round and the commands that settle it"):
             for part in (
-                "round 1 of the feature review holds defects F1 ruled fixed",
+                "round 1 of the feature review holds unpassed defects (finding 1 ruled fixed)",
                 "`epc review record 13 --commit <sha> --lg <file>`",
                 "`epc review record 13 --round 1 --file <rulings>`",
             ):
@@ -3130,14 +3130,14 @@ class ReadyRecordsTest(ReviewCase):
                 len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1
             )
         with self.subTest("the confirmed ruling"):
-            self.assertIn("F<n> confirmed:", refused)
+            self.assertIn("<n>. confirmed:", refused)
 
     def test_epc_pr_ready_passes_a_round_on_the_same_head_confirming_each_defect_ruled_fixed(
         self,
     ) -> None:
         self.round(("lg", FINDINGS))
         self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n")
+            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
         )
         self.round(("lg", "Defects: 0, suggestions: 0\n"))
         self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
@@ -3173,7 +3173,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 refuted: moot\n"),
+            self.file("rulings", "1. refuted: moot\n"),
         )
         self.checked()
         self.ready()
@@ -3189,7 +3189,7 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         for part in (
             f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled",
+            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 unruled",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 13 --commit <sha> --md <file>`",
         ):
@@ -3283,7 +3283,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round(
             ("lg", FINDINGS),
-            ("md", "F1 defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n"),
+            ("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n"),
         )
         self.epc(
             "review",
@@ -3292,7 +3292,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 refuted: out of scope\nF3 answered: kept\n"),
+            self.file("rulings", "1. refuted: out of scope\n3. answered: kept\n"),
         )
         self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}- [x] **name.** Choose the name\n")
         self.checked()
@@ -3310,7 +3310,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 documented: the README states it\n"),
+            self.file("rulings", "1. documented: the README states it\n"),
         )
         self.checked()
         self.ready()

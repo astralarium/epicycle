@@ -999,8 +999,8 @@ class TaskTakeTest(TaskStartCase):
             "alice",
             f"<!-- epc-review {json.dumps({'review': '#12.2', 'rounds': rounds})}"
             " -->\n### Task review of #12.2\n\nRound 1, "
-            f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
-            "F1)\n\n```\nClaim: x breaks.\n```\n",
+            f"`{start[:12]}..{reviewed[:12]}`:\n\n1. **defect** lib/x.py:3 (md's "
+            "finding 1)\n\n   ```\n   Claim: x breaks.\n   ```\n",
             "2026-01-01T00:00:00Z",
         )
         self.start("repo#12.2", "--take")
@@ -1984,7 +1984,7 @@ class TaskViewTest(TaskStartCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 refuted: no\n"),
+            self.file("r", "1. fixed\n2. refuted: no\n"),
         )
         reviewed = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkout(), "fix: x", name="fix.txt")
@@ -1995,12 +1995,12 @@ class TaskViewTest(TaskStartCase):
             lines[at + 1 : at + 8],
             [
                 f"round 1 ({self.head('feat/x')}..{reviewed}):",
-                "  F1 defect lib/x.py:3: fixed",
-                "    Claim: x breaks.",
-                "    Evidence: a test.",
-                "  F2 suggestion lib/y.py:1: refuted: no",
-                "    Claim: a name.",
-                "    Evidence: the line.",
+                "  1. defect lib/x.py:3: fixed",
+                "     Claim: x breaks.",
+                "     Evidence: a test.",
+                "  2. suggestion lib/y.py:1: refuted: no",
+                "     Claim: a name.",
+                "     Evidence: the line.",
             ],
         )
 

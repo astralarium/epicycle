@@ -46,19 +46,26 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
-# A finding's opening line: number, kind, location.
-OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
-# A line reading like an opener: number, word, then nothing, a location,
-# or a location with a line number and any text.
-BARE = re.compile(
-    r"(F[0-9]+)\s+([A-Za-z-]+):?"
-    rf"(?:\s+\S+:[0-9].*|\s+(?:\S*(?:/|\.[A-Za-z])\S*|{fields.NAME}|#[0-9]+)(?:\s+Claim:.*)?)?"
+# A finding's opening line: number, kind, then its place and text.
+OPENER = re.compile(r"([0-9]+)\.\s+(defect|suggestion)(?:\s+(.*))?")
+# Where an opening line's place ends and its text begins.
+CLAIM = re.compile(r"(?:^|\s)\**Claim:")
+# An unindented numbered line is a finding's opener or text by its position. Ahead of the first
+# finding it is text, unless it holds Claim:. From then on, one with the next number must open a
+# finding.
+NUMBERED = re.compile(r"([0-9]+)\.(?:\s|$)")
+# A line reaching for an opener in another form, such as an F number, `1)` or bold.
+NEAR = re.compile(
+    r"\s*(?:[#>*+-]+\s*)*(?:F[0-9]+\**[.):]?|[0-9]+\**[.)])\s*\**(?:defect|suggestion)\b",
+    re.IGNORECASE,
 )
+FORM = "`<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`"
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings line: finding number, ruling, reason.
-RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
+RULING = re.compile(r"([0-9]+)\.\s+([^:]*?)\s*(?::\s*(.*))?")
+RULING_FORM = "`<n>. <ruling>[: <reason>]`"
 RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
@@ -143,9 +150,13 @@ def fenced(flag: str, lines: list[str], index: int) -> Failure:
     )
 
 
+def named_line(lines: list[str], index: int) -> str:
+    return f"line {index + 1} `{lines[index].strip()}`"
+
+
 def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
-    """The findings of the reviewer output at path, each a dict with its text.
-    Refuses a finding numbered out of order, an opener of another kind,
+    """The findings of the reviewer output at path, a numbered list, each a dict with its text.
+    Refuses a finding numbered out of order, a line opening one in another form,
     counts that are missing or differ from the findings, and a finding inside a fence."""
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
@@ -163,46 +174,49 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
             f"{flag} holds no closing line `Defects: n, suggestions: m`; pass the reviewer's whole output"
         )
     end = ends[-1]
-    openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
+    openers = [(index, OPENER.fullmatch(lines[index].rstrip())) for index in outside if index < end]
     openers = [(index, match) for index, match in openers if match]
-    first = openers[0][0] if openers else end
-    for index in outside:
-        stray = lines[index].strip()
-        match = BARE.fullmatch(stray)
-        if index < first and match and match.group(2) not in KINDS + RULINGS:
-            number = match.group(1)
+    opening = {index for index, _ in openers}
+    count = 0  # findings opened so far
+    for index in (index for index in outside if index < end):
+        line = lines[index]
+        if index in opening:
+            count += 1
+            continue
+        if numbered := NUMBERED.match(line):
+            stray = int(numbered[1]) == count + 1 if count else CLAIM.search(line)
+        else:
+            # An indented line may belong to a list in a finding's text; the counts decide on it.
+            stray = not line[:1].isspace() and NEAR.match(line)
+        if stray:
             raise Failure(
-                f"{flag}: `{stray}` opens a finding of no kind; open it {number} defect or "
-                f"{number} suggestion"
+                f"{flag}: {named_line(lines, index)} opens no finding; write it {FORM}, unindented"
             )
     out = []
     for at, (start, match) in enumerate(openers):
         number = int(match.group(1))
         if number != len(out) + 1:
-            held = "repeats" if number <= len(out) else f"skips F{len(out) + 1}"
-            raise Failure(f"{flag}: F{number} {held}; number its findings F1, F2, … in order")
-        stop = openers[at + 1][0] if at + 1 < len(openers) else end
-        misspelled = next(
-            (
-                lines[index].strip()
-                for index in outside
-                if start < index < stop
-                and re.fullmatch(rf"F{number + 1}\s+\S.*", lines[index].strip())
-            ),
-            None,
-        )
-        if misspelled:
             raise Failure(
-                f"{flag}: `{misspelled}` misspells F{number + 1}'s kind; open it F{number + 1} defect "
-                f"or F{number + 1} suggestion"
+                f"{flag}: {named_line(lines, start)} is numbered {number} where {len(out) + 1} goes; "
+                "number the findings 1, 2, … in order"
             )
+        stop = openers[at + 1][0] if at + 1 < len(openers) else end
+        rest = (match.group(3) or "").strip()
+        claim = CLAIM.search(rest)
+        # The text loses the indentation of the list item, and keeps its own.
+        width = len(f"{number}. ")
+        text = [rest[claim.start() :].strip() if claim else ""]
+        text += [
+            line[min(width, len(line) - len(line.lstrip(" "))) :]
+            for line in lines[start + 1 : stop]
+        ]
         out.append(
             {
                 "kind": match.group(2),
                 "size": size,
                 "own": number,
-                "at": (match.group(3) or "").strip(),
-                "text": "\n".join(body.trimmed(lines[start + 1 : stop])),
+                "at": rest[: claim.start()].strip() if claim else rest,
+                "text": "\n".join(body.trimmed(text)),
             }
         )
     closing = COUNTS.fullmatch(lines[end].strip())
@@ -211,7 +225,7 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
     held = tuple(sum(finding["kind"] == kind for finding in out) for kind in KINDS)
     if counted != held:
         inside = [
-            (index, OPENER.fullmatch(lines[index].strip()))
+            (index, OPENER.fullmatch(lines[index].rstrip()))
             for index in range(end)
             if index not in set(outside)
         ]
@@ -221,45 +235,50 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
             for count, kind in zip(held, KINDS)
         ):
             raise fenced(flag, lines, inside[0][0])
+        others = [index for index in outside if index < end and index not in opening]
+        other = next((index for index in others if NEAR.match(lines[index])), None)
+        if other is None and not openers:
+            other = next((index for index in others if NUMBERED.match(lines[index])), None)
         raise Failure(
             f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and holds {held[0]} and "
-            f"{held[1]}; open each finding F<n> defect or F<n> suggestion"
+            f"{held[1]}; "
+            + ("" if other is None else f"{named_line(lines, other)} opens no finding; ")
+            + f"write each finding {FORM}, unindented"
         )
     return out
 
 
 def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
-    """F<n> -> (ruling, reason) from the files at paths.
-    Refuses a line not shaped F<n> <ruling>[: <reason>], a ruling outside RULINGS,
+    """finding number -> (ruling, reason) from the files at paths.
+    Refuses a line not shaped RULING_FORM, a ruling outside RULINGS,
     documented or confirmed without a reason, and a finding ruled twice."""
     out = {}
     for path in paths:
-        for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
+        for at, line in enumerate(file_text(path, f"lines {RULING_FORM}").splitlines(), 1):
             if not line.strip():
                 continue
+            where = f"--file {path}: line {at}"
             match = RULING.fullmatch(line.strip().replace("\u2019", "'"))
             if not match:
-                raise Failure(
-                    f"--file {path}: {line.strip()!r} is no ruling; write F<n> <ruling>[: <reason>]"
-                )
+                raise Failure(f"{where} `{line.strip()}` is no ruling; write {RULING_FORM}")
             number, ruling = int(match.group(1)), match.group(2)
             if ruling not in RULINGS:
                 raise Failure(
-                    f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, refuted, "
+                    f"{where} rules finding {number} {ruling!r}; a ruling is fixed, refuted, "
                     "documented, answered or confirmed"
                 )
             if ruling == "confirmed" and not (match.group(3) or "").strip():
                 raise Failure(
-                    f"--file {path}: F{number} confirmed takes a reason naming the test or command that "
-                    "confirms the fix; write F<n> confirmed: <test or command>"
+                    f"{where} confirms finding {number} without the test or command that "
+                    f"confirms the fix; write `{number}. confirmed: <test or command>`"
                 )
             if ruling == "documented" and not (match.group(3) or "").strip():
                 raise Failure(
-                    f"--file {path}: F{number} documented takes a reason naming where the docs "
-                    "state the ruling; write F<n> documented: <reason>"
+                    f"{where} documents finding {number} without naming where the docs "
+                    f"state the ruling; write `{number}. documented: <reason>`"
                 )
             if number in out:
-                raise Failure(f"--file {path}: F{number} is ruled twice; give it one line")
+                raise Failure(f"{where} rules finding {number} a second time; give it one line")
             out[number] = ruling, (match.group(3) or "").strip()
     return out
 
@@ -315,31 +334,31 @@ def held_record(review: Review) -> tuple[int | None, dict[str, Any] | None, str 
 
 def last_texts(text: str, rounds: list[dict[str, Any]]) -> list[str]:
     """The text of each finding of the last round,
-    read from the fenced block under its line in text; empty for none."""
+    read from the fenced block in its list item in text; empty for none."""
     lines = body.lines_of(text)[0]
     heading = f"Round {len(rounds)}, "
     at = next(
         (index for index in reversed(body.unfenced(lines)) if lines[index].startswith(heading)),
         len(lines),
     )
-    outside = body.unfenced(lines)
     out = []
     for number, finding in enumerate(rounds[-1]["findings"], 1):
-        opener = f"**F{number} {finding['kind']}**"
+        opener = f"{number}. **{finding['kind']}**"
         at = next(
-            (index for index in outside if index > at and lines[index].startswith(opener)),
+            (index for index in range(at + 1, len(lines)) if lines[index].startswith(opener)),
             len(lines),
         )
         index = at + 1
         while index < len(lines) and not lines[index].strip():
             index += 1
-        fence = body.FENCE.fullmatch(lines[index].rstrip()) if index < len(lines) else None
+        pad = " " * len(f"{number}. ")
+        mark = lines[index][len(pad) :] if index < len(lines) else ""
         held = []
-        if fence:
-            index += 1
-            while index < len(lines) and lines[index].strip() != fence.group(1):
-                held.append(lines[index])
-                index += 1
+        if lines[index : index + 1] == [pad + mark] and mark.startswith("```"):
+            for line in lines[index + 1 :]:
+                if line == pad + mark:
+                    break
+                held.append(line.removeprefix(pad))
         out.append("\n".join(held))
     return out
 
@@ -353,9 +372,15 @@ def ruling_text(finding: dict[str, Any]) -> str:
     )
 
 
-def finding_line(number: int, finding: dict[str, Any]) -> str:
+def source_of(finding: dict[str, Any]) -> str:
+    """The reviewer's size and number of finding, where its record holds them."""
+    return f" ({finding['size']}'s finding {finding['own']})" if finding.get("size") else ""
+
+
+def finding_line(number: int, finding: dict[str, Any], mark: str = "", source: str = "") -> str:
+    """The list item of finding; mark surrounds its kind."""
     where = f" {finding['at']}" if finding.get("at") else ""
-    return f"F{number} {finding['kind']}{where}{ruling_text(finding)}"
+    return f"{number}. {mark}{finding['kind']}{mark}{where}{source}{ruling_text(finding)}"
 
 
 def ranges(held: dict[str, Any]) -> str:
@@ -415,12 +440,16 @@ def rendered(
             lines.append("No findings.")
         for at, finding in enumerate(held["findings"], 1):
             if not last:
-                lines.append(f"- {finding_line(at, finding)}")
+                lines.append(finding_line(at, finding, "**"))
                 continue
-            where = f" {finding['at']}" if finding.get("at") else ""
-            source = f" ({finding['size']}'s F{finding['own']})" if finding.get("size") else ""
-            lines += [f"**F{at} {finding['kind']}**{where}{source}{ruling_text(finding)}", ""]
-            lines += [*items.fence(texts[at - 1]), ""] if texts[at - 1] else []
+            lines.append(finding_line(at, finding, "**", source_of(finding)))
+            if texts[at - 1]:
+                pad = " " * len(f"{at}. ")
+                lines += [
+                    "",
+                    *(f"{pad}{line}" if line else "" for line in items.fence(texts[at - 1])),
+                ]
+                lines.append("")
     text = "\n".join(body.trimmed(lines)) + "\n"
     if len(text) > LIMIT:
         raise Failure(
@@ -982,7 +1011,9 @@ def recorded(
         assert round_number is not None
         rule(ws, review, rounds, round_number, ruled)
         write(review, comment, rendered(review, rounds, texts, files, again))
-        listed = ", ".join(f"F{number} {ruling}" for number, (ruling, _) in sorted(ruled.items()))
+        listed = ", ".join(
+            f"finding {number} {ruling}" for number, (ruling, _) in sorted(ruled.items())
+        )
         print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
         return 0
     assert found is not None
@@ -1123,9 +1154,10 @@ def rule(
                 raise Failure(
                     f"round {number} of the {review.label} holds no findings; nothing to rule on"
                 )
-            listed = ", ".join(f"F{at}" for at in range(1, len(held) + 1))
+            listed = ", ".join(str(at) for at in range(1, len(held) + 1))
+            noun = "findings" if len(held) > 1 else "finding"
             raise Failure(
-                f"round {number} of the {review.label} holds {listed}, no F{finding}; run "
+                f"round {number} of the {review.label} holds {noun} {listed}, no finding {finding}; run "
                 f"`epc review record {review.item} --round {number} --file <rulings>`"
             )
         held[finding - 1].update(ruling=ruling, reason=reason)
@@ -1170,10 +1202,15 @@ def round_lines(rounds: list[dict[str, Any]], text: str | None = None) -> list[s
                 else " no findings"
             )
         )
+        # A merged round numbers on past its first reviewer's findings.
+        merged = any(finding.get("own", at) != at for at, finding in enumerate(held["findings"], 1))
         for at, finding in enumerate(held["findings"], 1):
-            out.append(f"  {finding_line(at, finding)}")
+            out.append(
+                f"  {finding_line(at, finding, source=source_of(finding) if merged else '')}"
+            )
             if texts and number == len(rounds):
-                out += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
+                pad = " " * len(f"  {at}. ")
+                out += [f"{pad}{line}".rstrip() for line in texts[at - 1].splitlines()]
     return out
 
 
@@ -1214,7 +1251,7 @@ def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
 
 
 def defects_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:
-    """(F<n>, ruling or None) of each defect of the last round ruled outside PASSING."""
+    """(finding number, ruling or None) of each defect of the last round ruled outside PASSING."""
     return [
         (number, finding.get("ruling"))
         for number, finding in enumerate(rounds[-1]["findings"], 1)
@@ -1224,14 +1261,15 @@ def defects_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:
 
 def left_words(left: list[tuple[int, str | None]]) -> str:
     return ", ".join(
-        f"F{number} " + (f"ruled {ruling}" if ruling else "unruled") for number, ruling in left
+        f"finding {number} " + (f"ruled {ruling}" if ruling else "unruled")
+        for number, ruling in left
     )
 
 
 def confirming(left: list[tuple[int, str | None]]) -> str:
     """The words on the confirmed ruling, where left holds a defect ruled fixed."""
     if any(ruling == "fixed" for _, ruling in left):
-        return "; a fix a test or command confirms is ruled `F<n> confirmed: <test or command>`"
+        return "; a fix a test or command confirms is ruled `<n>. confirmed: <test or command>`"
     return ""
 
 
@@ -1294,7 +1332,7 @@ def finished_task(
         return f"{task}, changed past {short(read)}, which its task review read without findings"
     fix = ruling_fix(task, len(rounds))
     return (
-        f"{task}, its task review's round {len(rounds)} holding defects {left_words(left)}, or {fix}"
+        f"{task}, its task review's round {len(rounds)} holding unpassed defects: {left_words(left)}, or {fix}"
         + confirming(left)
     )
 
@@ -1566,7 +1604,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     left = defects_left(rounds)
     if left:
         held.append(
-            f"{last} holds defects {left_words(left)}: review the fixes in a round: run `{record}`, or "
+            f"{last} holds unpassed defects ({left_words(left)}): review the fixes in a round: run `{record}`, or "
             + ruling_fix(item, len(rounds))
             + confirming(left)
         )

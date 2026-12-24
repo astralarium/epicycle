@@ -247,13 +247,15 @@ A feature's goes on its PR; an epic's on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
---round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
+--round <n> --file <rulings> rules on a round by lines `<n>. <ruling>[: <reason>]`,
+numbered as the round's findings.
 A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
 --check records a task's round of a tool's check on --commit, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.
-A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
-and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
+A reviewer output is a numbered list of findings,
+each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
+and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""

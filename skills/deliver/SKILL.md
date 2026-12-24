@@ -103,7 +103,7 @@ and run the tests it touches.
    After a review without findings, a further commit takes another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
-A fix brief lists the findings by ID.
+A fix brief lists a round's findings as a numbered list, its numbers the findings'.
 A review brief gives the goal and the scope, never your own opinion of the code.
 Resume an agent only while its context is small; otherwise brief a fresh one.
 
@@ -148,7 +148,10 @@ A resolution review reads only how conflicts were resolved.
 Record it as a round of its own, after the fix review.
 Its defects are fixed and take a fix review too.
 
-A finding is `F<n>` in its own round, and `<task> R<n>F<n>` or `<pr> R<n>F<n>` elsewhere.
+In its own round a finding reads `finding 3`.
+Anywhere else it reads `<reference> R<n>F<n>`, `<reference>` the reviewed item:
+`#193 R1F3` in its own repo, `<owner>/<repo>#193 R1F3` in the text of another,
+and `#70.11 R1F2` for a task's review.
 
 ## When a task is stuck
 
