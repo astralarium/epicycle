@@ -22,6 +22,7 @@ from epicycle import epic
 from epicycle import items
 from epicycle import layout
 from epicycle import provider
+from epicycle import style
 from epicycle import tracking
 from epicycle.git import Failure as WorkspaceRefusal
 
@@ -830,7 +831,7 @@ def main(
             waiter.pause()
             lines = waiter.attempt(watch.poll)
     except (Failure, items.Failure, provider.HostError) as error:
-        print(f"epc watch: {error}", file=err)
+        style.emit(f"epc watch: {error}", style.FAILED, err)
         return 1
     for line in lines:
         print(line, file=out)

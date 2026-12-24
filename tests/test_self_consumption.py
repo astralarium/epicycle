@@ -134,7 +134,7 @@ class SelfConsumptionTest(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)
-                self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
+                self.assertEqual(result.stdout, "epc doctor: ok: the kit's working tree\n")
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
         core = self.kit / "blocks" / "core.md"
@@ -469,7 +469,8 @@ class SelfConsumptionTest(unittest.TestCase):
         doctor = self.installed_epc(consumer, "doctor")
         self.assert_ok(doctor)
         self.assertIn(
-            "epc doctor: main/consumer pins v0.2.0, and the workspace v0.1.0", doctor.stdout
+            "epc doctor: note: main/consumer: pins v0.2.0, and the workspace v0.1.0",
+            doctor.stdout,
         )
         config = json.loads((consumer / "epicycle.json").read_text())
         del config["extra"]
@@ -478,7 +479,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
         self.assertEqual(
             doctor.stderr,
-            "epc doctor: main/consumer: epicycle.json: extra is required\nepc doctor: 1 failed\n",
+            "epc doctor: failed: main/consumer: epicycle.json: extra is required\n",
         )
 
     def test_a_repo_in_a_workspace_pinned_to_main_takes_the_kit_primarys_blocks_commits_and_passes_doctor(
@@ -516,7 +517,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.installed_epc(ws, "install"))
         doctor = self.installed_epc(app, "doctor")
         self.assert_ok(doctor)
-        self.assertIn("the kit's working tree ok", doctor.stdout)
+        self.assertIn("epc doctor: ok: the kit's working tree", doctor.stdout)
         refused = self.installed_epc(app, "install", "v0.1.0")
         self.assertEqual(refused.returncode, 1)
         self.assertIn(

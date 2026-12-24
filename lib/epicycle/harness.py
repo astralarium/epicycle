@@ -15,6 +15,7 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
+from . import style
 from .git import read_git
 
 TYPE_CHECKING = False
@@ -765,8 +766,11 @@ class Harness:
                     else f"to {CODEX_TABLE} `{codex_roots_line(folder)}`"
                 )
                 self.note(
-                    f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its {CODEX_ROOTS}; "
-                    f"the harness leaves it as it is: add {add}"
+                    style.Marked(
+                        style.NEEDS,
+                        f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its "
+                        f"{CODEX_ROOTS}; the harness leaves it as it is: add {add}",
+                    )
                 )
             return
         table = f"[{CODEX_TABLE}]\n{codex_roots_line(folder)}\n"
@@ -806,9 +810,8 @@ class Harness:
         try:
             text, data = read_json(path, VSCODE_SETTINGS)
         except Failure as error:
-            self.notes.append(
-                f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand"
-            )
+            by_hand = f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand"
+            self.notes.append(style.Marked(style.NEEDS, by_hand))
             return
         data.setdefault("git.autoRepositoryDetection", "subFolders")
         if (
