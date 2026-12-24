@@ -511,8 +511,10 @@ class EpicycleTest(KitTest):
         for command in ("install", "update", "doctor"):
             with self.subTest(command=command):
                 result = self.epc(path, command, ok=False)
+                word = "failed: " if command == "doctor" else ""
                 self.assertEqual(
-                    result.stderr, f"epc {command}: runs inside a workspace; run `epc convert`\n"
+                    result.stderr,
+                    f"epc {command}: {word}runs inside a workspace; run `epc convert`\n",
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
         self.assertEqual(
@@ -574,7 +576,7 @@ class EpicycleTest(KitTest):
         shutil.rmtree(remote)
         result = self.epc(path, "doctor")
         with self.subTest("passes with only the folder"):
-            self.assertIn(f"epc doctor: v0.9.0 ({KIT_FIRST[:12]}) ok", result.stdout)
+            self.assertIn(f"epc doctor: ok: v0.9.0 ({KIT_FIRST[:12]})", result.stdout)
         shutil.rmtree(path.parent.parent / ".epicycle")
         folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()
         result = self.epc(path, "doctor", ok=False)
@@ -584,7 +586,7 @@ class EpicycleTest(KitTest):
                 f"main/consumer: the version folder {folder} is missing; "
                 "run `epc install` in the checkout",
             ):
-                self.assertIn(f"epc doctor: {named}", result.stderr)
+                self.assertIn(f"epc doctor: failed: {named}", result.stderr)
 
     def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(
         self,
@@ -598,10 +600,10 @@ class EpicycleTest(KitTest):
         lock = Path(os.path.realpath(blocked)) / "lock"
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: the check lock refuses: epc: cannot write {lock}: ", result.stderr
+            f"epc doctor: failed: the check lock refuses: epc: cannot write {lock}: ", result.stderr
         )
         self.assertIn(f"; allow writes to {lock}\n", result.stderr)
-        self.assertIn("epc doctor: 1 failed\n", result.stderr)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
     def test_doctor_falls_back_to_the_remote_for_an_unreadable_tag_cache_entry(self) -> None:
         path = self.consumer()
@@ -664,7 +666,7 @@ class EpicycleTest(KitTest):
             "epicycle.json: checkout.setup must be a non-empty string",
         ):
             self.assertIn(named, result.stderr)
-        self.assertIn("epc doctor: 2 failed", result.stderr)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
 
     def test_doctor_names_a_config_it_cannot_read_or_check_without_a_traceback(self) -> None:
         path = self.consumer()
@@ -684,11 +686,11 @@ class EpicycleTest(KitTest):
         self.edit_config(path, extra=True)
         stderr = self.epc(path, "doctor", ok=False).stderr
         self.assertIn(
-            "epc doctor: main/consumer: epicycle.json: unknown field 'extra'; epicycle.json holds "
+            "epc doctor: failed: main/consumer: epicycle.json: unknown field 'extra'; epicycle.json holds "
             "version, commit, check, checkout\n",
             stderr,
         )
-        self.assertIn("epc doctor: 1 failed", stderr)
+        self.assertEqual(stderr.count("epc doctor: failed: "), 1)
 
     def test_doctor_fails_naming_the_block_when_a_word_in_it_changes(self) -> None:
         path = self.consumer()
@@ -915,7 +917,7 @@ class DefaultVersionTest(KitTest):
         with self.subTest("doctor names it"):
             result = self.epc(path, "doctor", ok=False)
             self.assertIn(
-                f"epc doctor: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
+                f"epc doctor: failed: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
                 "(vMAJOR.MINOR.PATCH); run `epc update <version>`\n",
                 result.stderr,
             )

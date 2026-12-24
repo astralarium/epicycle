@@ -14,6 +14,7 @@ from typing import Optional
 from . import config
 from . import environment
 from . import launcher
+from . import style
 
 SETUP = """Print the folder's state and the questions, each with its default and JSON key.
 --plan and --apply read JSON on stdin:
@@ -42,11 +43,17 @@ A rerun keeps them."""
 CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
 --fork makes the user's fork where none exists,
+gives a listed upstream or fork both remotes,
 waits up to five minutes for GitHub to serve each fork, then turns its issues on,
 all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 The user runs --fork; the guard blocks agents."""
+REPO_COMBINE = """Bring the branches and tags of another clone into a repo, as its remote `clone-<folder>`,
+and name what stays only in the clone, each with what to do.
+Nothing in the clone is written.
+`--remote origin` makes the repo's origin until now its upstream.
+Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
 remove merged feature folders.
@@ -210,7 +217,7 @@ and a later commit other than a task its review clears or a clean base merge.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 Needs attention returns, ending with `- Nothing: agents are working`,
-the user is unassigned, the user's review request is removed
+the user is unassigned, the user's review request is removed where the host allows it,
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
 A draft PR loses its `Ready once` lines;
@@ -399,7 +406,7 @@ class Parser(argparse.ArgumentParser):
     summary: str = ""
 
     def error(self, message: str) -> NoReturn:
-        print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
+        style.error(self.prog, f"{message}; {self.prog} -h prints its usage")
         self.exit(2)
 
     def parse_known_args(
@@ -561,6 +568,17 @@ def parser() -> Root:
         "--fork",
         action="store_true",
         help="clone the user's fork of each URL as origin and list the URL as upstream",
+    )
+    command = add_command(actions, "combine", "Combine another clone into a repo", REPO_COMBINE)
+    command.argument("path", metavar="<path>", help="a path in the clone")
+    command.argument(
+        "--repo",
+        metavar="<name>",
+        help="the repo to combine into; default: by the clone's origin URL, else the current "
+        "directory's repo",
+    )
+    command.argument(
+        "--remote", metavar="<name>", help="the remote name the clone's URL takes in the repo"
     )
     add_command(top, "sync", "Sync the workspace", SYNC)
     command = add_command(top, "install", "Install the epicycle workflow", INSTALL)

@@ -188,12 +188,12 @@ class DoctorTest(BlockCase):
         shim.write_text(shim.read_text() + "# edited\n")
         result = self.epc_at(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit commit "
+            f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit commit "
             f"{test_epicycle.KIT_FIRST[:12]} at word ",
             result.stderr,
         )
         self.assertIn(
-            f"epc doctor: main/consumer: the shim {shim} differs from this kit version's; run "
+            f"epc doctor: failed: main/consumer: the shim {shim} differs from this kit version's; run "
             "`epc install`",
             result.stderr,
         )

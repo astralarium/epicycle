@@ -452,7 +452,7 @@ class ForkCloneTest(CloneCase):
             git("rev-parse", "HEAD", cwd=lib),
         )
 
-    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_setting_its_remotes_upstream(
+    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_repo_add_fork(
         self,
     ) -> None:
         upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
@@ -461,9 +461,8 @@ class ForkCloneTest(CloneCase):
         before = (ws / "epicycle.json").read_text()
         self.assertEqual(
             self.refused("--fork", upstream, "--dir", "ws"),
-            f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
-            f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
-            f"{ws / 'epicycle.json'}, then run `epc sync`; else run `epc repo add --fork up-lib={upstream}`\n",
+            f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; "
+            f"run `epc repo add --fork {upstream}` there\n",
         )
         self.assertEqual((ws / "epicycle.json").read_text(), before)
 
