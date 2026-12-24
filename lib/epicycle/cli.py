@@ -109,6 +109,7 @@ recording its head.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
 from this command, a finish or epc worktree merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
+A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
 A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
@@ -377,6 +378,9 @@ CLOSING = "\n\n".join(
     (
         """An <issue>, a <pr> or an <epic> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
+It also reads `<owner>/<repo>#<n>.<k>`, `#<n>.<k>` and `<n>.<k>`;
+without a repo it is of the current checkout's repo, else of the workspace's only one.
+Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
 A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",

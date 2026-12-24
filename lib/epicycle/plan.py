@@ -1362,7 +1362,7 @@ def check_local(ws: layout.Workspace, name: str, branch: str) -> None:
             elif task is not None:
                 fixes.append(
                     f"epc worktree remove {task}"
-                    + (f" {shlex.quote(branch)}" if layout.task_issue(task) == 0 else "")
+                    + (f" {shlex.quote(branch)}" if task.patch else "")
                 )
     fixes += [f"epc worktree remove {shlex.quote(branch)}"] * any(
         entry.branch == branch for entry in found

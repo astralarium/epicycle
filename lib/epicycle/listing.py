@@ -14,7 +14,6 @@ from .git import Failure
 from .git import branch_config
 from .git import git
 from .git import task_branch
-from .layout import TASK
 from .layout import folder_task
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
@@ -46,9 +45,7 @@ def last_task(primary: Path, base: str, branch: str) -> tuple[str, str] | None:
     )
     for entry in log.split(ENTRY):
         tasks, _, summary = entry.strip("\n").partition(FIELD)
-        task = next(
-            (task.strip() for task in tasks.split(",") if TASK.fullmatch(task.strip())), None
-        )
+        task = next(filter(None, (layout.task(task.strip()) for task in tasks.split(","))), None)
         if task:
             return task, summary
     return None
@@ -79,15 +76,13 @@ def task_fields(primary: Path, entry: worktree.Listed, feature: str | None) -> l
     return [held, f"{count} ahead of {feature}"]
 
 
-def task_order(folder: str) -> tuple[bool, str, tuple[tuple[int, int, str], ...]]:
-    """Sorts decimal parts by value, other parts as text.
-    A folder outside the task form sorts last."""
+def task_order(folder: str) -> tuple[bool, str, int, int]:
+    """Sorts task folders by repo, then by number.
+    A folder outside the task form sorts last, by name."""
     task = folder_task(folder)
-    repo, number = task.split("#") if task else ("", folder)
-    parts = tuple(
-        (0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split(".")
-    )
-    return task is None, repo, parts
+    if task is None:
+        return True, folder, 0, 0
+    return False, task.repo, task.number, task.k
 
 
 class Row:

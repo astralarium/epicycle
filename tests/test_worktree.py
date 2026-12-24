@@ -724,16 +724,15 @@ class WorktreeAddTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, _ = self.feature()
-        for task in ("1", "app-1.1", "app#1", "#1.1"):
+        for task in ("1", "app-1.1", "app#1", "owner/#1.1"):
             with self.subTest(task=task):
                 self.assertEqual(
                     self.refused(task, "feat/x", cwd=ws, command="task", action="start"),
-                    f"epc task start: the task {task} is outside the form <repo>#<n>.<k>; write it "
-                    "like app#1.1\n",
+                    f"epc task start: {task} names no task; write <repo>#<n>.<k>\n",
                 )
         self.assertEqual(
             self.refused("web#1.1", "feat/x", cwd=ws, command="task", action="start"),
-            "epc task start: the task web#1.1 names no repo of the workspace; it holds app\n",
+            "epc task start: the workspace holds no repo web; it holds app\n",
         )
         self.assertFalse((ws / ".tasks").exists())
 
@@ -1918,15 +1917,35 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertTrue(task.is_dir())
         self.assertIn("task/feat/x/app-1.1", self.branches(ws))
 
-    def test_epc_worktree_remove_app_1_1_removes_a_task_folder_deleted_by_hand_and_its_branch(
+    def test_epc_worktree_remove_of_a_task_removes_its_folder_deleted_by_hand_and_its_branch(
         self,
     ) -> None:
         ws, feature, task = self.task()
         git("reset", "-q", "--hard", "feat/x", cwd=task)
         shutil.rmtree(task.parent)
-        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.epc("worktree", "remove", "#1.1", cwd=ws)
         self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
         self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=ws / "main" / "app"))
+
+    def test_epc_worktree_remove_reads_a_name_without_hash_or_of_a_branch_as_a_branch(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("worktree", "add", "-q", str(ws / "1.2" / "app"), "-b", "1.2", cwd=primary)
+        git("branch", "#0.1", cwd=primary)
+        self.assertIn("holds no worktree of #0.1", self.refused("#0.1", cwd=ws, action="remove"))
+        self.epc("worktree", "remove", "1.2", cwd=ws)
+        self.assertFalse((ws / "1.2").exists())
+
+    def test_epc_worktree_remove_of_a_task_of_a_repo_the_workspace_lacks_removes_nothing(
+        self,
+    ) -> None:
+        ws, feature, task = self.task()
+        said = self.refused("web#1.1", cwd=ws, action="remove")
+        self.assertIn("holds no repo web; it holds app", said)
+        self.assertTrue((task / ".git").is_file())
+        self.assertTrue(feature.is_dir())
 
     def test_epc_worktree_remove_app_0_1_fix_y_removes_the_task_folder_of_fix_y_alone(self) -> None:
         ws = self.workspace("app")
@@ -3391,7 +3410,7 @@ class MergeTest(WorktreeTestCase):
                 "task/feat/x/merge\n",
             )
             kept()
-        refusal = "the task merge is outside the form <repo>#<n>.<k>; write it like app#1.1\n"
+        refusal = "merge names no task; write <repo>#<n>.<k>\n"
         for action, args in (("start", ()), ("finish", ("-m", "feat: land"))):
             with self.subTest(f"epc task {action} of a task named merge"):
                 self.assertEqual(
@@ -7041,6 +7060,38 @@ class NameRulesTest(unittest.TestCase):
         host, repo, number = provider.parse_name("https://github.com/example/lib/issues/12")
         self.assertIsNotNone(host)
         self.assertEqual((repo, number), ("example/lib", 12))
+
+
+class TaskNameTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Path(tempfile.mkdtemp(dir=TMP))
+        origins = {"lib": "git@github.com:owner/tool.git", "app": "/srv/app.git"}
+        repos = {name: {"remotes": {"origin": origin}} for name, origin in origins.items()}
+        for name in repos:
+            (self.ws / "main" / name / ".git").mkdir(parents=True)
+        self.workspace = layout.Workspace(self.ws, repos)
+
+    def test_each_name_of_a_task_reads_as_one_task(self) -> None:
+        for typed in ("lib#12.3", "Owner/Tool#12.3", "#12.3", "12.3"):
+            with self.subTest(typed=typed):
+                task = worktree.task_named(self.workspace, typed, self.ws / "main" / "lib")
+                self.assertEqual(task, "lib#12.3")
+                self.assertEqual((task.repo, task.number, task.name), ("lib", 12, "#12.3"))
+
+    def test_a_bare_name_takes_the_repo_of_the_checkout_holding_the_current_directory(
+        self,
+    ) -> None:
+        task = worktree.task_named(self.workspace, "0.1", self.ws / "main" / "app")
+        self.assertEqual((task, task.patch), ("app#0.1", True))
+
+    def test_a_name_without_one_repo_of_the_workspace_is_refused_naming_the_repos(self) -> None:
+        for typed, said in (
+            ("12.3", "lib, app"),
+            ("web#12.3", "lib, app"),
+            ("owner/web#12.3", "owner/web"),
+        ):
+            with self.subTest(typed=typed), self.assertRaisesRegex(Failure, said):
+                worktree.task_named(self.workspace, typed, self.ws)
 
 
 class PushRuleTest(unittest.TestCase):

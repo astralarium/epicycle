@@ -2035,6 +2035,14 @@ class TaskViewTest(TaskStartCase):
         lines = self.view("repo#12.2")
         self.assertEqual(lines[3:5], ["worktree: none; run `epc task start repo#12.2`", ""])
 
+    def test_epc_task_view_of_a_bare_name_prints_the_task_naming_its_repo_in_each_command(
+        self,
+    ) -> None:
+        self.feature()
+        lines = self.view("12.2")
+        self.assertEqual(lines[0], "- [ ] repo#12.2 Second: Planned")
+        self.assertEqual(lines[3], "worktree: none; run `epc task start repo#12.2`")
+
     def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(
         self,
     ) -> None:

@@ -34,6 +34,7 @@ from test_tracking import git  # noqa: E402
 from epicycle import body  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 
@@ -3779,7 +3780,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_patchs_task_commit_past_the_feature_review_is_named_as_one(self) -> None:
         self.assertEqual(
-            review.finished_task(mock.Mock(), mock.Mock(), "repo#0.1", Path(), "", ""),
+            review.finished_task(mock.Mock(), mock.Mock(), layout.Task("repo#0.1"), Path(), "", ""),
             "repo#0.1, a patch's task commit past the feature review",
         )
 

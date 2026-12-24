@@ -31,7 +31,7 @@ from .items import Edit
 from .worktree import chosen_repos
 from .worktree import item_of
 from .worktree import item_repo
-from .worktree import task_repo_named
+from .worktree import task_named
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -60,7 +60,7 @@ def section_text(path: str | Path) -> list[str]:
                 "epc writes the task's opening; write a ## heading as ###, or drop a <details> line"
             )
     for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
-        if not layout.TASK.fullmatch(entry):
+        if not layout.task(entry):
             raise Failure(
                 f"--file {path} has the Waits for entry {entry!r}; name each task by its id {layout.TASK_FORM}, "
                 "and drop the line for a task that waits for none"
@@ -177,11 +177,11 @@ def added(
     Refuses a title an open task's line holds, naming that task:
     after a lost answer, a rerun names the task added."""
     entries = tracking.task_lines(body.lines_of(text)[0])
-    prefix = f"{repo}#{number}."
     held = [
         task
         for task, (_, line) in entries.items()
-        if task.startswith(prefix)
+        if (found := layout.task(task))
+        and (found.repo, found.number) == (repo, number)
         and line.title == title
         and line.rank in (fields.PLANNED, fields.STARTED)
     ]
@@ -250,9 +250,10 @@ def write(
         ) from None
 
 
-def patch_refusal(ws: layout.Workspace, repo: str, task: str) -> str:
+def patch_refusal(ws: layout.Workspace, task: layout.Task) -> str:
     """Returns the refusal of a patch's task, naming the steps that give the patch a feature issue.
     Where only features hold its task commits, names each feature's task."""
+    repo = task.repo
     found = worktree.task_features(ws, repo, task)
     if len(found) == 1:
         fix = tracking.patch_fix(ws, repo, found[0], held=True)
@@ -285,14 +286,13 @@ def patch_refusal(ws: layout.Workspace, repo: str, task: str) -> str:
 
 
 def task_issue(
-    ws: layout.Workspace, task: str, rerun: str
+    ws: layout.Workspace, task: layout.Task, rerun: str
 ) -> tuple[str, int, provider.Session, provider.Details, str]:
     """Returns (repo, issue number, session, feature issue, branch) of task; refuses a patch's task.
     rerun: the command a failed read names to run again."""
-    repo = task_repo_named(ws, task)
-    number = layout.task_issue(task)
-    if number == 0:
-        raise Failure(patch_refusal(ws, repo, task))
+    repo, number = task.repo, task.number
+    if task.patch:
+        raise Failure(patch_refusal(ws, task))
     return (repo, number, *tracking.feature_issue(ws, repo, number, command=None, rerun=rerun))
 
 
@@ -333,6 +333,7 @@ def add(
     """Prints the task."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
+    after = None if after is None else task_named(ws, after, cwd)
     title = title_of(title)
     section = section_text(path) if path is not None else None
     named = item_of(feature)
@@ -383,6 +384,7 @@ def edit(
     title = title_of(title) if title is not None else None
     section = section_text(path) if path is not None else None
     ws = worktree.load(cwd)
+    task = task_named(ws, task, cwd)
     again = "epc task edit " + shlex.join(
         [
             task,
@@ -416,6 +418,7 @@ def blocker(item: str, task: str, issue: provider.Details) -> str:
 
 def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     ws = worktree.load(cwd)
+    task = task_named(ws, task, cwd)
     again = shlex.join(["epc", "task", "block", task, item])
     _, _, session, issue, _ = task_issue(ws, task, again)
     status = fields.blocked_status(blocker(item, task, issue))
@@ -429,6 +432,7 @@ def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys
 
 def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     ws = worktree.load(cwd)
+    task = task_named(ws, task, cwd)
     repo, _, session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
     item = tracking.fix_item(ws, issue)
     held = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(branch, task)}")
@@ -470,16 +474,14 @@ def blocked(task: str, status: str) -> None:
 
 
 def start_issue(
-    ws: layout.Workspace, repo: str, task: str, branch: str | None
+    ws: layout.Workspace, repo: str, task: layout.Task, branch: str | None
 ) -> tuple[provider.Session, provider.Details, str] | None:
     """Returns (session, feature issue, branch) of task;
     a given branch is checked against the issue's title.
     Returns None, with a warning, where the issue goes unread and branch is given.
     Refuses an unread issue without branch."""
     try:
-        session, issue, titled = tracking.feature_issue(
-            ws, repo, layout.task_issue(task), command=None
-        )
+        session, issue, titled = tracking.feature_issue(ws, repo, task.number, command=None)
     except tracking.Unread as error:
         if branch is None:
             rerun = (
@@ -534,15 +536,15 @@ def read_wait(
     """Returns (repo, feature_issue answer, task line) of named, a task in the Waits for of task.
     Raises WaitError.
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
-    match = layout.TASK.fullmatch(named)
-    if match is None:
+    waited = layout.task(named)
+    if waited is None:
         raise WaitError(f"no task id of the form {layout.TASK_FORM}")
     if named == task:
         raise WaitError("the task itself")
-    if match["repo"] not in ws.repos:
+    if waited.repo not in ws.repos:
         raise WaitError(f"no repo of the workspace, which holds {', '.join(ws.repos)}")
-    repo, number = match["repo"], layout.task_issue(named)
-    if number == 0:
+    repo, number = waited.repo, waited.number
+    if waited.patch:
         raise WaitError("a patch's task, which has no line")
     if (repo, number) not in read:
         try:
@@ -784,10 +786,11 @@ def start(
     """With the agents' app, refuses a feature another bot owns (check_owner)
     and a task In progress elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
-    repo = task_repo_named(ws, task)
+    task = task_named(ws, task, cwd)
+    repo = task.repo
     found = None
     rerun = f"epc task start {task}" + (f" {shlex.quote(branch)}" if branch else "")
-    if layout.task_issue(task) == 0:
+    if task.patch:
         branch = branch or worktree.task_feature(ws, repo, task, f"epc task start {task} <branch>")
         tracking.check_patch(ws, repo, branch, task)
     else:
@@ -864,10 +867,10 @@ def finish(
     and the epic epic_name names (opening).
     Refuses a message holding a Task: trailer, path or epic_name for a feature's task,
     a cancelled or blocked task, and an unfinished task without its task folder or message."""
-    check_trailers(task, branch, message, path, epic_name)
     ws = worktree.load(cwd)
-    repo = task_repo_named(ws, task)
-    patch = layout.task_issue(task) == 0
+    task = task_named(ws, task, cwd)
+    check_trailers(task, branch, message, path, epic_name)
+    repo, patch = task.repo, task.patch
     if not patch and (path is not None or epic_name is not None):
         raise Failure(
             f"--file and --epic write a patch's PR; {task} is a task of a feature, whose PR takes its sections; "
@@ -879,9 +882,7 @@ def finish(
     issue = unread = None
     if not patch:
         try:
-            _, issue, titled = tracking.feature_issue(
-                ws, repo, layout.task_issue(task), command=None
-            )
+            _, issue, titled = tracking.feature_issue(ws, repo, task.number, command=None)
         except tracking.Unread as error:
             branch = branch or worktree.task_feature(ws, repo, task, usage, start_fix)
             unread = error
@@ -1053,12 +1054,13 @@ def cancel(
     A patch's task cancels as cancel_patch does."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
-    repo = task_repo_named(ws, task)
-    if layout.task_issue(task) == 0:
+    task = task_named(ws, task, cwd)
+    repo = task.repo
+    if task.patch:
         return cancel_patch(ws, repo, task, reason, branch, out)
     rerun = cancel_command(task, branch, reason)
     session, issue, titled = tracking.feature_issue(
-        ws, repo, layout.task_issue(task), command=None, rerun=rerun
+        ws, repo, task.number, command=None, rerun=rerun
     )
     titled_refusal(issue, task, titled, branch)
     item = tracking.fix_item(ws, issue)
@@ -1161,9 +1163,10 @@ def view(
     task: str, branch: str | None = None, cwd: str | Path | None = None, out: TextIO = sys.stdout
 ) -> int:
     ws = worktree.load(cwd)
-    repo = task_repo_named(ws, task)
+    task = task_named(ws, task, cwd)
+    repo = task.repo
     try:
-        if layout.task_issue(task) == 0:
+        if task.patch:
             lines = patch_view(ws, repo, task, branch)
         else:
             lines = feature_view(ws, repo, task, branch)
@@ -1176,13 +1179,15 @@ def view(
     return 0
 
 
-def feature_view(ws: layout.Workspace, repo: str, task: str, branch: str | None) -> list[str]:
+def feature_view(
+    ws: layout.Workspace, repo: str, task: layout.Task, branch: str | None
+) -> list[str]:
     from . import review
 
     session, issue, titled = tracking.feature_issue(
         ws,
         repo,
-        layout.task_issue(task),
+        task.number,
         command=None,
         closed=True,
         rerun=shlex.join(["epc", "task", "view", task, *([branch] if branch else [])]),

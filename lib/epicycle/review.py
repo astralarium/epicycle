@@ -41,7 +41,6 @@ from .git import same_files
 from .git import task_branch
 from .items import Failure
 from .items import file_text
-from .layout import TASK
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -486,16 +485,20 @@ def finished(review: Review) -> bool:
 
 
 def task_review(
-    ws: layout.Workspace, task: str, branch: str | None, ranged: bool, again: str | None = None
+    ws: layout.Workspace,
+    task: layout.Task,
+    branch: str | None,
+    ranged: bool,
+    again: str | None = None,
 ) -> Review:
     """The Review of task, read from its feature issue.
     ranged adds its open line and task branch.
     again: the command a failed read tells the user to run again."""
-    repo = worktree.task_repo_named(ws, task)
-    if layout.task_issue(task) == 0:
+    repo = worktree.chosen_repos(ws, [task.repo], ws.root)[0]
+    if task.patch:
         raise Failure(patch_refusal(task, branch))
     session, issue, titled = tracking.feature_issue(
-        ws, repo, layout.task_issue(task), command=None, rerun=again or f"epc review record {task}"
+        ws, repo, task.number, command=None, rerun=again or f"epc review record {task}"
     )
     tasks.titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
@@ -779,7 +782,7 @@ def item_review(
 def item_flags(ws: layout.Workspace, item: str, cwd: str | Path) -> str:
     """The flags of a round of the review item names;
     the feature review's where the host or the item leaves the kind unread."""
-    if TASK.fullmatch(item):
+    if isinstance(item, layout.Task):
         return flags("task")
     try:
         review = item_review(ws, item, cwd, "record", False)
@@ -797,7 +800,7 @@ def located(
     ranged: bool,
     again: str | None = None,
 ) -> Review:
-    if TASK.fullmatch(item):
+    if isinstance(item, layout.Task):
         return task_review(ws, item, branch, ranged, again)
     if branch is not None:
         raise Failure(
@@ -847,13 +850,15 @@ def record(
     with check_file, a tool's check round, holding no finding."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
+    if layout.TYPED_TASK.fullmatch(item):
+        item = worktree.task_named(ws, item, cwd)
     if check_file is not None:
         if outputs or files or round_number is not None:
             raise Failure(
                 "--check takes no reviewer output, --file or --round: "
                 "run `epc review record <task> --commit <sha> --check <file>`"
             )
-        if not TASK.fullmatch(item):
+        if not isinstance(item, layout.Task):
             raise Failure(
                 "--check records on a task: run "
                 f"`epc review record <task> --commit <sha> --check <file>`; {item} is no task"
@@ -1169,8 +1174,9 @@ def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     and the feature's and the epic's Decisions."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
-    if TASK.fullmatch(item):
-        named = f"{item} <branch>" if layout.task_issue(item) == 0 else item
+    if layout.TYPED_TASK.fullmatch(item):
+        item = worktree.task_named(ws, item, cwd)
+        named = f"{item} <branch>" if item.patch else item
         raise Failure(
             f"{item} is a task; its review prints in its view: run `epc task view {named}`"
         )
@@ -1242,7 +1248,7 @@ def clean_merge(
 def finished_task(
     ws: layout.Workspace,
     pull: provider.Details,
-    task: str,
+    task: layout.Task,
     primary: Path,
     commit: str,
     parent: str,
@@ -1253,7 +1259,7 @@ def finished_task(
     or that round holds no finding and commit makes another change than it read;
     the reason names the fix.
     None where it passes."""
-    if layout.task_issue(task) == 0:
+    if task.patch:
         return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
@@ -1284,9 +1290,9 @@ def finished_task(
     )
 
 
-def trailer_tasks(trailers: str) -> list[str]:
+def trailer_tasks(trailers: str) -> list[layout.Task]:
     """The tasks among a commit's Task: trailer values, joined by commas."""
-    return [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+    return [task for value in trailers.split(",") if (task := layout.task(value.strip()))]
 
 
 def unreviewed(
@@ -1384,7 +1390,7 @@ def breaking_commits(
         return []
     repo = repo_of(ws, pull.repo)
     base = worktree.base_of(primary, pull.repo, pull.base)[1]
-    named: dict[str, list[str]] = {}
+    named: dict[str, list[layout.Task]] = {}
     for task, commit, _ in tracking.task_commits(ws, repo, base, pull.head, pull.sha):
         named.setdefault(commit, []).append(task)
     found = []
@@ -1401,7 +1407,7 @@ def breaking_commits(
     return [
         line
         for tasks_named, line in found
-        if any((task.partition("#")[0], layout.task_issue(task)) == own for task in tasks_named)
+        if any((task.repo, task.number) == own for task in tasks_named)
     ]
 
 

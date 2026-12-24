@@ -22,7 +22,6 @@ from .git import default_base
 from .git import git
 from .git import has_ref
 from .git import task_branch
-from .layout import TASK
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -299,8 +298,8 @@ def no_issue(branch: str, repo: str) -> str:
     return f'{branch} has no feature issue in {repo}; open one titled "`{branch}`: <summary>"'
 
 
-def patch_task(repo: str) -> str:
-    return f"{repo}#0.1"
+def patch_task(repo: str) -> layout.Task:
+    return layout.Task(f"{repo}#0.1")
 
 
 def unread(branch: str, error: Exception, then: str) -> str:
@@ -430,8 +429,8 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
             for named, (_, line) in task_lines(body.lines_of(issue.body)[0]).items()
             if line.rank in (fields.PLANNED, fields.STARTED)
             and not line.blocked
-            and of_repo(named, repo)
-            and of_issue(issue, named)
+            and (found := layout.task(named))
+            and (found.repo, found.number) == (repo, issue.number)
         ]
         listed = (
             f"start one of its open tasks, {', '.join(held)}, or add one"
@@ -479,7 +478,7 @@ def finish(
     ws: layout.Workspace,
     repo: str,
     branch: str,
-    task: str,
+    task: layout.Task,
     commit: str,
     title: str,
     opening: Opening | None,
@@ -504,9 +503,9 @@ def finish(
         return
     if issue is not None:
         try:
-            if of_issue(issue, task):
+            if task.number == issue.number:
                 write(session, issue, [(task, commit[:12], title)])
-            elif not is_patch(task):
+            elif not task.patch:
                 print(skipped(issue, task), flush=True)
         except provider.HostError as error:
             unwritten(issue, task, error, rerun)
@@ -1066,8 +1065,8 @@ def task_commits(
     base: str | list[str],
     branch: str,
     head: str | None = None,
-    task: str | None = None,
-) -> list[tuple[str, str, str]]:
+    task: layout.Task | None = None,
+) -> list[tuple[layout.Task, str, str]]:
     """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first,
     task's alone where given.
     Follows first parents only: the commits of a merged branch belong to another feature.
@@ -1079,7 +1078,7 @@ def task_commits(
     tip = head or f"refs/heads/{branch}"
     bases = [base] if isinstance(base, str) else base
 
-    def read(env: dict[str, str]) -> list[tuple[str, str, str]]:
+    def read(env: dict[str, str]) -> list[tuple[layout.Task, str, str]]:
         log = git(
             "log",
             "--reverse",
@@ -1097,15 +1096,15 @@ def task_commits(
             commit, _, rest = entry.strip("\n").partition("\x00")
             tasks, _, subject = rest.partition("\x00")
             out += [
-                (found.strip(), commit, summary(subject))
+                (named, commit, summary(subject))
                 for found in tasks.split(",")
-                if TASK.fullmatch(found.strip()) and task in (None, found.strip())
+                if (named := layout.task(found.strip())) and task in (None, named)
             ]
         return out
 
     found = read({})
     # Read where they could take a commit out: patches share their task's name, other tasks do not.
-    shared = found and (task is None or is_patch(task))
+    shared = found and (task is None or task.patch)
     squashes = worktree.counted_squashes(ws, repo, tip, *bases) if shared else []
     if not squashes:
         return found
@@ -1268,7 +1267,9 @@ def check_features(
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
                 continue
-            repo_tasks = [task for task in tasks if of_repo(task, repo)]
+            repo_tasks = [
+                found for found in map(layout.task, tasks) if found and found.repo == repo
+            ]
             if issue is None:
                 failed += check_patch_branch(issues, ws, repo, branch, repo_tasks, local)
             else:
@@ -1279,23 +1280,13 @@ def check_features(
 
 
 def of_repo(task: str, repo: str) -> bool:
-    match = TASK.fullmatch(task)
-    return match is not None and match.group("repo") == repo
+    found = layout.task(task)
+    return found is not None and found.repo == repo
 
 
-def of_issue(issue: provider.Details, task: str) -> bool:
-    return layout.task_issue(task) == issue.number
-
-
-def is_patch(task: str) -> bool:
-    """A patch's task gets no line once the issue opens;
-    any other task of the patch, or <repo>#0.1 again after its task commit, needs the issue."""
-    return layout.task_issue(task) == 0
-
-
-def skipped(issue: provider.Details, task: str, repo: str | None = None) -> str:
+def skipped(issue: provider.Details, task: layout.Task, repo: str | None = None) -> str:
     """repo: the repo of the open task folder, which adds the fix."""
-    line = f"{issue.reference}: no line for the task {task}, which names issue #{layout.task_issue(task)}"
+    line = f"{issue.reference}: no line for the task {task}, which names issue #{task.number}"
     return (
         line
         if repo is None
@@ -1313,16 +1304,11 @@ def next_k(issue: provider.Details, repo: str) -> int:
 
 def next_number(text: str, repo: str, number: int) -> int:
     """Struck lines count, and so does a task's section without a line."""
-    prefix = f"{repo}#{number}."
     lines = body.lines_of(text)[0]
     headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
+    named = map(layout.task, [*task_lines(lines), *filter(None, headed)])
     return 1 + max(
-        (
-            int(task[len(prefix) :])
-            for task in [*task_lines(lines), *filter(None, headed)]
-            if task.startswith(prefix) and task[len(prefix) :].isdecimal()
-        ),
-        default=0,
+        (task.k for task in named if task and (task.repo, task.number) == (repo, number)), default=0
     )
 
 
@@ -1333,7 +1319,8 @@ def finish_command(
     sections: str | None = SECTIONS,
     epic: str | None = None,
 ) -> str:
-    patch = TASK.fullmatch(task) is not None and is_patch(task)
+    found = layout.task(task)
+    patch = found is not None and found.patch
     words = [
         *([branch] if branch else []),
         *(["-m", message] if message else []),
@@ -1355,7 +1342,7 @@ def check_feature(
     ws: layout.Workspace,
     repo: str,
     branch: str,
-    tasks: Sequence[str],
+    tasks: Sequence[layout.Task],
     local: bool,
 ) -> list[str]:
     """Returns the failures.
@@ -1374,20 +1361,20 @@ def check_feature(
     entries = task_lines(body.lines_of(issue.body)[0])
     for task in tasks:
         held = entries.get(task)
-        if of_issue(issue, task) and (held is None or held[1].rank == fields.PLANNED):
+        if task.number == issue.number and (held is None or held[1].rank == fields.PLANNED):
             print(
                 f"{issue.reference}: task {task} has its task folder and its line reads "
                 f"{held[1].status if held else 'nothing'}; run `epc task start {task}`",
                 flush=True,
             )
-        elif not of_issue(issue, task) and not is_patch(task):
+        elif task.number != issue.number and not task.patch:
             print(skipped(issue, task, repo), flush=True)
     unfinished = []
     for task, commit in squashed:
         held = entries.get(task)
-        if of_issue(issue, task) and (held is None or held[1].rank < fields.DONE):
+        if task.number == issue.number and (held is None or held[1].rank < fields.DONE):
             unfinished.append((task, commit))
-        elif not of_issue(issue, task) and not is_patch(task):
+        elif task.number != issue.number and not task.patch:
             print(skipped(issue, task), flush=True)
     return check_pull(issues, issue, ws, repo, branch, ref, unfinished) + check_closed(
         issues, issue, ws, repo, branch
@@ -1395,7 +1382,12 @@ def check_feature(
 
 
 def check_patch_branch(
-    issues: Issues, ws: layout.Workspace, repo: str, branch: str, tasks: Sequence[str], local: bool
+    issues: Issues,
+    ws: layout.Workspace,
+    repo: str,
+    branch: str,
+    tasks: Sequence[layout.Task],
+    local: bool,
 ) -> list[str]:
     """tasks: the repo's open task folders; local: whether the repo holds the branch.
     A branch is a patch, its PR read, where its task folders and task commits together
@@ -1420,7 +1412,7 @@ def check_patch_branch(
         return [f"the base of {branch} in {repo} went unread: {error}; run `epc sync` again"]
     if held != {patch_task(repo)}:
         own = served(ws, repo)[1]
-        numbered = sorted({layout.task_issue(task) for task in held} - {0})
+        numbered = sorted({task.number for task in held} - {0})
         if numbered:
             print(
                 f"epc: {branch} holds tasks of {', '.join(f'{own}#{number}' for number in numbered)}, closed or "
@@ -1443,7 +1435,7 @@ def check_pull(
     repo: str,
     branch: str,
     base: str,
-    unfinished: Sequence[tuple[str, str]] = (),
+    unfinished: Sequence[tuple[layout.Task, str]] = (),
 ) -> list[str]:
     """unfinished: (task, commit) pairs on the branch whose line names no commit, oldest first.
     The newest such task names both fixes in one line."""
@@ -1471,7 +1463,7 @@ def missing_pull(
     repo: str,
     branch: str,
     base: str,
-) -> tuple[list[str], str | None]:
+) -> tuple[list[str], layout.Task | None]:
     """Returns (the failures, the task of the newest task commit the branch origin holds past base,
     where no PR exists, else None).
     Names an open PR of branch by an author outside the core trust level,

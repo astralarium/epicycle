@@ -1729,12 +1729,13 @@ class ReviewViewTest(ReviewCase):
         self.assertIn("1 round recorded", self.epc("review", "view", "13").stdout)
 
     def test_epc_review_view_of_a_task_names_epc_task_view_task(self) -> None:
-        self.refused(
-            "view",
-            "repo#12.2",
-            said="repo#12.2 is a task; its review prints in its view: "
-            "run `epc task view repo#12.2`",
-        )
+        for name in ("repo#12.2", "#12.2", "12.2"):
+            self.refused(
+                "view",
+                name,
+                said="repo#12.2 is a task; its review prints in its view: "
+                "run `epc task view repo#12.2`",
+            )
         self.refused(
             "view",
             "repo#0.1",
