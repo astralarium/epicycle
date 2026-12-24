@@ -431,30 +431,6 @@ def in_progress(git_dir: Path) -> list[str]:
     return sorted({name for path, name in OPERATIONS.items() if (git_dir / path).exists()})
 
 
-def stranded_submodules(worktrees: Iterable[Path], moved: Callable[[Path], Path]) -> list[Refusal]:
-    """A Refusal per linked worktree holding checked-out submodules
-    whose way to its git dir the moves change:
-    each submodule's .git file and core.worktree name the other relative to the depth they sit at.
-    moved maps a path to where it sits after the moves."""
-    out = []
-    for path in worktrees:
-        path = path.resolve()
-        gitdir = layout.gitdir_of(path)
-        if gitdir is None or not (gitdir / "modules").is_dir():
-            continue
-        if not git("submodule", "foreach", "--quiet", "--recursive", "pwd", cwd=path):
-            continue
-        if os.path.relpath(gitdir, path) != os.path.relpath(moved(gitdir), moved(path)):
-            out.append(
-                Refusal(
-                    f"the worktree {path} holds submodules, which lose their git dirs in the move",
-                    f"run `git -C {shlex.quote(str(path))} submodule deinit --all`, then convert",
-                    user=True,
-                )
-            )
-    return out
-
-
 def move_refusals(moves: list[Move]) -> list[Refusal]:
     out = []
     for move in moves:
@@ -610,13 +586,6 @@ def inner_first(worktrees: Iterable[Worktree]) -> list[Worktree]:
     return sorted(worktrees, key=lambda tree: -len(tree.path.parts))
 
 
-def final_path(path: Path, moves: Iterable[Move], worktrees: Iterable[Worktree]) -> Path:
-    for tree in inner_first(worktrees):
-        if tree.moves and (path == tree.path or tree.path in path.parents):
-            return tree.target / path.relative_to(tree.path)
-    return moved_path(path, moves)
-
-
 def worktree_refusals(
     root: Path | None,
     worktrees: list[Worktree],
@@ -626,7 +595,7 @@ def worktree_refusals(
     """Each Refusal of the linked worktrees: one outside the layout that cannot take a place,
     one missing where another of its repo moves, one that moves locked or mid-operation,
     two of one repo on one branch, a place taken,
-    a move across filesystems, submodules a move strands,
+    a move across filesystems,
     a branch folder folder_clash refuses.
     moves: the primary checkouts'.
     standing: the branch folders of the workspace's other worktrees."""
@@ -751,8 +720,6 @@ def worktree_refusals(
             for refusal in (parked_refusal(tree), filesystem_refusal(tree.path, tree))
             if refusal
         ]
-    present = [tree.path for tree in worktrees if not tree.missing and tree.path.exists()]
-    out += stranded_submodules(present, lambda path: final_path(path, moves, worktrees))
     return out
 
 
@@ -901,14 +868,21 @@ def undone(journal: Journal, error: BaseException) -> Failure | None:
 
 
 def place(moves: list[Move], strays: list[Worktree], linked: dict[str, list[Worktree]]) -> None:
-    """Moves the primary checkouts of moves and the strays, repairs each primary's linked worktrees
-    and checks that git lists each moved worktree at its place.
+    """Moves the primary checkouts of moves and the strays, repairs each primary's linked worktrees,
+    rewrites the links of their submodules
+    and checks that git reads each submodule and lists each moved worktree at its place.
     linked: repo name -> its Worktrees.
     One Journal holds it all: any failure or interrupt undoes every step, the repairs included;
     interrupting holds a signal to the next step."""
     journal = Journal()
     with interrupting():
         try:
+            submodules = [
+                found
+                for move in moves
+                for git_dir in submodule_git_dirs(move.source)
+                if (found := submodule_at(git_dir))
+            ]
             for move in moves:
                 present = [
                     tree.path
@@ -917,7 +891,9 @@ def place(moves: list[Move], strays: list[Worktree], linked: dict[str, list[Work
                 ]
                 if present:
                     journal.step(
-                        lambda home=move.source, present=present: repair(home, present),
+                        lambda home=move.source, present=present, links=worktree_links(move.source, present): (
+                            restore(home, present, links)
+                        ),
                         f"the linked worktrees of {move.source} need a repair: run `git -C {shlex.quote(str(move.source))} worktree repair`",
                     )
             for move in [*moves, *strays]:
@@ -927,6 +903,10 @@ def place(moves: list[Move], strays: list[Worktree], linked: dict[str, list[Work
                     move.target,
                     [tree.target for tree in linked.get(move.name, []) if tree.target.exists()],
                 )
+            for submodule in submodules:
+                submodule.relink([*moves, *strays], journal)
+            for submodule in submodules:
+                submodule.check([*moves, *strays])
             problems = [
                 problem
                 for move in moves
@@ -996,6 +976,141 @@ def repair(primary: str | Path, paths: Iterable[str | Path]) -> None:
         print(f"epc: warning: git worktree repair: {line}", file=sys.stderr)
 
 
+SUBMODULE_STATUS = (
+    *("--no-optional-locks", "status", "--porcelain"),
+    *("--untracked-files=no", "--ignore-submodules=all"),
+)
+
+
+class Submodule:
+    """A submodule whose git dir its superproject keeps, as it sits before the moves.
+
+    git_dir   its git dir, which the .git file of checkout names
+    checkout  its checkout, which core.worktree names
+    holder    the file of git_dir holding core.worktree
+    worktree  core.worktree as written
+    readable  whether git reads it
+    borrowed  (entry, the store it names) of each line of its alternates file
+    """
+
+    def __init__(self, git_dir: Path, checkout: Path, holder: Path, worktree: str) -> None:
+        self.git_dir, self.checkout = git_dir, checkout
+        self.holder, self.worktree = holder, worktree
+        self.readable = read_git(*SUBMODULE_STATUS, cwd=checkout) is not None
+        alternates = git_dir / "objects" / "info" / "alternates"
+        lines = alternates.read_text(encoding="utf-8").split("\n") if alternates.is_file() else []
+        if any(line.startswith('"') for line in lines):
+            raise Failure(f"cannot read a quoted path; write it without quotes in {alternates}")
+        self.borrowed = [(line, (git_dir / "objects" / line).resolve()) for line in lines]
+
+    def relink(self, moves: list[Move], journal: Journal) -> None:
+        """Rewrites its links as moves, made, leave them, an absolute one staying absolute."""
+        git_dir, checkout = moved_path(self.git_dir, moves), moved_path(self.checkout, moves)
+        dotgit, holder = checkout / ".git", moved_path(self.holder, moves)
+        objects = git_dir / "objects"
+        alternates = objects / "info" / "alternates"
+        for file in (dotgit, holder, alternates):
+            if file.is_file():
+                journal.step(
+                    lambda file=file, content=file.read_bytes(): file.write_bytes(content),
+                    f"{file} keeps a changed link of the submodule {self.checkout}",
+                )
+        if self.borrowed:
+            lines = [
+                line
+                if (objects / line).resolve() == (store := moved_path(named, moves))
+                else link_to(store, objects, line)
+                for line, named in self.borrowed
+            ]
+            alternates.write_text("\n".join(lines), encoding="utf-8")
+        if (git_dir, checkout) == (self.git_dir, self.checkout):
+            return
+        link = dotgit.read_text(encoding="utf-8")[len("gitdir:") :].strip()
+        dotgit.write_text(f"gitdir: {link_to(git_dir, checkout, link)}\n", encoding="utf-8")
+        value = link_to(checkout, git_dir, self.worktree)
+        # In git_dir, git would follow the link this replaces.
+        git("config", "--file", str(holder), "core.worktree", value, cwd="/")
+
+    def check(self, moves: list[Move]) -> None:
+        """Raises a Failure where git read it before moves and no longer does."""
+        if self.readable:
+            try:
+                git(*SUBMODULE_STATUS, cwd=moved_path(self.checkout, moves))
+            except (Failure, OSError) as error:
+                raise Failure(
+                    f"git cannot read the submodule {self.checkout} after the move "
+                    f"({' '.join(str(error).split())}); move it out by hand, then convert"
+                ) from None
+
+
+def submodule_git_dirs(primary: Path) -> Generator[Path]:
+    """The git dir of each submodule, nested ones included, that the repo of primary keeps
+    for primary and its linked worktrees."""
+    common = (primary / ".git").resolve()
+    for holder in (common, *(common / "worktrees").glob("*")):
+        for folder, subfolders, files in os.walk(holder / "modules"):
+            if "HEAD" in files:
+                yield Path(folder)
+                subfolders[:] = [name for name in subfolders if name == "modules"]
+
+
+def submodule_at(git_dir: Path) -> Submodule | None:
+    """None where its checkout is gone or names another git dir."""
+    found = read_git(
+        "--git-dir=.", "config", "-z", "--show-origin", "--get", "core.worktree", cwd=git_dir
+    )
+    if not found:
+        return None
+    origin, value = found.split("\0")[:2]
+    checkout = (git_dir / value).resolve()
+    if layout.gitdir_of(checkout) != git_dir:
+        return None
+    return Submodule(git_dir, checkout, git_dir / origin[len("file:") :], value)
+
+
+def link_to(target: Path, start: Path, link: str) -> str:
+    """target as link is written: absolute, or relative to start."""
+    return str(target) if os.path.isabs(link) else os.path.relpath(target, start)
+
+
+def submodule_refusals(primaries: Iterable[Move], moves: list[Move]) -> list[Refusal]:
+    """The Refusal of each linked worktree of a submodule of primaries
+    where moves move it or the submodule's git dir."""
+    return [
+        Refusal(
+            f"{path} is a linked worktree of the submodule whose git dir is {git_dir}, "
+            "and convert moves one of them",
+            f"run `git -C {shlex.quote(str(path))} worktree remove {shlex.quote(str(path))}`; "
+            "then convert",
+            user=True,
+        )
+        for primary in primaries
+        for git_dir in submodule_git_dirs(primary.source)
+        for admin in sorted((git_dir / "worktrees").glob("*"))
+        if (path := layout.recorded_path(admin)) is not None
+        and path.exists()
+        and (moved_path(git_dir, moves), moved_path(path, moves)) != (git_dir, path)
+    ]
+
+
+def worktree_links(primary: Path, worktrees: Iterable[Path]) -> dict[Path, bytes]:
+    """The content of the .git file of each linked worktree and of each gitdir file of primary."""
+    files = [path / ".git" for path in worktrees]
+    files += (primary / ".git" / "worktrees").glob("*/gitdir")
+    return {file: file.read_bytes() for file in files if file.is_file()}
+
+
+def restore(primary: Path, worktrees: list[Path], links: dict[Path, bytes]) -> None:
+    """Writes links back; where a file of them is gone, as a checkout stays moved,
+    repairs the worktrees of primary instead."""
+    if not all(file.is_file() for file in links):
+        repair(primary, worktrees)
+        return
+    for file, content in links.items():
+        if file.read_bytes() != content:
+            file.write_bytes(content)
+
+
 def misplaced(primary: Path, worktrees: Iterable[Worktree]) -> list[str]:
     listed = {found.path.resolve(): found for found in worktree_list(primary)}
     out = []
@@ -1021,9 +1136,10 @@ def remove_emptied(root: Path, worktrees: Iterable[Worktree], keep: Iterable[Pat
 
 
 def moved_path(path: Path, moves: Iterable[Move]) -> Path:
+    """Where path sits after moves, made in order."""
     for move in moves:
-        if move.moves and (path == move.source or move.source in path.parents):
-            return move.target / path.relative_to(move.source)
+        if path == move.source or move.source in path.parents:
+            path = move.target / path.relative_to(move.source)
     return path
 
 
@@ -1244,6 +1360,7 @@ class Plan:
             if found.folder is not None and found.repo not in self.linked
         ]
         self.refusals += worktree_refusals(root, trees, self.moves, standing)
+        self.refusals += submodule_refusals(self.moves, [*self.moves, *self.strays])
         outside = [tree for tree in trees if tree.outside]
         self.unplaced = bool(outside) and not worktrees
         if self.unplaced:

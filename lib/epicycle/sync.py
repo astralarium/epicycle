@@ -285,8 +285,9 @@ def task_names(
 def folder_removals(
     ws: layout.Workspace, branch: str, listed: dict[str, list[worktree.Listed]]
 ) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
-    """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
-    Raises Failure with every reason a worktree stays, one whose folder is gone included."""
+    """The worktrees that removing branch's feature folder deletes:
+    (those of its task folders, those of the feature folder itself).
+    Raises one Failure with every reason a worktree must stay, a missing folder among them."""
     refusals, tasks, features = [], [], []
 
     def lost(found: worktree.Removal, name: str) -> list[str]:
@@ -467,13 +468,11 @@ def work(
     fetching: bool = True,
     defaults: dict[str, str | None] | None = None,
 ) -> Work:
-    """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
-    heads: (repo, branch) pairs whose origin tips count beside the default branch
-    and the features' bases.
-    A primary without an origin or whose origin goes unread (Work.unread) has no fetch due;
-    fetching False skips the read of origin.
+    """What `epc sync` has to do, found without changing anything.
+    heads: more (repo, branch) pairs to compare with origin.
+    fetching=False skips asking origin.
     defaults: repo -> origin_default, where the caller has read it.
-    A removal is judged on the refs the primaries hold."""
+    Removals are judged by the commits already fetched."""
     found = Work()
     primaries = present_primaries(ws)
     found.listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}

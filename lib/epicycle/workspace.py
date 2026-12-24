@@ -783,10 +783,11 @@ def clone_all(
     held: dict[str, str],
     upstreams: dict[str, str] | None = None,
 ) -> dict[str, dict[str, str]]:
-    """Clones each of specs into <root>/main/<name>, checking each, and returns name -> its remotes,
-    remote name -> URL as git reads it; any failure removes every clone made. held:
-    origin -> repo name of the repos already listed; upstreams:
-    name -> the URL each clone adds and fetches as its remote upstream."""
+    """Clones each of specs into <root>/main/<name> and returns
+    name -> {remote: URL as git reads it}.
+    One failure removes every clone made.
+    held: origin -> name of the repos already listed, which no clone may repeat.
+    upstreams: name -> the URL to add and fetch as the remote `upstream`."""
     held, entries, made, upstreams = dict(held), {}, [], upstreams or {}
     try:
         for found in specs:
