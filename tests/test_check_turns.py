@@ -1,4 +1,4 @@
-"""The checks `epc` runs in the machine's check turn (lib/epicycle/worktree.py)."""
+"""The checks `epc` runs in the machine's check turn (lib/epicycle/turn.py)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from test_epicycle import run
 from test_hooks import restricted_path
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import worktree  # noqa: E402
+from epicycle import turn  # noqa: E402
 
 # `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked,
 # the marker.
@@ -1488,7 +1488,7 @@ class ProcessTableTest(unittest.TestCase):
         self.proc.mkdir()
         self.stat(os.getpid(), 1, start=1)
         self.namespace = {}
-        exec(worktree.MAP.split("def send")[0], self.namespace)
+        exec(turn.MAP.split("def send")[0], self.namespace)
 
     def stat(
         self, pid: int, ppid: int, state: str = "S", start: int = 100, name: str = "(a b) c)"
@@ -1549,7 +1549,7 @@ class ProcessTableTest(unittest.TestCase):
 class SignalPassingTest(unittest.TestCase):
     def test_a_termination_arriving_while_the_first_is_handled_counts_as_the_first(self) -> None:
         namespace = {}
-        exec(worktree.MAP.split("for signum, handler")[0], namespace)
+        exec(turn.MAP.split("for signum, handler")[0], namespace)
         ended, sent, nested = [], [], []
 
         class Clock:

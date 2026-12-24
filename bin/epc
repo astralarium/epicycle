@@ -101,6 +101,7 @@ import argparse  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import listing  # noqa: E402
 from epicycle import sync  # noqa: E402
+from epicycle import turn  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure as GitFailure  # noqa: E402
@@ -145,7 +146,7 @@ def check(pr: bool) -> int:
         else:
             kit_config.warn_no_check("epc check", name, root)
         return 0
-    worktree.check_in_turn(command, root, "pr" if pr else "feature")
+    turn.check_in_turn(command, root, "pr" if pr else "feature")
     return 0
 
 
