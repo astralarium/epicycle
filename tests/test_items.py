@@ -2756,7 +2756,7 @@ class ReadyRecordsTest(ReviewCase):
             for at, (size, text) in enumerate(outputs or [("md", CLEAN)])
             for arg in (f"--{size}", self.file(f"{size}-{at}", text))
         ]
-        self.epc("review", "record", "12", *args)
+        self.epc("review", "record", "12", "--commit", self.head("feat/x"), *args)
 
     def checked(self) -> str:
         """Returns the head the PR moves to."""
@@ -2781,7 +2781,9 @@ class ReadyRecordsTest(ReviewCase):
         """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
-            self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", output))
+            read = self.head(f"task/feat/x/repo-12.{k}")
+            path = self.file(f"task-{k}", output)
+            self.epc("review", "record", f"repo#12.{k}", "--commit", read, "--md", path)
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         return self.head("feat/x")
 
@@ -2962,7 +2964,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.checked()
         self.assertIn(
-            "stays as it is: no feature review round: run `epc review record 13 --lg <file> "
+            "stays as it is: no feature review round: run `epc review record 13 --commit <sha> --lg <file> "
             "--md <file>`;",
             self.ready_refused(),
         )
@@ -2975,7 +2977,7 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         for part in (
             "round 1 of the feature review holds defects F1 unruled",
-            "`epc review record 13 --lg <file>`",
+            "`epc review record 13 --commit <sha> --lg <file>`",
             "`epc review record 13 --round 1 --file <rulings>`",
         ):
             self.assertIn(part, refused)
@@ -2992,7 +2994,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.subTest("the round and the commands that settle it"):
             for part in (
                 "round 1 of the feature review holds defects F1 ruled fixed",
-                "`epc review record 13 --lg <file>`",
+                "`epc review record 13 --commit <sha> --lg <file>`",
                 "`epc review record 13 --round 1 --file <rulings>`",
             ):
                 self.assertIn(part, refused)
@@ -3031,33 +3033,7 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_a_comment_of_its_own(
-        self,
-    ) -> None:
-        self.round()
-        start = self.head("feat/x")
-        self.finish_task("2")
-        data = {
-            "review": "repo#12.2",
-            "rounds": [
-                {
-                    "ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
-                    "findings": [],
-                }
-            ],
-        }
-        self.host.comment(
-            REPO,
-            12,
-            "alice",
-            f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n",
-            T1,
-        )
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_the_features_record_comment(
+    def test_epc_pr_ready_passes_each_finished_task_past_the_feature_review_whose_own_review_passed(
         self,
     ) -> None:
         self.round()
@@ -3071,13 +3047,6 @@ class ReadyRecordsTest(ReviewCase):
             "1",
             "--file",
             self.file("rulings", "F1 refuted: moot\n"),
-        )
-        self.assertEqual(len(self.comments(12)), 1)
-        match = review.RECORD.match(self.comments(12)[0]["body"])
-        assert match
-        self.assertEqual(
-            list(json.loads(match.group(1))["tasks"]),
-            ["repo#12.2", "repo#12.3"],
         )
         self.checked()
         self.ready()
@@ -3095,7 +3064,7 @@ class ReadyRecordsTest(ReviewCase):
             f"{second[:12]} (repo#12.2, its task review unrecorded)",
             f"{third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
-            "`epc review record 13 --md <file>`",
+            "`epc review record 13 --commit <sha> --md <file>`",
         ):
             self.assertIn(part, refused)
 
@@ -3134,7 +3103,8 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("worktree", "add", "feat/y", "--base", "feat/x")
         child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
-        self.epc("review", "record", "14", "--md", self.file("child", CLEAN))
+        read = self.head("feat/y")
+        self.epc("review", "record", "14", "--commit", read, "--md", self.file("child", CLEAN))
         self.commit(self.feature, "feat: more", name="more.txt")
         git("push", "-q", "origin", "feat/x", cwd=self.feature)
         self.epc("worktree", "merge", "feat/y")
@@ -3165,7 +3135,7 @@ class ReadyRecordsTest(ReviewCase):
         head = self.checked()
         self.assertIn(
             f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
-            "merge-tree's): run `epc review record 13 --md <file>`;",
+            "merge-tree's): run `epc review record 13 --commit <sha> --md <file>`;",
             self.ready_refused(),
         )
 
@@ -3248,7 +3218,10 @@ class ReadyRecordsTest(ReviewCase):
             ).returncode,
             1,
         )
-        self.epc("review", "record", str(number), "--md", self.file("feature", CLEAN))
+        read = self.head("fix/y")
+        self.epc(
+            "review", "record", str(number), "--commit", read, "--md", self.file("feature", CLEAN)
+        )
         self.epc("worktree", "check", "fix/y")
         head = self.head("fix/y")
         self.host.pulls[REPO][number]["head"]["sha"] = head
@@ -3679,7 +3652,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_patchs_task_commit_past_the_feature_review_is_named_as_one(self) -> None:
         self.assertEqual(
-            review.finished_task(mock.Mock(), mock.Mock(), "repo#0.1"),
+            review.finished_task(mock.Mock(), mock.Mock(), "repo#0.1", Path(), "", ""),
             "repo#0.1, a patch's task commit past the feature review",
         )
 

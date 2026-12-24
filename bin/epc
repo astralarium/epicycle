@@ -295,6 +295,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                     args.branch,
                     args.round,
                     check_file=args.check,
+                    commits=args.commits,
                 )
             return review.view(args.item)
         if args.command == "plan":

@@ -88,15 +88,17 @@ and run the tests it touches.
 1. **Implement.** Run `epc task start <task>`, then brief an implementer.
 2. **Check.** Run any check that `epc task finish` does not run.
    Give the implementer a failure word for word.
-3. **Review.** Brief a fresh reviewer.
-   Record its output: `epc review record <task> --md <output>`.
+3. **Review.** Brief a fresh reviewer, the range in shas.
+   Record its output: `epc review record <task> --commit <sha> --md <output>`.
+   `<sha>` is the end of the range in the brief.
    If the task's Verified by is `check: <command>`, run the command instead of a review
-   and record it: `epc review record <task> --check <file>`.
+   and record it: `epc review record <task> --commit <sha> --check <file>`.
    If it is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
    Record a ruling for each defect and each suggestion you take:
    `epc review record <task> --round <n> --file <rulings>`.
 5. **Finish.** Run `epc task finish <task> -m <message>`.
+   After a review without findings, a further commit takes another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
 A fix brief lists the findings by ID.
@@ -114,7 +116,8 @@ A clean base merge ran no `check.feature`:
 A patch is the task `<repo>#0.1`, and its commands also take its branch.
 Its brief carries its goal and acceptance tests.
 Review and settle it before its finish.
-After the finish, record each round and its rulings on the PR, in order.
+After the finish, record its review, rulings and fix review on the PR, in order,
+each naming the finished commit.
 The first finish also writes the PR, with sections in the order of `templates/pr.md.tmpl`:
 `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`,
 without the last option for a patch outside an epic.
@@ -165,8 +168,10 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
    If the docs do not fit, move the Decision to the epic: `epc issue decide`.
 2. Run `epc worktree check <branch>`.
-3. Run the feature review over `<base>..<branch>`: two reviewers, in parallel.
-   Record both outputs, each under its size: `epc review record <pr> --lg <output> --md <output>`.
+3. Run the feature review: two reviewers, in parallel,
+   briefed with the range `epc review view <pr>` prints.
+   Record both outputs, each under its size:
+   `epc review record <pr> --commit <sha> --lg <output> --md <output>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc worktree check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
@@ -185,7 +190,9 @@ If merges brought conflicts since the last review, one resolution review covers 
 
 When the epic's last feature has merged, `epc epic refresh` says that the epic is closed.
 The lead then runs the epic review, before any release: one round, and one fix review.
-Record it: `epc review record <epic> --xl <output> --lg <output>`.
+Brief it with the ranges `epc review view <epic>` prints, one for each repo.
+Record it: `epc review record <epic> --commit <sha> [--commit <sha>...] --xl <output> --lg <output>`,
+with the end of each range.
 Its defects become patches or features.
 
 ## User items
