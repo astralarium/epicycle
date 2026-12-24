@@ -37,6 +37,8 @@ run `epc repo combine <path of the clone> --remote origin`:
 the fork becomes `origin` and the upstream stays as `upstream`.
 From then on `epc` reads the fork's issues and PRs, and the open ones stay on the upstream,
 so add the fork before a feature opens.
+Turn on the fork's Issues on GitHub.
+Without a clone of the fork, run `epc repo add --fork <upstream URL>`.
 To bring the upstream's clone into a repo of your fork,
 run `epc repo combine <path of the clone> --remote upstream`.
 

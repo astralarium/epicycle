@@ -497,7 +497,7 @@ class Host:
             return None
         data = self.user_session.repos.get(name.lower())
         parent = host.parent(data) if data else None
-        return convert.repo_key(host.name, parent) if parent else None
+        return workspace.repo_key(host.name, parent) if parent else None
 
 
 def prerequisite_lines(
@@ -1085,14 +1085,16 @@ def found_lines(state: State, repos: list[Repo]) -> list[str]:
 
 
 class Checkout(NamedTuple):
-    """A checkout of the folder as one_project compares it, by the keys of convert.url_key.
+    """A checkout of the folder as one_project compares it, by the keys of workspace.url_key.
 
+    own     the key of its folder
     forked  the keys of the repos its origin forks
     keys    those and the keys of its remotes
     """
 
     move: convert.Move
     origin: str
+    own: str
     forked: set[str]
     keys: set[str]
 
@@ -1109,19 +1111,25 @@ def one_project(state: State, host: Host) -> list[str]:
         remotes = state.plan.remotes.get(move.name, {})
         if "origin" not in remotes:
             continue
-        keys = {name: convert.url_key(url, move.source) for name, url in remotes.items()}
+        keys = {name: workspace.url_key(url, move.source) for name, url in remotes.items()}
         forked = {k for k in (keys.get(config.UPSTREAM), host.parent(remotes["origin"])) if k}
-        found = Checkout(move, keys["origin"], forked, forked | set(keys.values()))
-        group = next((group for group in groups if group[0] & found.keys), None)
+        own = str(move.source.resolve())
+        found = Checkout(move, keys["origin"], own, forked, forked | set(keys.values()))
+        meets = found.keys | {own}
+        group = next((group for group in groups if group[0] & meets), None)
         if group is None:
-            groups.append((set(found.keys), [found]))
+            groups.append((meets, [found]))
         else:
-            group[0].update(found.keys)
+            group[0].update(meets)
             group[1].append(found)
     projects = []  # (the checkout that stays, those to combine with it)
     for _, group in groups:
         if len({found.origin for found in group}) > 1:
-            stays = max(group, key=lambda s: sum(s.origin in o.keys for o in group if o is not s))
+            # The one the most others point to, by its origin or its folder.
+            stays = max(
+                group,
+                key=lambda s: sum(bool({s.origin, s.own} & o.keys) for o in group if o is not s),
+            )
             projects.append((stays, [found for found in group if found is not stays]))
     combined = [found.move for _, others in projects for found in others]
     kept = [shlex.quote(str(move.source)) for move in state.plan.moves if move not in combined]
@@ -1132,22 +1140,22 @@ def one_project(state: State, host: Host) -> list[str]:
         name = "<name>"
         with contextlib.suppress(WorkspaceRefusal):
             name = workspace.repo_name(state.plan.remotes[stays.move.name]["origin"])
-        forks = [found for found in others if stays.origin in found.forked]
-        steps = [
-            f"`epc repo combine {shlex.quote(str(found.move.source))} --repo {name}"
-            + (" --remote origin`" if forks[:1] == [found] else "`")
-            for found in others
-        ]
-        why = "; ".join(
-            f"{found.move.source} is a fork of it"
-            if found in forks
-            else f"{found.move.source} shares a remote URL with it"
-            for found in others
-        )
+        steps, why = [], []
+        for found in others:
+            step = f"epc repo combine {shlex.quote(str(found.move.source))} --repo {name}"
+            fork = bool(found.forked & (stays.forked | {stays.origin}))
+            reason = (
+                "is a fork of the same project" if fork else "shares a remote or its folder with it"
+            )
+            if fork:
+                step += " --remote <origin if this is your fork, else a name>"
+            steps.append(f"`{step}`")
+            why.append(f"{found.move.source} {reason}")
+        first = f"run `{command}`, then there" if not out else "once that convert ran, run there"
         out.append(
             f"note: {base} and {', '.join(str(found.move.source) for found in others)} "
-            f"look like one project: {why}; to make them one repo where {base} stays, "
-            f"run `{command}`, then there {', '.join(steps)}, then `epc setup`"
+            f"look like one project: {'; '.join(why)}; to make them one repo where {base} stays, "
+            f"{first} {', '.join(steps)}, then `epc setup`"
         )
     return out
 
@@ -1179,16 +1187,6 @@ def ask(state: State, repos: list[Repo], notes: Sequence[str] = ()) -> list[str]
     return out + [line]
 
 
-def same_repo(url: str, origin: str | None) -> bool:
-    if not origin:
-        return False
-    (host, name), (held, held_name) = provider.provider(url), provider.provider(origin)
-    if host is not None and held is not None:
-        assert name is not None and held_name is not None
-        return host == held and name.lower() == held_name.lower()
-    return url == origin
-
-
 def why_unoffered(repo: Repo) -> str:
     assert repo.skip
     return WHY[repo.skip].format(name=repo.name)
@@ -1214,10 +1212,9 @@ def check_answers(state: State, answers: Answers, repos: list[Repo], mode: str) 
             raise misfit(
                 f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop the url", mode
             )
-        if name in here and not same_repo(url, named[name].url):
-            held = (
-                f"'s origin here is {named[name].url}" if named[name].url else " here has no origin"
-            )
+        origin = named[name].url if name in here else None
+        if name in here and not (origin and workspace.same_origin(url, origin, folder)):
+            held = f"'s origin here is {origin}" if origin else " here has no origin"
             raise misfit(f"repos.{name}.url: {name}{held}", "drop the url", mode)
     for name in answers.repos:
         if name not in named:
@@ -2047,7 +2044,10 @@ def closing(
     outside = state.kind != WORKSPACE
     if outside and refusals(state):
         then = {ASK: "`epc setup` again", PLAN: "`epc setup --plan` again", APPLY: command}[mode]
-        return f"Tell the user each refusal, ask them for each <…>, run the fixes, then run {then}."
+        return (
+            f"Tell the user each refusal, ask them for each <…>, run the fixes, then run {then}, "
+            "in the workspace a fix names if it names one."
+        )
     if asked:
         return ASK_LINE
     if held:

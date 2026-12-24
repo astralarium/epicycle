@@ -533,7 +533,9 @@ class ConvertTest(unittest.TestCase):
         held, nameless = self.refused(
             f"app={other}", unnamed, "--dir", ws, cwd=self.outside
         ).splitlines()
-        self.assertIn(f"the workspace {ws} holds app; name the checkout: <name>={other}", held)
+        self.assertIn(f"the workspace {ws} holds app;", held)
+        self.assertIn(f"`epc repo combine {other} --repo app` in {ws}", held)
+        self.assertIn(f"name the checkout: <name>={other}", held)
         self.assertIn("takes the repo name '-x'", nameless)
         self.assertIn("`epc convert <name>=<path>`", nameless)
 
@@ -594,13 +596,14 @@ class ConvertTest(unittest.TestCase):
                 (line,) = self.refused(cwd=folder).splitlines()
                 self.assertIn(f"{bare} is a bare repo, which convert cannot move", line)
                 self.assertIn(f"{trees[0]}, {trees[1]}", line)
+                self.assertEqual(commands(line)[-1], "epc setup")
                 ws = self.outside / f"{case}-ws"
                 core = f"core-{case}"
                 values = {"<new folder>": ws, "<its origin's URL>": remote}
                 values["<the name that prints>"] = core
                 values |= {"<path>": lib, "<that workspace>": ws}
                 # The last command adds lib, a clone of the bare repo's origin where shared.
-                self.follow(line, folder, values, upto=None if not shared else -1)
+                self.follow(line, folder, values, upto=None if not shared else -2)
                 if shared:
                     refused = self.refused(lib, "--dir", ws, cwd=folder)
                     self.follow(refused, ws, {})
@@ -618,7 +621,7 @@ class ConvertTest(unittest.TestCase):
         for first, line in zip((True, False), lines, strict=True):
             (name,) = [n for n in remotes if f"{folder / n}.git is a bare repo" in line]
             # The second needs no epc init: the workspace stands.
-            todo = commands(line)[0 if first else 1 : -1]
+            todo = commands(line)[0 if first else 1 : -2]
             values = {"<new folder>": ws, "<its origin's URL>": remotes[name]}
             values["<the name that prints>"] = name
             self.follow(" ".join(f"`{c}`" for c in todo), folder if first else ws, values)
@@ -636,7 +639,9 @@ class ConvertTest(unittest.TestCase):
         ws = self.outside / "ws"
         values = {"<url>": url, "<the name that prints>": "app", "<new folder>": ws}
         # No other checkout to add.
-        self.follow(self.refused(cwd=bare), self.outside, values, upto=-1)
+        refused = self.refused(cwd=bare)
+        self.assertIn(f"in a workspace outside {bare} ", refused)
+        self.follow(refused, self.outside, values, upto=-2)
         self.assertBuilt(ws, app=("main",))
         self.assertTrue(git("rev-parse", "origin/feat/x", cwd=ws / "main" / "app"))
 

@@ -699,7 +699,7 @@ class SetupTest(FolderTest):
                     self.assertIn("  app: no origin\n", out)
                     self.assertNotIn("Questions:", out)
                     self.assertNotIn(PLAN_CLOSING, out)
-                    self.assertTrue(out.endswith(" again.\n"), out)
+                    self.assertIn("then run `epc setup", out.splitlines()[-1])
 
     def test_epc_setup_lists_a_checkout_without_origin_among_the_repos_as_no_origin(self) -> None:
         folder = self.folder("project")
@@ -1543,7 +1543,7 @@ class ApplyTest(FolderTest):
             f"unlock {locked}`; then convert (the agent's fix)\n",
             out,
         )
-        self.assertTrue(self.last(out).endswith(f"run {AGAIN}."), out)
+        self.assertIn(f"run {AGAIN},", self.last(out))
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_apply_rerun_after_the_building_skips_it_and_continues_in_the_workspace(
@@ -1617,28 +1617,54 @@ class ApplyTest(FolderTest):
         git("remote", "add", "upstream", "https://github.com/up/app.git", cwd=first)
         second = self.cloned(folder / "b-fork", "bob/app")
         self.cloned(folder / "app", "up/app")
-        self.cloned(folder / "lib", "alice/lib")
+        lib = self.cloned(folder / "lib", "alice/lib")
+        # A clone of lib's folder, sorting before it.
+        third = folder / "a-lib"
+        run("git", "clone", "-q", lib, third, cwd=self.dir)
         git("switch", "-q", "-c", "feat/x", cwd=first)
         git("commit", "-q", "--allow-empty", "-m", "feat: x", cwd=first)
-        (note,) = self.notes(self.setup(cwd=folder))
-        commands = re.findall(r"`(epc [^`]*)`", note)
+        notes = self.notes(self.setup(cwd=folder))
+        commands = [c for note in notes for c in re.findall(r"`(epc [^`]*)`", note)]
+        whose = "<origin if this is your fork, else a name>"
         self.assertEqual(
             commands,
             [
-                f"epc convert {folder / 'app'} {folder / 'lib'} --dir {folder}",
-                f"epc repo combine {first} --repo app --remote origin",
-                f"epc repo combine {second} --repo app",
+                f"epc convert {folder / 'app'} {lib} --dir {folder}",
+                f"epc repo combine {first} --repo app --remote {whose}",
+                f"epc repo combine {second} --repo app --remote {whose}",
+                "epc setup",
+                f"epc repo combine {third} --repo lib",
                 "epc setup",
             ],
         )
+        names = iter(("origin", "bob"))
         for command in commands:
+            command = re.sub(r"<[^>]*>", lambda _: next(names), command)
             run(EPC, *shlex.split(command)[1:], cwd=folder, env=env)
         primary = folder / "main" / "app"
         remotes = json.loads((folder / "epicycle.json").read_text())["repos"]["app"]["remotes"]
-        self.assertEqual(sorted(remotes), ["origin", "upstream"])
+        self.assertEqual(sorted(remotes), ["bob", "origin", "upstream"])
         self.assertIn("alice/app", remotes["origin"])
         self.assertTrue(git("rev-parse", "feat/x", cwd=primary))
         run(EPC, "doctor", cwd=folder, env=env)
+
+    def test_the_note_on_two_forks_of_an_uncloned_repo_leaves_whose_fork_to_the_user(
+        self,
+    ) -> None:
+        self.github("alice/app", "bob/app")
+        self.host.repo("alice/app", parent="up/app")
+        self.host.repo("bob/app", parent="up/app")
+        folder = self.folder("project")
+        app = self.cloned(folder / "app", "bob/app")
+        other = self.cloned(folder / "mine", "alice/app")
+        (note,) = self.notes(self.setup(cwd=folder))
+        self.assertIn(f"{app} and {other} look", note)
+        self.assertIn(f"{other} is a fork of the same project", note)
+        self.assertIn(
+            f"`epc repo combine {other} --repo app --remote "
+            "<origin if this is your fork, else a name>`",
+            note,
+        )
 
     def test_the_note_on_a_shared_remote_url_adds_no_question_or_request_and_leaves_a_workspace_alone(
         self,

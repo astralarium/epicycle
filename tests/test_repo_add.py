@@ -190,6 +190,28 @@ class RepoAddTest(RepoAddCase):
                 self.assertEqual(self.refused(given, cwd=ws), said)
                 self.assertEqual(snapshot(self.outside), before)
 
+    def test_epc_repo_add_takes_the_ssh_and_the_https_url_of_a_repo_as_one(self) -> None:
+        ws = self.workspace("app")
+        url = "https://github.com/up/app.git"
+        git("remote", "set-url", "origin", url, cwd=ws / "main" / "app")
+        data = self.config()
+        data["repos"]["app"]["remotes"]["origin"] = url
+        (ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        before = snapshot(self.outside)
+        ssh = "git@github.com:up/app.git"
+        self.assertIn(f"the workspace holds {ssh} as app", self.refused(f"other={ssh}", cwd=ws))
+        self.epc("repo", "add", ssh, cwd=ws)
+        self.assertEqual(snapshot(self.outside), before)
+        # A missing checkout is cloned from the listed form.
+        shutil.rmtree(ws / "main" / "app")
+        self.env = dict(
+            self.env,
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{self.dir / 'app.git'}.insteadOf",
+            GIT_CONFIG_VALUE_0=url,
+        )
+        self.assertIn(f"cloned {url} into", self.epc("repo", "add", ssh, cwd=ws).stdout)
+
     def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
         lib, docs = self.remote("lib"), self.remote("docs", pinned=False)

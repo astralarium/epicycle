@@ -35,12 +35,14 @@ from .workspace import add_to_config
 from .workspace import drop_folder
 from .workspace import finish
 from .workspace import folder_clash
+from .workspace import is_relative_path
 from .workspace import local_pin
 from .workspace import repo_name
 from .workspace import resolved_pin
 from .workspace import same_path
 from .workspace import setup
 from .workspace import spec
+from .workspace import url_key
 from .workspace import work_branch_line
 from .workspace import write_config
 
@@ -177,15 +179,6 @@ def remotes_of(checkout: str | Path) -> dict[str, str]:
     return remotes
 
 
-def is_relative_path(url: str) -> bool:
-    colon, slash = url.find(":"), url.find("/")
-    return (
-        "://" not in url
-        and not (colon != -1 and (slash == -1 or colon < slash))
-        and not os.path.isabs(url)
-    )
-
-
 def relative_remotes(checkout: Path, remotes: dict[str, str]) -> list[tuple[str, str, Path]]:
     return [
         (name, url, (checkout / url).resolve())
@@ -201,23 +194,6 @@ NAMES_FIX = (
 )
 
 
-def repo_key(host: str, repo: str) -> str:
-    """The key of the repo owner/repo on the code host named host."""
-    return f"{host}/{repo.lower()}"
-
-
-def url_key(url: str, checkout: Path) -> str:
-    """One text for url, a remote of the checkout at checkout: repo_key on a known code host,
-    else the path of a local repo, else url."""
-    from . import provider
-
-    host, repo = provider.provider(url)
-    if host is not None and repo is not None:
-        return repo_key(host.name, repo)
-    local = checkout / url
-    return str(local.resolve()) if is_relative_path(url) or local.exists() else url
-
-
 def fresh_fix(clone: Path, project: Path) -> str:
     """The fix of a repo convert cannot move, the bare repo or checkout clone of the project
     in the folder project.
@@ -231,7 +207,8 @@ def fresh_fix(clone: Path, project: Path) -> str:
         f"{push}in a workspace outside {project} (`epc init <new folder>` makes one), "
         f"run `epc repo add {origin}`, then "
         f"`epc repo combine {quoted} --repo <the name that prints>`; "
-        "add each other checkout with `epc convert <path> --dir <that workspace>`"
+        "add each other checkout with `epc convert <path> --dir <that workspace>`, "
+        "then run `epc setup` in that workspace"
     )
 
 
@@ -245,8 +222,10 @@ def bare_repo(top: Path | None, target: Path) -> Path | None:
     return common if common is not None and is_bare(common) else None
 
 
-def bare_refusal(common: Path, project: Path) -> Refusal:
-    """The one refusal of the bare repo common and its worktrees; project as in fresh_fix."""
+def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
+    """The one refusal of the bare repo common and its worktrees,
+    where checkout is the worktree of it that was named, None where the bare repo itself was."""
+    project = common.parent if checkout else common
     trees = []
     with contextlib.suppress(Failure):
         trees = [str(found.path) for found in worktree_list(common)]
@@ -350,7 +329,7 @@ def in_place(target: Path, name: str | None = None) -> tuple[Path, list[Move], l
     top = layout.checkout_root(target)
     common = bare_repo(top, target)
     if common:
-        return top or target, [], [bare_refusal(common, common.parent)]
+        return top or target, [], [bare_refusal(common, top)]
     if top:
         if not is_primary(top):
             return top, [], [no_primary(top)]
@@ -1305,7 +1284,7 @@ def joined(
         top = layout.checkout_root(target) if target.exists() else None
         common = bare_repo(top, target) if target.exists() else None
         if common:
-            refusals.append(bare_refusal(common, common.parent))
+            refusals.append(bare_refusal(common, top))
         elif top is None:
             refusals.append(Refusal(f"{target} is no git checkout", "name a checkout's folder"))
         elif not is_primary(top):
@@ -1370,7 +1349,9 @@ def joined(
             refusals.append(
                 Refusal(
                     f"the workspace {root} holds {name}",
-                    f"name the checkout: <name>={shlex.quote(str(top))}",
+                    f"run `epc repo combine {shlex.quote(str(top))} --repo {name}` in {root} "
+                    f"if it is a clone of {name}; else name the checkout: "
+                    f"<name>={shlex.quote(str(top))}",
                     user=True,
                 )
             )
@@ -1776,7 +1757,7 @@ def convert(
     if len(specs) == 1 and directory is None:
         target = (cwd / specs[0].value).resolve()
         if not target.is_dir():
-            raise Failure(f"{target} is no folder")
+            raise Failure(f"{target} is no git checkout; name a checkout's folder")
         held = layout.find_workspace(target)
         if held:
             plan = relay(held, target, worktrees, rerun)

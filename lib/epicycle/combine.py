@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import config
-from . import convert
 from . import layout
 from . import workspace
 from . import worktree
@@ -29,6 +28,13 @@ PREFIX = "clone-"
 STATUS = (
     *("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--branch"),
     *("-z", "--no-renames", "--untracked-files=normal", "--ignored", "--ignore-submodules=dirty"),
+)
+
+
+# The names git gives the entries of a bare repo's folder.
+GIT_ENTRY = re.compile(
+    r"[A-Z_]*HEAD|config|description|hooks|info|objects|refs|packed-refs|branches|remotes|logs"
+    r"|worktrees|modules|lfs|index|shallow|gc\.pid|gc\.log|rr-cache"
 )
 
 
@@ -101,21 +107,23 @@ def refuse_listed(ws: layout.Workspace, clone: Clone, given: Path) -> None:
 
 def absolute(url: str, clone: Clone) -> str:
     """url of a remote of the clone, as it reads from any folder."""
-    return str((clone.top / url).resolve()) if convert.is_relative_path(url) else url
+    return str((clone.top / url).resolve()) if workspace.is_relative_path(url) else url
 
 
-def choose(ws: layout.Workspace, clone: Clone, name: str | None, cwd: Path) -> str:
+def choose(ws: layout.Workspace, clone: Clone, name: str | None, cwd: Path, rerun: str) -> str:
     """The repo the clone combines into: name, else the one listing the clone's origin URL
     as its origin, else as another remote, else the one of cwd or the only one.
     Of several repos listing the URL, cwd's counts, else the run refuses."""
     url = read_git("remote", "get-url", "origin", cwd=clone.common)
     if name is None and url is not None:
+        key = workspace.url_key(url, clone.top)
         for every in (False, True):
             found = [
                 repo
                 for repo, entry in ws.repos.items()
-                if any(
-                    workspace.same_repo(url, held, clone.top)
+                if key
+                in (
+                    workspace.url_key(held, clone.top)
                     for held in (entry["remotes"].values() if every else [config.origin(entry)])
                 )
             ]
@@ -123,8 +131,7 @@ def choose(ws: layout.Workspace, clone: Clone, name: str | None, cwd: Path) -> s
                 here = layout.place(ws, cwd).repo
                 if len(found) > 1 and here not in found:
                     raise Failure(
-                        f"the repos {' and '.join(found)} list {url}; run "
-                        f"`epc repo combine {shlex.quote(str(clone.top))} --repo <name>`"
+                        f"the repos {' and '.join(found)} list {url}; run `{rerun} --repo <name>`"
                     )
                 name = here if here in found else found[0]
                 break
@@ -227,13 +234,27 @@ def checkout_work(
     left = unpushed_lines(folder) if submodule else []
     if dirty:
         left.append(
-            f"{folder} holds uncommitted files ({some(dirty)}); commit them on a branch there"
+            f"{folder} holds uncommitted files ({some(dirty)}); commit them on a new branch there"
         )
     noted = [f"{folder} holds ignored files, which go with it: {some(ignored)}"] if ignored else []
     for path in dict.fromkeys(worktree.checked_out_submodules(folder)):
         inner_left, inner_noted = checkout_work(folder / path, [], submodule=True)
         left, noted = left + inner_left, noted + inner_noted
     return left, noted
+
+
+def beside(folder: Path, trees: list[Path]) -> list[Path]:
+    """The entries of folder, and of its folders that hold a worktree of trees,
+    that are no worktree of trees."""
+    out = []
+    for entry in sorted(folder.iterdir()):
+        if entry in trees:
+            continue
+        if any(entry in tree.parents for tree in trees):
+            out += beside(entry, trees)
+        else:
+            out.append(entry)
+    return out
 
 
 def clone_work(
@@ -246,6 +267,17 @@ def clone_work(
     records = worktree.worktrees(clone.common)
     # git lists the main worktree first, a submodule's as its git dir.
     linked = [Path(found.path) for found in records[1:]]
+    if clone.top == clone.common:
+        others = [
+            str(entry.relative_to(clone.top))
+            for entry in beside(clone.top, linked)
+            if not (entry.parent == clone.top and GIT_ENTRY.fullmatch(entry.name))
+        ]
+        if others:
+            left.append(
+                f"{clone.top} holds what is neither git's nor a worktree of it ({some(others)}); "
+                "move each out of it"
+            )
     # (commit, what holds it there, what brings it back)
     loose = []
     for index, found in enumerate(records):
@@ -290,23 +322,35 @@ def lacks_lfs(clone: Clone, primary: Path) -> bool:
     return not stored(clone.common) <= stored(primary / ".git")
 
 
-def list_url(ws: layout.Workspace, repo: str, clone: Clone, name: str, flag: str) -> bool:
+def borrows(clone: Clone, primary: Path) -> bool:
+    """Whether the repo of primary reads objects that the clone stores, itself or through
+    a repo it borrows from."""
+    return any(
+        Path(line.removeprefix("alternate: ")).resolve().is_relative_to(clone.common)
+        for line in git("count-objects", "-v", cwd=primary).splitlines()
+        if line.startswith("alternate: ")
+    )
+
+
+def list_url(ws: layout.Workspace, repo: str, clone: Clone, name: str, rerun: str) -> bool:
     """Lists the clone's origin URL as the remote name of repo; False where it is listed so."""
-    again = f"epc repo combine {shlex.quote(str(clone.top))}{flag}"
     url = read_git("remote", "get-url", "origin", cwd=clone.common)
     if url is None:
-        raise Failure(f"{clone.top} has no origin for --remote to list; run `{again}`")
+        raise Failure(f"{clone.top} has no origin for --remote to list; run `{rerun}`")
     url = absolute(url, clone)
     entry, primary = ws.repos[repo], layout.path(ws, repo)
+    key = workspace.url_key(url, clone.top)
+    if key == str(primary.resolve()):
+        raise Failure(f"{url} is the checkout of {repo} itself, no remote of it; run `{rerun}`")
     listed = [
         other
         for other, held in entry["remotes"].items()
-        if workspace.same_repo(url, held, clone.top)
+        if workspace.url_key(held, clone.top) == key
     ]
     if name in listed:
         return False
     if listed:
-        raise Failure(f"{repo} lists {url} as {listed[0]}; run `{again}`")
+        raise Failure(f"{repo} lists {url} as {listed[0]}; run `{rerun}`")
     old = config.origin(entry)
     new = {name: url}
     if name == "origin":
@@ -320,9 +364,12 @@ def list_url(ws: layout.Workspace, repo: str, clone: Clone, name: str, flag: str
     held.update({other.lower(): (other, to) for other, to in entry["remotes"].items()})
     for taken, to in new.items():
         found, there = held.get(taken.lower(), (taken, to))
-        if taken != "origin" and (found != taken or not workspace.same_repo(to, there, clone.top)):
-            raise Failure(f"{repo} holds {found} as {there}; run `{again} --remote <another name>`")
-    workspace.set_remote(ws, repo, new, f"{again} --remote {shlex.quote(name)}")
+        if taken != "origin" and (
+            found != taken
+            or workspace.url_key(to, clone.top) != workspace.url_key(there, clone.top)
+        ):
+            raise Failure(f"{repo} holds {found} as {there}; run `{rerun} --remote <another name>`")
+    workspace.set_remote(ws, repo, new, f"{rerun} --remote {shlex.quote(name)}")
     return True
 
 
@@ -341,19 +388,23 @@ def diverged_line(repo: str, primary: Path, default: str) -> str | None:
     )
 
 
-def remote_lines(ws: layout.Workspace, repo: str, clone: Clone, flag: str) -> list[str]:
+def remote_lines(ws: layout.Workspace, repo: str, clone: Clone, rerun: str) -> list[str]:
     """A line per remote of the clone whose URL the repo does not list."""
     listed = ws.repos[repo]["remotes"]
+    held = [*listed.values(), str(layout.path(ws, repo))]
+    known = {workspace.url_key(url, clone.top) for url in held}
     out = []
     for name in git("remote", cwd=clone.common).splitlines():
         url = git("remote", "get-url", name, cwd=clone.common)
-        if any(workspace.same_repo(url, held, clone.top) for held in listed.values()):
+        if workspace.url_key(url, clone.top) in known:
             continue
         url = absolute(url, clone)
+        if os.path.isabs(url) and not os.path.exists(url):
+            continue
         if name == "origin":
             out.append(
                 f"{clone.top} has the origin {url}, which {repo} does not list; to list it, run "
-                f"`epc repo combine {shlex.quote(str(clone.top))}{flag} --remote <name>`, with "
+                f"`{rerun} --remote <name>`, with "
                 f"origin for your fork, or upstream where the origin of {repo} forks it"
             )
             continue
@@ -387,8 +438,13 @@ def combine(
     it lacks and names what stays only in the clone.
     listed_as: the remote name the clone's origin URL takes in the repo."""
     cwd = Path(cwd or Path.cwd())
-    ws = worktree.load(cwd)
     given = cwd / path
+    if layout.find_workspace(cwd) is None:
+        again = ["epc", "repo", "combine", str(given.resolve())]
+        again += ["--repo", name] if name else []
+        again += ["--remote", listed_as] if listed_as else []
+        raise Failure(f"runs inside a workspace; run `{shlex.join(again)}` there")
+    ws = worktree.load(cwd)
     clone = find_clone(given)
     refuse_listed(ws, clone, given)
     if git("rev-parse", "--is-shallow-repository", cwd=clone.common) == "true":
@@ -396,7 +452,8 @@ def combine(
             f"{clone.top} is a shallow clone; run "
             f"`git -C {shlex.quote(str(clone.top))} fetch --unshallow`"
         )
-    repo = choose(ws, clone, name, cwd)
+    rerun = f"epc repo combine {shlex.quote(str(clone.top))}"
+    repo = choose(ws, clone, name, cwd, rerun)
     primary = layout.path(ws, repo)
     flag = f" --repo {repo}" if len(ws.repos) > 1 else ""
     roots = git("rev-list", "--max-parents=0", "--all", cwd=primary).split()
@@ -404,23 +461,27 @@ def combine(
         url = read_git("remote", "get-url", "origin", cwd=clone.common)
         add = shlex.quote(absolute(url, clone)) if url else "<url>"
         raise Failure(
-            f"{clone.top} shares no commit with {repo}; run `epc repo combine "
-            f"{shlex.quote(str(clone.top))} --repo <name>` for the repo it is a clone of, "
-            f"or `epc repo add {add}`"
+            f"{clone.top} shares no commit with {repo}; run `{rerun} --repo <name>` "
+            f"for the repo it is a clone of, or `epc repo add {add}`"
         )
-    if listed_as and list_url(ws, repo, clone, listed_as, flag):
+    rerun += flag
+    if listed_as and list_url(ws, repo, clone, listed_as, rerun):
         ws = config.load_workspace(ws.root)
-    listed = [
-        remote
-        for remote in git("remote", cwd=primary).splitlines()
-        if remote in ws.repos[repo]["remotes"]
-    ]
-    for remote in listed:
-        workspace.fetch_remote(primary, remote)
+    listed = []
+    for remote in git("remote", cwd=primary).splitlines():
+        if remote not in ws.repos[repo]["remotes"]:
+            continue
+        try:
+            workspace.fetch_remote(primary, remote)
+        except Failure:
+            if remote in ("origin", config.UPSTREAM):
+                raise
+            print(f"epc: passed over the remote {remote} of {repo}, whose fetch failed")
+            continue
+        listed.append(remote)
     try:
         default, default_ref = default_base(primary, repo)
     except Failure:
-        rerun = f"epc repo combine {shlex.quote(str(clone.top))}{flag}"
         raise Failure(
             f"the origin of {repo} holds no default branch; push one to it, "
             f"then run `{rerun}` again"
@@ -476,6 +537,13 @@ def combine(
             )
     work, noted, folders = clone_work(clone, repo, primary, held)
     left += work
+    if borrows(clone, primary):
+        alternates = primary / ".git" / "objects" / "info" / "alternates"
+        left.append(
+            f"{repo} borrows its objects from {clone.top}; run "
+            f"`git -C {shlex.quote(str(primary))} repack -a -d`, then "
+            f"`rm {shlex.quote(str(alternates))}`"
+        )
     for short in taken:
         print(
             f"epc: added the branch {short} to {repo}; "
@@ -488,17 +556,15 @@ def combine(
         )
     if diverged:
         print(f"epc: {diverged}")
-    for line in remote_lines(ws, repo, clone, flag) + noted + left:
+    for line in remote_lines(ws, repo, clone, rerun) + noted + left:
         print(f"epc: {line}")
     if left:
-        rerun = f"epc repo combine {shlex.quote(str(clone.top))}{flag}"
         print(f"epc: {clone.top} alone holds the work above; once it is done, run `{rerun}` again")
         return 0
     if not clone.common.is_relative_to(clone.top):
         folders.append(clone.common)
     lfs = ""
     if lacks_lfs(clone, primary):
-        rerun = f"epc repo combine {shlex.quote(str(clone.top))}{flag}"
         lfs = (
             f"first run `git -C {shlex.quote(str(primary))} lfs fetch --all {remote}`, which "
             f"reports files the clone lacks too, then `{rerun}`, whose last line without this "

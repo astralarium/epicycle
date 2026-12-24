@@ -166,6 +166,8 @@ class CombineTest(CombineCase):
         (clone / "ignored.log").write_text("ignored\n")
         git("remote", "add", "colleague", "https://github.com/bob/app.git", cwd=clone)
         inner = commit(clone / "sub", "inner")
+        (clone / "sub" / "inner").write_text("stashed in sub\n")
+        git("stash", "push", "-qm", "in sub", cwd=clone / "sub")
         git("add", "sub", cwd=clone)
         git("commit", "-qm", "chore: move sub", cwd=clone)
         # git holds main/x only where no branch is named main.
@@ -185,7 +187,7 @@ class CombineTest(CombineCase):
                 f"{clone} holds ignored files, which go with it: ignored.log",
                 f"{clone} holds stash@{{0}} (On main: kept too)",
                 f"{clone} has the remote colleague https://github.com/bob/app.git",
-                f"{clone / 'sub'} holds commits that no remote of it holds (HEAD",
+                f"{clone / 'sub'} holds commits that no remote of it holds (HEAD, stash@{{0}})",
                 f"{linked} holds a commit on no branch",
                 "the branch feat/both of clone-app-2",
                 "the branch wip/a of clone-app-2",
@@ -201,14 +203,15 @@ class CombineTest(CombineCase):
         names = iter(f"kept-{number}" for number in range(20))
         kept = {}
         for line in out.splitlines():
-            if "stash@{" in line:
+            if "no remote of it holds" in line:
+                for tip in ("HEAD", "stash@{0}"):
+                    self.follow(printed(PRINTED.pattern, line), "origin", tip, next(names))
+            elif "stash@{" in line:
                 kept[printed(r"stash@\{(\d)\}", line)] = name = next(names)
                 self.follow(printed(PRINTED.pattern, line), name)
             elif "holds uncommitted files" in line:
                 git("add", "-A", cwd=clone)
                 git("commit", "-qm", "chore: work", cwd=clone)
-            elif "no remote of it holds" in line:
-                self.follow(printed(PRINTED.pattern, line), "origin", "HEAD", next(names))
             elif "on no branch" in line:
                 self.follow(printed(PRINTED.pattern, line), next(names))
             elif "holds nowhere else" in line or "holds no tag" in line:
@@ -386,6 +389,96 @@ class CombineTest(CombineCase):
         )
         self.assertEqual(git("rev-parse", "feat/local", cwd=self.primary), local)
 
+    def test_a_clone_and_a_file_inside_a_bare_repos_folder_hold_the_ending_command_back(
+        self,
+    ) -> None:
+        project = self.dir / "project"
+        run("git", "clone", "-q", "--bare", self.origin, project, cwd=self.dir)
+        linked = project / "feat" / "x"
+        git("worktree", "add", "-q", "-b", "feat/x", linked, "main", cwd=project)
+        inner = self.clone("project/lib")
+        (project / "feat" / "config").write_text("notes\n")
+
+        out = self.combine(project)
+
+        self.assertIn("(feat/config, lib)", out)
+        self.assertNotIn("remote remove", out)
+        inner.rename(self.dir / "lib")
+        (project / "feat" / "config").unlink()
+        self.assertIn(f"delete {project} and {linked}, then", self.combine(project))
+
+    def test_the_printed_steps_leave_a_repo_borrowing_objects_whole_without_the_clone(
+        self,
+    ) -> None:
+        clone = self.clone()
+        made = branched(clone, "feat/x", "x")
+        # The repo borrows from the clone through a repo between them.
+        mid = self.dir / "mid.git"
+        run("git", "clone", "-q", "--bare", "--shared", clone, mid, cwd=self.dir)
+        shutil.rmtree(self.primary)
+        run("git", "clone", "-q", "--reference", mid, self.origin, self.primary, cwd=self.dir)
+
+        out = self.combine(clone)
+
+        self.assertNotIn("remote remove", out)
+        for command in re.findall(r"`((?:git|rm) [^`]+)`", out):
+            self.follow(command)
+        out = self.combine(clone)
+        self.assertIn(f"delete {clone}, then", out)
+        shutil.rmtree(clone)
+        git("fsck", cwd=self.primary)
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), made)
+
+    def test_a_detached_commit_is_work_only_while_no_ref_of_the_repo_holds_it(self) -> None:
+        seed = self.clone("seed")
+        branched(seed, "feat/pushed", "pushed")
+        git("push", "-q", "origin", "feat/pushed", cwd=seed)
+        clone = self.clone()
+        git("switch", "-q", "--detach", "origin/feat/pushed", cwd=clone)
+        self.assertIn("remote remove", self.combine(clone))
+
+        git("switch", "-q", "main", cwd=self.primary)
+        git("branch", "feat/both", cwd=self.primary)
+        made = branched(clone, "feat/both", "both")
+        self.combine(clone)
+        git("switch", "-q", "--detach", "feat/both", cwd=clone)
+        git("branch", "-q", "-D", "feat/both", cwd=clone)
+        out = self.combine(clone)
+        self.assertIn(f"branch <new name> {made}`", out)
+        self.assertNotIn("remote remove", out)
+
+    def test_a_branch_differing_only_in_case_from_a_packed_one_stays_under_the_clones_name(
+        self,
+    ) -> None:
+        git("branch", "feat/x", cwd=self.primary)
+        git("pack-refs", "--all", cwd=self.primary)
+        held = git("rev-parse", "feat/x", cwd=self.primary)
+        clone = self.clone()
+        branched(clone, "Feat/X", "other")
+        out = self.combine(clone)
+        self.assertIn("the branch Feat/X of clone-app-2", out)
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), held)
+
+    def test_a_listed_remote_that_does_not_answer_is_passed_over_with_a_line(self) -> None:
+        gone = self.dir / "gone.git"
+        git("remote", "add", "al", gone, cwd=self.primary)
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["app"]["remotes"]["al"] = str(gone)
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        clone = self.clone()
+        git("switch", "-q", "--detach", cwd=clone)
+        made = commit(clone, "detached")
+        # The repo holds the commit only by what it fetched from al before.
+        git("fetch", "-q", clone, "HEAD:refs/remotes/al/feat/q", cwd=self.primary)
+
+        out = self.combine(clone)
+
+        self.assertIn("passed over the remote al of app", out)
+        self.assertIn(f"branch <new name> {made}`", out)
+        self.origin.rename(self.dir / "away.git")
+        failed = self.epc("repo", "combine", clone, cwd=self.ws, check=False)
+        self.assertEqual(failed.returncode, 1, failed.stdout)
+
     def test_a_branch_origin_holds_is_counted_and_gets_no_local_branch(self) -> None:
         bare = self.dir / "mirrored.git"
         seed = self.clone("seed")
@@ -417,7 +510,9 @@ class CombineTest(CombineCase):
                 branch = f"feat/{case.replace(' ', '-')}"
                 made = branched(clone, branch, "made")
                 git(*edit, cwd=clone)
-                self.assertIn(f"added the branch {branch}", self.combine(clone))
+                out = self.combine(clone)
+                self.assertIn(f"added the branch {branch}", out)
+                self.assertNotIn("has the origin", out)
                 self.assertEqual(git("rev-parse", branch, cwd=self.primary), made)
         with self.subTest("a submodule"):
             outer = self.remote("outer", pinned=False)
@@ -450,6 +545,11 @@ class CombineTest(CombineCase):
             with self.subTest(case):
                 self.assertIn(fix, self.refused_combine(path))
                 self.assertEqual(tree(self.ws), before)
+        with self.subTest("inside a clone outside a workspace"):
+            options = ("--repo", "app", "--remote", "alice")
+            result = self.epc("repo", "combine", ".", *options, cwd=clone, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"`epc repo combine {clone} {' '.join(options)}`", result.stderr)
         with self.subTest("a missing primary checkout"):
             shutil.rmtree(self.primary)
             self.assertIn("run `epc sync`", self.refused_combine(clone))
@@ -625,6 +725,14 @@ class RemoteTest(CombineCase):
         clone = self.clone()
         branched(clone, "feat/mine", "mine")
         self.assertIn("added the branch feat/mine to app", self.combine(clone))
+
+    def test_the_repos_own_checkout_is_no_remote_of_it(self) -> None:
+        copy = self.clone("copy", self.primary)
+        self.assertNotIn("--remote", self.combine(copy))
+        before = self.unchanged()
+        said = self.refused_combine(copy, "--remote", "origin")
+        self.assertIn(f"`epc repo combine {copy}`", said)
+        self.assertEqual(self.unchanged(), before)
 
     def test_each_remote_refusal_names_its_fix_and_changes_nothing(self) -> None:
         clone = self.clone("forked", self.fork)

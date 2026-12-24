@@ -60,15 +60,40 @@ def other_name(url: str, name: str) -> str:
     return f"{owner}-{name}" if owner and config.names_repo_folder(f"{owner}-{name}") else "<name>"
 
 
-def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
-    """url, as given in cwd, names origin, as git reads it: the same text, the same local path,
-    or the same text once git's insteadOf rewrites url."""
-    if url == origin:
-        return True
+def is_relative_path(url: str) -> bool:
+    colon, slash = url.find(":"), url.find("/")
+    return (
+        "://" not in url
+        and not (colon != -1 and (slash == -1 or colon < slash))
+        and not os.path.isabs(url)
+    )
+
+
+def repo_key(host: str, repo: str) -> str:
+    """The key of the repo owner/repo on the code host named host."""
+    return f"{host}/{repo.lower()}"
+
+
+def url_key(url: str, cwd: str | Path) -> str:
+    """One text for url, a remote URL read from cwd: repo_key on a known code host,
+    else the path of a local repo, else url."""
+    from . import provider
+
+    host, repo = provider.provider(url)
+    if host is not None and repo is not None:
+        return repo_key(host.name, repo)
     local = Path(cwd) / url
-    if local.exists():
-        return local.resolve() == Path(origin).resolve()
-    return read_git("ls-remote", "--get-url", url, cwd=cwd) == origin
+    return str(local.resolve()) if is_relative_path(url) or local.exists() else url
+
+
+def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
+    """url, as typed in cwd, names the repo of origin, a URL git or the config holds:
+    as typed, or as git's insteadOf rewrites it."""
+    held = url_key(origin, cwd)
+    if url_key(url, cwd) == held:
+        return True
+    rewritten = read_git("ls-remote", "--get-url", url, cwd=cwd)
+    return rewritten is not None and url_key(rewritten, cwd) == held
 
 
 def local_pin(primaries: Iterable[str | Path]) -> tuple[str | None, ...] | None:
@@ -434,7 +459,7 @@ def listed_origin(
             f"{holder} holds {found.name} from {config.origin(entry)} listing no upstream; "
             f"run `epc repo add --fork {found.value}` there"
         )
-    if not same_repo(found.value, upstream, cwd):
+    if not same_origin(found.value, upstream, cwd):
         raise Failure(
             f"{holder} holds {found.name} listing upstream {upstream}, and {found.value} is another "
             f"upstream{hint}"
@@ -461,11 +486,11 @@ def listed_fork(
         if config.upstream(entry) is None
     }
     for name, url in bare.items():
-        if same_repo(found.value, url, cwd):
+        if same_origin(found.value, url, cwd):
             return name, "origin"
     for name, entry in workspace.repos.items():
         listed = config.upstream(entry)
-        if listed and same_repo(found.value, listed, cwd):
+        if listed and same_origin(found.value, listed, cwd):
             return name, "upstream"
     session = None
     for name, url in bare.items():
@@ -499,7 +524,7 @@ def check_origin(
     from . import combine  # combine imports this module
 
     for other, entry in workspace.repos.items():
-        if other != repo and same_repo(url, config.origin(entry), cwd):
+        if other != repo and same_origin(url, config.origin(entry), cwd):
             steps = combine.leaving(workspace, other, f" --repo {repo}")
             raise Failure(f"{url} is the origin of {other}; {steps}, then run `{rerun}` again")
 
@@ -513,25 +538,12 @@ def check_unforked(
     if not (primary / ".git").exists():
         raise Failure(f"{primary} holds no checkout; run `epc sync`, then `{rerun}` again")
     held = read_git("remote", "get-url", config.UPSTREAM, cwd=primary)
-    if held and not same_repo(upstream, held, cwd):
+    if held and not same_origin(upstream, held, cwd):
         raise Failure(
             f"{primary} holds {held} as its remote {config.UPSTREAM}; run "
             f"`git -C {shlex.quote(str(primary))} remote remove {config.UPSTREAM}`, then `{rerun}` again"
         )
     check_listed(workspace, name, config.origin(workspace.repos[name]), cwd, "the workspace")
-
-
-def same_repo(url: str, origin: str, cwd: str | Path) -> bool:
-    """url, as given in cwd, names the repo of origin: one owner/repo on one code host,
-    ignoring case, or same_origin."""
-    from . import provider
-
-    (host, repo), (held_host, held) = provider.provider(url), provider.provider(origin)
-    if host is not None and held_host is host:
-        assert repo is not None and held is not None
-        if repo.lower() == held.lower():
-            return True
-    return same_origin(url, origin, cwd)
 
 
 def check_listed(
@@ -977,7 +989,7 @@ def repo_add(
         if found.name in workspace.repos:
             if not fork:
                 check_listed(workspace, found.name, found.value, cwd, "the workspace", rename)
-                listed[found.name] = found.value
+                listed[found.name] = config.origin(workspace.repos[found.name])
                 continue
             raise Failure(
                 f"the workspace holds {found.name} from {config.origin(workspace.repos[found.name])}, "
@@ -987,7 +999,7 @@ def repo_add(
             (
                 held
                 for held, entry in workspace.repos.items()
-                if (same_repo if fork else same_origin)(found.value, config.origin(entry), cwd)
+                if same_origin(found.value, config.origin(entry), cwd)
             ),
             None,
         )
