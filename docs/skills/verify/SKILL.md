@@ -42,7 +42,7 @@ Where the repo names no check, the user gets an item proposing a `check.feature`
 
 ## Checks
 
-Run from the checkout root; `epicycle.json` names them.
+Run from the checkout root; `epicycle.json` names the first two.
 
 - `./check --changed [<base>]`, `check.commit`,
   which pre-commit runs at every commit, outside the check turn: the verification
@@ -57,18 +57,18 @@ Run from the checkout root; `epicycle.json` names them.
   stage by path, then commit.
   Beside staged paths, it names the tracked files whose changes the commit leaves out.
 - `./check`, `check.feature`,
-  which `epc task finish` and `epc worktree merge --continue` run in the check turn:
+  and `check.pr`, which `epc task finish` and `epc worktree merge --continue` run in the check turn,
+  and `epc worktree check` where no such pass holds the head's files:
   the verification,
   the lint (`tests/lint`),
   the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
   and the distribution into fixture consumers (`tests/test-distribution`).
   Run it alone through `epc check`, in the background: it takes several minutes.
-- `./check --full`, `check.pr`,
-  which `epc worktree check` runs in the check turn before a PR is marked ready:
+- `./check --full`, which CI runs on each PR:
   `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
-  Run it alone through `PATH="<build venv>/bin:$PATH" epc check --pr`
+  Run it through `PATH="<build venv>/bin:$PATH" epc lock -- ./check --full`
   (the build venv: `DEVELOPMENT.md`, Tests), in the background.
 - `tests/lint [--fix] [<path>...]` runs only the lint:
   ruff, ty, mdformat, ShellCheck and actionlint
@@ -81,7 +81,7 @@ Run from the checkout root; `epicycle.json` names them.
 `epc doctor` checks the workspace and each repo's primary checkout:
 `epicycle.json`, the blocks, the verify skill, the `CLAUDE.md` import,
 the hook shims, the harness and the repo's settings on the code host.
-In the kit, each of the three checks verifies the marked blocks.
+In the kit, every form of `./check` verifies the marked blocks.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks,
 and `epc pr ready` a PR head's.
 
