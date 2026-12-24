@@ -56,8 +56,14 @@ class Run:
     stderr and the object."""
 
     def __init__(
-        self, status: int | None, out: str, err: str, pilot: autopilot.Autopilot | None
+        self,
+        status: int | None,
+        out: str,
+        err: str,
+        pilot: autopilot.Autopilot | None,
+        waits: list[float],
     ) -> None:
+        self.waits = waits
         self.status, self.lines, self.err, self.pilot = status, out.splitlines(), err, pilot
 
     def ran(self) -> list[str]:
@@ -152,7 +158,7 @@ class PilotCase(StepsCase):
                     status = None
         finally:
             os.chdir(held)
-        return Run(status, out.getvalue(), err.getvalue(), made[0] if made else None)
+        return Run(status, out.getvalue(), err.getvalue(), made[0] if made else None, waits)
 
     def contains(self, branch: str, sha: str, repo: str = "repo") -> bool:
         run = subprocess.run(
@@ -544,6 +550,23 @@ class StateTest(PilotCase):
         )
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
+
+    def test_epc_autopilot_waits_out_a_limit_its_plan_meets_and_ends_on_a_403_without_one(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        pulls = f"/repos/{REPO}/pulls"
+
+        def denied(headers: dict[str, str]) -> None:
+            self.advance(fetch=False)
+            self.host.deny(pulls, headers=headers)
+
+        run = self.pilot(
+            lambda: denied({"Retry-After": "120"}), lambda: self.host.deny(pulls, None)
+        )
+        self.assertEqual((run.status, run.waits[:2]), (None, [30, 120]), run.err)
+        run = self.pilot(lambda: denied({}))
+        self.assertEqual((run.status, run.waits), (1, [30]), run.err)
 
     def test_epc_autopilot_ends_its_run_on_a_refusal_that_says_went_unread_but_is_no_unread(
         self,

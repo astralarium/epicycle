@@ -14,6 +14,7 @@ import unittest
 from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -27,7 +28,9 @@ from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 
 from epicycle import agent  # noqa: E402
+from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import sync  # noqa: E402
 from epicycle import watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -99,8 +102,10 @@ class WatchTest(unittest.TestCase):
         since: str | None = None,
         polls: int = 3,
     ) -> tuple[int | None, list[str] | None, str]:
-        """Returns (the status, stdout's lines or None for a watch still waiting, stderr)."""
+        """Returns (the status, stdout's lines or None for a watch still waiting, stderr).
+        self.waits holds the seconds of each sleep."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
+        self.waits = waits
         assert start is not None
 
         def sleep(seconds: float) -> None:
@@ -1005,6 +1010,96 @@ class WatchTest(unittest.TestCase):
         self.assertEqual((status, lines), (1, []))
         self.assertEqual(len(err.splitlines()), 1, err)
         self.assertTrue(err.startswith("epc watch: "), err)
+        self.assertEqual(err.count("gh auth login"), 1, err)
+
+    def test_epc_watch_names_the_app_where_the_host_refuses_the_apps_token(self) -> None:
+        self.host.app(installed=[REPO])
+        self.host.deny(f"/repos/{REPO}/issues", 401, "Bad credentials")
+        with mock.patch.dict(os.environ, self.host.app_env()):
+            status, _, err = self.watch()
+        self.assertEqual(status, 1, err)
+        self.assertIn("app's ID and key", err)
+        self.assertNotIn("gh auth login", err)
+
+    def test_epc_watch_waits_out_a_limit_that_refuses_its_token_mint(self) -> None:
+        self.host.app(installed=[REPO])
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        path = f"/app/installations/{self.host.installations['owner']['id']}/access_tokens"
+        mint = self.host.server.posts[path]
+        limit = {"message": "You have exceeded a secondary rate limit."}
+        self.host.server.posts[path] = lambda data: (403, limit)
+
+        with mock.patch.dict(os.environ, self.host.app_env()):
+            status, _, err = self.watch(
+                partial(self.host.server.posts.__setitem__, path, mint),
+                partial(self.host.edit, REPO, 1, state="closed"),
+            )
+        self.assertEqual((status, self.waits[0]), (0, 60), err)
+        self.assertIn("rate limit reached", err)
+
+    def test_the_wait_after_a_refused_read_is_the_one_the_answer_names(self) -> None:
+        # The host's clock, far from the local one.
+        date = "Mon, 01 Jan 2001 00:00:00 GMT"
+        now = 978307200
+        empty = {"X-RateLimit-Remaining": "0"}
+        cases = (
+            (403, "", {"Retry-After": "120"}, True, 120, "00:02:00"),
+            (429, "", {"Retry-After": "Mon, 01 Jan 2001 00:01:00 GMT"}, True, 60, "00:01:00"),
+            (503, "", {"Retry-After": "90"}, False, 90, "00:01:30"),
+            (403, "", {**empty, "X-RateLimit-Reset": str(now + 600)}, True, 600, "00:10:00"),
+            (403, "", {**empty, "X-RateLimit-Reset": str(now - 600)}, True, 0, "00:00:00"),
+            (403, "", {**empty, "X-RateLimit-Reset": str(now + 10**6)}, True, 3600, "01:00:00"),
+            (403, "You have exceeded a secondary rate limit.", {}, True, 60, ""),
+            (403, "Resource not accessible", {"X-RateLimit-Remaining": "9"}, False, 0, ""),
+            (401, "Bad credentials", {}, False, 0, ""),
+        )
+        for status, detail, headers, limited, wait, ends in cases:
+            with self.subTest(status=status, detail=detail, headers=headers):
+                error = provider.HostError(
+                    "refused", status, detail, {"Date": date, **headers} if headers else {}
+                )
+                until = f"2001-01-01T{ends}Z" if ends else ""
+                self.assertEqual((error.limited, error.wait, error.until), (limited, wait, until))
+                self.assertEqual("rate limit" in str(error), limited)
+                self.assertIn(until, str(error) if limited else until)
+
+    def test_epc_watch_reads_again_after_the_wait_the_host_names(self) -> None:
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        path = f"/repos/{REPO}/issues"
+
+        def back() -> None:
+            self.host.deny(path, None)
+            self.host.edit(REPO, 1, state="closed")
+
+        limit = partial(self.host.deny, path, headers={"Retry-After": "120"})
+        status, lines, err = self.watch(limit, back)
+        assert lines is not None
+        self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
+        self.assertEqual(self.waits, [30, 120])
+        self.assertEqual(err.count("retrying after"), 1, err)
+        self.assertIn(f"rate limit reached until {at(3)}", err)
+
+    def test_epc_watch_ends_on_a_403_that_names_no_limit(self) -> None:
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        status, _, err = self.watch(partial(self.host.deny, f"/repos/{REPO}/issues"))
+        self.assertEqual(status, 1, err)
+        self.assertNotIn("retrying", err)
+
+    def test_epc_syncs_host_steps_name_a_refused_token_or_a_limit_in_one_failure(self) -> None:
+        self.workspace(repo=REPO, lib=LIB)
+        limit = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(epoch(at(10))))}
+        for status, headers, said in (
+            (401, {}, "gh auth login"),
+            (403, limit, f"rate limit reached until {at(10)}"),
+        ):
+            with self.subTest(status=status):
+                for repo in (REPO, LIB):
+                    self.host.deny(f"/repos/{repo}/milestones", status, headers=headers)
+                with mock.patch.dict(os.environ, self.host.env()):
+                    failed = sync.host_steps(config.load_workspace(self.ws), {})
+                self.assertEqual(len(failed), 1, failed)
+                self.assertEqual(failed[0].count(said), 1, failed)
+                self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
 
     def test_epc_watch_reports_once_across_two_watches_an_item_of_another_repo_closed_between_the_two_lists(
         self,
@@ -1143,7 +1238,8 @@ class WatchTest(unittest.TestCase):
             lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1)}"]
         )
         self.assertEqual(err.count("epc watch: retrying after"), 1)
-        self.assertIn("rate limited", err)
+        self.assertIn("rate limit reached until", err)
+        self.assertIn(600, self.waits)
 
     def test_epc_watch_renews_the_apps_token_as_it_nears_its_expiry(self) -> None:
         self.host.app(installed=[REPO], expires=600)

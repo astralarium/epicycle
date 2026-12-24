@@ -88,6 +88,7 @@ class Autopilot:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.unpassed = []
+        self.wait = 0.0
         self.mark = self.complaint = self.child = self.pending = None
         self.running = False
         self.first, self.noted, self.stale, self.stopping, self.polled = (
@@ -159,11 +160,12 @@ class Autopilot:
                 self.report([f"epc autopilot: {error}"])
                 return None
             self.stale = True
+            self.wait = self.waiter.wait_after(error.error) if error.error else 0.0
             if str(error) != self.complaint:
                 print(f"epc autopilot: retrying after {error}", file=self.err)
             self.complaint = str(error)
             return None
-        self.stale, self.complaint = False, None
+        self.stale, self.complaint, self.wait = False, None, 0.0
         return found
 
     def prune(self, found: list[steps.Step]) -> None:
@@ -290,7 +292,7 @@ class Autopilot:
         self.settle()
         self.first = False
         while not self.noted:
-            self.waiter.pause()
+            self.waiter.pause(self.wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
             if lines or self.watch.changed or self.stale or self.moved() or self.rechecked():

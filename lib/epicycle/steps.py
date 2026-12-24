@@ -70,7 +70,7 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
         yield
     except provider.HostError as error:
         raise Unread(
-            f"{host.name} went unread: {worktree.one_line(error)}; run `{command}` again"
+            f"{host.name} went unread: {worktree.one_line(error)}; run `{command}` again", error
         ) from None
 
 
@@ -347,7 +347,8 @@ def moves(
             heads.append((name, None, ref))
     except worktree.BaseUnread as error:
         raise Unread(
-            f"the base of {error.feature} went unread: {error.why}; run `epc next` again"
+            f"the base of {error.feature} went unread: {error.why}; run `epc next` again",
+            error.error,
         ) from None
     except Failure:
         pass
@@ -462,11 +463,7 @@ def broken(
                 try:
                     found = session.branch_checks(repo, branch) if branch else None
                 except provider.HostError as error:
-                    if (
-                        error.status != 403
-                        or not host.refused(error.status, error.headers)
-                        or host.rate_limit(error.detail)
-                    ):
+                    if error.status != 403 or not host.refused(error):
                         raise
                     continue
             if found is None or found.verdict == "passed":
@@ -571,7 +568,7 @@ def due(
         return plan(ws, [] if unpassed is None else unpassed)
     except provider.HostError as error:
         raise Unread(
-            f"the host went unread: {worktree.one_line(error)}; run `epc next` again"
+            f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
         ) from None
 
 

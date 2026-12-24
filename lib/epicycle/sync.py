@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from . import agent
@@ -659,7 +660,8 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
 def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     and sets each stale PR base again.
-    `epc:` lines report the work done."""
+    `epc:` lines report the work done.
+    A refused token or a rate limit ends a host's steps, as its one failure."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -670,11 +672,18 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
-        failed += epic.sync_host(session, repos, sys.stdout)
-        failed += tracking.check_features(ws, session, repos, features)
-        failed += set_stale_bases(ws, session)
-        sys.stdout.flush()
-        failed += items.check_assignees(session, repos)
+        for step in (
+            partial(epic.sync_host, session, repos, sys.stdout),
+            partial(tracking.check_features, ws, session, repos, features),
+            partial(set_stale_bases, ws, session),
+            partial(items.check_assignees, session, repos),
+        ):
+            found = step()
+            sys.stdout.flush()
+            if session.stopped is not None:
+                failed.append(f"{session.stopped}; run `epc sync` again")
+                break
+            failed += found
     return failed
 
 

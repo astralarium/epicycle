@@ -322,11 +322,14 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
 
 
 def answer(error: provider.HostError) -> str:
+    """The host's own message with its status, a limit's end appended."""
     try:
         message = json.loads(error.detail).get("message")
     except (ValueError, AttributeError):
         message = None
-    return f"{error.status} {message}" if error.status and message else str(error)
+    if not error.status or not message:
+        return str(error)
+    return f"{error.status} {message}" + (f": {error.note}" if error.note else "")
 
 
 def failed(error: provider.HostError, what: str) -> Failure:
@@ -345,7 +348,7 @@ def missing(app: App) -> Missing:
 
 
 def app_session(app: App) -> provider.Session:
-    return provider.Session(provider.PROVIDERS[0], jwt(app))
+    return provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True)
 
 
 def app_entry(app: App, session: provider.Session | None = None) -> dict[str, Any]:
@@ -433,6 +436,8 @@ def mint(app: App, repo: str) -> tuple[str, str]:
         minted, expires_at = data["token"], data["expires_at"]
         expiry(expires_at)
     except provider.HostError as error:
+        if error.status == 401:
+            raise failed(error, "token") from None
         raise Failure(
             f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers
         ) from None
@@ -477,7 +482,7 @@ def author(cwd: str | Path, token: str | None = None) -> list[str]:
 def bot_author(app: App, token: str | None = None) -> list[str]:
     """[name, email] of the agents' bot as a commit's author, with token where given."""
     login = f"{app_entry(app)['slug']}[bot]"
-    session = provider.Session(provider.PROVIDERS[0], token)
+    session = provider.Session(provider.PROVIDERS[0], token, of_app=True)
     try:
         number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get(
             "id"
@@ -510,7 +515,7 @@ def installation_token(app: App, repo: str, renew: bool = False) -> tuple[str, s
 
 
 def host_error(error: Failure) -> provider.HostError:
-    return provider.HostError(str(error), error.status, headers=error.headers)
+    return provider.HostError(str(error), error.status, str(error), error.headers)
 
 
 class Tokens:
@@ -674,7 +679,7 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> tuple[list[str]
     if problems:
         return problems, []
     try:
-        session = provider.Session(provider.PROVIDERS[0], jwt(app))
+        session = app_session(app)
     except Failure as error:
         return [str(error)], []
     try:

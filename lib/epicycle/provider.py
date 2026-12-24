@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.parse
 from dataclasses import dataclass
 from dataclasses import field
@@ -39,6 +40,10 @@ QUIET = 600
 PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# The longest wait an answer names, in seconds: the window of the primary rate limit.
+LONGEST = 3600
+# The host's least wait after a rate limit that names no time, in seconds.
+UNNAMED = 60
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
@@ -186,10 +191,41 @@ def quiet_until(began: str) -> str:
     )
 
 
+def waited(headers: Mapping[str, str] | Message[str, str]) -> tuple[float, str] | None:
+    """(seconds, the host's time they end) that an answer's headers name: Retry-After,
+    else the reset time of an empty limit.
+    Counted from the answer's Date, so the local clock's offset from the host's cancels;
+    from 0 to LONGEST."""
+    import email.utils
+
+    def epoch(text: str) -> float | None:
+        try:
+            return email.utils.parsedate_to_datetime(text).timestamp()
+        except (TypeError, ValueError):
+            return None
+
+    now = epoch(headers.get("Date") or "") or time.time()
+    retry, reset = headers.get("Retry-After"), headers.get("X-RateLimit-Reset") or ""
+    at = None
+    if retry is not None:
+        at = now + float(retry) if retry.strip().isdigit() else epoch(retry)
+    elif headers.get("X-RateLimit-Remaining") == "0" and reset.isdigit():
+        at = int(reset)
+    if at is None:
+        return None
+    wait = min(max(at - now, 0), LONGEST)
+    until = datetime.datetime.fromtimestamp(now + wait, datetime.timezone.utc)
+    return wait, until.strftime(STAMP)
+
+
 class HostError(Exception):
     """status: the HTTP status, None without one.
     detail: the answer's body.
-    headers: the answer's headers."""
+    headers: the answer's headers.
+    limited: a 429, or a 403 whose headers or body name a rate limit.
+    wait, until: as waited gives them; where the answer names no time,
+    UNNAMED for a limit and 0 else, and empty.
+    note: what the message says of the limit, empty without one."""
 
     def __init__(
         self,
@@ -200,6 +236,21 @@ class HostError(Exception):
     ) -> None:
         super().__init__(message)
         self.status, self.detail, self.headers = status, detail, headers or {}
+        self.limited = status == 429 or (
+            status == 403
+            and (
+                self.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in self.headers
+                or "rate limit" in detail.lower()
+            )
+        )
+        self.wait, self.until = waited(self.headers) or (UNNAMED if self.limited else 0, "")
+        until = f" until {self.until}" if self.until else ""
+        self.note = f"rate limit reached{until}" if self.limited else ""
+
+    def __str__(self) -> str:
+        message = super().__str__()
+        return message if self.note in message else f"{message}: {self.note}"
 
 
 class GitHub:
@@ -1004,9 +1055,6 @@ class GitHub:
     def push_refusal(self, detail: str) -> bool:
         return "must have push access" in detail.lower()
 
-    def rate_limit(self, detail: str) -> bool:
-        return "rate limit" in detail.lower()
-
     def unpushable(self, data: dict[str, Any]) -> bool:
         return isinstance(data.get("permissions"), dict) and not self.pushes(data)
 
@@ -1111,18 +1159,26 @@ class GitHub:
             else found
         )
 
-    def graphql_error(self, url: str, errors: list[dict[str, Any]]) -> HostError:
-        if any(error.get("type") == "RATE_LIMITED" for error in errors):
-            return HostError(f"{url}: rate limited", 429)
+    def graphql_error(
+        self,
+        url: str,
+        errors: list[dict[str, Any]],
+        headers: Mapping[str, str] | Message[str, str],
+    ) -> HostError:
+        detail = "\n".join(str(error.get("message", "")) for error in errors)
+        limited = "rate limit" in detail.lower()
+        if limited or any(error.get("type") == "RATE_LIMITED" for error in errors):
+            return HostError(url, 429, detail, headers)
         message = errors[0].get("message", "GraphQL error")
-        return HostError(
-            f"{url}: {message}", 200, "\n".join(str(error.get("message", "")) for error in errors)
-        )
+        return HostError(f"{url}: {message}", 200, detail)
+
+    def token_fix(self) -> str:
+        if environment.agent_session():
+            return "run `gh auth login`"
+        return "set GH_TOKEN or run `gh auth login`"
 
     def no_token(self) -> str:
-        if environment.agent_session():
-            return f"no {self.name} token; run `gh auth login`"
-        return f"no {self.name} token; set GH_TOKEN or run `gh auth login`"
+        return f"no {self.name} token; {self.token_fix()}"
 
     def token(self) -> str | None:
         """The user's token, or None.
@@ -1156,11 +1212,10 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28",
         }
 
-    def refused(self, status: int, headers: Mapping[str, str] | Message[str, str]) -> bool:
+    def refused(self, error: HostError) -> bool:
         """Whether an API error answer is final: a wrong token or repo.
         A rate limit and a server error pass in time."""
-        limited = headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
-        return status in self.FATAL and not (status == 403 and limited)
+        return error.status in self.FATAL and not error.limited
 
     def state(self, data: dict[str, Any]) -> str:
         pull = data.get("pull_request")
@@ -1397,12 +1452,20 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
 
 class Session:
     """Calls of one host's API, each with token, else with the token tokens gives its repo.
+    of_app: token is the agents' app's JWT or installation token.
+    stopped: the last HostError that every further call would meet, a refused token
+    or a rate limit; None without one.
     now: the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
     def __init__(
-        self, host: GitHub, token: str | None = None, tokens: agent.Tokens | None = None
+        self,
+        host: GitHub,
+        token: str | None = None,
+        tokens: agent.Tokens | None = None,
+        of_app: bool = False,
     ) -> None:
+        self.of_app = of_app
         self.host, self.token, self.tokens, self.permissions, self.repos = (
             host,
             token,
@@ -1411,6 +1474,7 @@ class Session:
             {},
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
+        self.stopped: HostError | None = None
 
     def get(
         self,
@@ -1419,10 +1483,38 @@ class Session:
         data: dict[str, Any] | None = None,
         repo: str | None = None,
         token: str | None = None,
-    ) -> tuple[Any, str | None]:  # ty: ignore[invalid-implicit-return]
+    ) -> tuple[Any, str | None]:
         """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
         A 401 of the app's token renews it, and the request runs once more."""
+        answer, headers = self.request(url, method, data, repo, token)
+        link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
+        return answer, link.group(1) if link else None
+
+    def request(
+        self,
+        url: str,
+        method: str,
+        data: dict[str, Any] | None,
+        repo: str | None,
+        token: str | None = None,
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
+        """(the decoded answer, its headers); records stopped."""
+        try:
+            return self.send(url, method, data, repo, token)
+        except HostError as error:
+            if error.status == 401 or error.limited:
+                self.stopped = error
+            raise
+
+    def send(
+        self,
+        url: str,
+        method: str,
+        data: dict[str, Any] | None,
+        repo: str | None,
+        token: str | None,
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:  # ty: ignore[invalid-implicit-return]
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
@@ -1449,8 +1541,7 @@ class Session:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                     self.clock(response.headers)
                     answer = None if response.status == 204 else json.load(response)
-                    link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
-                return answer, link.group(1) if link else None
+                return answer, response.headers
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1465,18 +1556,25 @@ class Session:
                     and self.tokens.renew(repo)
                 ):
                     continue
-                raise HostError(
-                    f"{error.code} {error.reason} from {url}", error.code, detail, error.headers
-                ) from error
+                message = f"{error.code} {error.reason} from {url}"
+                if error.code == 401:
+                    refused = f"the token; {self.host.token_fix()}"
+                    if self.of_app or self.tokens is not None and held != self.tokens.user:
+                        refused = "the app's token; check the app's ID and key"
+                    message += f": {self.host.name} refused {refused}"
+                raise HostError(message, error.code, detail, error.headers) from error
             except (OSError, ValueError, http.client.HTTPException) as error:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
     def graphql(self, repo: str, request: tuple[str, dict[str, Any]]) -> dict[str, Any]:
         """Raises graphql_error's HostError for an answer holding errors."""
         url, query = request
-        data = self.get(url, "POST", query, repo=repo)[0]
+        data, headers = self.request(url, "POST", query, repo)
         if data.get("errors"):
-            raise self.host.graphql_error(url, data["errors"])
+            error = self.host.graphql_error(url, data["errors"], headers)
+            if error.limited:
+                self.stopped = error
+            raise error
         return data
 
     def clock(self, headers: Mapping[str, str] | Message[str, str]) -> None:
@@ -2317,11 +2415,7 @@ class Session:
 
     def unpushed(self, repo: str, error: HostError) -> bool:
         """False for a 403 naming a rate limit, with or without rate-limit headers."""
-        if (
-            error.status != 403
-            or not self.host.refused(error.status, error.headers)
-            or self.host.rate_limit(error.detail)
-        ):
+        if error.status != 403 or not self.host.refused(error):
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 

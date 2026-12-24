@@ -235,7 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
         else:
-            self.answer(*answered)
+            self.answer(*answered, headers=stub.reply_headers)
+            stub.reply_headers = {}
 
     def answer(self, status: int, data: object, headers: dict[str, str] | None = None) -> None:
         """Answers status and data as JSON, with headers.
@@ -335,6 +336,7 @@ class HostStub:
         # The id of the last comment made;
         # (repo, login) -> the author_association of login's text in repo.
         self.comment_ids, self.associations = 0, {}
+        self.reply_headers: dict[str, str] = {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
@@ -886,6 +888,13 @@ sys.exit(answer["status"])
         after the cursor after."""
         if self.rate_limited:
             self.rate_limited -= 1
+            assert self.now is not None
+            now = datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ")
+            reset = int(now.replace(tzinfo=datetime.timezone.utc).timestamp()) + 600
+            self.reply_headers = {
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset),
+            }
             return 200, {
                 "data": None,
                 "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}],
