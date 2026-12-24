@@ -202,7 +202,7 @@ and a later commit other than a task its review clears or a clean base merge.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 Needs attention returns, ending with `- Nothing: agents are working`,
-the user is unassigned, the user's review request is removed
+the user is unassigned, the user's review request is removed where the host allows it,
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
 A draft PR loses its `Ready once` lines;

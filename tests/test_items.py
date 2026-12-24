@@ -2666,6 +2666,20 @@ class DraftTest(WriteCase):
         self.assertIn("owner/repo#18 left its status as it was", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
+    def test_epc_pr_draft_goes_on_where_withdrawing_the_review_request_is_refused(self) -> None:
+        self.ready_pull()
+        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
+        run = self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), [])
+        self.assertIn("owner/repo#8 left the review request of alice as it was", run.stdout)
+
+    def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
+        self.ready_pull()
+        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
+        self.draft_run(ok=False)
+        self.assertFalse(self.draft())
+
     def test_epc_pr_draft_refuses_a_pr_opened_outside_core(self) -> None:
         self.ready_pull(author="mallory", assignees=[])
         run = self.draft_run(ok=False)
