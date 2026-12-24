@@ -39,10 +39,12 @@ from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
+from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import listing  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -3130,6 +3132,11 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("feat/x", ok=False).stderr
         return feature, head, main, self.ws / ".tasks" / "feat/x" / "merge" / name, stderr
 
+    def test_epc_sync_names_a_folder_holding_a_merge_under_way(self) -> None:
+        self.conflicted()
+        out = self.epc("sync", cwd=self.ws).stdout
+        self.assertIn(f"epc: kept {self.ws / 'feat/x'}: ", out)
+
     def message_of(self, rev: str, cwd: Path) -> str:
         return git("log", "-1", "--format=%s", rev, cwd=cwd)
 
@@ -4763,6 +4770,109 @@ class SyncTest(WorktreeTestCase):
             for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines()
             if line.startswith("worktree ")
         ]
+
+    def test_the_steps_for_a_primary_checkout_on_a_work_branch_move_the_branch_to_its_folder_with_its_work(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        primary, feature = ws / "main" / "lib", ws / "feat/x" / "lib"
+        git("switch", "-q", "-c", "feat/x", cwd=primary)
+        self.commit(primary)
+        self.push(primary, "feat/x")
+        pushed = self.head("HEAD", primary)
+        git("reset", "-q", "--hard", "HEAD^", cwd=primary)
+        (primary / "wip.txt").write_text("wip\n")
+        lines = self.sync().stdout.splitlines()
+        # A work branch tracking its own name is fast-forwarded.
+        self.assertEqual(self.head("HEAD", primary), pushed)
+        steps = next(line for line in lines if line.startswith(f"epc: {primary} "))
+        for value in ("feat/x", "the user"):
+            self.assertIn(value, steps)
+        steps = steps.removeprefix("epc: ")
+        self.assertIn(steps, self.refused("feat/x", "--repo", "lib", cwd=ws))
+        git("add", "-A", cwd=primary)
+        git("commit", "-qm", "feat: wip", cwd=primary)
+        head = self.head("HEAD", primary)
+        for command in re.findall("`([^`]+)`", steps):
+            program, *args = shlex.split(command)
+            if program == "git":
+                git(*args, cwd=ws)
+            else:
+                self.epc(*args, cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual((feature / "wip.txt").read_text(), "wip\n")
+
+    def test_epc_sync_gives_a_work_branch_without_origin_head_its_steps_and_no_upstream_advice(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        switch = f"`git -C {primary} switch main`"
+        git("remote", "set-head", "origin", "-d", cwd=primary)
+        git("config", "remote.origin.followRemoteHEAD", "never", cwd=primary)
+        git("switch", "-q", "-c", "feat/x", cwd=primary)
+        result = self.sync()
+        self.assertIn(switch, result.stdout)
+        self.assertNotIn("set-upstream-to", result.stdout + result.stderr)
+        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
+        self.push_commit("app")
+        head = self.head("HEAD", primary)
+        self.assertIn(switch, self.sync().stdout)
+        self.assertEqual(self.head("HEAD", primary), head)
+
+    def test_epc_sync_gives_no_steps_for_a_branch_that_takes_no_folder(self) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("push", "-q", "origin", "main:master", cwd=primary)
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", cwd=primary)
+        self.assertNotIn("epc worktree add main", self.sync().stdout)
+
+    def test_epc_sync_names_a_dirty_feature_folder_beside_its_open_task(self) -> None:
+        ws = self.workspace("app")
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        self.commit(ws / ".tasks" / "feat/x" / "app-1.1" / "app")
+        (ws / "feat/x" / "app" / "draft.txt").write_text("draft\n")
+        out = self.sync().stdout
+        self.assertIn(f"epc: kept {ws / 'feat/x'}: ", out)
+        self.assertIn(f"{ws / 'feat/x' / 'app'} holds uncommitted changes", out)
+
+    def test_epc_sync_names_the_changes_of_a_task_worktree_whose_branch_is_gone(self) -> None:
+        ws = self.workspace("app")
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        git("switch", "-q", "--detach", cwd=checkout)
+        git("branch", "-q", "-D", "task/feat/x/app-1.1", cwd=checkout)
+        (checkout / "draft.txt").write_text("draft\n")
+        self.assertIn(f"{checkout} holds uncommitted changes", self.sync().stdout)
+
+    def test_reading_the_work_without_a_fetch_asks_origin_nothing(self) -> None:
+        ws = self.workspace("app")
+        git("remote", "set-head", "origin", "-d", cwd=ws / "main" / "app")
+        with mock.patch.object(sync, "ls_remote", side_effect=AssertionError):
+            sync.work(config.load_workspace(ws), fetching=False)
+
+    def test_epc_sync_names_a_task_worktree_git_cannot_read_and_goes_on(self) -> None:
+        ws = self.workspace("app")
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        for task in ("app#1.1", "app#1.2"):
+            self.epc("task", "start", task, "feat/x", cwd=ws)
+        broken = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        (self.admin_of(broken) / "index").write_text("broken")
+        result = self.sync(ok=False)
+        self.assertIn(f"app#1.1 in {broken} went unread", result.stderr)
+        self.assertIn("\napp#1.2 in progress: ", result.stdout)
+
+    def test_epc_sync_fast_forwards_the_default_branch_under_a_stale_origin_head(self) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", cwd=primary)
+        commit = self.push_commit("app")
+        self.sync()
+        self.assertEqual(self.head("HEAD", primary), commit)
 
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")
