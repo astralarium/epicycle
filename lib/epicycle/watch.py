@@ -24,6 +24,7 @@ from epicycle import layout
 from epicycle import provider
 from epicycle import style
 from epicycle import tracking
+from epicycle import turn
 from epicycle.git import Failure as WorkspaceRefusal
 
 if TYPE_CHECKING:
@@ -757,6 +758,7 @@ class Waiter:
         err: TextIO,
         sleep: Callable[[float], object],
     ) -> None:
+        turn.load_kit()
         self.label, self.err, self.sleep = label, err, sleep
         # open sets both before any read.
         self.session: provider.Session | None = None
