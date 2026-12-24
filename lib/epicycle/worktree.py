@@ -7,14 +7,11 @@ import functools
 import json
 import os
 import re
-import select
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import urllib.parse
 from collections.abc import Callable
 from collections.abc import Collection
@@ -24,7 +21,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import FrameType
 from types import FunctionType
-from typing import IO
 from typing import Any
 from typing import TypeVar
 
@@ -42,7 +38,6 @@ from . import lock
 from . import provider
 from . import tracking
 from . import workspace
-from .check import check_env
 from .config import BASE_KEY
 from .git import Failure
 from .git import branch_config
@@ -55,6 +50,15 @@ from .layout import TASK
 from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
+from .turn import ENDING
+from .turn import MAP
+from .turn import PYTHON
+from .turn import CheckFailed
+from .turn import TurnRefused
+from .turn import commands_at
+from .turn import refused
+from .turn import run_check
+from .turn import run_passing
 
 BASE_COMMIT_KEY = "epicycleBaseCommit"
 # Branch config key of a feature: the commit a new branch was created at;
@@ -72,138 +76,17 @@ HELPER = (
     f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
     "f"
 )
+# The git options of a base merge and of the merge commands epc prints.
+CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # What the steps of run_held return.
 Value = TypeVar("Value")
-# Exits with the command's status: 75 becomes 1; a command ended by signal n gives 128 + n.
-# A termination or hangup ends the command's whole tree.
-# A second one kills each process instead:
-# two clock seconds or more after the first, or GRACE seconds.
-MAP = r"""
-import errno, os, signal, subprocess, sys, time
-GRACE, AGAIN, ROUND, PROC = 10, 2, 0.1, "/proc"
-child, pending, killing, first = None, [], [], []
-
-def table():
-    # ({ppid: [pid]}, {pid: start key}) of the live processes, from PROC's stat files else ps.
-    children, live = {}, {}
-    if os.path.isdir(PROC):
-        for name in os.listdir(PROC):
-            try:
-                with open(os.path.join(PROC, name, "stat")) as stat:
-                    data = stat.read()
-                rest = data[data.rindex(")") + 2:].split()
-                state, ppid, start = rest[0], int(rest[1]), rest[19]
-            except (OSError, ValueError, IndexError):
-                continue
-            if name.isdigit() and state != "Z":
-                children.setdefault(ppid, []).append(int(name))
-                live[int(name)] = start
-        if os.getpid() in live:
-            return children, live
-        children, live = {}, {}
-    try:
-        ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, universal_newlines=True)
-    except OSError:
-        return children, live
-    for fields in (line.split() for line in ps.communicate()[0].splitlines()):
-        if (len(fields) >= 4 and fields[0].isdigit() and fields[1].isdigit() and not fields[2].startswith("Z")
-                and int(fields[0]) != ps.pid):
-            children.setdefault(int(fields[1]), []).append(int(fields[0]))
-            live[int(fields[0])] = " ".join(fields[3:])
-    return children, live
-
-def tree(roots):
-    children, live = table()
-    found = {pid: start for pid, start in roots.items() if live.get(pid) == start}
-    todo = [os.getpid(), *found]
-    while todo:
-        for pid in children.get(todo.pop(), ()):
-            if pid not in found:
-                found[pid] = live[pid]
-                todo.append(pid)
-    return found
-
-def send(processes, signum):
-    reached = set()
-    for process in processes:
-        try:
-            os.kill(process[0], signum)
-            reached.add(process)
-        except OSError:
-            pass
-    return reached
-
-def end(signum):
-    reached, signalled = {}, set()
-    deadline = time.monotonic() + GRACE
-    while True:
-        if time.monotonic() >= deadline:
-            killing.append(signal.SIGKILL)
-        stopped, skipped = set(), set()
-        while True:
-            new = set(tree(reached).items()) - stopped - skipped
-            if not new:
-                break
-            stopped |= send(new, signal.SIGSTOP)
-            skipped |= new - stopped
-        if not stopped:
-            return
-        reached.update(stopped)
-        signalled |= send(stopped - signalled, signum)
-        if killing:
-            send(stopped, signal.SIGKILL)
-        send(stopped, signal.SIGCONT)
-        time.sleep(ROUND)
-
-def pass_on(signum, frame):
-    now = time.monotonic()
-    if child is None:
-        pending.append(signum)
-    elif first:
-        if now - first[0] >= AGAIN:
-            killing.append(signum)
-    else:
-        first.append(now)
-        end(signum)
-        child.send_signal(signum)
-
-for signum, handler in ((signal.SIGTERM, pass_on), (signal.SIGHUP, pass_on),
-                        (signal.SIGINT, lambda signum, frame: None)):
-    if signal.getsignal(signum) is not signal.SIG_IGN:
-        signal.signal(signum, handler)
-try:
-    child = subprocess.Popen(sys.argv[1:], close_fds=False)
-except OSError as error:
-    print(f"{sys.argv[1]}: {error.strerror or error}", file=sys.stderr)
-    sys.exit(127 if error.errno in (errno.ENOENT, errno.ENOTDIR) else 126)
-if pending:
-    pass_on(pending[0], None)
-status = child.wait()
-sys.exit(128 - status if status < 0 else 1 if status == 75 else status)
-"""
-PYTHON = sys.executable or "python3"
-MAPPING = f"exec {shlex.quote(PYTHON)} -I -c {shlex.quote(MAP)}"
-CHECK_SHELL = f'{MAPPING} /bin/sh -c "$1"'
-# `HELD <lib> <payload>`: the steps of a finish or a base merge, as a process of the kit.
+# `HELD <lib> <payload>`: the steps of a finish, merge or PR check, as a process of the kit.
 HELD = (
     "import sys; sys.path.insert(0, sys.argv[1]); from epicycle import worktree; "
     "sys.exit(worktree.held_main(sys.argv[2]))"
 )
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
-# Seconds the last complete line of epc lock's stderr waits before it shows.
-# A refusal's line, from a launcher that exits at once, then shows only in the failure.
-HOLD = 0.2
-DRAIN = 1.0
-# Maps each signal that ends epc while it runs epc lock
-# to the signal passed on to the launcher first.
-# A launcher holding the turn ignores an interrupt.
-ENDING: dict[int, signal.Signals] = {
-    signal.SIGTERM: signal.SIGTERM,
-    signal.SIGHUP: signal.SIGHUP,
-    signal.SIGINT: signal.SIGTERM,
-}
 
 
 def is_peer(target: Path) -> bool:
@@ -1988,185 +1871,12 @@ def reapply(primary: Path, checkout: Path, start: str, branch: str) -> None:
         raise Failure(f"git apply --3way --index: {output.decode(errors='replace')}")
 
 
-class CheckFailed(Failure):
-    """A check that ran and failed."""
-
-
-class TurnRefused(Failure):
-    """A check that took no check turn: epc lock refused it, or PATH holds no epc."""
-
-
-class Relay:
-    """Copies the bytes of pipe, a file, to sink as they come.
-    The last complete line is held back until more comes or hold seconds pass.
-
-    held   the line held back, b"" for none
-    last   the last line read
-    shown  whether last went to sink
-    """
-
-    def __init__(self, pipe: IO[bytes], sink: IO[bytes], hold: float) -> None:
-        self.pipe, self.sink, self.hold = pipe, sink, hold
-        self.held, self.last, self.shown = b"", b"", False
-
-    def write(self, data: bytes) -> None:
-        self.sink.write(data)
-        self.sink.flush()
-
-    def run(self) -> None:
-        while True:
-            fd = self.pipe.fileno()
-            if not select.select([fd], [], [], self.hold if self.held else None)[0]:
-                self.write(self.held)
-                self.held, self.shown = b"", True
-                continue
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                return
-            data = self.held + chunk
-            lines = [line for line in data.splitlines() if line.strip()]
-            if lines:
-                self.last = lines[-1]
-            self.held = b""
-            if data.endswith(b"\n"):
-                cut = data.rfind(b"\n", 0, len(data) - 1) + 1
-                data, self.held = data[:cut], data[cut:]
-            self.shown = not self.held.strip()
-            self.write(data)
-
-
-class Passing:
-    """Handlers for the signals of ENDING, except those ignored at the start.
-    Each passes its signal on to the process, as ENDING maps it, once the process starts.
-
-    process  the launcher, None until it starts
-    taken    signals received, in order
-    saved    {signal: disposition before}
-    """
-
-    def __init__(self) -> None:
-        self.process, self.taken = None, []
-        self.saved = {signum: signal.getsignal(signum) for signum in ENDING}
-        for signum, previous in self.saved.items():
-            if previous is not signal.SIG_IGN:
-                signal.signal(signum, self.pass_on)
-
-    def pass_on(self, signum: int, frame: FrameType | None) -> None:
-        self.taken.append(signum)
-        if self.process is not None:
-            self.process.send_signal(ENDING[signum])
-
-    def started(self, process: subprocess.Popen[bytes]) -> None:
-        self.process = process
-        for signum in self.taken:
-            process.send_signal(ENDING[signum])
-
-    def restore(self) -> None:
-        for signum, previous in self.saved.items():
-            signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
-
-
-def run_passing(
-    argv: list[str], checkout: str | Path, env: dict[str, str], turn: bool = True
-) -> tuple[int, str, bool]:
-    """Runs argv in checkout, handing it the descriptors of a turn this process is in.
-    With turn, argv runs in the check turn, through the launcher, found as epc on env's PATH.
-    Its stderr shows as it comes, a refusal's line held back for the failure.
-    Once the process exits, its stderr is read DRAIN seconds more at most,
-    so a process the command leaves running holds nothing.
-    A signal of ENDING passes on to the process as ENDING maps it:
-    a waiting request leaves the queue, a holding one passes the signal to its command.
-    Once the process exits, epc exits 128 + the signal's number.
-    Returns (exit status, the last line of stderr, whether that line showed).
-    Refuses, with turn, where PATH holds no epc."""
-    if turn:
-        epc = shutil.which("epc", path=env.get("PATH", os.defpath))
-        if epc is None:
-            raise TurnRefused(f"epc is missing from PATH; run `{hooks.INSTALL}`")
-        argv = [epc, "lock", "--", *argv]
-    sys.stdout.flush()
-    sys.stderr.flush()
-    passing = Passing()
-    try:
-        process = subprocess.Popen(
-            argv,
-            cwd=checkout,
-            env=env,
-            stderr=subprocess.PIPE,
-            pass_fds=lock.turn_fds(),
-        )
-        passing.started(process)
-        assert process.stderr is not None
-        relay = Relay(process.stderr, sys.stderr.buffer, HOLD if turn else 0)
-        reader = threading.Thread(target=relay.run, daemon=True)
-        reader.start()
-        status = process.wait()
-        reader.join(DRAIN)
-        if not reader.is_alive():
-            process.stderr.close()
-    finally:
-        passing.restore()
-    held = relay.held
-    if not (turn and status == lock.REFUSED) and held and not reader.is_alive():
-        relay.write(held)
-    if passing.taken:
-        raise SystemExit(128 + passing.taken[0])
-    return status, relay.last.decode(errors="replace").strip(), relay.shown
-
-
-def refused(what: str, line: str, seen: bool) -> TurnRefused:
-    """The launcher's line; where that line showed already, a pointer to it;
-    else the exit status."""
-    if line and seen:
-        return TurnRefused(f"epc lock refused {what}: its line above")
-    return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
-
-
-def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
-    """Runs command, the check of kind "feature" or "pr".
-    A failing check raises CheckFailed.
-    A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
-    argv = ["sh", "-c", CHECK_SHELL, "sh", command]
-    status, line, seen = workspace.run_keeping_shims(
-        checkout,
-        lambda: run_passing(argv, checkout, check_env(kind, checkout)),
-        lambda ran: ran[0] == 0,
-    )
-    if status == lock.REFUSED:
-        raise refused(f"the check `{command}`", line, seen)
-    if status != 0:
-        raise CheckFailed(f"the check `{command}` failed (exit {status})")
-
-
-def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Config:
-    try:
-        return config.checkout_commands(ws, repo, checkout)
-    except config.ConfigError as error:
-        raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
-
-
-def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> None:
-    """Runs check.<kind>, "feature" or "pr", in the machine's check turn.
-    Warns where the checkout holds no check, or, for "pr", holds others and no check.pr.
-    A failing check raises CheckFailed."""
-    commands = commands_at(ws, repo, checkout)
-    command = commands.check_pr if kind == "pr" else commands.check_feature
-    if command is None:
-        if not commands.holds_check:
-            config.warn_no_check("epc", repo, checkout)
-        elif kind == "pr":
-            print(f"epc: {config.lacks_check(repo, kind)}")
-        return
-    print(f"epc: running the check `{command}` in {checkout}")
-    check_in_turn(command, checkout, kind)
-
-
 class StepsEnded(Failure):
-    """The process of a finish's or a base merge's steps ended without reporting an error."""
+    """The process of a command's steps ended without reporting an error."""
 
 
 class Report:
-    """What the steps of a finish or a base merge reached, which their caller reads once they end.
+    """What the steps of a command reached, which their caller reads once they end.
     path: the file that carries the values out of a process of their own; None for none."""
 
     def __init__(self, path: Path | None = None) -> None:
@@ -2195,7 +1905,7 @@ def run_held(
 ) -> Value:
     """steps(ws, report, **args), run in a process of its own in checkout, its value returned;
     args and the value pass as JSON.
-    Where command, the check.feature that steps runs, is named,
+    Where command, the checkout's check, is named,
     epc lock starts the process, so that one check turn spans the steps.
     A refusal by the lock raises TurnRefused;
     a process that ends without reporting an error, StepsEnded."""
@@ -2213,7 +1923,7 @@ def run_held(
         finally:
             report.read(path)
     if turn and status == lock.REFUSED:
-        raise refused(f"the check `{command}`", line, seen)
+        raise refused("the check turn", line, seen)
     if "error" in report.values:
         raise Failure(report.values["error"])
     if status != 0:
@@ -2242,7 +1952,8 @@ def held_main(payload: str) -> int:
     with contextlib.suppress(FileNotFoundError):
         os.chdir(data["cwd"])
     report = Report(Path(data["report"]))
-    steps = {found.__name__: found for found in (finish_steps, merge_base_steps, continue_steps)}
+    every = (finish_steps, merge_base_steps, continue_steps, check_steps)
+    steps = {found.__name__: found for found in every}
     try:
         report.note(value=steps[data["steps"]](load(data["cwd"]), report, **data["args"]))
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
@@ -3103,9 +2814,9 @@ def merge(
     abort: bool = False,
     clean_only: bool = False,
 ) -> int:
-    """Takes base's new commits into feature as one --no-ff merge,
-    checked and finished as commit_merge does.
-    A conflict or a failing check stops with the task worktree holding the merge.
+    """Takes base's new commits into feature as one --no-ff merge, finished as commit_merge does.
+    A clean merge runs no check.feature; resume runs it.
+    A conflict stops with the task worktree holding the merge, its base's lines shown.
     resume checks and finishes the merge committed there; abort drops it (abort_merge).
     The merge has no line on the feature issue: its commit carries no Task trailer.
     A feature holding base already, its head a merge on no ref of origin, is pushed:
@@ -3312,6 +3023,7 @@ def merge_base_steps(
             strategy_args = ["-s", strategy] if strategy else []
             last = number == len(steps)
             shown(
+                *CONFLICT_STYLE,
                 "merge",
                 "-q",
                 "--no-ff",
@@ -3334,7 +3046,6 @@ def merge_base_steps(
     finally:
         git("worktree", "unlock", str(checkout), cwd=primary)
     try:
-        run_check(ws, repo, checkout)
         shown("commit", "-q", "--no-edit", cwd=checkout, echo=True, env=author.author_env())
     except Failure as error:
         raise Failure(f"{error}; the merge stays: fix the failure, then {then}") from None
@@ -3375,7 +3086,7 @@ def continue_command(feature: str) -> str:
 def merge_redo(checkout: Path, base: str, feature: str, ref: str) -> str:
     redo = [
         ["reset", "-q", "--hard", feature],
-        ["merge", "--no-ff", "-m", merge_message(base, feature), ref],
+        [*CONFLICT_STYLE, "merge", "--no-ff", "-m", merge_message(base, feature), ref],
     ]
     return (
         "run `"
@@ -3421,16 +3132,16 @@ def continue_steps(
 
 
 def commit_merge(
-    ws: layout.Workspace, repo: str, feature: str, checked: bool, writer: Writer
+    ws: layout.Workspace, repo: str, feature: str, built: bool, writer: Writer
 ) -> dict[str, Any]:
     """Moves feature to the merge on its task branch, with writer as the author,
     and returns what after_merge takes: the base, and whether the push is left to it.
-    Where unchecked, takes origin's feature first (follow_origin);
+    Unless built, takes origin's feature first (follow_origin);
     a merge commit holding the base that feature holds then finishes.
     Refuses unless the branch holds one merge commit on the head of feature
     whose second parent sits on the base commit the merge recorded,
-    and refuses one whose check fails.
-    checked: the merge's check already ran.
+    and, unless built, refuses one whose check fails.
+    built: the steps of a new merge just made it, clean, origin's feature taken.
     A push refused where origin's feature moved takes origin's and names the redo.
     Any refusal keeps the task folder.
     A repo without origin, or a waiting writer, merges locally."""
@@ -3443,7 +3154,7 @@ def commit_merge(
     base = check_continue(ws, repo, feature)
     ref = branch_config(primary, branch, BASE_COMMIT_KEY) or base_of(primary, repo, base)[1]
     remote = has_origin(primary) and not writer.waiting
-    if remote and not checked:
+    if remote and not built:
         follow_origin(ws, repo, primary, feature, feature_at, continue_command(feature))
     held = git("rev-list", "--parents", "-n", "1", f"refs/heads/{branch}", cwd=primary).split()
     if (
@@ -3474,7 +3185,7 @@ def commit_merge(
             f"git -C {shlex.quote(str(checkout))} commit --amend --no-edit`"
         )
     commit = commits[0]
-    if not checked:
+    if not built:
         try:
             run_check(ws, repo, checkout)
         except Failure as error:
@@ -3557,7 +3268,7 @@ def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Wri
     if b"mergetag" in fields:
         raise Failure(
             f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; run "
-            f"`git -C {shlex.quote(str(checkout))} reset -q --hard {parents[0][:12]} && git -C {shlex.quote(str(checkout))} merge --no-ff "
+            f"`git -C {shlex.quote(str(checkout))} reset -q --hard {parents[0][:12]} && git -C {shlex.quote(str(checkout))} {shlex.join(CONFLICT_STYLE)} merge --no-ff "
             f"{parents[1][:12]}`, then `epc worktree merge --continue {shlex.quote(feature)}`"
         )
     env = dict(config.project_env(), **writer.author_env())
@@ -3590,7 +3301,7 @@ def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Wri
 
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
     """Runs check.pr in the feature worktree of feature,
-    recording the head it passed on as branch.<feature>.epc-checked.
+    recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes.
     A repo without check.pr says so and records its head.
@@ -3614,15 +3325,11 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         check_feature_worktree(ws, repo, feature)
     for repo in chosen:
         at = layout.path(ws, repo, feature)
+        command = commands_at(ws, repo, at).check_pr
         head = git("rev-parse", "HEAD", cwd=at)
         try:
-            run_check(ws, repo, at, kind="pr")
-        except CheckFailed as error:
-            raise Failure(
-                f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
-                f"run `epc worktree check {shlex.quote(feature)}` again"
-            ) from None
-        except TurnRefused as error:
+            head = run_held(command, ws, at, Report(), check_steps, repo=repo, feature=feature)
+        except (TurnRefused, StepsEnded) as error:
             raise Failure(
                 f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc worktree check "
                 f"{shlex.quote(feature)}` again"
@@ -3630,3 +3337,18 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         git("config", f"branch.{feature}.{CHECKED_KEY}", head, cwd=layout.path(ws, repo))
         print(f"epc: checked {feature} of {repo} at {head[:12]}")
     return 0
+
+
+def check_steps(ws: layout.Workspace, report: Report, repo: str, feature: str) -> str:
+    """The steps of a PR check; returns the head its check passed on."""
+    check_feature_worktree(ws, repo, feature)
+    at = layout.path(ws, repo, feature)
+    head = git("rev-parse", "HEAD", cwd=at)
+    try:
+        run_check(ws, repo, at, kind="pr")
+    except CheckFailed as error:
+        raise Failure(
+            f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
+            f"run `epc worktree check {shlex.quote(feature)}` again"
+        ) from None
+    return head

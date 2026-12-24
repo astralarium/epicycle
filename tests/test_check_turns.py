@@ -1,4 +1,4 @@
-"""The checks `epc` runs in the machine's check turn (lib/epicycle/worktree.py)."""
+"""The checks `epc` runs in the machine's check turn (lib/epicycle/turn.py)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from test_epicycle import run
 from test_hooks import restricted_path
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import worktree  # noqa: E402
+from epicycle import turn  # noqa: E402
 
 # `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked,
 # the marker.
@@ -536,6 +536,36 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         self.epc("worktree", "check", "feat/x", cwd=self.ws)
         self.assertEqual(self.read(), [f"pr {base}"])
 
+    def test_a_pr_check_whose_feature_moves_while_it_waits_records_the_head_it_ran_on(
+        self,
+    ) -> None:
+        feature = self.checked_merge()
+        release = self.hold()
+        process, out, err = self.start(self.epc_argv("worktree", "check", "feat/x"), cwd=self.ws)
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        self.commit(feature, "moved.txt")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"),
+            self.head("HEAD", feature),
+        )
+
+    def test_a_pr_check_whose_worktree_changes_while_it_waits_refuses_and_records_nothing(
+        self,
+    ) -> None:
+        feature = self.checked_merge()
+        release = self.hold()
+        process, out, err = self.start(self.epc_argv("worktree", "check", "feat/x"), cwd=self.ws)
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        (feature / "loose.txt").write_text("loose\n")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn(f"{feature} holds uncommitted changes", err.read_text())
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+        )
+
     def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(
         self,
     ) -> None:
@@ -555,7 +585,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         (line,) = result.stderr.splitlines()
         self.assertTrue(
             line.startswith(
-                f"epc worktree check: epc lock refused the check `{self.probe()}`: "
+                "epc worktree check: epc lock refused the check turn: "
                 f"epc: cannot write {blocked / 'cache'}"
             ),
             line,
@@ -573,6 +603,30 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(records(self.record), [])
 
+    def test_a_pr_check_whose_steps_are_killed_leaves_the_head_unchecked_and_names_its_rerun(
+        self,
+    ) -> None:
+        feature = self.checked_merge()
+        script = self.dir / "kill-steps.py"
+        script.write_text(KILL_STEPS)
+        run = [sys.executable, "-B", str(script), str(self.check.with_name("holder"))]
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["check"] = {"pr": shlex.join(run)}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        head = self.head("HEAD", feature)
+        stderr = self.epc("worktree", "check", "feat/x", cwd=self.ws, check=False).stderr
+        self.assertTrue(
+            stderr.endswith(
+                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc worktree check "
+                "feat/x` again\n"
+            ),
+            stderr,
+        )
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+        )
+        self.free()
+
 
 class MergeTurnTest(MergeAndFinishCase):
     def merged(self, feature: Path, name: str) -> str:
@@ -582,13 +636,16 @@ class MergeTurnTest(MergeAndFinishCase):
         self.push_commit(name)
         return head
 
-    def test_epc_worktree_merge_runs_check_feature_in_a_turn(self) -> None:
-        feature = self.plain(check=self.probe())[0]
-        head = self.merged(feature, "plain")
-        result = self.epc("worktree", "merge", "feat/x", cwd=self.ws)
-        self.assertIn("epc: running the check ", result.stdout)
+    def test_a_clean_base_merge_waits_its_turn_and_finishes_where_check_feature_fails(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.set_check(feature, f"{self.probe()}; exit 3")
+        head = self.merged(feature, "app")
+        status, out, err = self.waits(self.epc_argv("worktree", "merge", "feat/x"), ws)
+        self.assertEqual(status, 0, out + err)
         self.assertEqual(git("rev-parse", "HEAD~", cwd=feature), head)
-        self.in_turn()
+        self.assertEqual(records(self.record), [])
 
     def test_epc_worktree_merge_of_a_feature_with_no_worktree_names_the_command_adding_it(
         self,
@@ -603,23 +660,6 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertTrue(
             result.stderr.endswith("run `epc worktree add feat/x --repo plain`\n"), result.stderr
         )
-
-    def test_epc_worktree_merge_hands_its_check_the_features_head_as_its_base(self) -> None:
-        feature = self.plain(check=self.reading())[0]
-        head = self.merged(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
-        self.assertEqual(self.read(), [f"feature {head}"])
-
-    def test_epc_worktree_merge_shows_the_launchers_waiting_line_while_it_waits(
-        self,
-    ) -> None:
-        ws, feature = self.feature()
-        self.set_check(feature, self.probe())
-        head = self.merged(feature, "app")
-        status, out, err = self.waits(self.epc_argv("worktree", "merge", "feat/x"), ws)
-        self.assertEqual(status, 0, out + err)
-        self.assertEqual(git("rev-parse", "HEAD~", cwd=feature), head)
-        self.in_turn()
 
     def conflicting(self, feature: Path, name: str) -> str:
         """feat/x's head, main holding a change that conflicts with feat/x's."""
@@ -663,6 +703,16 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertTrue(line.endswith("run `epc worktree merge feat/x --repo plain`"), line)
         self.assertEqual(self.head("HEAD", feature), head)
 
+    def test_epc_worktree_merge_continue_hands_its_check_the_features_head_as_its_base(
+        self,
+    ) -> None:
+        feature = self.plain(check=self.reading())[0]
+        head = self.conflicting(feature, "plain")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.resolve()
+        self.epc("worktree", "merge", "--continue", "feat/x", cwd=self.ws)
+        self.assertEqual(self.read(), [f"feature {head}"])
+
     def test_epc_worktree_merge_continue_checks_and_pushes_its_merge_inside_one_turn(
         self,
     ) -> None:
@@ -703,8 +753,12 @@ class MergeTurnTest(MergeAndFinishCase):
         script.write_text(KILL_STEPS)
         run = [sys.executable, "-B", str(script), str(self.check.with_name("holder"))]
         feature = self.plain(check=shlex.join(run))[0]
-        head = self.merged(feature, "plain")
-        stderr = self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False).stderr
+        head = self.conflicting(feature, "plain")
+        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.resolve()
+        stderr = self.epc(
+            "worktree", "merge", "--continue", "feat/x", cwd=self.ws, check=False
+        ).stderr
         self.assertTrue(
             stderr.endswith(
                 f"; feat/x is at {head[:12]}; run `epc worktree merge --continue feat/x`, or "
@@ -756,14 +810,17 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertEqual(self.head("HEAD", feature), head)
 
     def test_a_finish_started_while_a_merge_holds_the_turn_builds_on_the_merge(self) -> None:
-        check, started, release = self.blocking()
-        feature = self.plain(check=check)[0]
+        push, started, release = self.blocking()
+        feature = self.plain(check="true")[0]
         self.commit(feature, "own.txt")
         self.push_commit("plain")
+        hook = self.dir / "plain.git" / "hooks" / "pre-receive"
+        hook.write_text(f"#!/bin/sh\n{push}\n")
+        hook.chmod(0o755)
         merging, _, merge_err = self.start(
             self.epc_argv("worktree", "merge", "feat/x"), cwd=self.ws
         )
-        self.until(started.exists, "the merge's check")
+        self.until(started.exists, "the merge's push")
         finishing, _, err = self.start(
             self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
         )
@@ -1071,7 +1128,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         (line,) = stderr.splitlines()
         self.assertTrue(
             line.startswith(
-                f"epc task finish: epc lock refused the check `{self.probe()}`: "
+                "epc task finish: epc lock refused the check turn: "
                 f"epc: cannot write {blocked / 'cache'}"
             ),
             line,
@@ -1174,7 +1231,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertIn(
-            f"epc task finish: epc lock refused the check `{self.probe()}`: its line above; feat/x stays at ",
+            "epc task finish: epc lock refused the check turn: its line above; feat/x stays at ",
             stderr,
         )
         self.finish_refused(feature, checkout, "plain#1.1", head, stderr)
@@ -1488,7 +1545,7 @@ class ProcessTableTest(unittest.TestCase):
         self.proc.mkdir()
         self.stat(os.getpid(), 1, start=1)
         self.namespace = {}
-        exec(worktree.MAP.split("def send")[0], self.namespace)
+        exec(turn.MAP.split("def send")[0], self.namespace)
 
     def stat(
         self, pid: int, ppid: int, state: str = "S", start: int = 100, name: str = "(a b) c)"
@@ -1549,7 +1606,7 @@ class ProcessTableTest(unittest.TestCase):
 class SignalPassingTest(unittest.TestCase):
     def test_a_termination_arriving_while_the_first_is_handled_counts_as_the_first(self) -> None:
         namespace = {}
-        exec(worktree.MAP.split("for signum, handler")[0], namespace)
+        exec(turn.MAP.split("for signum, handler")[0], namespace)
         ended, sent, nested = [], [], []
 
         class Clock:

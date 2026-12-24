@@ -106,6 +106,8 @@ Resume an agent only while its context is small; otherwise brief a fresh one.
 If a finish fails, the implementer merges the feature branch into the task branch
 and fixes the failure there.
 A resolution review covers that merge; then finish again.
+A clean base merge ran no `check.feature`:
+`epc check` in the feature worktree shows whether the failure is the feature's.
 
 ### A patch
 

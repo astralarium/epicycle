@@ -1,0 +1,320 @@
+"""Running a command or a check in the machine's check turn, through `epc lock`."""
+
+from __future__ import annotations
+
+import os
+import select
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from types import FrameType
+from typing import IO
+
+from . import config
+from . import hooks
+from . import layout
+from . import lock
+from . import workspace
+from .check import check_env
+from .git import Failure
+
+# Exits with the command's status: 75 becomes 1; a command ended by signal n gives 128 + n.
+# A termination or hangup ends the command's whole tree.
+# A second one kills each process instead:
+# two clock seconds or more after the first, or GRACE seconds.
+MAP = r"""
+import errno, os, signal, subprocess, sys, time
+GRACE, AGAIN, ROUND, PROC = 10, 2, 0.1, "/proc"
+child, pending, killing, first = None, [], [], []
+
+def table():
+    # ({ppid: [pid]}, {pid: start key}) of the live processes, from PROC's stat files else ps.
+    children, live = {}, {}
+    if os.path.isdir(PROC):
+        for name in os.listdir(PROC):
+            try:
+                with open(os.path.join(PROC, name, "stat")) as stat:
+                    data = stat.read()
+                rest = data[data.rindex(")") + 2:].split()
+                state, ppid, start = rest[0], int(rest[1]), rest[19]
+            except (OSError, ValueError, IndexError):
+                continue
+            if name.isdigit() and state != "Z":
+                children.setdefault(ppid, []).append(int(name))
+                live[int(name)] = start
+        if os.getpid() in live:
+            return children, live
+        children, live = {}, {}
+    try:
+        ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return children, live
+    for fields in (line.split() for line in ps.communicate()[0].splitlines()):
+        if (len(fields) >= 4 and fields[0].isdigit() and fields[1].isdigit() and not fields[2].startswith("Z")
+                and int(fields[0]) != ps.pid):
+            children.setdefault(int(fields[1]), []).append(int(fields[0]))
+            live[int(fields[0])] = " ".join(fields[3:])
+    return children, live
+
+def tree(roots):
+    children, live = table()
+    found = {pid: start for pid, start in roots.items() if live.get(pid) == start}
+    todo = [os.getpid(), *found]
+    while todo:
+        for pid in children.get(todo.pop(), ()):
+            if pid not in found:
+                found[pid] = live[pid]
+                todo.append(pid)
+    return found
+
+def send(processes, signum):
+    reached = set()
+    for process in processes:
+        try:
+            os.kill(process[0], signum)
+            reached.add(process)
+        except OSError:
+            pass
+    return reached
+
+def end(signum):
+    reached, signalled = {}, set()
+    deadline = time.monotonic() + GRACE
+    while True:
+        if time.monotonic() >= deadline:
+            killing.append(signal.SIGKILL)
+        stopped, skipped = set(), set()
+        while True:
+            new = set(tree(reached).items()) - stopped - skipped
+            if not new:
+                break
+            stopped |= send(new, signal.SIGSTOP)
+            skipped |= new - stopped
+        if not stopped:
+            return
+        reached.update(stopped)
+        signalled |= send(stopped - signalled, signum)
+        if killing:
+            send(stopped, signal.SIGKILL)
+        send(stopped, signal.SIGCONT)
+        time.sleep(ROUND)
+
+def pass_on(signum, frame):
+    now = time.monotonic()
+    if child is None:
+        pending.append(signum)
+    elif first:
+        if now - first[0] >= AGAIN:
+            killing.append(signum)
+    else:
+        first.append(now)
+        end(signum)
+        child.send_signal(signum)
+
+for signum, handler in ((signal.SIGTERM, pass_on), (signal.SIGHUP, pass_on),
+                        (signal.SIGINT, lambda signum, frame: None)):
+    if signal.getsignal(signum) is not signal.SIG_IGN:
+        signal.signal(signum, handler)
+try:
+    child = subprocess.Popen(sys.argv[1:], close_fds=False)
+except OSError as error:
+    print(f"{sys.argv[1]}: {error.strerror or error}", file=sys.stderr)
+    sys.exit(127 if error.errno in (errno.ENOENT, errno.ENOTDIR) else 126)
+if pending:
+    pass_on(pending[0], None)
+status = child.wait()
+sys.exit(128 - status if status < 0 else 1 if status == 75 else status)
+"""
+PYTHON = sys.executable or "python3"
+MAPPING = f"exec {shlex.quote(PYTHON)} -I -c {shlex.quote(MAP)}"
+CHECK_SHELL = f'{MAPPING} /bin/sh -c "$1"'
+# Seconds the last complete line of epc lock's stderr waits before it shows.
+# A refusal's line, from a launcher that exits at once, then shows only in the failure.
+HOLD = 0.2
+DRAIN = 1.0
+# Maps each signal that ends epc while it runs epc lock
+# to the signal passed on to the launcher first.
+# A launcher holding the turn ignores an interrupt.
+ENDING: dict[int, signal.Signals] = {
+    signal.SIGTERM: signal.SIGTERM,
+    signal.SIGHUP: signal.SIGHUP,
+    signal.SIGINT: signal.SIGTERM,
+}
+
+
+class CheckFailed(Failure):
+    """A check that ran and failed."""
+
+
+class TurnRefused(Failure):
+    """A check that took no check turn: epc lock refused it, or PATH holds no epc."""
+
+
+class Relay:
+    """Copies the bytes of pipe, a file, to sink as they come.
+    The last complete line is held back until more comes or hold seconds pass.
+
+    held   the line held back, b"" for none
+    last   the last line read
+    shown  whether last went to sink
+    """
+
+    def __init__(self, pipe: IO[bytes], sink: IO[bytes], hold: float) -> None:
+        self.pipe, self.sink, self.hold = pipe, sink, hold
+        self.held, self.last, self.shown = b"", b"", False
+
+    def write(self, data: bytes) -> None:
+        self.sink.write(data)
+        self.sink.flush()
+
+    def run(self) -> None:
+        while True:
+            fd = self.pipe.fileno()
+            if not select.select([fd], [], [], self.hold if self.held else None)[0]:
+                self.write(self.held)
+                self.held, self.shown = b"", True
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
+            data = self.held + chunk
+            lines = [line for line in data.splitlines() if line.strip()]
+            if lines:
+                self.last = lines[-1]
+            self.held = b""
+            if data.endswith(b"\n"):
+                cut = data.rfind(b"\n", 0, len(data) - 1) + 1
+                data, self.held = data[:cut], data[cut:]
+            self.shown = not self.held.strip()
+            self.write(data)
+
+
+class Passing:
+    """Handlers for the signals of ENDING, except those ignored at the start.
+    Each passes its signal on to the process, as ENDING maps it, once the process starts.
+
+    process  the launcher, None until it starts
+    taken    signals received, in order
+    saved    {signal: disposition before}
+    """
+
+    def __init__(self) -> None:
+        self.process, self.taken = None, []
+        self.saved = {signum: signal.getsignal(signum) for signum in ENDING}
+        for signum, previous in self.saved.items():
+            if previous is not signal.SIG_IGN:
+                signal.signal(signum, self.pass_on)
+
+    def pass_on(self, signum: int, frame: FrameType | None) -> None:
+        self.taken.append(signum)
+        if self.process is not None:
+            self.process.send_signal(ENDING[signum])
+
+    def started(self, process: subprocess.Popen[bytes]) -> None:
+        self.process = process
+        for signum in self.taken:
+            process.send_signal(ENDING[signum])
+
+    def restore(self) -> None:
+        for signum, previous in self.saved.items():
+            signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
+
+
+def run_passing(
+    argv: list[str], checkout: str | Path, env: dict[str, str], turn: bool = True
+) -> tuple[int, str, bool]:
+    """Runs argv in checkout, handing it the descriptors of a turn this process is in.
+    With turn, argv runs in the check turn, through the launcher, found as epc on env's PATH.
+    Its stderr shows as it comes, a refusal's line held back for the failure.
+    Once the process exits, its stderr is read DRAIN seconds more at most,
+    so a process the command leaves running holds nothing.
+    A signal of ENDING passes on to the process as ENDING maps it:
+    a waiting request leaves the queue, a holding one passes the signal to its command.
+    Once the process exits, epc exits 128 + the signal's number.
+    Returns (exit status, the last line of stderr, whether that line showed).
+    Refuses, with turn, where PATH holds no epc."""
+    if turn:
+        epc = shutil.which("epc", path=env.get("PATH", os.defpath))
+        if epc is None:
+            raise TurnRefused(f"epc is missing from PATH; run `{hooks.INSTALL}`")
+        argv = [epc, "lock", "--", *argv]
+    sys.stdout.flush()
+    sys.stderr.flush()
+    passing = Passing()
+    try:
+        process = subprocess.Popen(
+            argv,
+            cwd=checkout,
+            env=env,
+            stderr=subprocess.PIPE,
+            pass_fds=lock.turn_fds(),
+        )
+        passing.started(process)
+        assert process.stderr is not None
+        relay = Relay(process.stderr, sys.stderr.buffer, HOLD if turn else 0)
+        reader = threading.Thread(target=relay.run, daemon=True)
+        reader.start()
+        status = process.wait()
+        reader.join(DRAIN)
+        if not reader.is_alive():
+            process.stderr.close()
+    finally:
+        passing.restore()
+    held = relay.held
+    if not (turn and status == lock.REFUSED) and held and not reader.is_alive():
+        relay.write(held)
+    if passing.taken:
+        raise SystemExit(128 + passing.taken[0])
+    return status, relay.last.decode(errors="replace").strip(), relay.shown
+
+
+def refused(what: str, line: str, seen: bool) -> TurnRefused:
+    """The launcher's line; where that line showed already, a pointer to it;
+    else the exit status."""
+    if line and seen:
+        return TurnRefused(f"epc lock refused {what}: its line above")
+    return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
+
+
+def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
+    """Runs command, the check of kind "feature" or "pr".
+    A failing check raises CheckFailed.
+    A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
+    argv = ["sh", "-c", CHECK_SHELL, "sh", command]
+    status, line, seen = workspace.run_keeping_shims(
+        checkout,
+        lambda: run_passing(argv, checkout, check_env(kind, checkout)),
+        lambda ran: ran[0] == 0,
+    )
+    if status == lock.REFUSED:
+        raise refused(f"the check `{command}`", line, seen)
+    if status != 0:
+        raise CheckFailed(f"the check `{command}` failed (exit {status})")
+
+
+def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Config:
+    try:
+        return config.checkout_commands(ws, repo, checkout)
+    except config.ConfigError as error:
+        raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
+
+
+def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> None:
+    """Runs check.<kind>, "feature" or "pr", in the machine's check turn.
+    Warns where the checkout holds no check, or, for "pr", holds others and no check.pr.
+    A failing check raises CheckFailed."""
+    commands = commands_at(ws, repo, checkout)
+    command = commands.check_pr if kind == "pr" else commands.check_feature
+    if command is None:
+        if not commands.holds_check:
+            config.warn_no_check("epc", repo, checkout)
+        elif kind == "pr":
+            print(f"epc: {config.lacks_check(repo, kind)}")
+        return
+    print(f"epc: running the check `{command}` in {checkout}")
+    check_in_turn(command, checkout, kind)

@@ -133,9 +133,12 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
 - `check.commit`, a check scoped to the change:
   the pre-commit hook runs it at each commit and takes no check turn.
 - `check.feature`, the full local check:
-  `epc task finish`, `epc worktree merge` and `epc check` run it in the check turn.
+  `epc task finish`, `epc worktree merge --continue` and `epc check` run it in the check turn.
+  A clean base merge runs no `check.feature`.
 - `check.pr`, `check.feature` by default:
   `epc worktree check` and `epc check --pr` run it in the check turn.
+  A repo whose `check.feature` selects tests names a whole run here.
+  A pass counts for each head that holds the same files.
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
@@ -286,7 +289,8 @@ It ends with doctor's report.
 
 - `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
   pre-commit runs it at every commit, outside the check turn.
-- `./check`, `check.feature`: `epc task finish` and a base merge run it in the check turn;
+- `./check`, `check.feature`:
+  `epc task finish` and `epc worktree merge --continue` run it in the check turn;
   `epc check` runs it alone.
 - `./check --full`, `check.pr`, which adds the package tests:
   `epc worktree check` runs it in the check turn before a PR is marked ready;

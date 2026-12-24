@@ -33,6 +33,7 @@ from .git import default_base
 from .git import git
 from .git import has_ref
 from .git import merge_tree
+from .git import read_git
 from .git import task_branch
 from .items import Failure
 from .items import file_text
@@ -1423,10 +1424,23 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
 
 
+def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
+    """Whether checked is head or a commit holding its files; False where git lacks checked."""
+    if not checked:
+        return False
+    if checked == head:
+        return True
+    trees = [
+        read_git("rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", cwd=primary)
+        for commit in (checked, head)
+    ]
+    return trees[0] is not None and trees[0] == trees[1]
+
+
 def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Path) -> list[str]:
     """The unmet gates of epc pr ready on pull, each naming its fix.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate); check.pr passed on the head;
+    marked blocks as the kit holds them (block_gate); check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed."""
     root = layout.find_workspace(Path(cwd))
@@ -1486,7 +1500,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
                 f"`{command}`" for command in [*forward, f"epc worktree check {named}"]
             )
         )
-    elif checked != pull.sha:
+    elif not same_files(primary, checked, pull.sha):
         passed = (
             f"on {short(checked)}, not the head {short(pull.sha or '')}"
             if checked

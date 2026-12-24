@@ -82,7 +82,8 @@ It refuses a local branch diverged from origin's.
 With the agents' app, the feature issue's Owner line names the bot that owns the feature.
 Add writes the line where the issue has none and refuses another bot's feature;
 --take rewrites it."""
-WORKTREE_MERGE = """Finish a checked merge of <base> in a task folder.
+WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
+A clean merge runs no check.feature; --continue runs it.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
 Where a check.feature is named, the merge holds the check turn from its build to its push.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
@@ -188,7 +189,7 @@ a conflict with its base,
 for a draft, a conflict in text with a ready PR,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
-a head that epc worktree check passed on none,
+a head holding files that no epc worktree check passed on,
 a head commit with a marked block that differs from the pinned kit's,
 fetched where the workspace lacks it,
 no feature review, or a last round with a defect not ruled
