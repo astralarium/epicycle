@@ -877,6 +877,10 @@ class SetupTest(FolderTest):
         )
 
 
+# The fields a refusal of an unknown one lists.
+FIELDS = ", ".join(config.field_names(config.CHECKOUT_FIELDS))
+
+
 class RefusalTest(unittest.TestCase):
     def test_each_refusal_of_epc_setup_is_one_line_naming_its_fix(self) -> None:
         cases = [
@@ -896,7 +900,7 @@ class RefusalTest(unittest.TestCase):
             ({"repos": {"a": {"adopt": {"version": "1.0.0"}}}}, "drop version"),
             (
                 {"repos": {"a": {"adopt": {"tests": "make"}}}},
-                "epicycle.json holds version, commit, check, checkout",
+                f"epicycle.json holds {FIELDS}",
             ),
             ({"repos": {"a": {"skip_setup": False}}}, "set skip_setup true or drop the key"),
         ]
@@ -918,7 +922,7 @@ class RefusalTest(unittest.TestCase):
             ),
             (
                 {"repos": {"app": {"adopt": {"tests": "make"}}}},
-                "repos.app.adopt: unknown field 'tests'; epicycle.json holds version, commit, check, checkout",
+                f"repos.app.adopt: unknown field 'tests'; epicycle.json holds {FIELDS}",
             ),
             (
                 {"repos": {"app": {"adopt": {"check": {"skip": "make"}}}}},

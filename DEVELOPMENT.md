@@ -123,6 +123,7 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
+| The machine accounts the agents use, if any | `accounts` of `epicycle.json`, a list of GitHub logins |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
@@ -270,19 +271,35 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 A `pull_request` rule of a ruleset the repository admin role bypasses,
 as `agent limits` is, counts for none of them.
 Reading the merge methods, the branch protection, a ruleset's bypass list,
-the Actions secrets and the Actions approvals takes a token with admin access.
+the Actions secrets and the Actions approvals takes a token with admin access,
+and reading an organization's settings takes an owner's token.
 
 Doctor names each repo-level Actions secret
 and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
+An agent account is the agents' app, where installed on the repo,
+or a machine account that `accounts` of the repo's `epicycle.json` lists.
+On a repo holding `epicycle.json` that is no fork, the kit also expects:
+
+| Setting | Why |
+| -- | -- |
+| A listed account has the role Write, and owns no organization | an admin bypasses `agent limits`; with less than Write the account cannot push |
+| On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
+| That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
+| Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
+| A person's repo has one agent account at most | it has no teams to ask a person's approval of |
+| The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
+
+Doctor finds the team by the ID in the ruleset, so it has any name.
+
 A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does, then applies the settings above.
+and deletes the unused version folders, as `epc sync` does, then applies the first table's settings.
 It prints each change and asks `Apply these changes? [y/N]` before applying them;
 `--yes` applies them unasked.
 The user runs it in a terminal;

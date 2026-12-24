@@ -50,6 +50,7 @@ from .launcher import short
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
+    from . import agent
     from . import provider
 
 CONFIG = kit_config.CONFIG
@@ -462,6 +463,58 @@ def settings_lines(
     return lines
 
 
+def judged_lines(
+    session: provider.Session, label: str, name: str, found: provider.Settings
+) -> list[tuple[str, str]]:
+    """The notices of found, the settings of the repo or organization name, under label."""
+    lines = [(style.NEEDS, f"{label}{line}") for line in found.differs]
+    reads = (session.host.ADMIN_READ, session.host.OWNER_READ)
+    needs = any(reason in reads for _, reason in found.unread)
+    kind = style.NEEDS if needs else style.NOTE
+    return lines + [(kind, f"{label}{line}") for line in unread_lines(name, found)]
+
+
+def access_lines(
+    workspace: layout.Workspace,
+    repo: str,
+    rel: str,
+    sessions: dict[str, provider.Session | str],
+    app: agent.Installed | None,
+    organizations: dict[str, tuple[provider.Session, str, dict[str, str]]],
+    faults: list[provider.TeamFault],
+) -> list[tuple[str, str]]:
+    """The notices of the agent accounts on a repo holding epicycle.json that is no fork.
+    Adds the accounts of an organization's repo to organizations, keyed by its login lowercased,
+    and the faults of its required teams to faults.
+    Nothing for a repo whose settings fail to read, which settings_lines names."""
+    from epicycle import provider
+
+    entry = workspace.repos[repo]
+    primary = layout.path(workspace, repo)
+    if kit_config.repo_problems(repo, entry) or harness.unmanaged(primary):
+        return []
+    host, name = provider.provider(kit_config.origin(entry))
+    if host is None:
+        return []
+    assert name is not None
+    try:
+        accounts = kit_config.accounts(kit_config.read_object(primary)) or []
+        session = user_session(host, sessions)
+        data = session.repo(name)
+        if not isinstance(data, dict) or data.get("fork") is True:
+            return []
+    except (Failure, provider.HostError):
+        return []
+    bot = app.bot if app is not None and name in app.repos else None
+    owner = host.owner_of(data)
+    if accounts and owner is not None and owner[1]:
+        held = organizations.setdefault(owner[0].lower(), (session, owner[0], {}))[2]
+        held.update((login.lower(), login) for login in accounts)
+    found = session.access(name, data, accounts, bot)
+    faults += found.faults
+    return judged_lines(session, f"{rel}: ", name, found)
+
+
 def fork_lines(
     workspace: layout.Workspace, repo: str, rel: str, sessions: dict[str, provider.Session | str]
 ) -> tuple[list[str], list[tuple[str, str]]]:
@@ -594,7 +647,8 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
     released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
-    sessions = {}
+    sessions, organizations, faults = {}, {}, []
+    app_problems, app_notices, app = app_lines(workspace)
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         rel = Path(os.path.relpath(primary, workspace.root)).as_posix()
@@ -634,17 +688,27 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple
         if gh_default:
             problems.append(f"{rel}: {gh_default}")
         notices += settings_lines(workspace, repo, rel, sessions)
+        if (primary / CONFIG).is_file():
+            notices += access_lines(workspace, repo, rel, sessions, app, organizations, faults)
         forked = fork_lines(workspace, repo, rel, sessions)
         problems += forked[0]
         notices += forked[1]
-    found = app_lines(workspace)
-    problems += found[0]
-    notices += found[1] + unused_versions(workspace)
+    if faults:
+        from epicycle import provider
+
+        notices += [(style.NEEDS, line) for line in provider.GitHub().team_lines(faults)]
+    for session, org, logins in organizations.values():
+        found = session.organization_access(org, list(logins.values()))
+        notices += judged_lines(session, "", org, found)
+    problems += app_problems
+    notices += app_notices + unused_versions(workspace)
     return problems, notices
 
 
-def app_lines(workspace: layout.Workspace) -> tuple[list[str], list[tuple[str, str]]]:
-    """Returns (problems, notices).
+def app_lines(
+    workspace: layout.Workspace,
+) -> tuple[list[str], list[tuple[str, str]], agent.Installed | None]:
+    """Returns agent.doctor's answer.
     Applies to a workspace holding a repo whose origin is on GitHub."""
     from epicycle import agent
     from epicycle import provider
@@ -664,7 +728,7 @@ def app_lines(workspace: layout.Workspace) -> tuple[list[str], list[tuple[str, s
                     name,
                 )
             )
-    return agent.doctor(workspace.root, repos) if repos else ([], [])
+    return agent.doctor(workspace.root, repos) if repos else ([], [], None)
 
 
 def report(problems: list[str], notices: list[tuple[str, str]], ok: str) -> int:

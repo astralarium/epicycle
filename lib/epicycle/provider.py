@@ -13,6 +13,7 @@ import urllib.parse
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 
 from epicycle import environment
 from epicycle.body import normalised
@@ -151,10 +152,22 @@ class Checks:
 
 
 @dataclass(frozen=True)
+class TeamFault:
+    """A fault of a required team's members, the same for each repo asking its approval."""
+
+    org: str
+    slug: str
+    team: str  # its name
+    asked: str  # "<repo>'s <branch>" whose rule asks its approval
+    agents: tuple[str, ...]  # the agent accounts it holds; empty: it holds no person
+
+
+@dataclass(frozen=True)
 class Settings:
     differs: tuple[str, ...]  # each setting that differs, as its line with its fix
     unread: tuple[tuple[str, str], ...]  # (name, why) of each setting the token cannot read
     changes: tuple[Change, ...] = ()  # each Change bringing a differing setting to the kit's
+    faults: tuple[TeamFault, ...] = ()  # printed by GitHub.team_lines, once for all repos
 
 
 @dataclass(frozen=True)
@@ -180,6 +193,13 @@ class Change:
 @dataclass(frozen=True)
 class Unread:
     reason: str
+
+
+@dataclass(frozen=True)
+class Absent(Unread):
+    """A 404; detail: the answer's body."""
+
+    detail: str = ""
 
 
 def listed(runs: Iterable[Check]) -> str:
@@ -485,6 +505,10 @@ class GitHub:
         f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     )
     ADMIN_READ = "a token with admin access reads these settings"
+    OWNER_READ = "a token of an organization's owner reads these settings"
+    # The media type under which a team's repo answers the team's role.
+    REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
+    TEAM_APPROVAL = "team approval"
     # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API
     # the repo's plan lacks.
     PLAN_LACKS = (
@@ -1109,6 +1133,140 @@ class GitHub:
     def permission_url(self, repo: str, login: str) -> str:
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
+    def organization_url(self, org: str) -> str:
+        return f"{self.base()}/orgs/{org}"
+
+    def membership_url(self, org: str, login: str) -> str:
+        return f"{self.organization_url(org)}/memberships/{login}"
+
+    def teams_url(self, org: str) -> str:
+        return f"{self.organization_url(org)}/teams?per_page=100"
+
+    def team_members_url(self, org: str, slug: str) -> str:
+        return f"{self.organization_url(org)}/teams/{slug}/members?per_page=100"
+
+    def team_repo_url(self, org: str, slug: str, repo: str) -> str:
+        return f"{self.organization_url(org)}/teams/{slug}/repos/{repo}"
+
+    def access_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/settings/access"
+
+    def ruleset_page(self, repo: str, ruleset: dict[str, Any], number: int) -> str:
+        if ruleset.get("source_type") == "Organization":
+            org = repo.split("/")[0]
+            return f"https://github.com/organizations/{org}/settings/rules/{number}"
+        return f"https://github.com/{repo}/settings/rules/{number}"
+
+    def settings_page(self, account: str, organization: bool, page: str) -> str:
+        """The page of the settings of account, an organization or the token's user."""
+        root = f"organizations/{account}/settings" if organization else "settings"
+        return f"https://github.com/{root}/{page}"
+
+    def app_page(self, data: dict[str, Any]) -> str:
+        """The Permissions & events page of the app answer data."""
+        owner = data.get("owner") or {}
+        organization = owner.get("type") == "Organization"
+        return self.settings_page(
+            login(owner), organization, f"apps/{data.get('slug')}/permissions"
+        )
+
+    def installation_page(self, data: dict[str, Any]) -> str:
+        account = data.get("account") or {}
+        return data.get("html_url") or self.settings_page(
+            login(account), account.get("type") == "Organization", f"installations/{data.get('id')}"
+        )
+
+    def owner_of(self, data: dict[str, Any]) -> tuple[str, bool] | None:
+        """(the owner's login, whether it is an organization) of a repo answer."""
+        owner = data.get("owner")
+        if not isinstance(owner, dict) or owner.get("type") not in ("User", "Organization"):
+            return None
+        name = owner.get("login")
+        return (name, owner["type"] == "Organization") if isinstance(name, str) else None
+
+    def role(self, data: object) -> str | None:
+        """The role of a collaborator's permission answer; a custom role counts as its base."""
+        if not isinstance(data, dict):
+            return None
+        role = data.get("role_name")
+        if role not in (*self.WRITE_ROLES, "triage", "read", "none"):
+            role = data.get("permission")
+            # permission answers write for a custom role based on Maintain.
+            user = data.get("user")
+            held = user.get("permissions") if isinstance(user, dict) else None
+            if role == "write" and isinstance(held, dict) and held.get("maintain") is True:
+                role = "maintain"
+        return role if isinstance(role, str) else None
+
+    def team_lines(self, faults: Iterable[TeamFault]) -> list[str]:
+        """One line for each team and fault, naming each repo whose rule asks for the team."""
+        found = {}
+        for fault in faults:
+            key = (fault.org.lower(), fault.slug, bool(fault.agents))
+            entry = found.setdefault(key, (fault, {}, {}))
+            entry[1][fault.asked] = None
+            entry[2].update((name.lower(), name) for name in fault.agents)
+        lines = []
+        for fault, asked, agents in found.values():
+            page = f"https://github.com/orgs/{fault.org}/teams/{fault.slug}"
+            held = (
+                f"holds the agent account {', '.join(agents.values())}; remove it at {page}"
+                if agents
+                else f"holds no person; add one at {page}"
+            )
+            verb = "asks" if len(asked) == 1 else "ask"
+            lines.append(
+                f"{' and '.join(asked)} {verb} the approval of the team {fault.team}, which {held}"
+            )
+        return lines
+
+    def team_writes(self, data: object) -> bool | None:
+        """Whether a team's repository answer gives push; None where it names no role."""
+        if not isinstance(data, dict):
+            return None
+        if isinstance(data.get("permissions"), dict):
+            return self.pushes(data)
+        role = data.get("role_name")
+        return role in self.WRITE_ROLES if isinstance(role, str) else None
+
+    def team_entries(self, rules: list[dict[str, Any]]) -> list[tuple[int, int]]:
+        """(ruleset id, team id) of each required_reviewers entry of the rules
+        that asks one approval or more of a team for every file."""
+        found = []
+        for rule in rules:
+            parameters = rule.get("parameters") if rule["type"] == "pull_request" else None
+            if not isinstance(parameters, dict) or not isinstance(rule.get("ruleset_id"), int):
+                continue
+            for entry in parameters.get("required_reviewers") or ():
+                reviewer = entry.get("reviewer") if isinstance(entry, dict) else None
+                if not isinstance(reviewer, dict) or reviewer.get("type") != "Team":
+                    continue
+                count = entry.get("minimum_approvals")
+                if (
+                    entry.get("file_patterns") == ["*"]
+                    and isinstance(count, int)
+                    and count >= 1
+                    and isinstance(reviewer.get("id"), int)
+                ):
+                    found.append((rule["ruleset_id"], reviewer["id"]))
+        return found
+
+    def only_admins(self, data: object) -> bool | None:
+        """Whether no one but an admin bypasses the ruleset answer data;
+        None where the answer leaves the list out."""
+        actors = data.get("bypass_actors") if isinstance(data, dict) else None
+        if not isinstance(actors, list):
+            return None
+        return all(
+            isinstance(actor, dict)
+            and (
+                actor.get("actor_type") == "OrganizationAdmin"
+                or actor.get("actor_type") == "RepositoryRole"
+                and actor.get("actor_id") == self.ADMIN_ROLE["actor_id"]
+            )
+            for actor in actors
+        )
+
     def contents_url(self, repo: str, path: str, ref: str) -> str:
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
@@ -1553,6 +1711,7 @@ class Session:
             {},
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
+        self.lookups = {}
 
     def get(
         self,
@@ -1561,11 +1720,12 @@ class Session:
         data: dict[str, Any] | None = None,
         repo: str | None = None,
         token: str | None = None,
+        accept: str | None = None,
     ) -> tuple[Any, str | None]:
         """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
         A 401 of the app's token renews it, and the request runs once more."""
-        answer, headers = self.request(url, method, data, repo, token)
+        answer, headers = self.request(url, method, data, repo, token, accept)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
         return answer, link.group(1) if link else None
 
@@ -1576,6 +1736,7 @@ class Session:
         data: dict[str, Any] | None,
         repo: str | None,
         token: str | None = None,
+        accept: str | None = None,
     ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:  # ty: ignore[invalid-implicit-return]
         """(the decoded answer, its headers)."""
         # Loaded at the first request: importers of this module stay off the network modules.
@@ -1593,6 +1754,7 @@ class Session:
             headers = dict(
                 self.host.headers(held),
                 **({"Content-Type": "application/json"} if data is not None else {}),
+                **({"Accept": accept} if accept else {}),
             )
             request = urllib.request.Request(
                 url,
@@ -1793,6 +1955,7 @@ class Session:
         data = self.get(url)[0]
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
+        self.repos[repo.lower()] = data
         if unmanaged and data.get("fork") is not True:
             return Settings((), ())
         found = self.branch_settings(repo, data)
@@ -1851,6 +2014,249 @@ class Session:
             named,
             limited,
         )
+
+    def lookup(self, url: str, accept: str | None = None) -> object:
+        """The answer of url, an Absent for a 404 or an Unread for another failure;
+        each url is read once."""
+        if url not in self.lookups:
+            try:
+                self.lookups[url] = self.get(url, accept=accept)[0]
+            except HostError as error:
+                self.lookups[url] = (
+                    Absent(str(error), error.detail) if error.status == 404 else Unread(str(error))
+                )
+        return self.lookups[url]
+
+    def listed(self, url: str) -> list[dict[str, Any]] | Unread:
+        """The entries of the paged list at url, or an Unread; each url is read once."""
+        if url not in self.lookups:
+            found, failed = self.read(lambda: self.pages(url), url)
+            if not failed and not all(isinstance(entry, dict) for entry in found):
+                found = Unread(f"{url}: malformed answer")
+            self.lookups[url] = found
+        return self.lookups[url]
+
+    def membership(self, org: str, account: str) -> str | None | Unread:
+        """ "owner" or "member", None for no member of org."""
+        url = self.host.membership_url(org, account)
+        found = self.lookup(url)
+        if isinstance(found, Absent):
+            return None
+        if isinstance(found, Unread):
+            return found
+        role = found.get("role") if isinstance(found, dict) else None
+        if not isinstance(role, str):
+            return Unread(f"{url}: malformed answer")
+        return "owner" if role == "admin" else "member"
+
+    def access(
+        self, repo: str, data: dict[str, Any], accounts: Sequence[str], app: str | None
+    ) -> Settings:
+        """Reads only: the agent accounts' roles on repo, a repo answer data, and for an
+        organization's repo the team approval its default branch asks.
+        accounts: the machine accounts of epicycle.json.
+        app: the agents' app's bot login where the app is installed on repo."""
+        agents = [*([app] if app else ()), *accounts]
+        if not agents:
+            return Settings((), ())
+        owner = self.host.owner_of(data)
+        if owner is None:
+            return Settings((), (("agent accounts", "the repo answer names no owner type"),))
+        org, organization = owner
+        differs, unread = [], []
+        page = self.host.access_page(repo)
+        if not organization and len(agents) > 1:
+            differs.append(
+                f"{repo} is a person's repo with {len(agents)} agent accounts, {', '.join(agents)}; "
+                "it takes one: move it to an organization, or take a listed account's access away in "
+                f"Settings > Collaborators, {page}, and remove it from accounts"
+            )
+        writes, faults = app is not None, ()
+        for account in accounts:
+            if organization and self.membership(org, account) == "owner":
+                writes = True
+                continue
+            url = self.host.permission_url(repo, account)
+            found = self.lookup(url)
+            if isinstance(found, Absent) and "is not a user" in found.detail:
+                differs.append(
+                    f"{repo}'s accounts holds {account}, which is no GitHub user; "
+                    "correct it in epicycle.json"
+                )
+                continue
+            role = None if isinstance(found, Unread) else self.host.role(found)
+            if role is None:
+                reason = found.reason if isinstance(found, Unread) else f"{url}: malformed answer"
+                unread.append((f"{account}'s role", reason))
+                writes = True
+                continue
+            writes = writes or role in self.host.WRITE_ROLES
+            if role != "write":
+                differs.append(
+                    f"{repo} gives the agent account {account} the role {role}; give it Write in {page}"
+                )
+        if organization and writes:
+            found = self.team_approval(repo, data.get("default_branch"), org, accounts)
+            differs += found.differs
+            unread += found.unread
+            faults = found.faults
+        return Settings(tuple(differs), tuple(unread), faults=faults)
+
+    def team_approval(
+        self, repo: str, branch: object, org: str, accounts: Sequence[str]
+    ) -> Settings:
+        """One sound team passes; else each team asked gives its lines."""
+        name = self.host.TEAM_APPROVAL
+        if not isinstance(branch, str) or not branch:
+            return Settings((), ((name, "the repo names no default branch"),))
+        url = self.host.rules_url(repo, branch)
+        rules, failed = self.read(lambda: self.pages(url), url)
+        if not failed and self.host.rule_types(rules) is None:
+            failed = Unread(f"{url}: malformed answer")
+        if failed:
+            return Settings((), ((name, failed.reason),))
+        differs, unread, faults, judged = [], [], [], set()
+        for number, team in self.host.team_entries(rules):
+            if team in judged:
+                continue
+            url = self.host.ruleset_url(repo, number)
+            answer, failed = self.read(partial(self.get, url), url, admin=True)
+            ruleset = None if failed else answer[0]
+            only = self.host.only_admins(ruleset)
+            if only is None:
+                unread.append((name, failed.reason if failed else self.host.ADMIN_READ))
+                continue
+            if not only:
+                continue
+            assert isinstance(ruleset, dict)
+            judged.add(team)
+            page = self.host.ruleset_page(repo, ruleset, number)
+            lines, held, reason = self.team_problems(repo, branch, org, team, accounts, page)
+            if not lines and not held and reason is None:
+                return Settings((), ())
+            differs += lines
+            faults += held
+            if reason is not None:
+                unread.append((name, reason))
+        if not judged and not unread:
+            differs.append(
+                f"{repo}'s {branch} asks no team's approval of every file; require one approval of a "
+                "team for the pattern * by a ruleset that only admins bypass, "
+                f"https://github.com/{repo}/settings/rules"
+            )
+        return Settings(tuple(differs), tuple(dict.fromkeys(unread)), faults=tuple(faults))
+
+    def team_problems(
+        self,
+        repo: str,
+        branch: str,
+        org: str,
+        number: int,
+        accounts: Sequence[str],
+        ruleset_page: str,
+    ) -> tuple[list[str], list[TeamFault], str | None]:
+        """(the lines of the team numbered number, its members' faults,
+        why it is unread or None)."""
+        url = self.host.teams_url(org)
+        teams = self.listed(url)
+        if isinstance(teams, Unread):
+            return [], [], teams.reason
+        team = next((entry for entry in teams if entry.get("id") == number), None)
+        asked = f"{repo}'s {branch} asks the approval of"
+        if team is None:
+            return (
+                [
+                    f"{asked} team {number}, which is not among {org}'s teams you see, as a deleted or "
+                    f"hidden one; name a team of persons in {ruleset_page}"
+                ],
+                [],
+                None,
+            )
+        slug = team.get("slug")
+        if not isinstance(slug, str):
+            return [], [], f"{url}: malformed answer"
+        name = team.get("name") or slug
+        asked = f"{asked} the team {name}"
+        lines, reason = [], None
+        url = self.host.team_repo_url(org, slug, repo)
+        held = self.lookup(url, self.host.REPOSITORY_TYPE)
+        if isinstance(held, Unread) and not isinstance(held, Absent):
+            reason = held.reason
+        else:
+            writes = False if isinstance(held, Absent) else self.host.team_writes(held)
+            if writes is None:
+                reason = f"{url}: malformed answer"
+            elif not writes:
+                role = held.get("role_name") if isinstance(held, dict) else "none"
+                lines.append(
+                    f"{asked}, which has the role {role}; give it Write in "
+                    f"{self.host.access_page(repo)}"
+                )
+        url = self.host.team_members_url(org, slug)
+        members = self.listed(url)
+        if isinstance(members, Unread):
+            return lines, [], members.reason
+        logins = [login(member) for member in members]
+        agents = {account.lower() for account in accounts}
+        held_agents = tuple(member for member in logins if member.lower() in agents)
+        faults = []
+        if held_agents or not logins:
+            faults.append(TeamFault(org, slug, name, f"{repo}'s {branch}", held_agents))
+        return lines, faults, reason
+
+    def organization_access(self, org: str, accounts: Sequence[str]) -> Settings:
+        """Reads only: the organization's settings that reach the accounts that are members."""
+        differs, unread, member = [], [], False
+        for account in accounts:
+            found = self.membership(org, account)
+            if isinstance(found, Unread):
+                unread.append(("agent accounts' membership", found.reason))
+                continue
+            member = member or found is not None
+            if found == "owner":
+                differs.append(
+                    f"{org} counts the agent account {account} as an owner; make it a member at "
+                    f"https://github.com/orgs/{org}/people"
+                )
+        if not member:
+            return Settings(tuple(differs), tuple(unread))
+        url = self.host.organization_url(org)
+        data = self.lookup(url)
+        if isinstance(data, Unread) or not isinstance(data, dict):
+            reason = data.reason if isinstance(data, Unread) else f"{url}: malformed answer"
+            unread.append(("base permission, repository creation", reason))
+            return Settings(tuple(differs), tuple(unread))
+        page = self.host.settings_page(org, True, "member_privileges")
+        base = data.get("default_repository_permission")
+        if not isinstance(base, str):
+            unread.append(("base permission", self.host.OWNER_READ))
+        elif base == "admin":
+            differs.append(
+                f"{org} gives its members the base permission admin; set Write or less in {page}"
+            )
+        created = []
+        for kind in ("public", "private", "internal"):
+            field = f"members_can_create_{kind}_repositories"
+            held = data.get(field)
+            # An organization without internal repos answers no field for them.
+            if (
+                kind == "internal"
+                and field not in data
+                and all(
+                    isinstance(data.get(f"members_can_create_{other}_repositories"), bool)
+                    for other in ("public", "private")
+                )
+            ):
+                continue
+            if not isinstance(held, bool):
+                unread.append((f"{kind} repository creation", self.host.OWNER_READ))
+            elif held:
+                created.append(kind)
+        if created:
+            differs.append(
+                f"{org} lets its members create {' and '.join(created)} repos; allow none in {page}"
+            )
+        return Settings(tuple(differs), tuple(unread))
 
     def secrets(self, repo: str, branch: str) -> list[str] | Unread:
         url = self.host.secrets_url(repo)

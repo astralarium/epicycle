@@ -48,6 +48,19 @@ APPROVAL = {
     "require_extra_approval_for_unattributed_changes": False,
 }
 
+# The permissions `epc agent setup` asks for.
+PERMISSIONS = {
+    "contents": "write",
+    "issues": "write",
+    "pull_requests": "write",
+    "workflows": "write",
+    "actions": "read",
+    "checks": "read",
+    "statuses": "read",
+    "metadata": "read",
+}
+REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
+
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
 
@@ -119,6 +132,10 @@ class Handler(BaseHTTPRequestHandler):
             denied[2] -= 1
         elif denied:
             self.answer(*denied[:2], headers=denied[3])
+            return
+        if self.server.media.get(path, "") not in (self.headers.get("Accept") or ""):
+            self.send_response(204)
+            self.end_headers()
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -272,6 +289,8 @@ class Server(HTTPServer):
     # path -> [status, answer, GETs still served, headers]
     denied: dict[str, list[Any]]
     unserved: dict[str, int]
+    # path -> the media type a GET needs for an answer with a body.
+    media: dict[str, str]
 
 
 class HostStub:
@@ -292,7 +311,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
-        self.server.unserved = {}
+        self.server.unserved, self.server.media = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
         self.answers, self.requests, self.writes = (
@@ -596,7 +615,12 @@ sys.exit(answer["status"])
         Each repo of installed answers its installation, one per owner.
         Its POST of access_tokens mints a token expiring expires seconds after now.
         installed=True installs the app on each repo the stub serves and each added later."""
-        self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
+        self.answers["/app"] = {
+            "id": number,
+            "slug": slug,
+            "owner": {**user(owner), "type": "User"},
+            "permissions": dict(PERMISSIONS),
+        }
         self.bot_app(slug, owner, number)
         self.answers[f"/users/{slug}%5Bbot%5D"] = {
             "login": f"{slug}[bot]",
@@ -625,8 +649,10 @@ sys.exit(answer["status"])
         number = 100 + len(self.installations)
         self.installations[account] = {
             "id": number,
-            "account": user(account),
+            "account": {**user(account), "type": "User"},
             "app_slug": self.answers["/app"]["slug"],
+            "permissions": dict(PERMISSIONS),
+            "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
             self.expires, account
@@ -1506,6 +1532,7 @@ sys.exit(answer["status"])
         A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {
             "full_name": repo,
+            "owner": {**user(repo.split("/")[0]), "type": "User"},
             "private": private,
             "default_branch": default,
             "visibility": "private" if private else "public",
@@ -1534,6 +1561,85 @@ sys.exit(answer["status"])
         }
         if self.everywhere:
             self.install(repo)
+
+    def organization(self, org: str, **fields: object) -> None:
+        """The organization org, its settings right where unnamed; a None leaves one out.
+        It owns each of its repos served so far, and holds no team or member."""
+        for path, answer in list(self.answers.items()):
+            if re.fullmatch(rf"/repos/{org}/[^/]+", path):
+                answer["owner"] = {**user(org), "type": "Organization"}
+        answer = {
+            "login": org,
+            "default_repository_permission": "write",
+            "members_can_create_public_repositories": False,
+            "members_can_create_private_repositories": False,
+            "members_can_create_internal_repositories": False,
+        }
+        answer.update(fields)
+        self.answers[f"/orgs/{org}"] = {k: v for k, v in answer.items() if v is not None}
+        self.answers[f"/orgs/{org}/teams"] = []
+
+    def member(self, org: str, login: str, role: str = "member") -> None:
+        """role: member or admin, an owner."""
+        self.answers[f"/orgs/{org}/memberships/{login}"] = {"role": role, "state": "active"}
+
+    def team(
+        self,
+        repo: str,
+        number: int,
+        slug: str,
+        members: Sequence[str] = ("carol",),
+        role: str | None = "write",
+    ) -> None:
+        """The team numbered number of repo's organization, with role on repo (None: none)."""
+        org = repo.split("/")[0]
+        self.answers[f"/orgs/{org}/teams"].append({"id": number, "slug": slug, "name": slug})
+        self.answers[f"/orgs/{org}/teams/{slug}/members"] = [user(login) for login in members]
+        path = f"/orgs/{org}/teams/{slug}/repos/{repo}"
+        self.server.media[path] = REPOSITORY_TYPE
+        self.answers.pop(path, None)
+        if role is not None:
+            self.answers[path] = {
+                "full_name": repo,
+                "role_name": role,
+                "permissions": {
+                    "admin": role == "admin",
+                    "maintain": role == "maintain",
+                    "push": role in ("admin", "maintain", "write"),
+                    "pull": True,
+                },
+            }
+
+    def team_approval(
+        self,
+        repo: str,
+        team: int,
+        patterns: Sequence[str] = ("*",),
+        approvals: int = 1,
+        bypass: Sequence[Json] | None = (ADMIN_ROLE,),
+        ruleset: int = 7,
+        branch: str = "main",
+    ) -> None:
+        """The ruleset numbered ruleset asks team's approval on branch,
+        beside the rules already there; bypass None leaves the list out of its answer."""
+        entry = {
+            "file_patterns": list(patterns),
+            "minimum_approvals": approvals,
+            "reviewer": {"id": team, "type": "Team"},
+        }
+        rule = {
+            "type": "pull_request",
+            "parameters": {"required_reviewers": [entry]},
+            "ruleset_id": ruleset,
+        }
+        self.answers.setdefault(f"/repos/{repo}/rules/branches/{branch}", []).append(rule)
+        self.answers[f"/repos/{repo}/rulesets/{ruleset}"] = {
+            "id": ruleset,
+            "source_type": "Repository",
+            "enforcement": "active",
+            "target": "branch",
+            **({} if bypass is None else {"bypass_actors": list(bypass)}),
+        }
 
     def forkable(
         self,
