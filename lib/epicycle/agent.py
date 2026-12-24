@@ -28,6 +28,7 @@ from epicycle import harness
 from epicycle import launcher
 from epicycle import layout
 from epicycle import provider
+from epicycle import style
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -674,14 +675,16 @@ def app_problem(cwd: str | Path) -> str | None:
     return None
 
 
-def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> tuple[list[str], list[str]]:
+def doctor(
+    cwd: str | Path, repos: Iterable[tuple[str, str]]
+) -> tuple[list[str], list[tuple[str, str]]]:
     """(problems, notices) of the agents' app of the workspace holding cwd.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
     Notices: no app; a repo the installation leaves out or the host leaves unread."""
     try:
         app = find_app(*workspace_agent(cwd))
     except NoApp:
-        return [], [NO_APP]
+        return [], [(style.NEEDS, NO_APP)]
     except Failure as error:
         return [str(error)], []
     problems = list(filter(None, [key_problem(app)]))
@@ -706,16 +709,15 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> tuple[list[str]
     except Missing as error:
         return [str(error)], []
     except Failure as error:
-        return [], [f"the agents' app's installations are unread: {error}"]
+        return [], [(style.NOTE, f"the agents' app's installations are unread: {error}")]
     notices = []
     for label, repo in repos:
         try:
             if not installed(session, repo):
-                notices.append(f"{label}: {not_installed(slug, repo)}")
+                notices.append((style.NEEDS, f"{label}: {not_installed(slug, repo)}"))
         except provider.HostError as error:
-            notices.append(
-                f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
-            )
+            unread = f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
+            notices.append((style.NOTE, unread))
     return problems, notices
 
 
@@ -844,8 +846,9 @@ def redirect_query(login: str, name: str | None) -> dict[str, list[str]]:
     with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
         local = f"http://127.0.0.1:{server.server_port}"
         page = manifest_page(state, manifest(login, name, local + CALLBACK))
-        print(
-            f"Create the app on GitHub through {local}/; waiting for GitHub's redirect.", flush=True
+        style.say(
+            f"Create the app on GitHub through {local}/; waiting for GitHub's redirect.",
+            style.NEEDS,
         )
         webbrowser.open(f"{local}/")
         try:
@@ -935,16 +938,19 @@ def setup(name: str | None) -> int:
             f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; "
             f"{again(slug)}"
         ) from None
-    print(f"Created the app {slug}, ID {number}; its key: {key}.")
+    style.say(f"Created the app {slug}, ID {number}; its key: {key}.", style.OK)
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
-        print(f"Your default app stays the one in {path}.")
-        print(f'To use this app in a workspace, add "agent": {entry} to its epicycle.json.')
+        style.say(f"Your default app stays the one in {path}.")
+        style.say(
+            f'To use this app in a workspace, add "agent": {entry} to its epicycle.json.',
+            style.NEEDS,
+        )
     else:
-        print(f"Set as your default app in {path}.")
+        style.say(f"Set as your default app in {path}.")
     import webbrowser
 
-    print(f"Install the app on the workspace's repos: {install_page(slug)}")
+    style.say(f"Install the app on the workspace's repos: {install_page(slug)}", style.NEEDS)
     webbrowser.open(install_page(slug))
     return 0
 

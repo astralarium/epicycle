@@ -17,8 +17,9 @@ sys.path.insert(0, str(KIT / "lib"))
 
 
 def refuse(label: str, error: object) -> None:
-    for line in filter(None, str(error).splitlines()):
-        print(f"epc {label}: {line}", file=sys.stderr)
+    from epicycle import style
+
+    style.error(f"epc {label}", str(error))
 
 
 if __name__ == "__main__" and (
