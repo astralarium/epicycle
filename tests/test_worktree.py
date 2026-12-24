@@ -261,6 +261,28 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
         (checkout / "epicycle.json").write_text(json.dumps(dict(data, check=check)))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: set the check", cwd=checkout)
 
+    def private_terms(self, ws: Path, *terms: str) -> None:
+        (ws / ".epicycle").mkdir(exist_ok=True)
+        (ws / ".epicycle" / "private-terms").write_text("".join(f"{term}\n" for term in terms))
+
+    def waiting_writer(self, ws: Path) -> None:
+        """Makes app a GitHub repo in an agent session without the app, whose pushes wait."""
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        host.permission("example/app", "alice", "write")
+        host.issue(
+            "example/app",
+            1,
+            "alice",
+            title="`feat/x`: a feature",
+            body="## Tasks\n\n- [ ] app#1.1 First: In progress (`task/feat/x/app-1.1`)",
+        )
+        self.env = dict(self.env, **host.env(), EPICYCLE_AGENT="1")
+
     def deny_pushes(self, remote: Path) -> None:
         hook = remote / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\necho 'the remote refuses every push' >&2\nexit 1\n")
@@ -2418,6 +2440,45 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             )
             self.assertEqual(self.head("origin/feat/x", primary), self.head("feat/x", primary))
 
+    def refused_for_a_term(self, ws: Path, feature: Path, checkout: Path, name: str) -> None:
+        self.private_terms(ws, "acme")
+        self.commit(checkout, "AcmeClient.txt")
+        head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
+        stderr = self.finish(f"{name}#1.1", "feat/x", "-m", "feat: work", ok=False).stderr
+        self.assertIn("the file name 'AcmeClient.txt' in ", stderr)
+        self.assertIn("'acme'", stderr)
+        self.assertIn(f"epc task finish {name}#1.1", stderr)
+        self.assertEqual(self.head("feat/x", ws / "main" / name), head)
+        self.assertEqual(self.head("HEAD", checkout), work)
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+
+    def test_epc_task_finish_refuses_a_private_term_and_leaves_the_feature_and_the_task(
+        self,
+    ) -> None:
+        self.refused_for_a_term(*self.task(), "app")
+
+    def test_epc_task_finish_refuses_a_private_term_in_a_repo_without_epicycle_json(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.plain_task()
+        self.refused_for_a_term(ws, feature, checkout, "plain")
+        with self.subTest("a finish run again pushes no term committed on the feature since"):
+            self.private_terms(ws)
+            self.finish("plain#1.1", "feat/x", "-m", "feat: work")
+            self.private_terms(ws, "acme")
+            self.commit(feature, "acme.txt")
+            held = git("rev-parse", "feat/x", cwd=self.dir / "plain.git")
+            stderr = self.finish("plain#1.1", "feat/x", ok=False).stderr
+            self.assertIn("the file name 'acme.txt' in ", stderr)
+            self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "plain.git"), held)
+
+    def test_epc_task_finish_refuses_a_private_term_where_the_push_waits_for_a_writer(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        self.waiting_writer(ws)
+        self.refused_for_a_term(ws, feature, checkout, "app")
+
     def kept(self, ws: Path, feature: Path, checkout: Path, head: str) -> None:
         self.assertEqual(self.head("feat/x", ws / "main" / "app"), head)
         self.assertEqual(self.head("HEAD", feature), head)
@@ -2531,8 +2592,13 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature, checkout = self.task()
-        once = self.dir / "once"
-        self.checking(checkout, f"[ -e {once} ] || {{ touch {once}; echo x >{feature}/work.txt; }}")
+        once, block = self.dir / "once", self.dir / "block"
+        # Outside the checkout: a committed line naming the workspace folder refuses the push.
+        block.write_text(
+            f"#!/bin/sh\n[ -e {once} ] || {{ touch {once}; echo x >{feature}/work.txt; }}\n"
+        )
+        block.chmod(0o755)
+        self.checking(checkout, str(block))
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         commit = git("rev-parse", "feat/x", cwd=self.dir / "app.git")
@@ -2963,10 +3029,15 @@ class MergeTest(WorktreeTestCase):
         self.commit(feature)
         return feature, self.head("HEAD", feature), self.push_commit("app", path=path)
 
-    def conflicted(self) -> tuple[Path, str, str, Path, str]:
+    def conflicted(self, name: str = "app") -> tuple[Path, str, str, Path, str]:
         """Returns (the feature worktree, its head, main's head, the task worktree, the merge's
         stderr)."""
-        ws, feature = self.feature()
+        if name == "app":
+            _, feature = self.feature()
+        else:
+            self.epc("clone", self.remote(name, own_config=False), "--dir", "ws", cwd=self.outside)
+            self.epc("worktree", "add", "feat/x", cwd=self.ws)
+            feature = self.ws / "feat/x" / name
         (feature / "README.md").write_text("feature\n")
         git(
             "-c",
@@ -2976,9 +3047,9 @@ class MergeTest(WorktreeTestCase):
             "feat: change the readme",
             cwd=feature,
         )
-        head, main = self.head("HEAD", feature), self.push_commit("app", path="README.md")
+        head, main = self.head("HEAD", feature), self.push_commit(name, path="README.md")
         stderr = self.merge("feat/x", ok=False).stderr
-        return feature, head, main, self.ws / ".tasks" / "feat/x" / "merge" / "app", stderr
+        return feature, head, main, self.ws / ".tasks" / "feat/x" / "merge" / name, stderr
 
     def message_of(self, rev: str, cwd: Path) -> str:
         return git("log", "-1", "--format=%s", rev, cwd=cwd)
@@ -3029,6 +3100,33 @@ class MergeTest(WorktreeTestCase):
         self.merge("--continue", "feat/x")
         self.assert_merged(feature, head, main)
         self.assertEqual((feature / "README.md").read_text(), "both\n")
+
+    def refused_merge(self, feature: Path, head: str, checkout: Path) -> None:
+        self.private_terms(self.ws, "acme")
+        (checkout / "README.md").write_text("acme\n")
+        git("add", "README.md", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        stderr = self.merge("--continue", "feat/x", ok=False).stderr
+        self.assertIn("README.md:1 in ", stderr)
+        self.assertIn("'acme'", stderr)
+        self.assertIn("epc worktree merge --continue feat/x", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def test_epc_worktree_merge_refuses_a_private_term_in_a_repo_without_epicycle_json(
+        self,
+    ) -> None:
+        feature, head, _, checkout, _ = self.conflicted("plain")
+        held = git("rev-parse", "main", cwd=self.dir / "plain.git")
+        self.refused_merge(feature, head, checkout)
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=self.dir / "plain.git"), "")
+        self.assertEqual(git("rev-parse", "main", cwd=self.dir / "plain.git"), held)
+
+    def test_epc_worktree_merge_refuses_a_private_term_where_the_push_waits_for_a_writer(
+        self,
+    ) -> None:
+        feature, head, _, checkout, _ = self.conflicted()
+        self.waiting_writer(self.ws)
+        self.refused_merge(feature, head, checkout)
 
     def conflicting_feature(self) -> tuple[Path, Path]:
         ws, feature = self.feature()

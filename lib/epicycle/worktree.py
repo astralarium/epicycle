@@ -40,6 +40,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import lock
+from . import privacy
 from . import provider
 from . import tracking
 from . import workspace
@@ -2510,10 +2511,14 @@ def push_commit(
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
     With the agents' app, first refuses a feature another bot owns (check_owner).
+    Then refuses, as Unpushed, where a commit the push would send holds a private term.
     Returns the push's Failure; None where it passed."""
     check_owner(ws, repo, feature, writer)
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
+    found = privacy.refusals(primary, [commit], workspace=ws.root)
+    if found:
+        return Unpushed("\n".join(found))
     try:
         if writer.url is None:
             shown("push", "-q", "origin", f"{commit}:refs/heads/{feature}", cwd=cwd, echo=True)
@@ -2902,7 +2907,9 @@ def settle(
     primary, feature_at = layout.path(ws, repo), layout.path(ws, repo, feature)
     if git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
         raise Moved(feature)
-    if remote:
+    if not remote:
+        check_private(ws, primary, commit, head, "the task stay as they were", rerun)
+    else:
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
             raise Failure(
@@ -2926,6 +2933,18 @@ def settle(
                 primary, feature, feature_at, commit, error, tracking.finish_command(task, feature)
             )
         ) from None
+
+
+def check_private(
+    ws: layout.Workspace, primary: Path, commit: str, head: str, kept: str, rerun: str
+) -> None:
+    """Refuses commit, about to move a feature off head unpushed, where a commit a scan reads
+    holds a private term; without origin, a commit head lacks."""
+    skipped = [] if has_origin(primary) else [head]
+    found = privacy.refusals(primary, [commit], skipped, ws.root)
+    if found:
+        lines = "\n".join(found)
+        raise Failure(f"{lines}\nthe feature and {kept}: once fixed, run `{rerun}` again")
 
 
 def finish_squashed(
@@ -3494,6 +3513,9 @@ def commit_merge(
                 f"`git -C {shlex.quote(str(checkout))} add -A && git -C {shlex.quote(str(checkout))} commit --amend --no-edit`, then "
                 f"`epc worktree merge --continue {shlex.quote(feature)}`"
             ) from None
+    if not remote:
+        kept = f"the merge in {checkout} stay as they were"
+        check_private(ws, primary, commit, feature_head, kept, continue_command(feature))
     commit = authored(checkout, feature, branch, commit, writer)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)

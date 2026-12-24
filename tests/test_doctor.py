@@ -67,6 +67,14 @@ class DoctorTest(KitTest):
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
 
+    def test_epc_doctor_prints_the_number_of_private_terms_and_none_of_them(self) -> None:
+        ws = self.consumer().parent.parent
+        self.assertIn("private-terms is missing", self.epc(ws, "doctor").stdout)
+        (ws / ".epicycle" / "private-terms").write_text("acme  # client\nglobex\n")
+        result = self.epc(ws, "doctor")
+        self.assertIn(".epicycle/private-terms holds 2 private terms", result.stdout)
+        self.assertNotRegex(result.stdout + result.stderr, "acme|globex")
+
     def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
         self,
     ) -> None:
@@ -165,7 +173,7 @@ class DoctorTest(KitTest):
             )
         self.epc(path.parent.parent / "odd" / "place", "update", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
+        self.assertNotIn("is a version folder", self.epc(path.parent.parent, "doctor").stdout)
 
     def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(
         self,
@@ -174,7 +182,7 @@ class DoctorTest(KitTest):
         task = self.task(path)
         self.epc(task, "update", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
+        self.assertNotIn("is a version folder", self.epc(path.parent.parent, "doctor").stdout)
         git("worktree", "remove", "--force", task, cwd=path)
         result = self.epc(path.parent.parent, "doctor")
         self.assertIn(

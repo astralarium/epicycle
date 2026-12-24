@@ -70,6 +70,7 @@ Post a follow-up or a question when it comes up; a subagent puts it in its repor
 Two kinds of text stay out of the record:
 
 - This machine's setup, and names that must not appear in a repo: `<ws>/.notes/`, untracked.
+  `<ws>/.epicycle/private-terms` lists those names, one a line.
 - Logs, drafts, probes, research and plans: the session scratchpad.
   Research and plans end with a summary in the record.
 

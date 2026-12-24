@@ -119,6 +119,8 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self) -> None:
+        (self.kit.parent.parent / ".epicycle").mkdir(exist_ok=True)
+        (self.kit.parent.parent / ".epicycle" / "private-terms").write_text("acme\n")
         git(
             "-c",
             "core.hooksPath=/dev/null",
@@ -134,7 +136,9 @@ class SelfConsumptionTest(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)
-                self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
+                terms, verdict = result.stdout.splitlines()
+                self.assertIn("private-terms holds 1 private term", terms)
+                self.assertEqual(verdict, "epc doctor: the kit's working tree ok")
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
         core = self.kit / "blocks" / "core.md"
