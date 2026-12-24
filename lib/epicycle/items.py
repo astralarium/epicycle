@@ -816,26 +816,31 @@ def placed(pull: provider.Details, cwd: str | Path) -> tuple[layout.Workspace, s
     return ws, review.repo_of(ws, pull.repo)
 
 
-def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
-    """The primary checkout of pull's repo; None outside a workspace."""
-    held = placed(pull, cwd)
-    return layout.path(*held) if held else None
-
-
 def conflict_gates(
     session: provider.Session, pull: provider.Details, cwd: str | Path, judged: bool
 ) -> list[str]:
     """A gate for pull's conflict with its base, which the host judged or git finds in text;
-    without one, for a draft, a gate for each ready PR it conflicts with in text,
+    without one, for a draft, a gate for each ready PR it conflicts with in text
+    as epc worktree merge merges them, past squashed parents,
     a PR based on its branch aside.
     A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
     A commit the primary lacks conflicts with nothing."""
-    primary = primary_of(pull, cwd)
+    from epicycle import worktree
 
-    def paths(ref: str) -> str:
+    held = placed(pull, cwd)
+    primary = layout.path(*held) if held else None
+
+    def paths(ref: str, env: dict[str, str] | None = None) -> str:
         if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
             return ""
-        return ", ".join(merge_tree(primary, pull.sha, ref)[1])
+        return ", ".join(merge_tree(primary, pull.sha, ref, env=env)[1])
+
+    def beside(other: provider.Details) -> str:
+        if held is None or primary is None:
+            return ""
+        squashes = worktree.counted_squashes(*held, pull.sha, other.sha)
+        with worktree.replacing(primary, squashes) as env:
+            return paths(other.sha, env)
 
     found = paths(f"refs/remotes/origin/{pull.base}")
     if judged or found:
@@ -847,7 +852,7 @@ def conflict_gates(
         f"conflicts with {other.reference}, a ready PR, in {found}: "
         f"run {merge_command(pull, cwd, other.head)}"
         for other in other_pulls(session, pull)
-        if other.state == "open" and other.base != pull.head and (found := paths(other.sha))
+        if other.state == "open" and other.base != pull.head and (found := beside(other))
     ]
 
 

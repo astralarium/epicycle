@@ -2875,7 +2875,8 @@ def counted_squashes(
     the commits that head shares with sides past the default branch)
     for each PR squash-merged into origin's default branch that a merge of sides must know:
     a side holds the squash commit, and the PR's head shares such a commit.
-    Fetches such a head the primary lacks. A side naming no commit is left out.
+    Fetches such a head the primary lacks, raising Unread where that fails.
+    A side naming no commit is left out.
     None without an origin that a provider serves,
     or where the primary never fetched the default branch. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
@@ -2904,7 +2905,10 @@ def counted_squashes(
             found.append((pull, parent))
     missing = [f"pull/{pull.number}/head" for pull, _ in found if not has_commit(primary, pull.sha)]
     if missing:
-        git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
+        try:
+            git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
+        except Failure as error:
+            raise Unread(f"origin of {repo} went unread: {one_line(error)}") from None
     squashes = []
     for pull, parent in found:
         shared = outside.keys() & git("rev-list", pull.sha, "--not", ref, cwd=primary).split()
@@ -3162,7 +3166,9 @@ def merge_base_steps(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, ref = merge_base_of(ws, repo, primary, feature, base, pulls)
+    name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
+    # One commit from here on: another epc's fetch may move the ref.
+    ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
     if is_ancestor(primary, ref, f"refs/heads/{feature}"):
         head = f"refs/heads/{feature}"
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3
@@ -3203,12 +3209,7 @@ def merge_base_steps(
     if failed:
         raise Failure("; ".join(failed))
     git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
-    git(
-        "config",
-        f"branch.{branch}.{BASE_COMMIT_KEY}",
-        git("rev-parse", ref, cwd=primary),
-        cwd=primary,
-    )
+    git("config", f"branch.{branch}.{BASE_COMMIT_KEY}", ref, cwd=primary)
     then = (
         f"commit it in {checkout}, then run `epc worktree merge --continue {shlex.quote(feature)}`"
     )
@@ -3402,7 +3403,7 @@ def commit_merge(
         f"then run `{continue_command(feature)}`",
         f"then {merge_redo(ws, repo, feature, base)}",
     )
-    commit = authored(checkout, feature, branch, commit, writer)
+    commit = authored(checkout, branch, commit, writer, merge_redo(ws, repo, feature, base))
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
@@ -3463,12 +3464,12 @@ def push_merged(
     return push(ws, repo, feature, f"run `{rerun}`", writer)
 
 
-def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Writer) -> str:
+def authored(checkout: Path, branch: str, commit: str, writer: Writer, redo: str) -> str:
     """The commit of branch, the merge into feature checked out at checkout, with writer as author.
     That is commit where commit has that author or writer names none.
     Else a copy made by git commit-tree, keeping tree, parents, message and encoding,
     signed where commit.gpgSign holds, with branch moved to the copy.
-    Refuses a merge holding a mergetag header, which the copy drops."""
+    Refuses a merge holding a mergetag header, which the copy drops, naming redo as the fix."""
     held = git("log", "-1", "--format=%an%x00%ae", commit, cwd=checkout).split("\0")
     if not writer.author or held == writer.author:
         return commit
@@ -3477,9 +3478,7 @@ def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Wri
     parents = git("rev-list", "--parents", "-n", "1", commit, cwd=checkout).split()[1:]
     if b"mergetag" in fields:
         raise Failure(
-            f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; run "
-            f"`git -C {shlex.quote(str(checkout))} reset -q --hard {parents[0][:12]} && git -C {shlex.quote(str(checkout))} {shlex.join(CONFLICT_STYLE)} merge --no-ff "
-            f"{parents[1][:12]}`, then `epc worktree merge --continue {shlex.quote(feature)}`"
+            f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; {redo}"
         )
     env = dict(config.project_env(), **writer.author_env())
     signing = (

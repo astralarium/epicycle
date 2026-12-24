@@ -20,6 +20,7 @@ from test_tracking import git
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import review  # noqa: E402
+from epicycle.git import has_commit  # noqa: E402
 
 TASKS = "## Tasks\n\n- [ ] repo#12.2 Second: Planned"
 FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"
@@ -476,6 +477,94 @@ class ReviewRecordTest(ReviewCase):
         self.epic()
         self.squashed(16, 17)
         self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 12), (REPO, 16))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
+    def stacked_on_a_squash(self, held_by_child: bool, child_squashed: bool = False) -> str:
+        """feat/p's PR 15, squash-merged into main, and feat/c's PR 17, which holds feat/p's commit:
+        merged into feat/p before the squash where held_by_child is False,
+        else into main by a merge commit after it.
+        child_squashed squash-merges PR 17 into feat/p in place of the merge commit.
+        Returns main's commit before the squash."""
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        for number, branch in ((14, "feat/p"), (16, "feat/c")):
+            self.host.issue(
+                REPO, number, "alice", title=f"`{branch}`: a feature", body=FEATURE, state="closed"
+            )
+        self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 16))
+        git("checkout", "-q", "-b", "feat/p", cwd=self.primary)
+        self.commit(self.primary, "feat: parent", name="parent.txt")
+        git("checkout", "-q", "-b", "feat/c", cwd=self.primary)
+        child = self.commit(self.primary, "feat: child", name="child.txt")
+        git("checkout", "-q", "feat/p", cwd=self.primary)
+        merge_commit = None
+        if child_squashed:
+            git("merge", "-q", "--squash", "feat/c", cwd=self.primary)
+            git("commit", "-qm", "feat: child (#17)", cwd=self.primary)
+            merge_commit = self.head("feat/p")
+            git("push", "-q", "origin", "feat/c:refs/pull/17/head", cwd=self.primary)
+        elif not held_by_child:
+            git("merge", "-q", "--no-ff", "-m", "Merge feat/c", "feat/c", cwd=self.primary)
+            merge_commit = self.head("feat/p")
+        parent = self.head("feat/p")
+        git("push", "-q", "origin", "feat/p:refs/pull/15/head", cwd=self.primary)
+        git("checkout", "-q", "main", cwd=self.primary)
+        before = self.head("main")
+        git("merge", "-q", "--squash", "feat/p", cwd=self.primary)
+        git("commit", "-qm", "feat: parent (#15)", cwd=self.primary)
+        squash = self.head("main")
+        base = "feat/p"
+        if held_by_child:
+            git("merge", "-q", "--no-ff", "-m", "Merge feat/c", "feat/c", cwd=self.primary)
+            base, merge_commit = "main", self.head("main")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        for number, issue, branch, into, sha, commit in (
+            (15, 14, "feat/p", "main", parent, squash),
+            (17, 16, "feat/c", base, child, merge_commit),
+        ):
+            self.host.pull(
+                REPO,
+                number,
+                "alice",
+                head=branch,
+                base=into,
+                merged=True,
+                body=f"- Closes #{issue}",
+                sha=sha,
+                merge_commit=commit,
+            )
+            self.host.stamp(REPO, number, "2999-01-01T00:00:00Z")
+        return before
+
+    def test_epc_review_record_of_an_epic_starts_before_a_squashed_parent_whose_child_merged_by_a_merge_commit(
+        self,
+    ) -> None:
+        before = self.stacked_on_a_squash(held_by_child=True)
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
+    def test_epc_review_record_of_an_epic_covers_a_pr_merged_into_a_squash_merged_feature(
+        self,
+    ) -> None:
+        before = self.stacked_on_a_squash(held_by_child=False)
+        self.host.git_remote(REPO, self.ws / ".remotes" / "repo.git")
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
+    def test_epc_review_record_of_an_epic_covers_a_squash_merged_pr_of_a_squash_merged_feature_the_primary_lacks(
+        self,
+    ) -> None:
+        before = self.stacked_on_a_squash(held_by_child=False, child_squashed=True)
+        self.host.git_remote(REPO, self.ws / ".remotes" / "repo.git")
+        git("branch", "-q", "-D", "feat/p", "feat/c", cwd=self.primary)
+        git("reflog", "expire", "--expire=now", "--all", cwd=self.primary)
+        git("gc", "-q", "--prune=now", cwd=self.primary)
+        inner = self.host.pulls[REPO][17]["merge_commit_sha"]
+        self.assertFalse(has_commit(self.primary, inner))
         self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])

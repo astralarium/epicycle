@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -594,6 +595,46 @@ def epic_merges(session: provider.Session, held: provider.Details) -> list[provi
     return pulls
 
 
+def position(primary: Path, commit: str) -> int:
+    """The length of commit's first-parent chain: the earlier of two merges has the smaller."""
+    return int(git("rev-list", "--count", "--first-parent", commit, cwd=primary))
+
+
+def fetch_head(primary: Path, pull: provider.Details) -> None:
+    """Fetches pull's head where the primary lacks it; a failure leaves it lacking."""
+    if pull.sha and not has_commit(primary, pull.sha):
+        with contextlib.suppress(WorkspaceRefusal):
+            git(
+                "fetch",
+                "-q",
+                "--no-write-fetch-head",
+                "origin",
+                f"pull/{pull.number}/head",
+                cwd=primary,
+            )
+
+
+def covering_squashes(
+    ws: layout.Workspace, repo: str, pull: provider.Details, ref: str
+) -> list[str]:
+    """The squash commits of ref whose PR's head holds pull's head or merge commit."""
+    primary = layout.path(ws, repo)
+    commits = [commit for commit in (pull.sha, pull.merge_commit_sha) if commit]
+
+    def present() -> set[str]:
+        return {commit for commit in commits if has_commit(primary, commit)}
+
+    held = present()
+    if not held:
+        return []
+    squashes = worktree.counted_squashes(ws, repo, *held, ref)
+    # The heads that read fetched may bring the other commit, a squash commit into a feature.
+    if (brought := present()) != held:
+        held = brought
+        squashes = worktree.counted_squashes(ws, repo, *held, ref)
+    return [squash for squash, _, shared in squashes if held & shared]
+
+
 def epic_spans(
     ws: layout.Workspace, session: provider.Session, held: provider.Details
 ) -> list[Span]:
@@ -610,19 +651,27 @@ def epic_spans(
         name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
+            squash = pull.merge_commit_sha
+            if squash == pull.sha or not worktree.squash_parent(primary, squash, [ref]):
+                squash = None
+            elsewhere = pull.base != name
+            if elsewhere and not squash:
+                fetch_head(primary, pull)
             present = pull.sha and has_commit(primary, pull.sha)
             reached = present and is_ancestor(primary, pull.sha, ref)
-            squash = pull.merge_commit_sha
-            if reached or not worktree.squash_parent(primary, squash, [ref]):
-                squash = None
-            if present and not (reached or squash) and pull.base != name:
-                raise Failure(
-                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
-                    f"origin/{name}: it merged into {pull.base}; bring {pull.base} into {name} through its "
-                    f"PR, reopened where closed, or a new one: run `gh pr create --draft -R {pull.repo} -B "
-                    f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>`; once "
-                    f"{pull.base} is in origin/{name}, run `epc sync`"
-                )
+            if elsewhere and not (reached or squash):
+                if covering := covering_squashes(ws, repo_of(ws, repo), pull, ref):
+                    merges += [(position(primary, found), found) for found in covering]
+                    continue
+                if present:
+                    raise Failure(
+                        f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, "
+                        f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
+                        f"{name} through its PR, reopened where closed, or a new one: run `gh pr "
+                        f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
+                        f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
+                        f"origin/{name}, run `epc sync`"
+                    )
             if not (reached or squash):
                 raise Failure(
                     f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
@@ -640,8 +689,7 @@ def epic_spans(
             if squash and (not merge or rev(primary, f"{merge}^1") == squash):
                 merge = squash
             if merge:
-                count = int(git("rev-list", "--count", "--first-parent", merge, cwd=primary))
-                merges.append((count, merge))
+                merges.append((position(primary, merge), merge))
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
@@ -1340,31 +1388,30 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
 def breaking_commits(
     session: provider.Session, ws: layout.Workspace, pull: provider.Details, primary: Path
 ) -> list[str]:
-    """Each breaking commit of pull's head past its base whose Task: trailer names a task
-    of pull's feature issue, or a patch's task, as its short hash and header."""
+    """Each breaking commit of pull's head whose Task: trailer names a task of pull's feature issue,
+    or a patch's task, as its short hash and header.
+    The head's commits past its base are those tracking.task_commits reads."""
     if not pull.sha or not has_commit(primary, pull.sha):
         return []
-    log = git(
-        "log",
-        "--no-merges",
-        "--no-show-signature",
-        "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%B%x00",
-        f"{worktree.base_of(primary, pull.repo, pull.base)[1]}..{pull.sha}",
-        cwd=primary,
-    ).split("\0")
+    repo = repo_of(ws, pull.repo)
+    base = worktree.base_of(primary, pull.repo, pull.base)[1]
+    named: dict[str, list[str]] = {}
+    for task, commit, _ in tracking.task_commits(ws, repo, base, pull.head, pull.sha):
+        named.setdefault(commit, []).append(task)
     found = []
-    for commit, trailers, message in zip(log[0::3], log[1::3], log[2::3]):
+    for commit, tasks_named in named.items():
+        message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
         lines = commit_message.message_lines(message, committed=True)
         header = lines[0] if lines else ""
         if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
-            found.append((trailer_tasks(trailers), f"{short(commit.strip())} `{header}`"))
+            found.append((tasks_named, f"{short(commit)} `{header}`"))
     if not found:
         return []
     feature = items.feature_of(session, pull)
-    own = (repo_of(ws, feature.repo), feature.number) if feature else (repo_of(ws, pull.repo), 0)
+    own = (repo_of(ws, feature.repo), feature.number) if feature else (repo, 0)
     return [
-        named
-        for tasks_named, named in found
+        line
+        for tasks_named, line in found
         if any((task.partition("#")[0], layout.task_issue(task)) == own for task in tasks_named)
     ]
 

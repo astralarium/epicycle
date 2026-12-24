@@ -28,6 +28,7 @@ from epicycle import provider  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
 
@@ -670,6 +671,19 @@ class SquashedParentStepTest(StepsCase):
             (line,) = [line for line in self.next() if line.startswith("feat/x: ")]
             self.assertEqual(self.commands([line]), ["epc worktree merge feat/x"])
             self.assertIn("lines.txt", line)
+
+    def test_steps_due_raises_unread_where_a_squashed_parents_head_goes_unfetched(self) -> None:
+        self.squashed()
+        self.host.pulls["owner/repo"][11]["head"]["sha"] = "ab" * 20
+        env = epc_env({**ENV, **self.host.env(), **self.next_env()})
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(steps.Unread, "origin of repo went unread.*epc next"):
+                steps.due(config.load_workspace(self.ws))
+            # Each caller of the read gets the same failure, in one line.
+            with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
+                worktree.counted_squashes(
+                    config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
+                )
 
 
 class PlanHoldsTest(StepsCase):

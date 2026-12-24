@@ -72,6 +72,8 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
         raise Unread(
             f"{host.name} went unread: {worktree.one_line(error)}; run `{command}` again", error
         ) from None
+    except Unread as error:
+        raise Unread(f"{error}; run `{command}` again", error.error) from None
 
 
 class Feature:
@@ -573,7 +575,8 @@ def due(
     unpassed: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their numbers.
-    Reads the host and origin and writes nothing; a host or an origin left unread raises Failure.
+    Reads the host and origin, fetching the PR heads a squashed parent needs;
+    a host or an origin left unread raises Failure.
     unpassed is broken's.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
