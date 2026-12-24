@@ -335,8 +335,10 @@ class Record:
 
 
 def moved_to(root: Path, admin: Path, recorded: Path) -> Path:
-    """recorded; for one outside root, the longest tail of it that under root holds the worktree
-    of admin, where one does."""
+    """Where the worktree of admin, recorded at the path recorded, is now, as a resolved path.
+    A path outside root is taken for stale, as after the workspace moved:
+    the longest end of it that under root holds the worktree of admin replaces it.
+    Returns recorded where no end does."""
     resolved = Path(os.path.realpath(recorded))
     if root in resolved.parents:
         return resolved

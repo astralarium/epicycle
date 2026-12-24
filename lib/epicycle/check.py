@@ -208,8 +208,8 @@ def kit_blocks(kit: str | Path) -> dict[str, str]:
 
 
 def pinned_blocks(workspace: layout.Workspace, version: str | None) -> tuple[dict[str, str], str]:
-    """(the block texts, the kit's name); for no version, of the kit tree the workspace pins.
-    Raises ConfigError naming the fix."""
+    """({block name: text}, where they come from) of the kit at version;
+    with no version, of the kit the workspace pins."""
     if version:
         tree = launcher.version_tree(workspace.root, version)
         if tree is None:
@@ -226,7 +226,6 @@ def pinned_blocks(workspace: layout.Workspace, version: str | None) -> tuple[dic
 
 
 def decoded(rel: str, data: bytes) -> str:
-    """Raises ConfigError for bytes that are not UTF-8."""
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:

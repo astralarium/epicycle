@@ -305,8 +305,8 @@ def warn_no_check(prefix: str, repo: str, root: Path) -> None:
 
 
 class Config:
-    """A checkout's commands, each check None where the checkout names none of its kind.
-    check_pr defaults to check_feature."""
+    """The commands for a checkout, from its epicycle.json or the workspace's entry for the repo.
+    A check not named there is None, but check_pr falls back to check_feature."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         found = problems(data)
