@@ -150,6 +150,34 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
+# The variables of the person's login and of an agent session; a test sets those it needs.
+OUTSIDE = (
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "EPICYCLE_AGENT",
+    "EPICYCLE_MODELS",
+    "EPICYCLE_USER",
+    "EPICYCLE_APP",
+    "EPICYCLE_APP_KEY",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+)
+
+
+def logged_out_gh(folder: str) -> str:
+    """Returns folder, which holds a gh without a login.
+    The machine's gh finds its login in the system's keychain, past any GH_CONFIG_DIR."""
+    os.mkdir(folder)
+    path = os.path.join(folder, "gh")
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("#!/bin/sh\necho 'run-tests: gh has no login in a test' >&2\nexit 1\n")
+    os.chmod(path, 0o755)
+    return folder
+
+
 def compile_bytecode(env: dict[str, str]) -> None:
     """Writes the bytecode of lib/, the tests and the modules the tests import,
     into the PYTHONPYCACHEPREFIX of env.
@@ -301,6 +329,9 @@ def main(args: list[str]) -> int:
             os.mkdir(folder)
         env = dict(os.environ, **folders)
         env["PYTHONPYCACHEPREFIX"] = os.path.join(root, "pycache")
+        for name in OUTSIDE:
+            env.pop(name, None)
+        env["PATH"] = logged_out_gh(os.path.join(root, "bin")) + os.pathsep + env.get("PATH", "")
         compile_bytecode(env)
         for _, jobs in modules:
             for job in jobs:

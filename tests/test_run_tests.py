@@ -56,6 +56,19 @@ class Two(unittest.TestCase):
         log()
 """
 
+# Passes when neither gh nor a variable gives a token, outside an agent session.
+LOGIN_SUITE = """import os
+import subprocess
+import unittest
+
+
+class Login(unittest.TestCase):
+    def test_finds_no_login(self):
+        self.assertIsNone(os.environ.get("GH_TOKEN"))
+        self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
+        self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
+"""
+
 # Passes when one of the process's descriptors is open on the file named by RUN_TESTS_TURN.
 TURN_SUITE = """import os
 import unittest
@@ -282,6 +295,17 @@ class RunTestsTest(unittest.TestCase):
             root = cache.parent.parent
             self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
             self.assertTrue(root.name.startswith("epc-tests."), cache)
+
+    def test_a_test_finds_no_login_and_no_agent_session_of_the_machine(self) -> None:
+        (self.suite / "test_login.py").write_text(LOGIN_SUITE)
+        tools = self.dir / "tools"
+        tools.mkdir()
+        (tools / "gh").write_text("#!/bin/sh\necho token\n")
+        (tools / "gh").chmod(0o755)
+        command, env = self.command(None)
+        env.update(GH_TOKEN="token", EPICYCLE_AGENT="1", PATH=f"{tools}{os.pathsep}{env['PATH']}")
+        result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_suites_jobs_hold_the_turns_descriptor_when_the_suite_runs_inside_a_take(
         self,

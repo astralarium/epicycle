@@ -303,7 +303,11 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
             title="`feat/x`: a feature",
             body="## Tasks\n\n- [ ] app#1.1 First: In progress (`task/feat/x/app-1.1`)",
         )
-        self.env = dict(self.env, **host.env(), EPICYCLE_AGENT="1")
+        host.stored = "token"
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        host.cli(folder)
+        path = f"{folder}{os.pathsep}{self.env['PATH']}"
+        self.env = dict(self.env, **host.env(), PATH=path, EPICYCLE_AGENT="1")
 
     def deny_pushes(self, remote: Path) -> None:
         hook = remote / "hooks" / "pre-receive"
