@@ -891,7 +891,7 @@ def place(moves: list[Move], strays: list[Worktree], linked: dict[str, list[Work
                 ]
                 if present:
                     journal.step(
-                        lambda home=move.source, present=present, links=worktree_links(present): (
+                        lambda home=move.source, present=present, links=worktree_links(move.source, present): (
                             restore(home, present, links)
                         ),
                         f"the linked worktrees of {move.source} need a repair: run `git -C {shlex.quote(str(move.source))} worktree repair`",
@@ -999,6 +999,8 @@ class Submodule:
         self.readable = read_git(*SUBMODULE_STATUS, cwd=checkout) is not None
         alternates = git_dir / "objects" / "info" / "alternates"
         lines = alternates.read_text(encoding="utf-8").split("\n") if alternates.is_file() else []
+        if any(line.startswith('"') for line in lines):
+            raise Failure(f"cannot read a quoted path; write it without quotes in {alternates}")
         self.borrowed = [(line, (git_dir / "objects" / line).resolve()) for line in lines]
 
     def relink(self, moves: list[Move], journal: Journal) -> None:
@@ -1091,14 +1093,11 @@ def submodule_refusals(primaries: Iterable[Move], moves: list[Move]) -> list[Ref
     ]
 
 
-def worktree_links(worktrees: Iterable[Path]) -> dict[Path, bytes]:
-    """The content of the files linking each linked worktree and its git dir."""
-    return {
-        file: file.read_bytes()
-        for path in worktrees
-        for file in (path / ".git", (layout.gitdir_of(path) or path) / "gitdir")
-        if file.is_file()
-    }
+def worktree_links(primary: Path, worktrees: Iterable[Path]) -> dict[Path, bytes]:
+    """The content of the .git file of each linked worktree and of each gitdir file of primary."""
+    files = [path / ".git" for path in worktrees]
+    files += (primary / ".git" / "worktrees").glob("*/gitdir")
+    return {file: file.read_bytes() for file in files if file.is_file()}
 
 
 def restore(primary: Path, worktrees: list[Path], links: dict[Path, bytes]) -> None:

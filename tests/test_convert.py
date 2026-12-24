@@ -1145,6 +1145,34 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(plan.strays, [])
         self.fails_moving(plan)
 
+    def test_a_failed_move_of_a_primary_renamed_by_hand_leaves_every_file_as_it_was(self) -> None:
+        old = self.checkout(self.remote(), self.outside / "app0")
+        self.worktree(old, "feat/x", self.outside / "b")
+        app = old.rename(self.outside / "app")
+        root, moves, refusals = convert.in_place(app)
+        self.fails_moving(convert.Plan(root, None, moves, refusals, worktrees=True))
+
+    def test_a_worktree_move_that_cannot_move_back_leaves_git_reading_both_worktrees(self) -> None:
+        ws = self.checkout(self.remote(), self.outside / "ws")
+        self.convert(cwd=ws)
+        main = ws / "main" / "app"
+        stuck, back = (
+            self.worktree(main, f"feat/{name}", self.outside / name) for name in ("stuck", "back")
+        )
+        plan = convert.relay(ws, ws, True, "")
+
+        def failing(primary: Path, worktrees: list[convert.Worktree]) -> list[str]:
+            stuck.mkdir()
+            return ["stopped"]
+
+        with mock.patch.object(convert, "misplaced", failing):
+            with self.assertRaisesRegex(Failure, "stay moved"):
+                convert.place(plan.moves, plan.strays, plan.linked)
+        target = ws / "feat/stuck" / "app"
+        self.assertCountEqual(self.listed(main), [(main, False), (back, False), (target, False)])
+        for tree in (back, target):
+            self.assertEqual(git("status", "--porcelain", cwd=tree), "")
+
     def test_a_worktree_with_submodules_moves_into_a_workspace_whose_primary_stands(self) -> None:
         ws = self.submodule_app(self.outside / "ws")
         self.convert(cwd=ws)
@@ -1228,6 +1256,20 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(len(stderr.splitlines()), 1, stderr)
         self.assertIn("moved none", stderr)
         self.assertIn(f"the submodule {beside / 'sub'} ", stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_epc_convert_puts_everything_back_where_a_submodules_alternates_path_is_quoted(
+        self,
+    ) -> None:
+        app = self.submodule_app(self.outside / "app")
+        git("config", "submodule.sub.url", f"file://{self.dir / 'sub-work'}", cwd=app)
+        beside = self.borrowing_worktree(app, "feat/x", app / ".git" / "modules" / "sub")
+        alternates = self.alternates(beside / "sub")
+        alternates.write_text(f'"{alternates.read_text().strip()}"\n')
+        before = self.files()
+        stderr = self.refused("--worktrees", cwd=app)
+        self.assertEqual(len(stderr.splitlines()), 1, stderr)
+        self.assertIn(str(alternates), stderr)
         self.assertEqual(self.files(), before)
 
     def test_epc_convert_refuses_a_linked_worktree_of_a_submodule_whose_git_dir_moves(self) -> None:
