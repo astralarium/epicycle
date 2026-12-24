@@ -636,6 +636,50 @@ def drop_folder(folder: Path) -> bool:
     return True
 
 
+def fetch(primary: str | Path, remote: str, *refspecs: str) -> None:
+    """Fetches refspecs from remote, pruning under their destinations alone,
+    whatever git's settings say of tags and pruning."""
+    git(
+        *("fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules"),
+        *("--no-write-fetch-head", "--refmap=", remote, *refspecs),
+        cwd=primary,
+    )
+
+
+def fetch_remote(primary: str | Path, remote: str) -> None:
+    """Fetches the branches of the listed remote and sets its HEAD."""
+    fetch(primary, remote, f"+refs/heads/*:refs/remotes/{remote}/*")
+    # A remote with no HEAD of its own leaves none here.
+    read_git("remote", "set-head", remote, "--auto", cwd=primary)
+
+
+def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], rerun: str) -> None:
+    """Lists remotes, name -> URL, in the primary checkout of repo and in its config, fetched.
+    A new origin takes its pushes too.
+    rerun: the command to run again where git cannot read a URL."""
+    from . import sync  # sync imports this module
+
+    primary = layout.path(workspace, repo)
+    for url in remotes.values():
+        try:
+            sync.ls_remote(primary, url)
+        except Failure:
+            raise Failure(
+                f"git cannot read {url}; get `git ls-remote {shlex.quote(url)}` to pass, "
+                f"then run `{rerun}` again"
+            ) from None
+    held = git("remote", cwd=primary).splitlines()
+    for remote, url in remotes.items():
+        git("remote", "set-url" if remote in held else "add", remote, url, cwd=primary)
+    if "origin" in remotes:
+        read_git("config", "--unset-all", "remote.origin.pushurl", cwd=primary)
+    listed = {name: git("remote", "get-url", name, cwd=primary) for name in remotes}
+    add_to_config(workspace.root, {repo: listed})
+    for remote in remotes:
+        fetch_remote(primary, remote)
+    set_gh_default(primary)
+
+
 def clone_into(url: str, path: str | Path, cwd: str | Path) -> str:
     git("clone", "-q", "--", url, str(path), cwd=cwd)
     return git("remote", "get-url", "origin", cwd=path)
@@ -750,7 +794,7 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
     path = Path(root) / CONFIG
     data = json.loads(path.read_text(encoding="utf-8"))
     for name, remotes in repos.items():
-        data["repos"][name] = {"remotes": remotes}
+        data["repos"].setdefault(name, {}).setdefault("remotes", {}).update(remotes)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 

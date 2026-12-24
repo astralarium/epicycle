@@ -481,5 +481,209 @@ class CombineTest(CombineCase):
         run(sys.executable, "-B", EPC, "doctor", cwd=self.ws, env=self.env)
 
 
+class RemoteTest(CombineCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.fork = self.dir / "alice" / "app.git"
+        run("git", "clone", "-q", "--bare", self.origin, self.fork, cwd=self.dir)
+
+    def push(self, remote: Path, branch: str, name: str) -> str:
+        """A commit of its own, pushed to the branch of remote."""
+        clone = self.clone(f"pusher-{name}", remote)
+        git("switch", "-q", "-C", branch, "origin/main", cwd=clone)
+        made = commit(clone, name)
+        git("push", "-q", "origin", branch, cwd=clone)
+        return made
+
+    def listed(self, ws: Path) -> dict[str, str]:
+        primary = ws / "main" / "app"
+        held = {
+            name: git("remote", "get-url", name, cwd=primary)
+            for name in git("remote", cwd=primary).splitlines()
+            if not name.startswith("clone-")
+        }
+        config = json.loads((ws / "epicycle.json").read_text())
+        self.assertEqual(config["repos"]["app"]["remotes"], held)
+        return held
+
+    def unchanged(self) -> tuple[object, str]:
+        return tree(self.ws), git("remote", "-v", cwd=self.primary)
+
+    def test_a_forks_clone_and_an_upstreams_clone_end_in_the_same_two_remotes(self) -> None:
+        ahead = self.push(self.origin, "main", "upstream-main")
+        self.push(self.origin, "feat/up-only", "up-only")
+        self.push(self.fork, "feat/fork-only", "fork-only")
+        git("pull", "-q", cwd=self.primary)
+        forked = self.clone("forked", self.fork)
+        branched(forked, "feat/up-only", "mine")
+        of_fork = self.outside / "of-fork"
+        self.epc("clone", self.fork, "--dir", of_fork, cwd=self.outside)
+
+        looked = self.clone("looked", self.fork)
+        self.assertIn(f"`epc repo combine {looked} --remote <name>`", self.combine(looked))
+        out = self.combine(forked, "--remote", "origin")
+        self.epc("repo", "combine", self.clone("upstreamed"), "--remote", "upstream", cwd=of_fork)
+
+        want = {"origin": str(self.fork), "upstream": str(self.origin)}
+        self.assertEqual(self.listed(self.ws), want)
+        self.assertEqual(self.listed(of_fork), want)
+        self.assertIn("open issues and PRs stay on the upstream", out)
+        self.assertEqual(
+            refs(self.primary, "refs/remotes/origin"),
+            [f"refs/remotes/origin/{name}" for name in ("HEAD", "feat/fork-only", "main")],
+        )
+        self.assertEqual(
+            git(
+                "for-each-ref", "--format=%(upstream)", "refs/heads/feat/up-only", cwd=self.primary
+            ),
+            "",
+        )
+        for ws in (self.ws, of_fork):
+            with self.subTest("a new feature starts from the upstream", ws=ws.name):
+                self.epc("worktree", "add", "feat/new", cwd=ws)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=ws / "feat" / "new" / "app"), ahead)
+
+    def test_a_diverged_fork_is_named_and_sync_and_doctor_pass_once_merged(self) -> None:
+        self.push(self.origin, "main", "upstream-main")
+        self.push(self.fork, "main", "fork-main")
+        forked = self.clone("forked", self.fork)
+        said = "merge upstream's into main on origin, then run `epc sync`"
+        self.assertIn(said, self.combine(forked, "--remote", "origin"))
+        self.assertNotIn(said, self.combine(forked))
+        merger = self.clone("merger", self.fork)
+        git("pull", "-q", "--no-rebase", "--no-edit", self.origin, "main", cwd=merger)
+        git("push", "-q", "origin", "main", cwd=merger)
+        self.epc("sync", cwd=self.ws)
+        self.epc("doctor", cwd=self.ws)
+        self.assertNotIn(said, self.combine(forked, "--remote", "origin"))
+
+    def test_a_new_origin_takes_the_pushes_of_the_old_origins_pushurl(self) -> None:
+        git("config", "remote.origin.pushurl", self.origin, cwd=self.primary)
+        out = self.combine(self.clone("forked", self.fork), "--remote", "origin")
+        self.assertIn(f"{self.fork}, where pushes go too", out)
+        self.assertEqual(
+            git("remote", "get-url", "--push", "origin", cwd=self.primary), str(self.fork)
+        )
+
+    def test_a_rerun_repairs_a_fetch_of_the_new_origin_that_failed(self) -> None:
+        pusher = self.clone("pusher", self.fork)
+        git("switch", "-q", "-c", "dev", cwd=pusher)
+        made = commit(pusher, "dev")
+        git("push", "-q", "origin", "dev", cwd=pusher)
+        git("symbolic-ref", "HEAD", "refs/heads/dev", cwd=self.fork)
+        git("push", "-q", "origin", ":main", cwd=pusher)
+        clone = self.clone("forked", self.fork)
+        stored = self.fork / "objects" / made[:2] / made[2:]
+        kept = stored.read_bytes()
+        stored.chmod(0o644)
+        stored.unlink()
+
+        failed = self.epc("repo", "combine", clone, "--remote", "origin", cwd=self.ws, check=False)
+
+        self.assertEqual(failed.returncode, 1, failed.stdout)
+        stored.write_bytes(kept)
+        self.combine(clone, "--remote", "origin")
+        self.assertEqual(
+            git("symbolic-ref", "refs/remotes/origin/HEAD", cwd=self.primary),
+            "refs/remotes/origin/dev",
+        )
+        with self.subTest("a fork without a default branch"):
+            git("symbolic-ref", "HEAD", "refs/heads/none", cwd=self.fork)
+            git("remote", "set-head", "origin", "--delete", cwd=self.primary)
+            said = self.refused_combine(clone)
+            self.assertIn(f"push one to it, then run `epc repo combine {clone}` again", said)
+
+    def test_a_clone_listed_as_another_name_is_in_git_and_the_config(self) -> None:
+        self.combine(self.clone("colleague", self.fork), "--remote", "alice")
+        self.assertEqual(
+            self.listed(self.ws), {"origin": str(self.origin), "alice": str(self.fork)}
+        )
+        self.epc("sync", cwd=self.ws)
+        self.epc("doctor", cwd=self.ws)
+
+    def test_an_ssh_clone_of_a_repo_listed_by_https_combines_into_it(self) -> None:
+        url = "https://github.com/up/app.git"
+        git("config", f"url.{self.origin}.insteadOf", url, cwd=self.primary)
+        git("remote", "set-url", "origin", url, cwd=self.primary)
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["app"]["remotes"]["origin"] = url
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        clone = self.clone("over-ssh")
+        git("remote", "set-url", "origin", "git@github.com:up/app.git", cwd=clone)
+        before = (self.ws / "epicycle.json").read_text()
+        self.assertNotIn("--remote", self.combine(clone))
+        self.combine(clone, "--remote", "origin")
+        self.assertEqual((self.ws / "epicycle.json").read_text(), before)
+        said = self.refused_combine(clone, "--remote", "other")
+        self.assertIn(f"`epc repo combine {clone}`", said)
+
+    def test_a_clone_of_the_upstream_goes_to_the_repo_whose_origin_it_is(self) -> None:
+        self.epc("repo", "add", f"fork={self.fork}", cwd=self.ws)
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["fork"]["remotes"]["upstream"] = str(self.origin)
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        clone = self.clone()
+        branched(clone, "feat/mine", "mine")
+        self.assertIn("added the branch feat/mine to app", self.combine(clone))
+
+    def test_each_remote_refusal_names_its_fix_and_changes_nothing(self) -> None:
+        clone = self.clone("forked", self.fork)
+        lone = self.clone("lone")
+        git("remote", "remove", "origin", cwd=lone)
+        lost = self.clone("lost")
+        git("remote", "set-url", "origin", self.dir / "gone", cwd=lost)
+        git("remote", "add", "bob", self.dir / "bob.git", cwd=self.primary)
+        again = f"`epc repo combine {clone}"
+        for case, args, fix in (
+            ("no origin", (lone, "--remote", "alice"), f"`epc repo combine {lone}`"),
+            (
+                "a URL git cannot read",
+                (lost, "--remote", "alice"),
+                f"`git ls-remote {self.dir / 'gone'}` to pass, "
+                f"then run `epc repo combine {lost} --remote alice` again",
+            ),
+            (
+                "a name that differs in case",
+                (clone, "--remote", "Origin"),
+                f"holds origin as {self.origin}",
+            ),
+            (
+                "listed under another name",
+                (self.clone(), "--remote", "alice"),
+                f"lists {self.origin} as origin",
+            ),
+            ("a name another URL holds", (clone, "--remote", "bob"), f"{again} --remote <"),
+        ):
+            with self.subTest(case):
+                before = self.unchanged()
+                self.assertIn(fix, self.refused_combine(*args))
+                self.assertEqual(self.unchanged(), before)
+        with self.subTest("an upstream in the way of a new origin"):
+            git("remote", "add", "upstream", self.dir / "other.git", cwd=self.primary)
+            before = self.unchanged()
+            self.assertIn(
+                f"holds upstream as {self.dir / 'other.git'}",
+                self.refused_combine(clone, "--remote", "origin"),
+            )
+            self.assertEqual(self.unchanged(), before)
+            git("remote", "remove", "upstream", cwd=self.primary)
+        with self.subTest("the origin of another repo, whose printed steps end it"):
+            self.epc("repo", "add", f"fork={self.fork}", cwd=self.ws)
+            before = self.unchanged()
+            said = self.refused_combine(clone, "--repo", "app", "--remote", "origin")
+            self.assertEqual(self.unchanged(), before)
+            move, repair, combine, sync, rerun = re.findall(r"`([^`]+)`", said)
+            aside = str(self.dir / "aside")
+            self.follow(move, aside)
+            self.follow(repair, aside)
+            config = json.loads((self.ws / "epicycle.json").read_text())
+            del config["repos"]["fork"]
+            (self.ws / "epicycle.json").write_text(json.dumps(config))
+            self.follow(combine, aside)
+            self.follow(sync)
+            self.follow(rerun)
+            self.assertEqual(git("remote", "get-url", "origin", cwd=self.primary), str(self.fork))
+
+
 if __name__ == "__main__":
     unittest.main()

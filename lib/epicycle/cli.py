@@ -50,6 +50,7 @@ The user runs --fork; the guard blocks agents."""
 REPO_COMBINE = """Bring the branches and tags of another clone into a repo, as its remote `clone-<folder>`,
 and name what stays only in the clone, each with what to do.
 Nothing in the clone is written.
+`--remote origin` makes the repo's origin until now its upstream.
 Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
@@ -565,6 +566,9 @@ def parser() -> Root:
         metavar="<name>",
         help="the repo to combine into; default: by the clone's origin URL, else the current "
         "directory's repo",
+    )
+    command.argument(
+        "--remote", metavar="<name>", help="the remote name the clone's URL takes in the repo"
     )
     add_command(top, "sync", "Sync the workspace", SYNC)
     command = add_command(top, "install", "Install the epicycle workflow", INSTALL)

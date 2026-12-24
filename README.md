@@ -32,6 +32,14 @@ The run brings the clone's branches and tags
 and names what stays only in the clone, such as uncommitted files and stashes.
 Do what each line says and run it again, until it names the folders to delete.
 
+To bring your fork's clone into a repo of its upstream,
+run `epc repo combine <path of the clone> --remote origin`:
+the fork becomes `origin` and the upstream stays as `upstream`.
+From then on `epc` reads the fork's issues and PRs, and the open ones stay on the upstream,
+so add the fork before a feature opens.
+To bring the upstream's clone into a repo of your fork,
+run `epc repo combine <path of the clone> --remote upstream`.
+
 ## Configure
 
 Each agent has a size, `sm`, `md`, `lg` or `xl`,
