@@ -129,7 +129,7 @@ With the agents' app, start refuses a feature whose Owner line names another bot
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
-as one checked commit with `Task: <task>`.
+as one checked commit with `Task: #<n>.<k>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
 Finish pushes the commit to origin's branch before the local branch moves,
 then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
@@ -203,6 +203,7 @@ Ready refuses
 in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
 there, a title without `!` where a commit of the feature is breaking,
+there, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,

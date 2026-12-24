@@ -2347,7 +2347,7 @@ class TaskRemoveLineTest(HostCase):
     def test_epc_worktree_remove_of_a_finished_task_keeps_its_line_checked(self) -> None:
         self.epc("task", "start", "repo#18.1")
         feature = self.ws / "feat/x" / "repo"
-        self.commit(feature, "feat: first\n\nTask: repo#18.1")
+        self.commit(feature, "feat: first\n\nTask: #18.1")
         checked = (
             f"## Tasks\n\n- [x] `#18.1` First: {host_git('rev-parse', 'HEAD', cwd=feature)[:12]}"
         )
@@ -2361,7 +2361,7 @@ class TaskRemoveLineTest(HostCase):
         self,
     ) -> None:
         self.epc("task", "start", "repo#18.1")
-        self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: repo#18.1")
+        self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.1")
         run = self.epc("worktree", "remove", "repo#18.1")
         self.assertNotIn("Planned", run.stdout)
         self.assertFalse(self.folder.exists())
@@ -2462,7 +2462,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.finish("app#1.1", "-m", "feat: land the work", cwd=checkout)
         with self.subTest("one commit on the feature branch with its Task trailer"):
             self.assertEqual(self.head("HEAD~", feature), head)
-            self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
+            self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
             self.assertEqual(
                 git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature).splitlines(),
                 ["more.txt", "work.txt"],
@@ -2613,7 +2613,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         )
         self.assertIn("; building the task again onto its new head\n", out)
         self.assertEqual(self.message("HEAD~", feature).strip(), "feat: move 0")
-        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
         self.assertEqual(
             git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature)
         )
@@ -2690,7 +2690,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         (feature / "work.txt").unlink()
         self.finish("app#1.1", "feat/x")
         self.assertEqual(self.head("HEAD", feature), commit)
-        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
@@ -2756,7 +2756,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             "-qm",
             "feat: land elsewhere",
             "-m",
-            "Task: app#1.1",
+            "Task: #1.1",
             cwd=clone,
         )
         git("push", "-q", "origin", "feat/x", cwd=clone)
@@ -2765,7 +2765,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
         self.assertNotIn("already", out)
         self.assertEqual(self.head("HEAD~", feature), theirs)
-        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
         self.assertEqual(
             git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature)
         )
@@ -2795,7 +2795,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
         self.assertEqual(self.head("HEAD~", feature), head)
-        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
         self.assertNotIn(" push ", out)
         self.assertEqual(git("branch", "--list", cwd=self.dir / "app.git"), "* main")
         self.assertFalse((ws / ".tasks").exists())
@@ -2832,7 +2832,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             [
                 f"git -C {checkout} switch -q --detach feat/x",
                 f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
-                f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: app#1.1'",
+                f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
                 f"git -C {primary} worktree remove {checkout}",
@@ -2854,7 +2854,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             [
                 f"git -C {checkout} switch -q --detach feat/x",
                 f"git -C {primary} diff-tree -p --binary {start} task/feat/x/app-1.2 | git -C {checkout} apply --3way --index",
-                f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: app#1.2'",
+                f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
                 f"git -C {primary} worktree remove {checkout}",
@@ -2928,7 +2928,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.commit(self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain")
         self.finish("plain#1.1", "feat/x", "-m", "Land the work.")
         self.assertEqual(
-            self.message("HEAD", self.ws / "feat/x" / "plain"), "Land the work.\n\nTask: plain#1.1"
+            self.message("HEAD", self.ws / "feat/x" / "plain"), "Land the work.\n\nTask: #1.1"
         )
 
     def test_epc_task_finish_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(
@@ -2955,7 +2955,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             stderr,
         )
         self.assertEqual(self.head("HEAD~", feature), head)
-        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: plain#1.1")
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
 
     def test_epc_task_finish_in_a_repo_whose_epicycle_json_holds_no_check_warns_and_commits_the_task(
         self,
@@ -4403,7 +4403,7 @@ class SquashTest(WorktreeTestCase):
             "core.hooksPath=/dev/null",
             "commit",
             "-qm",
-            "fix: parent\n\nTask: app#0.1",
+            "fix: parent\n\nTask: #0.1",
             cwd=parent,
         )
         git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
@@ -4442,7 +4442,7 @@ class SquashTest(WorktreeTestCase):
             "-q",
             "--amend",
             "-m",
-            "feat: parent\n\nTask: app#18.1",
+            "feat: parent\n\nTask: #18.1",
             cwd=parent,
         )
         self.pushed(parent)
@@ -4506,7 +4506,7 @@ class SquashTest(WorktreeTestCase):
         self.pushed(clone)
         git("pull", "-q", "origin", "main", cwd=self.main)
         child = self.landed_parent(
-            "fix!: parent\n\nBREAKING CHANGE: gone.\n\nTask: app#0.1", "fix: child\n\nTask: app#0.1"
+            "fix!: parent\n\nBREAKING CHANGE: gone.\n\nTask: #0.1", "fix: child\n\nTask: #0.1"
         )
         head = self.head("HEAD", child)
         self.host.pull("example/app", 8, "alice", head="fix/c", sha=head, title="fix: child")
@@ -4589,7 +4589,7 @@ class SquashTest(WorktreeTestCase):
         )
 
     def test_a_finish_refuses_while_only_the_merged_prs_go_unread(self) -> None:
-        self.landed_parent("fix: parent\n\nTask: app#0.1")
+        self.landed_parent("fix: parent\n\nTask: #0.1")
         git("branch", "-qD", "fix/p", cwd=self.bare)
         self.epc("sync", cwd=self.ws, check=False)
         self.epc("task", "start", "app#0.1", "fix/c", cwd=self.ws)
@@ -4798,12 +4798,12 @@ class WorktreeListTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature = self.feature()
-        self.task_commit(feature, "app#1.1", "one.txt")
-        self.task_commit(feature, "app#1.2", "two.txt")
+        self.task_commit(feature, "#1.1", "one.txt")
+        self.task_commit(feature, "#1.2", "two.txt")
         self.commit(feature, "loose.txt")
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/z", cwd=ws)
-        self.task_commit(ws / "feat/y" / "app", "app#1.3", "three.txt")
+        self.task_commit(ws / "feat/y" / "app", "#1.3", "three.txt")
         out = self.list(cwd=ws / "feat/x" / "app")
         self.assertEqual(self.row(out, "main/app"), "main")
         self.assertEqual(
@@ -4818,7 +4818,7 @@ class WorktreeListTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature = self.feature()
-        self.task_commit(feature, "app#1.1", "one.txt")
+        self.task_commit(feature, "#1.1", "one.txt")
         git("checkout", "-q", "--detach", "main", cwd=feature)
         (feature / "other.txt").write_text("other\n")
         git("add", "-A", cwd=feature)
@@ -4831,7 +4831,7 @@ class WorktreeListTest(WorktreeTestCase):
             "-qm",
             "feat: add other.txt",
             "-m",
-            "Task: app#1.7",
+            "Task: #1.7",
             cwd=feature,
             env=dict(self.env, GIT_COMMITTER_DATE="2090-01-01T00:00:00Z"),
         )
@@ -5028,7 +5028,7 @@ class WorktreeListTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app", "lib", "docs")
         self.epc("worktree", "add", "feat/x", "--repo", "app,docs", cwd=ws)
-        self.task_commit(ws / "feat/x" / "docs", "docs#1.1", "one.txt")
+        self.task_commit(ws / "feat/x" / "docs", "#1.1", "one.txt")
         self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         out = self.list()
         self.assertEqual(self.row(out, "feat/x/app"), "no task finished, 0 ahead of main")
@@ -5151,7 +5151,7 @@ class WorktreeListTest(WorktreeTestCase):
     ) -> None:
         ws, feature = self.feature()
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
-        self.task_commit(ws / "feat/y" / "app", "app#1.3", "three.txt")
+        self.task_commit(ws / "feat/y" / "app", "#1.3", "three.txt")
         primary = ws / "main" / "app"
         git("worktree", "remove", feature, cwd=primary)
         git("branch", "-D", "feat/x", cwd=primary)
@@ -7025,7 +7025,7 @@ class AgentCommitTest(HostCase):
         self.assertIn("epc agent setup", run.stderr)
         self.assertEqual(
             host_git("log", "-1", "--format=%B", "feat/x", cwd=self.primary).strip(),
-            "feat: add the first\n\nTask: repo#18.1",
+            "feat: add the first\n\nTask: #18.1",
         )
         self.assertFalse((self.ws / ".tasks" / "feat/x" / "repo-18.1").exists())
         self.assertIsNone(self.pushed())

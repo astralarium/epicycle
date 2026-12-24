@@ -182,6 +182,8 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    The PR's commit is the title, with ` (#<n>)` added, and the description:
    write the title as a commit header.
    A breaking change takes `!` in the title and a `BREAKING CHANGE:` footer at the end of Delivers.
+   Write no close, fix or resolve ahead of a task or an issue:
+   the PR closes an issue only by its Closes line.
 7. Run `epc pr ready <pr>`.
    It does not wait for the host's checks.
 

@@ -116,5 +116,6 @@ failing test, or spec quote with its citation> Fix: <optional, one sentence>
 ```
 
 Each finding opens `F<n> defect` or `F<n> suggestion`, numbered from F1.
-A plan finding's location is `#<issue> <task>`, as in `F1 defect  #12 lib#12.3`.
+A plan finding's location is `#<n>.<k>`, or `#<n>` for the whole issue, as in `F1 defect  #12.3`.
+Where the review covers several repos, put `<owner>/<repo>` ahead of the location.
 End with `Defects: n, suggestions: m`.

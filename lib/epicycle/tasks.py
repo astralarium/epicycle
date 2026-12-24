@@ -1234,7 +1234,7 @@ def feature_view(
     ]
     waits = waits_line(ws, task, (session, issue, titled))
     out += [waits] if waits else []
-    _, data, text = review.held_record(review.Review(session, issue, task, task, task=task))
+    _, data, text = review.held_record(review.Review(session, issue, task.name, task, task=task))
     rounds = data["rounds"] if data else []
     if line.rank == fields.DONE:
         out.append(f"commit: {line.status}")

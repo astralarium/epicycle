@@ -826,12 +826,7 @@ class TaskTakeTest(TaskStartCase):
     ) -> None:
         self.held(BODY)
         self.start("repo#12.2")
-        first, self.ws = self.ws, Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
-        kit = {"remotes": {"origin": f"https://github.com/{REPO}.git"}, "check": "true"}
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {"kit": kit}}))
-        remote = first / ".remotes" / "repo.git"
-        git("clone", "-q", str(remote), str(self.ws / "main" / "kit"), cwd=self.ws)
+        self.second_workspace()
         self.assertIn(
             "- [ ] `#12.2` Second: In progress", self.epc("task", "view", "kit#12.2").stdout
         )
@@ -1002,8 +997,8 @@ class TaskTakeTest(TaskStartCase):
             REPO,
             12,
             "alice",
-            f"<!-- epc-review {json.dumps({'review': 'repo#12.2', 'rounds': rounds})}"
-            " -->\n### Task review of repo#12.2\n\nRound 1, "
+            f"<!-- epc-review {json.dumps({'review': '#12.2', 'rounds': rounds})}"
+            " -->\n### Task review of #12.2\n\nRound 1, "
             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
             "F1)\n\n```\nClaim: x breaks.\n```\n",
             "2026-01-01T00:00:00Z",
@@ -1034,7 +1029,7 @@ class TaskFinishTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
         commit = git("rev-parse", "HEAD", cwd=feature)[:12]
         self.assertEqual(
             self.body(ISSUE),
@@ -1047,6 +1042,18 @@ class TaskFinishTest(TaskStartCase):
         self.host.edit(REPO, 12, body=self.body(ISSUE).replace("- [ ]", "- [x]"))
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         commit = git("rev-parse", "HEAD", cwd=feature)[:12]
+        self.assertIn(f"- [x] `#12.2` Second: {commit}", self.body(ISSUE))
+
+    def test_a_task_committed_in_one_workspace_counts_as_finished_in_one_naming_the_folder_otherwise(
+        self,
+    ) -> None:
+        feature = self.committed_task()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        commit = git("rev-parse", "HEAD", cwd=feature)[:12]
+        self.host.edit(REPO, 12, body=BODY)
+        self.second_workspace()
+        self.epc("worktree", "add", "feat/x", "--take")
+        self.epc("task", "finish", "kit#12.2", "-m", "feat: x")
         self.assertIn(f"- [x] `#12.2` Second: {commit}", self.body(ISSUE))
 
     def committed_task(self) -> Path:
@@ -1078,8 +1085,8 @@ class TaskFinishTest(TaskStartCase):
                 "finish",
                 "repo#12.2",
                 "-m",
-                "feat: x\n\nTask: repo#12.2",
-                said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+                "feat: x\n\nTask: #12.2",
+                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 -m 'feat: x'`",
             )
             self.refused(
@@ -1087,8 +1094,8 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "feat/x",
                 "-m",
-                "feat: x\n\nWhy.\n\nTask: repo#12.2\nRefs: #9",
-                said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+                "feat: x\n\nWhy.\n\nTask: #12.2\nRefs: #9",
+                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 feat/x -m <the message without it>`",
             )
             unfinished()
@@ -1144,7 +1151,7 @@ class TaskFinishTest(TaskStartCase):
         self.assertIn(
             "epc: task repo#12.2 is on feat/x as ", self.epc("task", "finish", "repo#12.2").stdout
         )
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(
         self,
@@ -1153,7 +1160,7 @@ class TaskFinishTest(TaskStartCase):
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
         self,
@@ -1277,8 +1284,8 @@ class PatchFeatureTest(TaskStartCase):
             self.assertEqual(tuple(self.host.pulls.get(REPO, {})), pulls)
 
         with self.subTest("a message holding the Task trailer"):
-            lead = "the message holds the trailer `Task: repo#0.1`, which epc adds; run "
-            trailed = ("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: repo#0.1")
+            lead = "the message holds the trailer `Task: #0.1`, which epc adds; run "
+            trailed = ("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: #0.1")
             self.refused(
                 *trailed,
                 "--file",
@@ -1378,14 +1385,12 @@ class PatchFeatureTest(TaskStartCase):
             "repo#0.1",
             "<b>",
             "-m",
-            "fix: b\n\nTask: repo#0.1",
+            "fix: b\n\nTask: #0.1",
             "--file",
             path,
             "--epic",
             "33",
-            said="the message holds the trailer `Task: repo#0.1`, which epc adds; run `"
-            + fix
-            + "`",
+            said="the message holds the trailer `Task: #0.1`, which epc adds; run `" + fix + "`",
         )
         run = subprocess.run(
             ["sh", "-c", f'epc() {{ "$EPC_PYTHON" -B "$EPC_BIN" "$@"; }}; {fix}'],
@@ -2008,7 +2013,7 @@ class TaskViewTest(TaskStartCase):
             REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
         )
         forged = {
-            "review": "repo#12.2",
+            "review": "#12.2",
             "rounds": [{"ranges": [], "findings": [{"kind": "defect", "at": "forged"}]}],
         }
         self.host.comment(

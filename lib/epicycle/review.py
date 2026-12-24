@@ -52,7 +52,7 @@ OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
 # or a location with a line number and any text.
 BARE = re.compile(
     r"(F[0-9]+)\s+([A-Za-z-]+):?"
-    r"(?:\s+\S+:[0-9].*|\s+(?:\S*(?:/|\.[A-Za-z])\S*|#[0-9]+(?:\s+\S+)?)(?:\s+Claim:.*)?)?"
+    rf"(?:\s+\S+:[0-9].*|\s+(?:\S*(?:/|\.[A-Za-z])\S*|{fields.NAME}|#[0-9]+)(?:\s+Claim:.*)?)?"
 )
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
@@ -63,6 +63,14 @@ RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
+# GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
+# its issue's, its GH- form or its URL.
+CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+"
+    rf"(?:(?:{fields.OWNER_REPO})?(?:{fields.NAME}|#[0-9]+)"
+    rf"|GH-[0-9]+|https?://github\.com/{fields.OWNER_REPO}/issues/[0-9]+)",
+    re.IGNORECASE,
+)
 # The longest comment the host takes, in characters.
 LIMIT = 65536
 
@@ -82,7 +90,7 @@ class Span:
 class Review:
     session: provider.Session
     holder: provider.Details
-    key: str  # task id, "feature" or "epic"
+    key: str  # a task's #<n>.<k>, "feature" or "epic"
     item: str  # the item as a fix names it
     spans: list[Span] = field(default_factory=list)  # empty when only rulings change
     task: layout.Task | None = None
@@ -98,6 +106,8 @@ class Review:
 
     @property
     def label(self) -> str:
+        if self.task:
+            return f"task review of {self.task}"
         return self.title[0].lower() + self.title[1:]
 
 
@@ -505,7 +515,7 @@ def task_review(
     review = Review(
         session,
         issue,
-        task,
+        task.name,
         task,
         task=task,
         branch=titled,
@@ -1289,11 +1299,6 @@ def finished_task(
     )
 
 
-def trailer_tasks(trailers: str) -> list[layout.Task]:
-    """The tasks among a commit's Task: trailer values, joined by commas."""
-    return [task for value in trailers.split(",") if (task := layout.task(value.strip()))]
-
-
 def unreviewed(
     ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
@@ -1307,20 +1312,15 @@ def unreviewed(
     squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), pull.sha, *base)
     with worktree.replacing(primary, squashes) as env:
         outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
-    log = git(
-        "log",
+    log = tracking.task_log(
+        primary,
+        repo_of(ws, pull.repo),
         "--reverse",
         "--first-parent",
-        "--no-show-signature",
-        "--format=%H %P%x00%(trailers:key=Task,valueonly,separator=%x2C)%x02",
         f"{start}..{pull.sha}",
-        cwd=primary,
     )
     out = []
-    for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
-        commits, _, trailers = entry.partition("\x00")
-        commit, *parents = commits.split()
-        named = trailer_tasks(trailers)
+    for commit, parents, named, _ in log:
         if len(parents) == 2:
             if parents[1] in outside:
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
@@ -1383,7 +1383,7 @@ def breaking_commits(
     session: provider.Session, ws: layout.Workspace, pull: provider.Details, primary: Path
 ) -> list[str]:
     """Each breaking commit of pull's head whose Task: trailer names a task of pull's feature issue,
-    or a patch's task, as its short hash and header.
+    or a patch's task where pull has none, as its short hash and header.
     The head's commits past its base are those tracking.task_commits reads."""
     if not pull.sha or not has_commit(primary, pull.sha):
         return []
@@ -1402,12 +1402,8 @@ def breaking_commits(
     if not found:
         return []
     feature = items.feature_of(session, pull)
-    own = (repo_of(ws, feature.repo), feature.number) if feature else (repo, 0)
-    return [
-        line
-        for tasks_named, line in found
-        if any((task.repo, task.number) == own for task in tasks_named)
-    ]
+    own = feature.number if feature else 0
+    return [line for tasks_named, line in found if any(task.number == own for task in tasks_named)]
 
 
 def marked(title: str) -> str:
@@ -1421,6 +1417,12 @@ def marked(title: str) -> str:
     return shlex.quote(f"{title[: len(title) - len(rest)]}{rest[:at]}!{rest[at:]}")
 
 
+def closing_words(text: str) -> list[str]:
+    """Each closing word with the issue after it in text, code spans and fenced blocks included:
+    a squash commit's message is plain text."""
+    return [" ".join(found[0].split()) for found in CLOSING.finditer(text)]
+
+
 def message_gates(
     session: provider.Session,
     ws: layout.Workspace,
@@ -1430,15 +1432,17 @@ def message_gates(
 ) -> list[str]:
     """Why the squash commit of pull, its title with ` (#<n>)` and its description
     without Needs attention, fails the commit-message check,
+    closes an issue by words outside a Closes line,
     or its title lacks the `!` of a breaking commit; each names the edit.
     None for an unmanaged repo, whose titles are its own."""
     if harness.unmanaged(primary):
         return []
     header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
-    message = f"{header}\n\n{body.with_section(pull.body, body.NEEDS_ATTENTION, [])}"
+    description = body.with_section(pull.body, body.NEEDS_ATTENTION, [])
+    message = f"{header}\n\n{description}"
     errors = commit_message.check(message)
     lines = commit_message.message_lines(message)
-    described = commit_message.breaking_change(lines)[1] + commit_message.task_trailers(lines)
+    described = commit_message.breaking_change(lines)[1]
     edit = f"run `gh pr edit {pull.number} -R {pull.repo} --title"
     title = f"{edit} <title>`"
     out = []
@@ -1449,6 +1453,23 @@ def message_gates(
             f"the squash commit's message: {', '.join(described)}: "
             f"run `epc pr body {item} --file <sections>`"
         )
+    held_lines = body.lines_of(description)[0]
+    closes = {index for index in body.preamble(held_lines) if fields.closes_in(held_lines[index])}
+    rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
+    # `epc pr body` writes its sections alone; the rest of the description takes gh.
+    reworded = (
+        f"run `epc pr body {item} --file <sections>`, or for text outside its sections "
+        f"`gh pr edit {pull.number} -R {pull.repo} --body-file <file>`"
+    )
+    for place, text, fix in (
+        ("title", pull.title.removeprefix(provider.DRAFT_PREFIX), title),
+        ("description", rest, reworded),
+    ):
+        if words := closing_words(text):
+            named = ", ".join(f'"{word}"' for word in words)
+            out.append(
+                f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
+            )
     # A header that fails the strict form holds its `!` all the same.
     held = commit_message.LOOSE_HEADER.fullmatch(header)
     if not (held and held["breaking"]) and (found := breaking_commits(session, ws, pull, primary)):

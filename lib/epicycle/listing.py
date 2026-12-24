@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import layout
 from . import sync
+from . import tracking
 from . import worktree
 from .git import Failure
 from .git import branch_config
@@ -16,8 +17,6 @@ from .git import git
 from .git import task_branch
 from .layout import folder_task
 
-# FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
-FIELD, ENTRY = "\x00", "\x02"
 TROUBLE = "checkouts in trouble"
 
 
@@ -32,23 +31,11 @@ def base_ref(primary: Path, repo: str, branch: str) -> tuple[str, str]:
     return name, ref
 
 
-def last_task(primary: Path, base: str, branch: str) -> tuple[str, str] | None:
+def last_task(primary: Path, repo: str, base: str, branch: str) -> tuple[str, str] | None:
     """Returns (task, summary) of the newest task commit, or None.
     Skips the commits of a merged branch."""
-    log = git(
-        "log",
-        "--first-parent",
-        "--no-show-signature",
-        "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
-        f"{base}..refs/heads/{branch}",
-        cwd=primary,
-    )
-    for entry in log.split(ENTRY):
-        tasks, _, summary = entry.strip("\n").partition(FIELD)
-        task = next(filter(None, (layout.task(task.strip()) for task in tasks.split(","))), None)
-        if task:
-            return task, summary
-    return None
+    log = tracking.task_log(primary, repo, "--first-parent", f"{base}..refs/heads/{branch}")
+    return next(((tasks[0], summary) for _, _, tasks, summary in log if tasks), None)
 
 
 def ahead(primary: Path, base: str, rev: str | None) -> int:
@@ -58,7 +45,7 @@ def ahead(primary: Path, base: str, rev: str | None) -> int:
 def feature_fields(primary: Path, repo: str, branch: str) -> list[str]:
     try:
         name, ref = base_ref(primary, repo, branch)
-        found = last_task(primary, ref, branch)
+        found = last_task(primary, repo, ref, branch)
         newest = f"task {found[0]}: {found[1]}" if found else "no task finished"
         return [newest, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
     except Failure as error:

@@ -275,18 +275,6 @@ HOOK_CASES = [
         MESSAGE,
     ),
     HookCase(
-        "commit-msg refuses a Task trailer outside the form, naming the form",
-        ON_FEATURE,
-        ["commit", "-q", "--allow-empty", "-m", "feat: add a thing", "-m", "Task: 54.1"],
-        f"{MESSAGE}: the `Task:` trailer `54.1` names no task; write `Task",
-    ),
-    HookCase(
-        "commit-msg takes a Task trailer naming a task",
-        ON_FEATURE,
-        ["commit", "-q", "--allow-empty", "-m", "feat: add a thing", "-m", "Task: my-lib#54.1"],
-        None,
-    ),
-    HookCase(
         "pre-push refuses an update of the remote's default branch named by its remote HEAD",
         TRUNK_AHEAD,
         ["push", "-q", "origin", "trunk"],

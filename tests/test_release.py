@@ -152,7 +152,7 @@ class ReleaseTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/blocks", cwd=self.repo)
         self.commit(
             "feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
-            "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nTask: repo#1.1\n"
+            "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nTask: #1.1\n"
         )
         git("switch", "-q", "main", cwd=self.repo)
         git(

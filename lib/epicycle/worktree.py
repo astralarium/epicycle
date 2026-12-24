@@ -2460,7 +2460,7 @@ def task_commit(
     ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
 ) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
-    past the branch it merges into and its base (holding_refs), holding the trailer Task: <task>,
+    past the branch it merges into and its base (holding_refs), holding task's Task: trailer,
     a squash-merged PR's commits left out; unread merged PRs refuse, naming rerun.
     Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
     (same_change): this workspace's task commit whose local move failed.
@@ -2515,7 +2515,7 @@ def squash_task(
     feature: str,
     opening: tracking.Opening | None = None,
 ) -> int:
-    """Commits task on its feature branch as one commit with the trailer Task: <task>.
+    """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
     Refuses a feature another bot owns (check_owner).
     Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
@@ -2535,7 +2535,7 @@ def squash_task(
         tracking.SECTIONS if opening else None,
         opening.given if opening else None,
     )
-    paragraphs = [message, f"Task: {task}"]
+    paragraphs = [message, f"Task: {task.name}"]
     errors = (
         commit_message.check("\n\n".join(paragraphs))
         if (checkout / layout.CONFIG).is_file()

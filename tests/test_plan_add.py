@@ -886,7 +886,7 @@ class PlanAddPullTest(HostCase):
 
     def finished_patch(self, **fields: Any) -> str:
         """Returns the task commit."""
-        commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
+        commit = self.commit(self.feature, "fix: y\n\nTask: #0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(commit, **fields)
         return commit[:12]
@@ -1317,8 +1317,8 @@ class PlanAddPullTest(HostCase):
         )
 
     def test_epc_plan_add_pr_checks_the_task_at_the_newest_of_two_commits(self) -> None:
-        self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
-        newest = self.commit(self.feature, "fix: y again\n\nTask: repo#0.1", name="again.txt")
+        self.commit(self.feature, "fix: y\n\nTask: #0.1")
+        newest = self.commit(self.feature, "fix: y again\n\nTask: #0.1", name="again.txt")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(newest)
         self.add()

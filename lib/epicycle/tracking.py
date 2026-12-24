@@ -1058,6 +1058,31 @@ def ahead(primary: Path, base: str, ref: str) -> bool:
     return git("rev-list", "-1", ref, "--not", base, cwd=primary) != ""
 
 
+def task_log(
+    primary: Path, repo: str, *args: str, env: dict[str, str] | None = None
+) -> list[tuple[str, list[str], list[layout.Task], str]]:
+    """The commits of repo that git log lists for args, each (commit, parents, tasks, subject).
+    tasks: those its Task: trailers name."""
+    log = git(
+        "log",
+        "--no-show-signature",
+        "--format=%H%x00%P%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+        *args,
+        cwd=primary,
+        env=env,
+    )
+    out = []
+    for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
+        commit, parents, trailers, subject = entry.split("\x00", 3)
+        tasks = [
+            layout.Task(f"{repo}{name}")
+            for value in trailers.split(",")
+            if re.fullmatch(fields.NAME, name := value.strip())
+        ]
+        out.append((commit, parents.split(), tasks, subject))
+    return out
+
+
 def task_commits(
     ws: layout.Workspace,
     repo: str,
@@ -1078,28 +1103,13 @@ def task_commits(
     bases = [base] if isinstance(base, str) else base
 
     def read(env: dict[str, str]) -> list[tuple[layout.Task, str, str]]:
-        log = git(
-            "log",
-            "--reverse",
-            "--first-parent",
-            "--no-show-signature",
-            "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
-            tip,
-            "--not",
-            *bases,
-            cwd=primary,
-            env=env,
-        )
-        out = []
-        for entry in log.split("\x02"):
-            commit, _, rest = entry.strip("\n").partition("\x00")
-            tasks, _, subject = rest.partition("\x00")
-            out += [
-                (named, commit, summary(subject))
-                for found in tasks.split(",")
-                if (named := layout.task(found.strip())) and task in (None, named)
-            ]
-        return out
+        log = task_log(primary, repo, "--reverse", "--first-parent", tip, "--not", *bases, env=env)
+        return [
+            (named, commit, summary(subject))
+            for commit, _, tasks, subject in log
+            for named in tasks
+            if task in (None, named)
+        ]
 
     found = read({})
     # Read where they could take a commit out: patches share their task's name, other tasks do not.
@@ -1278,11 +1288,6 @@ def check_features(
     return list(dict.fromkeys(failed))
 
 
-def of_repo(task: str, repo: str) -> bool:
-    found = layout.task(task)
-    return found is not None and found.repo == repo
-
-
 def skipped(issue: provider.Details, task: layout.Task, repo: str | None = None) -> str:
     """repo: the repo of the open task folder, which adds the fix."""
     line = f"{issue.reference}: no line for the task {task}, which names issue #{task.number}"
@@ -1351,7 +1356,6 @@ def check_feature(
         squashed = [
             (task, commit)
             for task, commit, _ in (task_commits(ws, repo, ref, branch) if local else [])
-            if of_repo(task, repo)
         ]
     except (provider.HostError, Failure) as error:
         return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
@@ -1399,9 +1403,7 @@ def check_patch_branch(
     try:
         ref = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
         held = set(tasks) | {
-            task
-            for task, _, _ in (task_commits(ws, repo, ref, branch) if local else [])
-            if of_repo(task, repo)
+            task for task, _, _ in (task_commits(ws, repo, ref, branch) if local else [])
         }
         if not held and not (local and ahead(primary, ref, f"refs/heads/{branch}")):
             return []
@@ -1480,11 +1482,7 @@ def missing_pull(
             issue is not None and any(membership.belongs(session, pull, issue) for pull in pulls)
         ):
             return [], None
-        tasks = [
-            task
-            for task, _, _ in task_commits(ws, repo, base, branch, head=ref)
-            if of_repo(task, repo)
-        ]
+        tasks = [task for task, _, _ in task_commits(ws, repo, base, branch, head=ref)]
     except (provider.HostError, Failure) as error:
         return [f"the PRs of {branch} in {own} went unread: {error}; run `epc sync` again"], None
     held = next(

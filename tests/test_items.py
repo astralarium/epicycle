@@ -2852,6 +2852,27 @@ class ReadyRecordsTest(ReviewCase):
             self.assertIn(part, refused)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
+        self.managed()
+        closes = "- Closes #12\n- Closes #14\n\n## Delivers\n\n"
+        self.titled(
+            "feat: a thing, fixes #3",
+            f"{closes}- It fixes #2.1.\n- It resolves owner/repo#2.\n- Closes #3\n",
+        )
+        self.round()
+        self.checked()
+        refused = self.ready_refused()
+        for part in (
+            '"fixes #3"',
+            "`gh pr edit 13 -R owner/repo --title <title>`",
+            '"fixes #2.1", "resolves owner/repo#2", "Closes #3"',
+            "`epc pr body 13 --file <sections>`",
+            "`gh pr edit 13 -R owner/repo --body-file <file>`",
+        ):
+            self.assertIn(part, refused)
+        self.titled("feat: a thing", f"{closes}- It follows #2.1.\n")
+        self.ready()
+
     def breaking(self, task: str) -> str:
         """Commits a breaking change of task on the feature; returns its short hash."""
         message = f"feat!: change of {task}\n\nBREAKING CHANGE: gone.\n\nTask: {task}"
@@ -2862,12 +2883,12 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.managed()
         self.titled("feat: child")
-        parent = self.breaking("repo#7.1")
-        own = self.breaking("repo#12.2")
+        parent = self.breaking("#7.1")
+        own = self.breaking("#12.2")
         self.round()
         self.checked()
         refused = self.ready_refused()
-        for part in (f"{own} `feat!: change of repo#12.2`", "--title 'feat!: child'`"):
+        for part in (f"{own} `feat!: change of #12.2`", "--title 'feat!: child'`"):
             self.assertIn(part, refused)
         self.assertNotIn(parent, refused)
 
@@ -2876,7 +2897,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.managed()
         self.titled("feat(a b)!: child")
-        own = self.breaking("repo#12.2")
+        own = self.breaking("#12.2")
         self.round()
         self.checked()
         refused = self.ready_refused()
@@ -2888,7 +2909,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.managed()
         self.titled("feat: child")
-        self.breaking("repo#7.1")
+        self.breaking("#7.1")
         self.round()
         self.checked()
         self.ready()
