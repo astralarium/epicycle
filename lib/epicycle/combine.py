@@ -48,7 +48,10 @@ def common_dir(folder: Path) -> Path | None:
 def find_clone(path: Path) -> Clone:
     common = common_dir(path) if path.is_dir() else None
     if common is None:
-        raise Failure(f"{path} holds no git clone; run `epc repo combine <folder of a clone>`")
+        raise Failure(
+            f"{path} holds no git clone; run `epc repo combine <folder of a clone>`, or for a fork "
+            "or an upstream without one, `epc repo add --fork <upstream URL>`"
+        )
     if is_bare(common):
         return Clone(common, common)
     # A submodule's git dir names its checkout.
@@ -308,15 +311,6 @@ def list_url(ws: layout.Workspace, repo: str, clone: Clone, name: str, flag: str
     new = {name: url}
     if name == "origin":
         new = {config.UPSTREAM: old, **new}
-        for other in ws.repos:
-            if other != repo and workspace.same_repo(
-                url, config.origin(ws.repos[other]), clone.top
-            ):
-                raise Failure(
-                    f"{url} is the origin of {other}; "
-                    f"{leaving(ws, other, f' --repo {repo}')}, then run "
-                    f"`{again} --remote origin`"
-                )
     # A name the change takes is free, or holds the URL it gets; a disk folding case
     # holds one of two names that differ in case.
     held = {
@@ -329,11 +323,6 @@ def list_url(ws: layout.Workspace, repo: str, clone: Clone, name: str, flag: str
         if taken != "origin" and (found != taken or not workspace.same_repo(to, there, clone.top)):
             raise Failure(f"{repo} holds {found} as {there}; run `{again} --remote <another name>`")
     workspace.set_remote(ws, repo, new, f"{again} --remote {shlex.quote(name)}")
-    if name == "origin":
-        print(
-            f"epc: origin of {repo} is now {url}, where pushes go too, and {old} is upstream; "
-            "open issues and PRs stay on the upstream, and epc reads those of origin"
-        )
     return True
 
 

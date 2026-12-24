@@ -42,6 +42,7 @@ A rerun keeps them."""
 CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
 --fork makes the user's fork where none exists,
+gives a listed upstream or fork both remotes,
 waits up to five minutes for GitHub to serve each fork, then turns its issues on,
 all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
