@@ -1617,10 +1617,15 @@ sys.exit(answer["status"])
     def join_team(self, org: str, slug: str, login: str) -> Reply:
         held = f"/orgs/{org}/teams/{slug}/members"
         membership = f"/orgs/{org}/teams/{slug}/memberships/{login}"
-        self.answers[held].append(user(login))
+        self.answers[held].append({**user(login), "inherited": False})
         self.answers[membership] = {"role": "member", "state": "active"}
         self.server.deletes[membership] = partial(self.leave_team, held, login, membership)
         return 200, self.answers[membership]
+
+    def child_member(self, org: str, slug: str, login: str) -> None:
+        """A member of a child team, whom GitHub lists for the parent too."""
+        held = self.answers[f"/orgs/{org}/teams/{slug}/members"]
+        held.append({**user(login), "inherited": True})
 
     def team_repo(self, repo: str, slug: str, role: str | None) -> None:
         """The role of the team on repo, which a PUT sets."""
@@ -1633,12 +1638,12 @@ sys.exit(answer["status"])
 
     def create_team(self, org: str, data: Json) -> Reply:
         """POST /orgs/<org>/teams: the team holds the login, has no role on any repo,
-        and takes each member of org."""
+        and takes each member of org. Its slug holds ASCII alone."""
         teams = self.answers[f"/orgs/{org}/teams"]
-        slug = data["name"].lower().replace(" ", "-")
+        number = 1 + max((team["id"] for team in teams), default=0)
+        slug = re.sub(r"[^a-z0-9_]+", "-", data["name"].lower()).strip("-") or f"team-{number}"
         if any(team["slug"] == slug for team in teams):
             return 422, {"message": "Validation Failed"}
-        number = 1 + max((team["id"] for team in teams), default=0)
         team = self.add_team(org, number, slug, data["name"], [self.login])
         for path in list(self.answers):
             found = re.fullmatch(rf"/repos/({org}/[^/]+)", path)
@@ -1937,6 +1942,13 @@ sys.exit(answer["status"])
         }
 
     def set_role(self, repo: str, login: str, role: str) -> Reply:
+        """422 for a role below the base permission of an organization login is a member of."""
+        org = repo.split("/")[0]
+        base = self.answers.get(f"/orgs/{org}", {}).get("default_repository_permission", "none")
+        roles = ("none", "read", "triage", "write", "maintain", "admin")
+        member = f"/orgs/{org}/memberships/{login}" in self.answers
+        if member and roles.index(role) < roles.index(base):
+            return 422, {"message": f"Cannot assign {login} permission of {role}"}
         self.permission(repo, login, role)
         return 204, None
 

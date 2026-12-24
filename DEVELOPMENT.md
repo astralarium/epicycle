@@ -271,7 +271,7 @@ A `pull_request` rule of a ruleset the repository admin role bypasses,
 as `agent limits` is, counts for none of them.
 Reading the merge methods, the branch protection, a ruleset's bypass list,
 the Actions secrets and the Actions approvals takes a token with admin access,
-and reading an organization's settings takes an owner's token.
+and reading an organization's settings takes an owner's token with the scope `admin:org`.
 
 Doctor names each repo-level Actions secret
 and each secret of an environment deploying from any branch,
@@ -284,7 +284,7 @@ On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
-| A listed account has the role Write, and owns no organization | an admin bypasses `agent limits`; with less than Write the account cannot push |
+| A listed account has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits`; with less than Write the account cannot push |
 | On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
 | That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
 | Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
@@ -292,6 +292,9 @@ On a repo holding `epicycle.json` that is no fork, the kit also expects:
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
+On each repo of an organization it judges the accounts that any of the workspace's repos there lists;
+one that the repo itself leaves out gives a line only where it can write.
+A repo has the name and the owner of the host's answer, whatever its origin says.
 
 A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.
@@ -309,22 +312,34 @@ and deletes the unused version folders, as `epc sync` does, then changes the hos
   members creating no repos, and a listed account from owner to member.
 - Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
   the first table's settings, the required team's role up to Write,
-  and a listed account's role down from Admin or Maintain to Write.
+  and a listed account's role down to Write from Admin, Maintain or a custom role that can write.
   Where you named a team, its approval of every file joins `agent limits`,
   once the team has Write, holds a person and no agent account.
-  Where a repo still needs a team, the team, its role and its approval are one step for you.
+  Where the team cannot approve, a line says why.
   An `agent limits` that is off, misses the default branch, asks other approval settings
-  or lets more than admins bypass it stays as it is, with that step.
+  or lets more than admins bypass it takes the team once these changes correct it.
+  Where another ruleset gives the approval they leave it as it is,
+  and doctor's line says what to do first.
   It creates or updates the repo's rulesets `default branch rules`,
   `required checks` and `agent limits`, and turns the Actions approvals off.
+
+Each change is read again after its write: `applied` where the setting is then right,
+`refused` where it is not, and `unread since the change` where it does not read,
+which leaves the exit status as it is.
+While the `accounts` of one of an organization's repos do not read,
+as with a missing primary checkout or an invalid `epicycle.json`,
+no team there gets a role or an approval, and doctor's line names the file to correct.
 
 `--yes` applies the repos' changes unasked and changes no organization.
 The user runs it in a terminal;
 in an agent session, and without a terminal or `--yes`, it changes nothing on the host.
 It never lowers or removes the login running it.
-For a change of a role, team or organization that the host refuses or does not take,
-and for such a setting it leaves unread, it prints the step for the user.
-It ends with doctor's report.
+
+Before it writes, it reads and judges the setting anew, and makes only a change that is still due.
+Then it judges again and prints the change as `applied`,
+`refused` with the host's reason, or `not applied`.
+It ends with doctor's report, whose lines are the steps left to the user,
+each with its value and its page.
 
 ## Tests
 
