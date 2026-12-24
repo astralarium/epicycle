@@ -10,6 +10,7 @@ import shlex
 import sys
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -100,13 +101,13 @@ class Review:
 
 
 def flags(kind: str, rounds: Sequence[dict[str, Any]] = ()) -> str:
-    """The reviewer-output flags of a task, feature or epic review round, one per size.
+    """The flags of a task, feature or epic review round: --commit, then an output per size.
     Once rounds exist, the flag is round 1's recorded size where SIZES holds it,
     else the kind's strongest size."""
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
     if rounds:
         sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
-    return " ".join(f"--{size} <file>" for size in sizes)
+    return " ".join(["--commit <sha>", *(f"--{size} <file>" for size in sizes)])
 
 
 def short(commit: str) -> str:
@@ -967,8 +968,10 @@ def record(
     cwd: str | Path | None = None,
     out: TextIO = sys.stdout,
     check_file: str | Path | None = None,
+    commits: Sequence[str] = (),
 ) -> int:
-    """Records a review round of item from the reviewer outputs, each (size, path);
+    """Records a review round of item from the reviewer outputs, each (size, path),
+    on commits, the commit its reviewers read in each repo;
     with round_number, the rulings of files on that round;
     with check_file, a tool's check round, holding no finding."""
     cwd = Path(cwd or Path.cwd())
@@ -977,22 +980,23 @@ def record(
         if outputs or files or round_number is not None:
             raise Failure(
                 "--check takes no reviewer output, --file or --round: "
-                "run `epc review record <task> --check <file>`"
+                "run `epc review record <task> --commit <sha> --check <file>`"
             )
         if not TASK.fullmatch(item):
             raise Failure(
-                f"--check records on a task: run `epc review record <task> --check <file>`; "
-                f"{item} is no task"
+                "--check records on a task: run "
+                f"`epc review record <task> --commit <sha> --check <file>`; {item} is no task"
             )
-    if round_number is not None and (outputs or not files):
+    if round_number is not None and (outputs or commits or not files):
         raise Failure(
             f"--round takes only the rulings: run `epc review record {item} --round {round_number} "
             "--file <rulings>`"
         )
-    if round_number is None and check_file is None and (files or not outputs):
+    if round_number is None and (not commits or (check_file is None and (files or not outputs))):
         raise Failure(
-            f"a round takes each reviewer's output: run `epc review record {item} "
-            + item_flags(ws, item, cwd)
+            "a round takes the commit reviewed and its result: "
+            f"run `epc review record {item} "
+            + ("--commit <sha> --check <file>" if check_file else item_flags(ws, item, cwd))
             + "`"
             + ("; --file takes rulings with --round <n>" if files else "")
         )
@@ -1004,6 +1008,7 @@ def record(
             item,
             *([branch] if branch else []),
             *(["--round", str(round_number)] if round_number is not None else []),
+            *[arg for commit in commits for arg in ("--commit", commit)],
             *[arg for size, path in outputs for arg in (f"--{size}", str(path))],
             *(["--check", str(check_file)] if check_file is not None else []),
             *[arg for path in files for arg in ("--file", str(path))],
@@ -1018,12 +1023,45 @@ def record(
     )
     try:
         review = located(ws, item, branch, cwd, ranged=ruled is None, again=again)
+        if ruled is None:
+            review.spans = ending(review, commits)
         with locked(review):
             return recorded(
                 ws, review, outputs, files, found, ruled, round_number, out, again, ran, check_file
             )
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
+
+
+def ending(review: Review, commits: Sequence[str]) -> list[Span]:
+    """review's spans, each ending at the one of commits its repo holds.
+    Refuses a span without exactly one, a commit of no span, a value other than a sha,
+    and a commit outside the span's range or at its start."""
+    out, left = [], list(commits)
+    for span in review.spans:
+        held = [sha for sha in left if has_ref(span.primary, f"{sha}^{{commit}}")]
+        if len(held) != 1:
+            break
+        left.remove(held[0])
+        commit = rev(span.primary, held[0])
+        if (
+            not commit.startswith(held[0])
+            or not worktree.is_ancestor(span.primary, commit, span.head)
+            or worktree.is_ancestor(span.primary, commit, span.start)
+        ):
+            break
+        # A base merged since the review moves the start past the commit.
+        start = git("merge-base", span.start, commit, cwd=span.primary)
+        out.append(replace(span, start=start, head=commit))
+    if len(out) < len(review.spans) or left:
+        held = ", ".join(
+            f"{span.repo} {short(span.start)}..{short(span.head)}" for span in review.spans
+        )
+        raise Failure(
+            f"the {review.label} takes one --commit in each of {held}, past the start, not "
+            f"{', '.join(commits)}; name the sha the reviewers read"
+        )
+    return out
 
 
 def recorded(
@@ -1080,15 +1118,8 @@ def recorded(
         {"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans
     ]
     moved = [span for span in spans if span["from"] != span["to"]]
-    if rounds and not moved:
-        if any(heads.get(span.repo.lower()) != span.head for span in review.spans):
-            starts = ", ".join(short(span.head) for span in review.spans)
-            raise Failure(
-                f"the {review.label} holds no commit past its start, {starts}, and round {len(rounds)} "
-                "reviewed commits off its branch; commit the work first"
-            )
-        if unchanged(review, rounds, texts, found, out, ran):
-            return 0
+    if rounds and not moved and unchanged(review, rounds, texts, found, out, ran):
+        return 0
     held = {
         "ranges": moved or spans,
         **(
@@ -1328,9 +1359,18 @@ def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
 
-def finished_task(ws: layout.Workspace, pull: provider.Details, task: str) -> str | None:
-    """Why the finished task of pull's feature fails the gate of epc pr ready:
-    its task review is unrecorded or its last round holds a defect ruled outside PASSING;
+def finished_task(
+    ws: layout.Workspace,
+    pull: provider.Details,
+    task: str,
+    primary: Path,
+    commit: str,
+    parent: str,
+) -> str | None:
+    """Why the finished task of pull's feature, committed as commit on parent in primary,
+    fails the gate of epc pr ready:
+    its task review is unrecorded, its last round holds a defect ruled outside PASSING,
+    or that round holds no finding and commit makes another change than it read;
     the reason names the fix.
     None where it passes."""
     if layout.task_issue(task) == 0:
@@ -1347,7 +1387,16 @@ def finished_task(ws: layout.Workspace, pull: provider.Details, task: str) -> st
         return f"{task}, its task review unrecorded"
     left = defects_left(rounds)
     if not left:
-        return None
+        read = last_heads(rounds).get(pull.repo.lower())
+        # Findings take fixes past the commit read; git prunes it once the task branch goes.
+        if (
+            rounds[-1]["findings"]
+            or not read
+            or not has_ref(primary, f"{read}^{{commit}}")
+            or clean_merge(primary, commit, [parent, read])
+        ):
+            return None
+        return f"{task}, changed past {short(read)}, which its task review read without findings"
     fix = ruling_fix(task, len(rounds))
     return (
         f"{task}, its task review's round {len(rounds)} holding defects {left_words(left)}, or {fix}"
@@ -1385,7 +1434,7 @@ def unreviewed(
             elif not clean_merge(primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
-            why = finished_task(ws, pull, named[0])
+            why = finished_task(ws, pull, named[0], primary, commit, parents[0])
             if why:
                 out.append(f"{short(commit)} ({why})")
         else:

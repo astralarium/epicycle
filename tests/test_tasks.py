@@ -1954,7 +1954,10 @@ class TaskViewTest(TaskStartCase):
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
-        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        read = self.head("task/feat/x/repo-12.2")
+        self.epc(
+            "review", "record", "repo#12.2", "--commit", read, "--md", self.file("f", FINDINGS)
+        )
         self.epc(
             "review",
             "record",
@@ -2035,7 +2038,10 @@ class TaskViewTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
-        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        read = self.head("task/feat/x/repo-12.2")
+        self.epc(
+            "review", "record", "repo#12.2", "--commit", read, "--md", self.file("f", FINDINGS)
+        )
         self.assertEqual(len(self.host.answers[f"/repos/{REPO}/issues/12/comments"]), 1)
         lines = self.view("repo#12.2")
         at = lines.index("task review: 1 round recorded")

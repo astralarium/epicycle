@@ -89,14 +89,16 @@ and run the tests it touches.
 2. **Check.** Run any check that `epc task finish` does not run.
    Give the implementer a failure word for word.
 3. **Review.** Brief a fresh reviewer.
-   Record its output: `epc review record <task> --md <output>`.
+   Record its output: `epc review record <task> --commit <sha> --md <output>`.
+   `<sha>` is the end of the range the reviewers were briefed with.
    If the task's Verified by is `check: <command>`, run the command instead of a review
-   and record it: `epc review record <task> --check <file>`.
+   and record it: `epc review record <task> --commit <sha> --check <file>`.
    If it is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
    Record a ruling for each defect and each suggestion you take:
    `epc review record <task> --round <n> --file <rulings>`.
 5. **Finish.** Run `epc task finish <task> -m <message>`.
+   After a review without findings, a further commit takes another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
 A fix brief lists the findings by ID.
@@ -166,7 +168,8 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    If the docs do not fit, move the Decision to the epic: `epc issue decide`.
 2. Run `epc worktree check <branch>`.
 3. Run the feature review over `<base>..<branch>`: two reviewers, in parallel.
-   Record both outputs, each under its size: `epc review record <pr> --lg <output> --md <output>`.
+   Record both outputs, each under its size:
+   `epc review record <pr> --commit <sha> --lg <output> --md <output>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc worktree check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
@@ -185,7 +188,7 @@ If merges brought conflicts since the last review, one resolution review covers 
 
 When the epic's last feature has merged, `epc epic refresh` says that the epic is closed.
 The lead then runs the epic review, before any release: one round, and one fix review.
-Record it: `epc review record <epic> --xl <output> --lg <output>`.
+Record it: `epc review record <epic> --commit <sha> --xl <output> --lg <output>`.
 Its defects become patches or features.
 
 ## User items
