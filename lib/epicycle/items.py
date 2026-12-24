@@ -15,9 +15,11 @@ from epicycle import config
 from epicycle import fields
 from epicycle import layout
 from epicycle import provider
-from epicycle.git import Failure as GitFailure
+from epicycle.git import Failure as WorkspaceRefusal
 from epicycle.git import git
+from epicycle.git import has_commit
 from epicycle.git import has_ref
+from epicycle.git import is_ancestor
 from epicycle.git import merge_tree
 
 if TYPE_CHECKING:
@@ -31,7 +33,7 @@ WAITS = "- Ready once #{} merges"
 WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
 
 
-class Failure(GitFailure):
+class Failure(WorkspaceRefusal):
     """A refusal or host failure; the command exits 1."""
 
 
@@ -390,7 +392,7 @@ def decision_holder(session: provider.Session, details: provider.Details) -> pro
             or tracking.Issues(session, [details.repo]).feature(details.head, details.repo)
             or details
         )
-    except GitFailure as error:
+    except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
 
 
@@ -820,10 +822,6 @@ def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
     return layout.path(*held) if held else None
 
 
-def has_commit(primary: Path, ref: str) -> bool:
-    return has_ref(primary, f"{ref}^{{commit}}")
-
-
 def conflict_gates(
     session: provider.Session, pull: provider.Details, cwd: str | Path, judged: bool
 ) -> list[str]:
@@ -889,7 +887,7 @@ def holders(
         return stacked or bool(commits(one) & commits(other, own=True))
 
     def descends(one: provider.Details, other: provider.Details) -> bool:
-        return one.sha != other.sha and worktree.is_ancestor(primary, other.sha, one.sha)
+        return one.sha != other.sha and is_ancestor(primary, other.sha, one.sha)
 
     def waits_for(other: provider.Details) -> bool:
         if not holds(pull, other):
@@ -1061,7 +1059,7 @@ def ready(
 
             try:
                 git("fetch", "-q", "origin", cwd=layout.path(*held_in))
-            except GitFailure as error:
+            except WorkspaceRefusal as error:
                 raise Failure(
                     f"{details.reference} stays as it is: {' '.join(str(error).split())}; "
                     f"run `{again}` again once origin answers"
@@ -1167,7 +1165,7 @@ def in_review(session: provider.Session, pull: provider.Details) -> None:
         found = feature_of(session, pull)
         if found is not None:
             session.advance(found, "In review")
-    except (provider.HostError, GitFailure):
+    except (provider.HostError, WorkspaceRefusal):
         pass
 
 

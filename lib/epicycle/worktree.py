@@ -33,7 +33,6 @@ from . import commit_message
 from . import config
 from . import environment
 from . import fields
-from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -46,8 +45,11 @@ from .config import BASE_KEY
 from .git import Failure
 from .git import branch_config
 from .git import default_base
+from .git import default_branch
 from .git import git
+from .git import has_commit
 from .git import has_ref
+from .git import is_ancestor
 from .git import same_files
 from .git import stale_base
 from .git import steps_clean
@@ -122,21 +124,9 @@ def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
         )
     if len(held) == 1:
         return name, held[0]
-    if name == hooks.default_branch("origin", cwd=primary) or is_ancestor(primary, local, remote):
+    if name == default_branch("origin", cwd=primary) or is_ancestor(primary, local, remote):
         return name, remote
     return name, local
-
-
-def is_ancestor(primary: str | Path, older: str, newer: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", older, newer],
-            cwd=primary,
-            capture_output=True,
-            env=config.project_env(),
-        ).returncode
-        == 0
-    )
 
 
 def held_configs(ws: layout.Workspace, branch: str, key: str) -> Iterator[tuple[Path, str]]:
@@ -356,7 +346,7 @@ def upstream_start(ws: layout.Workspace, repo: str) -> str:
             f"{repo}; run `epc sync`"
         )
     git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    found = hooks.default_branch(config.UPSTREAM, cwd=primary)
+    found = default_branch(config.UPSTREAM, cwd=primary)
     if not found:
         raise Failure(
             f"cannot read the default branch of the upstream of {primary}; run "
@@ -506,7 +496,7 @@ def feature_plan(
     if (
         config.upstream(ws.repos[repo]) is not None
         and found[1] == f"refs/remotes/origin/{found[0]}"
-        and found[0] == hooks.default_branch("origin", cwd=primary)
+        and found[0] == default_branch("origin", cwd=primary)
     ):
         start_ref = upstream_start(ws, repo)
         source = start_ref[len("refs/remotes/") :]
@@ -1253,7 +1243,7 @@ def check_past(
     primary: Path, target: Path, branch: str, revs: list[str], pull: provider.Details
 ) -> None:
     """Refuses revs holding commits past the head of pull, or where primary lacks that head."""
-    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not has_commit(primary, pull.sha):
         raise Failure(
             f"{pull.reference}, the PR of {branch} closed unmerged, has its head {pull.sha[:12]} outside "
             f"{primary}; run `git -C {shlex.quote(str(primary))} fetch origin pull/{pull.number}/head`"
@@ -2870,7 +2860,7 @@ DAY = 86400
 
 def squash_parent(primary: Path, squash: str, held: Sequence[str]) -> str | None:
     """The parent of the commit squash, where it has one and a ref of held holds it."""
-    if not has_ref(primary, f"{squash}^{{commit}}"):
+    if not has_commit(primary, squash):
         return None
     parents = git("rev-list", "--parents", "-n", "1", squash, cwd=primary).split()[1:]
     if len(parents) == 1 and any(is_ancestor(primary, squash, ref) for ref in held):
@@ -2890,11 +2880,11 @@ def counted_squashes(
     or where the primary never fetched the default branch. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
     host, own = tracking.served(ws, repo)
-    held = [side for side in sides if has_ref(primary, f"{side}^{{commit}}")]
+    held = [side for side in sides if has_commit(primary, side)]
     if host is None or not held or not has_origin(primary):
         return []
     session = provider.session_of(host)
-    default = hooks.default_branch("origin", cwd=primary) or session.default_branch(own)
+    default = default_branch("origin", cwd=primary) or session.default_branch(own)
     ref = f"refs/remotes/origin/{default}"
     if not has_ref(primary, ref):
         return []
@@ -2912,11 +2902,7 @@ def counted_squashes(
         parent = squash != pull.sha and squash_parent(primary, squash, held)
         if parent:
             found.append((pull, parent))
-    missing = [
-        f"pull/{pull.number}/head"
-        for pull, _ in found
-        if not has_ref(primary, f"{pull.sha}^{{commit}}")
-    ]
+    missing = [f"pull/{pull.number}/head" for pull, _ in found if not has_commit(primary, pull.sha)]
     if missing:
         git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
     squashes = []
@@ -2981,7 +2967,7 @@ def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> 
     each of a PR whose commits the head holds. None where the primary lacks the head or base.
     Raises HostError and Failure."""
     primary, base = layout.path(ws, repo), f"refs/remotes/origin/{pull.base}"
-    if not (has_ref(primary, f"{pull.sha}^{{commit}}") and has_ref(primary, base)):
+    if not (has_commit(primary, pull.sha) and has_ref(primary, base)):
         return []
     return [
         squash

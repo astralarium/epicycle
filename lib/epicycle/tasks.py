@@ -25,6 +25,7 @@ from .git import Failure
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import is_ancestor
 from .git import task_branch
 from .items import Edit
 from .worktree import chosen_repos
@@ -643,7 +644,7 @@ def hold_waits(
                     "again once the host answers"
                 ) from None
         commit = commit_of(primary, commit or line.status)
-        if commit is not None and not worktree.is_ancestor(primary, commit, feature):
+        if commit is not None and not is_ancestor(primary, commit, feature):
             lacking.append((named, commit))
     if not lacking:
         return
@@ -651,9 +652,7 @@ def hold_waits(
     held, lowest = [], -1
     for named, commit in lacking:
         holders = [
-            index
-            for index, (_, ref) in enumerate(stack)
-            if worktree.is_ancestor(primary, commit, ref)
+            index for index, (_, ref) in enumerate(stack) if is_ancestor(primary, commit, ref)
         ]
         if holders:
             held.append(named)

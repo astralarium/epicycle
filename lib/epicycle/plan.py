@@ -25,6 +25,7 @@ from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
 from epicycle.git import git
+from epicycle.git import has_commit
 from epicycle.git import has_ref
 from epicycle.git import task_branch
 from epicycle.membership import key
@@ -652,9 +653,9 @@ def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: 
     Returns twelve hex digits.
     rerun: the command to run again once origin holds the head."""
     primary, task = layout.path(ws, name), tracking.patch_task(name)
-    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not has_commit(primary, pull.sha):
         git("fetch", "-q", "origin", cwd=primary)
-    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not has_commit(primary, pull.sha):
         raise items.Failure(
             f"{pull.reference}: its head {pull.sha[:12]} is missing from origin of {name}; "
             f"run `{shlex.join(rerun)}` again once origin holds that commit"

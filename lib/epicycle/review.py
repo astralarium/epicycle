@@ -28,11 +28,13 @@ from . import provider
 from . import tasks
 from . import tracking
 from . import worktree
-from .git import Failure as GitFailure
+from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
 from .git import git
+from .git import has_commit
 from .git import has_ref
+from .git import is_ancestor
 from .git import merge_tree
 from .git import same_files
 from .git import task_branch
@@ -608,8 +610,8 @@ def epic_spans(
         name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
-            present = pull.sha and has_ref(primary, f"{pull.sha}^{{commit}}")
-            reached = present and worktree.is_ancestor(primary, pull.sha, ref)
+            present = pull.sha and has_commit(primary, pull.sha)
+            reached = present and is_ancestor(primary, pull.sha, ref)
             squash = pull.merge_commit_sha
             if reached or not worktree.squash_parent(primary, squash, [ref]):
                 squash = None
@@ -785,7 +787,7 @@ def last_heads(rounds: Sequence[dict[str, Any]]) -> dict[str, str]:
 def reached(primary: Path, reviewed: str | None, head: str) -> str | None:
     """reviewed, the head of a recorded range, where head holds it in the repo of primary;
     else None, as for a task from another workspace."""
-    return reviewed if reviewed and worktree.is_ancestor(primary, reviewed, head) else None
+    return reviewed if reviewed and is_ancestor(primary, reviewed, head) else None
 
 
 def since(span: Span, heads: dict[str, str]) -> str:
@@ -880,8 +882,8 @@ def ending(review: Review, commits: Sequence[str]) -> list[Span]:
         commit = rev(span.primary, held[0])
         if (
             not commit.startswith(held[0])
-            or not worktree.is_ancestor(span.primary, commit, span.head)
-            or worktree.is_ancestor(span.primary, commit, span.start)
+            or not is_ancestor(span.primary, commit, span.head)
+            or is_ancestor(span.primary, commit, span.start)
         ):
             break
         # A base merged since the review moves the start past the commit.
@@ -1013,7 +1015,7 @@ def unchanged(
         for span in review.spans
     ]
     older = any(
-        last and last != span.head and worktree.is_ancestor(span.primary, span.head, last)
+        last and last != span.head and is_ancestor(span.primary, span.head, last)
         for span, last in lasts
     )
     if moved and not older:
@@ -1198,7 +1200,7 @@ def clean_merge(
     A git error raises Failure (git.merge_tree)."""
     try:
         tree, paths = merge_tree(primary, *parents, env=env)
-    except GitFailure as error:
+    except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
 
@@ -1221,7 +1223,7 @@ def finished_task(
         return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
-    except GitFailure:
+    except WorkspaceRefusal:
         return f"{task}, its task review unread"
     if review.branch != pull.head:
         return f"{task}, a task of {review.branch}"
@@ -1236,7 +1238,7 @@ def finished_task(
         if (
             rounds[-1]["findings"]
             or not read
-            or not has_ref(primary, f"{read}^{{commit}}")
+            or not has_commit(primary, read)
             or clean_merge(primary, commit, [parent, read])
         ):
             return None
@@ -1261,7 +1263,7 @@ def unreviewed(
     and a merge of its base that clean_merge passes."""
     try:
         base = worktree.base_of(primary, pull.repo, pull.base)[1]
-    except GitFailure:
+    except WorkspaceRefusal:
         base = None
     log = git(
         "log",
@@ -1278,7 +1280,7 @@ def unreviewed(
         commit, *parents = commits.split()
         named = trailer_tasks(trailers)
         if len(parents) == 2:
-            if base is None or not worktree.is_ancestor(primary, parents[1], base):
+            if base is None or not is_ancestor(primary, parents[1], base):
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
             elif not replayed(ws, pull, primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
@@ -1315,7 +1317,7 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
     A head primary lacks passes here; ready_gates names that head."""
-    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not pull.sha or not has_commit(primary, pull.sha):
         return []
     try:
         version, own = check.commit_pin(primary, pull.sha)
@@ -1340,7 +1342,7 @@ def breaking_commits(
 ) -> list[str]:
     """Each breaking commit of pull's head past its base whose Task: trailer names a task
     of pull's feature issue, or a patch's task, as its short hash and header."""
-    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not pull.sha or not has_commit(primary, pull.sha):
         return []
     log = git(
         "log",
@@ -1435,19 +1437,19 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     held = block_gate(ws, primary, pull) + message_gates(session, ws, pull, primary, item)
     checked = branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
-    fetched = pull.sha and local and has_ref(primary, f"{pull.sha}^{{commit}}")
+    fetched = pull.sha and local and has_commit(primary, pull.sha)
     pushable = (
         checked
         and checked == local
         and checked != pull.sha
         and fetched
-        and worktree.is_ancestor(primary, pull.sha, local)
+        and is_ancestor(primary, pull.sha, local)
     )
     behind = (
         checked != pull.sha
         and fetched
         and local != pull.sha
-        and worktree.is_ancestor(primary, local, pull.sha)
+        and is_ancestor(primary, local, pull.sha)
     )
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
@@ -1507,12 +1509,12 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             + confirming(left)
         )
     reviewed = last_heads(rounds).get(pull.repo.lower())
-    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+    if not pull.sha or not has_commit(primary, pull.sha):
         held.append(
             f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: run "
             f"`git -C {shlex.quote(str(primary))} fetch origin`"
         )
-    elif reviewed is None or not worktree.is_ancestor(primary, reviewed, pull.sha):
+    elif reviewed is None or not is_ancestor(primary, reviewed, pull.sha):
         held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
     else:
         found = unreviewed(ws, pull, primary, reviewed)

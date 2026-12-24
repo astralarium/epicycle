@@ -21,7 +21,8 @@ from . import tracking
 from . import worktree
 from .git import Failure
 from .git import git
-from .git import has_ref
+from .git import has_commit
+from .git import is_ancestor
 from .git import steps_clean
 
 if TYPE_CHECKING:
@@ -357,14 +358,14 @@ def moves(
             pull.head == feature.branch
             or pull.head in left
             or any(pull.head == name for name, _, _ in heads)
-            or not has_ref(primary, f"{pull.sha}^{{commit}}")
+            or not has_commit(primary, pull.sha)
         ):
             continue
         try:
             name, ref = worktree.base_of(primary, feature.repo, pull.head)
         except Failure:
             continue
-        if worktree.is_ancestor(primary, pull.sha, ref):
+        if is_ancestor(primary, pull.sha, ref):
             heads.append((name, pull.head, ref))
     found = []
     for name, argument, ref in heads:
@@ -653,7 +654,7 @@ def plan(
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:
-        if feature.ready() and items.has_commit(feature.primary, feature.opened_pull.sha):
+        if feature.ready() and has_commit(feature.primary, feature.opened_pull.sha):
             found = drafts(ws, feature)
             steps += found
             if found:

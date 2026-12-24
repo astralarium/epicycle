@@ -62,19 +62,6 @@ def require_git() -> None:
         raise ConfigError(problem)
 
 
-def bare_args(cwd: str | Path) -> list[str]:
-    """["--git-dir=<cwd>"] where cwd is a bare repo, which git reads
-    under safe.bareRepository=explicit only through --git-dir; [] for any other folder."""
-    folder = Path(cwd)
-    if (
-        (folder / "HEAD").is_file()
-        and (folder / "objects").is_dir()
-        and not (folder / ".git").exists()
-    ):
-        return [f"--git-dir={folder}"]
-    return []
-
-
 def project_env() -> dict[str, str]:
     return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
 
@@ -376,10 +363,6 @@ def read_object(root: str | Path) -> dict[str, Any]:
 
 def load(root: str | Path) -> Config:
     return Config(read_object(root))
-
-
-def loads(text: str) -> Config:
-    return Config(as_object(parse(text)))
 
 
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'

@@ -15,6 +15,7 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
+from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -130,8 +131,8 @@ class Failure(config.ConfigError):
 def unmanaged(primary: Path) -> bool:
     """The repo of the primary checkout primary is unmanaged: its default branch,
     the primary's HEAD, holds no epicycle.json."""
-    return (primary / ".git").exists() and hooks.git_output(
-        primary, "cat-file", "-e", f"HEAD:{layout.CONFIG}"
+    return (primary / ".git").exists() and read_git(
+        "cat-file", "-e", f"HEAD:{layout.CONFIG}", cwd=primary
     ) is None
 
 
