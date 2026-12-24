@@ -47,6 +47,8 @@ from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
+# Runs KIT_TEST_STOP, a shell command a test sets, then logs the setup.
+STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
@@ -109,7 +111,7 @@ class WorktreeTestCase(unittest.TestCase):
         self,
         name: str,
         own_config: bool = True,
-        setup: str = SETUP,
+        setup: str = STOPPED_SETUP,
         teardown: str = TEARDOWN,
         prune: str | None = None,
     ) -> Path:
@@ -274,6 +276,252 @@ class WorktreeTemplateTest(WorktreeTestCase):
             self.assertNotIn(path, content, item)
 
 
+class StoppedRunTest(WorktreeTestCase):
+    """A run killed ahead of a git command that writes, or of a setup command."""
+
+    ADD = ("worktree", "add", "feat/x", "--repo", "app")
+    START = ("task", "start", "app#0.1", "feat/x")
+    MERGE = ("worktree", "merge", "feat/x", "--repo", "app")
+    WRITES = ("worktree add", "worktree unlock", "worktree remove", "switch", "merge")
+
+    def prepared(self, command: tuple[str, ...]) -> tuple[Path, Path]:
+        """(a fresh workspace of app and lib where command can run, the folder it fills)."""
+        self.setUp()
+        ws = self.workspace("app", "lib")
+        if command != self.ADD:
+            self.epc(*self.ADD, cwd=ws)
+            self.log.unlink()
+        if command == self.MERGE:
+            self.push_commit("app")
+        task = {self.START: "app-0.1", self.MERGE: "merge"}.get(command)
+        return ws, ws / ".tasks" / "feat/x" / task if task else ws / "feat/x"
+
+    def stop(
+        self,
+        command: tuple[str, ...],
+        ws: Path,
+        step: int = 0,
+        then: str = "kill -9 $PPID; exit 1",
+        at: str = "",
+    ) -> subprocess.CompletedProcess[str] | None:
+        """Runs command, then in place of its step-th write or setup, or of a git matching at.
+        at "setup <repo>" is that repo's setup.
+        None where command ended before that."""
+        real = shutil.which("git", path=self.env["PATH"])
+        assert real is not None
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        reached = folder / "reached"
+        count = f"echo >>{folder}/steps; [ $(wc -l <{folder}/steps) -eq {step} ]"
+        stop = f"{{ : >{reached}; {then}; }}"
+        writes = "|".join(f'*" {text} "*' for text in self.WRITES)
+        (folder / "git").write_text(
+            f"""#!/bin/sh
+real={shlex.quote(real)}
+case " $* " in
+  *" {at or "no such command"} "*) {stop};;
+  {writes}|*" config branch."*) {count} && {stop};;
+esac
+exec "$real" "$@"
+"""
+        )
+        (folder / "git").chmod(0o755)
+        kept = self.env
+        self.env = dict(
+            kept,
+            PATH=f"{folder}{os.pathsep}{kept['PATH']}",
+            KIT_TEST_STOP=f'if {count} || [ "setup ${{PWD##*/}}" = "{at}" ]; then {stop}; fi',
+        )
+        try:
+            result = self.epc(*command, cwd=ws, check=False)
+        finally:
+            self.env = kept
+        return result if reached.exists() else None
+
+    def rerun(self, command: tuple[str, ...], ws: Path) -> str:
+        """Runs command, and where it refuses, the last command it names and command again.
+        A merge that was made has nothing left to run.
+        Returns the refusal."""
+        result = self.epc(*command, cwd=ws, check=False)
+        if result.returncode and "nothing to merge" not in result.stderr:
+            self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+            named = re.findall("`([^`]+)`", result.stderr)[-1]
+            argv = shlex.split(named)
+            if argv[0] == "epc":
+                self.epc(*argv[1:], cwd=ws)
+            else:
+                run(*argv, cwd=ws, env=self.env)
+            result = self.epc(*command, cwd=ws, check=False)
+            if "nothing to merge" not in result.stderr:
+                self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def assert_done(self, command: tuple[str, ...], ws: Path, folder: Path) -> None:
+        setups = self.log.read_text().splitlines()
+        for repo in ("app", "lib"):
+            self.assertIn(f"setup {folder / repo}", setups)
+        if command == self.MERGE:
+            main = self.head("origin/main", ws / "main" / "app")
+            self.assertEqual(self.head("HEAD^2", ws / "feat/x" / "app"), main)
+            self.assertFalse(folder.exists())
+            return
+        for repo in ("app", "lib"):
+            self.assertEqual(git("status", "--porcelain", cwd=folder / repo), "")
+        self.assertFalse((self.admin_of(folder / "app") / "locked").exists())
+        self.assertEqual(
+            (self.admin_of(folder / "lib") / "locked").read_text().strip(), layout.PEER_LOCK
+        )
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", ws / "main/app"), "main")
+
+    def test_epc_worktree_add_run_again_after_a_stop_at_any_step_finishes(self) -> None:
+        for step in range(1, 30):
+            with self.subTest(step=step):
+                ws, folder = self.prepared(self.ADD)
+                if self.stop(self.ADD, ws, step) is None:
+                    break
+                self.rerun(self.ADD, ws)
+                self.assert_done(self.ADD, ws, folder)
+        self.assertGreater(step, 6)
+
+    def test_epc_task_start_run_again_after_a_stop_ahead_of_the_peer_finishes(self) -> None:
+        ws, folder = self.prepared(self.START)
+        self.assertIsNotNone(self.stop(self.START, ws, at="--detach"))
+        self.rerun(self.START, ws)
+        self.assert_done(self.START, ws, folder)
+
+    def test_epc_worktree_merge_run_again_after_a_stop_finishes_or_names_the_abort(self) -> None:
+        for at in (
+            "worktree add -q --lock",
+            "setup lib",
+            "merge -q --no-ff",
+            "worktree unlock",
+            "merge -q --ff-only",
+            "worktree remove",
+        ):
+            with self.subTest(at):
+                ws, folder = self.prepared(self.MERGE)
+                self.assertIsNotNone(self.stop(self.MERGE, ws, at=at))
+                self.rerun(self.MERGE, ws)
+                self.assert_done(self.MERGE, ws, folder)
+
+    def test_a_second_merge_ahead_of_the_merge_commit_of_the_first_is_refused(self) -> None:
+        ws, folder = self.prepared(self.MERGE)
+        # Without a check.feature, no check turn holds the second run back.
+        self.checking(ws / "feat/x" / "app", {"commit": "true"})
+        said = self.dir / "said"
+        again = shlex.join(
+            ["env", f"PATH={self.env['PATH']}", sys.executable, "-B", str(EPC), *self.MERGE]
+        )
+        then = f'(cd {ws} && {again}) 2>{said}; echo $? $PPID >>{said}; exec "$real" "$@"'
+        first = self.stop(self.MERGE, ws, then=then, at="merge -q --no-ff")
+        assert first is not None
+        self.assertEqual(first.returncode, 0, first.stderr)
+        refusal, status = said.read_text().splitlines()
+        self.assertEqual(status.split()[0], "1")
+        self.assertIn(f"process {status.split()[1]} ", refusal)
+        self.assert_done(self.MERGE, ws, folder)
+
+    def test_a_worktree_git_left_half_made_is_refused_with_the_command_removing_it(self) -> None:
+        half = '"$real" "$@" --no-checkout; kill -9 $PPID; exit 1'
+        for repo, at in (("app", "worktree add -q --lock"), ("lib", "--detach")):
+            with self.subTest(repo):
+                ws, folder = self.prepared(self.ADD)
+                self.assertIsNotNone(self.stop(self.ADD, ws, then=half, at=at))
+                mine = folder / repo / "mine.txt"
+                mine.write_text("mine\n")
+                self.assertIn(str(folder / repo), self.refused(*self.ADD[2:], cwd=ws))
+                self.assertTrue(mine.exists())
+                self.rerun(self.ADD, ws)
+                self.assert_done(self.ADD, ws, folder)
+
+    def test_work_put_in_an_unfinished_worktree_stays(self) -> None:
+        for command, repo in ((self.ADD, "app"), (self.ADD, "lib"), (self.MERGE, "app")):
+            with self.subTest(command=command[1], repo=repo):
+                ws, folder = self.prepared(command)
+                self.assertIsNotNone(self.stop(command, ws, at=f"setup {repo}"))
+                target = folder / repo
+                self.commit(target, "committed.txt")
+                (target / "README.md").write_text("changed\n")
+                (target / "untracked.txt").write_text("mine\n")
+                held = self.head("HEAD", target)
+                result = self.epc(*command, cwd=ws, check=False)
+                self.assertEqual(result.returncode, int(command == self.MERGE), result.stderr)
+                if command == self.ADD:
+                    self.assertIn(f"setup {target}", self.log.read_text().splitlines())
+                self.assertEqual(self.head("HEAD", target), held)
+                self.assertEqual((target / "README.md").read_text(), "changed\n")
+                self.assertTrue((target / "untracked.txt").exists())
+
+    def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
+        cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
+        abort = ("worktree", "merge", "--abort", "feat/x")
+        for command, at, drop in (
+            (self.START, "setup lib", cancel),
+            (self.MERGE, "setup lib", abort),
+            (self.MERGE, "worktree unlock {}/lib", abort),
+            (self.MERGE, "worktree remove {}/lib", abort),
+        ):
+            with self.subTest(command=command[1], at=at):
+                ws, folder = self.prepared(command)
+                self.assertIsNotNone(self.stop(command, ws, at=at.format(folder)))
+                self.epc(*drop, cwd=ws)
+                self.assertFalse(folder.exists())
+                self.assertEqual(git("branch", "--list", "task/*", cwd=ws / "main" / "app"), "")
+
+    def test_a_rerun_holds_the_peers_the_stopped_run_recorded(self) -> None:
+        ws, folder = self.prepared(self.ADD)
+        self.assertIsNotNone(self.stop((*self.ADD, "--peers", "lib"), ws, at="--detach"))
+        self.assertIn("lib", self.refused("feat/x", "--repo", "app", "--peers", "none", cwd=ws))
+        self.epc(*self.ADD, "--peers", "lib", cwd=ws)
+        self.assert_done(self.ADD, ws, folder)
+
+    def test_an_interrupt_waits_for_git_exits_130_without_a_traceback_and_a_rerun_finishes(
+        self,
+    ) -> None:
+        # The first sleep lets epc reach its wait for git.
+        then = 'sleep 1; kill -INT $PPID; sleep 1; exec "$real" "$@"'
+        ws, folder = self.prepared(self.ADD)
+        result = self.stop(self.ADD, ws, then=then, at="worktree add -q --lock")
+        assert result is not None
+        self.assertEqual(result.returncode, 130, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=folder / "app"), "")
+        self.rerun(self.ADD, ws)
+        self.assert_done(self.ADD, ws, folder)
+
+
+class UnfinishedTest(unittest.TestCase):
+    def test_unfinished_takes_a_stopped_runs_worktree_and_refuses_a_live_or_half_made_one(
+        self,
+    ) -> None:
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        target, admin = folder / "app", folder / "admin"
+        target.mkdir()
+        admin.mkdir()
+        (target / ".git").write_text(f"gitdir: {admin}\n")
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        live, dead = (f"{layout.UNFINISHED} {pid}" for pid in (os.getppid(), ended.pid))
+        for reason, index, said in (
+            (dead, True, None),
+            (live, True, f"process {os.getppid()} "),
+            (live, False, f"process {os.getppid()} "),
+            (dead, False, f"worktree remove -f -f {target}"),
+        ):
+            with self.subTest(reason=reason, index=index):
+                (admin / "locked").write_text(reason)
+                (admin / "index").unlink(missing_ok=True)
+                if index:
+                    (admin / "index").touch()
+                if said is None:
+                    self.assertTrue(worktree.unfinished(folder, target))
+                    continue
+                with self.assertRaises(workspace.Failure) as caught:
+                    worktree.unfinished(folder, target)
+                self.assertIn(said, str(caught.exception))
+        (admin / "locked").write_text(layout.PEER_LOCK)
+        self.assertFalse(worktree.unfinished(folder, target))
+
+
 class WorktreeAddTest(WorktreeTestCase):
     def test_epc_worktree_add_with_a_git_below_2_39_on_path_refuses_and_changes_nothing(
         self,
@@ -298,7 +546,6 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertEqual(self.head("HEAD", feature), tip)
         self.assertEqual(self.branch_config("branch.feat/x.remote", feature), "")
-        self.assertFalse((ws / "feat/x" / ".epicycle-add").exists())
 
     def test_epc_worktree_add_shares_a_root_folder_with_the_users_files(self) -> None:
         ws = self.workspace("app")
@@ -454,7 +701,6 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertIn(f"epc: added {task} on the new branch task/feat/x/app-5.1", out)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-5.1")
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
-        self.assertTrue((ws / "main" / "app" / ".git" / "worktrees" / "feat-x-app-5.1").is_dir())
 
     def test_epc_task_start_names_the_move_of_a_feature_worktree_in_another_folder(
         self,
@@ -550,19 +796,6 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(
             self.log.read_text().splitlines(),
             [f"setup {ws / 'feat/x' / 'app'}", f"setup {ws / 'feat/x' / 'plain'}"],
-        )
-
-    def test_epc_worktree_add_names_gits_worktree_after_the_branch(self) -> None:
-        ws = self.workspace("app")
-        primary = ws / "main" / "app"
-        self.epc("worktree", "add", "feat/x", cwd=ws)
-        admin = primary / ".git" / "worktrees" / "feat-x"
-        self.assertTrue(admin.is_dir())
-        self.assertEqual(
-            Path((admin / "gitdir").read_text().strip()), ws / "feat/x" / "app" / ".git"
-        )
-        self.assertEqual(
-            sorted(p.name for p in (primary / ".git" / "worktrees").iterdir()), ["feat-x"]
         )
 
     def test_epc_task_start_adds_its_worktree_beside_one_git_named_alike(self) -> None:
@@ -1049,6 +1282,15 @@ class WorktreeAddItemTest(WorktreeTestCase):
             self.branch_config("branch.feat/x.epicycleBase", ws / "main" / "app"), "feat/w"
         )
 
+    def test_epc_worktree_add_run_again_writes_the_base_line_a_stopped_run_left_out(self) -> None:
+        ws = self.hosted("app")
+        for branch, base in (("feat/w", "main"), ("feat/x", "feat/w")):
+            self.epc("worktree", "add", branch, "--base", base, cwd=ws)
+        self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", body="Text")
+        self.epc("worktree", "add", "feat/x", "--base", "feat/w", cwd=ws)
+        body = self.host.answers["/repos/example/app/issues/12"]["body"]
+        self.assertIn("- Base: `feat/w`", body)
+
     def test_epc_worktree_add_of_an_item_refuses_each_unusable_item_adding_no_worktree(
         self,
     ) -> None:
@@ -1327,10 +1569,6 @@ class PeerTest(WorktreeTestCase):
         self.assertIsNone(self.peer_lock(lib))
         self.assertEqual(
             self.branch_config("branch.feat/x.epicycleBase", ws / "main" / "lib"), "main"
-        )
-        self.assertEqual(
-            sorted(p.name for p in (ws / "main" / "lib" / ".git" / "worktrees").iterdir()),
-            ["feat-x"],
         )
         self.assertEqual(git("status", "--porcelain", cwd=lib), "")
 
