@@ -45,6 +45,7 @@ from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import same_files
 from .git import steps_clean
 from .git import task_branch
 from .layout import TASK
@@ -410,7 +411,14 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
     held = checked_out(primary, branch)
     if held and not plan.held:
         check_gone(ws, repo, held)
-        raise Failure(f"{branch} of {repo} is checked out in {held}")
+        steps = None
+        if workspace.same_path(held, primary):
+            from . import sync  # sync imports this module
+
+            several = repo if len(ws.repos) > 1 else None
+            default = sync.origin_default(primary)
+            steps = workspace.work_branch_line(primary, primary, several, default)
+        raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
     return plan
 
 
@@ -1972,14 +1980,14 @@ def build(
     branch: str,
     paragraphs: list[str],
     writer: Writer,
-) -> str:
+) -> tuple[str, str]:
     """Commits in the task worktree at checkout, detached at the feature's head:
     by git merge --squash where the feature holds the task's start,
     else by a three-way apply of the task's net change.
     Refuses a result whose change differs from the task's, and one whose check fails.
     paragraphs: the commit message's paragraphs.
     writer: the Writer that names the author.
-    Returns the commit."""
+    Returns the commit and the tree its check ran on."""
     start = task_start(primary, feature, branch)
     shown("switch", "-q", "--detach", feature, cwd=checkout, echo=True)
     if is_ancestor(primary, start, f"refs/heads/{feature}"):
@@ -2000,6 +2008,7 @@ def build(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}"
         )
+    tree = git("write-tree", cwd=checkout)
     run_check(ws, repo, checkout)
     shown(
         "commit",
@@ -2009,7 +2018,7 @@ def build(
         echo=True,
         env=writer.author_env(),
     )
-    return git("rev-parse", "HEAD", cwd=checkout)
+    return git("rev-parse", "HEAD", cwd=checkout), tree
 
 
 def is_detached(checkout: Path) -> bool:
@@ -2566,7 +2575,7 @@ def finish_steps(
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
         report.note(dirty=True, commit=None)
         try:
-            commit = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
+            commit, tree = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
         except TurnRefused as error:
             raise Failure(f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again") from None
         except Failure as error:
@@ -2589,6 +2598,9 @@ def finish_steps(
             restore(checkout, branch)
             report.note(dirty=False)
             print(f"epc: {error}; building the task again onto its new head", flush=True)
+    # The commit's hook or the check itself may stage files the check never read.
+    if git("rev-parse", f"{commit}^{{tree}}", cwd=checkout) == tree:
+        record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: committed task {task} onto {feature} as {commit[:12]}", flush=True)
     return commit
 
@@ -3271,6 +3283,8 @@ def commit_merge(
         raise Failure(
             unmoved(primary, feature, feature_at, commit, error, continue_command(feature))
         ) from None
+    if not built:
+        record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: merged {base} into {feature} as {commit[:12]}", flush=True)
     return {"base": base, "push": not remote}
 
@@ -3349,9 +3363,32 @@ def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Wri
     return made
 
 
+def record_checked(ws: layout.Workspace, repo: str, feature: str, commit: str) -> None:
+    git("config", f"branch.{feature}.{CHECKED_KEY}", commit, cwd=layout.path(ws, repo))
+
+
+def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
+    """check.pr where checkout's own epicycle.json names it, so that its files hold the command."""
+    if not (checkout / layout.CONFIG).is_file():
+        return None
+    return commands_at(ws, repo, checkout).check_pr
+
+
+def record_passed(
+    ws: layout.Workspace, repo: str, feature: str, checkout: Path, commit: str
+) -> None:
+    """Records commit, whose files passed checkout's check.feature,
+    where that is the check.pr they hold."""
+    command = own_pr_check(ws, repo, checkout)
+    if command and command == commands_at(ws, repo, checkout).check_feature:
+        record_checked(ws, repo, feature, commit)
+
+
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
     """Runs check.pr in the feature worktree of feature,
     recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
+    Where the repo's own epicycle.json names check.pr and the record holds the head's files,
+    records the head and runs nothing.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes.
     A repo without check.pr says so and records its head.
@@ -3374,9 +3411,17 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
             raise Failure(f"{repo} holds no branch {feature}; run `{fix}`")
         check_feature_worktree(ws, repo, feature)
     for repo in chosen:
-        at = layout.path(ws, repo, feature)
-        command = commands_at(ws, repo, at).check_pr
+        primary, at = layout.path(ws, repo), layout.path(ws, repo, feature)
         head = git("rev-parse", "HEAD", cwd=at)
+        checked = branch_config(primary, feature, CHECKED_KEY)
+        if checked and own_pr_check(ws, repo, at) and same_files(primary, checked, head):
+            record_checked(ws, repo, feature, head)
+            print(
+                f"epc: {feature} of {repo} passed check.pr on {checked[:12]}, which holds its head's "
+                f"files; to run it anyway, run `epc check --pr` in {at}"
+            )
+            continue
+        command = commands_at(ws, repo, at).check_pr
         try:
             head = run_held(command, ws, at, Report(), check_steps, repo=repo, feature=feature)
         except (TurnRefused, StepsEnded) as error:
@@ -3384,7 +3429,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
                 f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc worktree check "
                 f"{shlex.quote(feature)}` again"
             ) from None
-        git("config", f"branch.{feature}.{CHECKED_KEY}", head, cwd=layout.path(ws, repo))
+        record_checked(ws, repo, feature, head)
         print(f"epc: checked {feature} of {repo} at {head[:12]}")
     return 0
 

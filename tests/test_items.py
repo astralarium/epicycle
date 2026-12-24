@@ -2783,6 +2783,12 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         return self.head("feat/x")
 
+    def own_check(self) -> None:
+        """Gives the feature an epicycle.json naming its check."""
+        (self.feature / "epicycle.json").write_text('{"check": "true"}')
+        git("add", "epicycle.json", cwd=self.feature)
+        git("commit", "-qm", "chore: name the check", cwd=self.feature)
+
     def main_moves(self) -> None:
         self.commit(self.primary, "chore: main moves", name="feature.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
@@ -2879,6 +2885,28 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
+        self.own_check()
+        head = self.finish_task(2)
+        self.round()
+        out = self.epc("worktree", "check", "feat/x").stdout
+        self.assertIn(head[:12], out)
+        self.assertIn("epc check --pr", out)
+        self.assertNotIn("running the check", out)
+        self.host.pulls[REPO][13]["head"]["sha"] = head
+        self.host.commit(REPO, head, T1)
+        self.ready()
+
+    def test_a_skipped_pr_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
+        self.own_check()
+        self.round()
+        self.epc("worktree", "check", "feat/x")
+        git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
+        self.assertIn("epc check --pr", self.epc("worktree", "check", "feat/x").stdout)
+        self.host.pulls[REPO][13]["head"]["sha"] = self.start
+        self.host.commit(REPO, self.start, T1)
+        self.assertIn(f"git -C {self.feature} push origin feat/x", self.ready_refused())
 
     def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_worktree_check(
         self,

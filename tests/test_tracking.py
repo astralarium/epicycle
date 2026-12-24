@@ -920,6 +920,45 @@ class TrackingTest(HostCase):
             self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)"
         )
 
+    def test_epc_sync_names_each_task_in_progress_with_its_commits_and_changes(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.feature_issue(
+            body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned\n"
+            "- [ ] repo#18.3 Third: Planned"
+        )
+        self.epc("worktree", "add", "feat/x")
+        for k in (1, 2, 3):
+            self.epc("task", "start", f"repo#18.{k}", "feat/x")
+        self.epc("worktree", "add", "fix/y")
+        self.epc("task", "start", "repo#0.1", "fix/y")
+        folder = self.ws / ".tasks" / "feat/x"
+        (folder / "repo-18.2" / "repo" / "edit.txt").write_text("edit\n")
+        self.commit(folder / "repo-18.3" / "repo", "wip")
+        out = self.epc("sync").stdout.splitlines()
+        self.assertEqual(
+            [line for line in out if line.startswith("repo#")],
+            [
+                f"repo#{task} in progress: {state}; run `epc task view {view}`"
+                for task, state, view in (
+                    ("18.1", "0 commits ahead of feat/x, no uncommitted changes", "'repo#18.1'"),
+                    ("18.2", "0 commits ahead of feat/x, uncommitted changes", "'repo#18.2'"),
+                    ("18.3", "1 commit ahead of feat/x, no uncommitted changes", "'repo#18.3'"),
+                    ("0.1", "0 commits ahead of fix/y, no uncommitted changes", "'repo#0.1' fix/y"),
+                )
+            ],
+        )
+
+    def test_epc_pr_ready_that_cannot_fetch_origin_names_the_command_to_run_again(self) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18")
+        (self.ws / ".remotes" / "repo.git").rename(self.ws / ".remotes" / "away.git")
+        run = self.epc("pr", "ready", f"{REPO}#40", ok=False)
+        self.assertEqual((run.returncode, run.stderr.count("\n")), (1, 1), run.stderr)
+        self.assertIn(f"run `epc pr ready '{REPO}#40'` again once origin answers", run.stderr)
+
     def test_epc_sync_leaves_a_cancelled_line_as_it_is_and_adds_no_line_for_its_task(self) -> None:
         self.workspace("repo")
         lines = "## Tasks\n\n- [ ] repo#18.1 First: Planned\n- ~~repo#18.2 Second~~: Cancelled: the first covers it"

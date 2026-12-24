@@ -34,7 +34,7 @@ from .git import default_base
 from .git import git
 from .git import has_ref
 from .git import merge_tree
-from .git import read_git
+from .git import same_files
 from .git import task_branch
 from .items import Failure
 from .items import file_text
@@ -1391,19 +1391,6 @@ def message_gates(
             f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
         )
     return out
-
-
-def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
-    """Whether checked is head or a commit holding its files; False where git lacks checked."""
-    if not checked:
-        return False
-    if checked == head:
-        return True
-    trees = [
-        read_git("rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", cwd=primary)
-        for commit in (checked, head)
-    ]
-    return trees[0] is not None and trees[0] == trees[1]
 
 
 def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Path) -> list[str]:

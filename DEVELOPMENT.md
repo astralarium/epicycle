@@ -137,8 +137,15 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   A clean base merge runs no `check.feature`.
 - `check.pr`, `check.feature` by default:
   `epc worktree check` and `epc check --pr` run it in the check turn.
-  A repo whose `check.feature` selects tests names a whole run here.
+  A repo whose `check.feature` selects tests, or reads `EPICYCLE_CHECK_KIND`,
+  names a whole run here.
   A pass counts for each head that holds the same files.
+  A pass judges its own repo's files, so it stands after another repo of the feature changes.
+  Where the repo's own `epicycle.json` names the check,
+  `epc worktree check` runs nothing on a head with the files of a recorded pass.
+  It records its passes, and where `check.pr` and `check.feature` are one command,
+  so do `epc task finish`, for a commit holding the files it checked,
+  and `epc worktree merge --continue`.
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
@@ -217,7 +224,7 @@ v0.2.0's launcher holds one turn at a time per user and machine.
 | `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a commit that neither `origin` nor `upstream` holds |
 
-In the kit, each of the three checks verifies the marked blocks against `blocks/`.
+In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
 and `epc pr ready` a PR head's.
 
@@ -286,16 +293,17 @@ It ends with doctor's report.
 
 ## Tests
 
-`epicycle.json` names three checks:
+`epicycle.json` names two checks:
 
 - `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
   pre-commit runs it at every commit, outside the check turn.
 - `./check`, `check.feature`:
   `epc task finish` and `epc worktree merge --continue` run it in the check turn;
   `epc check` runs it alone.
-- `./check --full`, `check.pr`, which adds the package tests:
-  `epc worktree check` runs it in the check turn before a PR is marked ready;
-  `epc check --pr` runs it alone.
+  It is `check.pr` too, so a finish's pass counts before a PR is marked ready.
+
+`./check --full` adds the package tests: CI runs it,
+and the `verify` skill names the changes that run it here.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` with the pinned tools,
