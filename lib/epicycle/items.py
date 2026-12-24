@@ -670,14 +670,14 @@ class Sections:
                 "- **<name>.** <text>"
             )
 
-    def __call__(self, text: str, topic: str | None = None) -> str:
-        """text with these sections, and Needs attention where text lacks one.
+    def __call__(self, text: str, topic: str | None = None, draft: bool = False) -> str:
+        """text with these sections, and for a draft Needs attention where text lacks one.
         These Decisions replace those of their names;
         a new one goes in the topic group topic names.
         Further Closes lines replace those of text."""
         if self.closes:
             text = with_closes(text, self.closes)
-        if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
+        if draft and body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         for name in WRITTEN[:2]:
             if name in self.sections:
@@ -743,7 +743,8 @@ def pr_body(
                 f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
                 "<name> --file <file>` for each"
             )
-        written = session.edit_body(repo, number, Edit(pull.reference, sections, topic))
+        edit = Edit(pull.reference, sections, topic, pull.state == "draft")
+        written = session.edit_body(repo, number, edit)
     except provider.HostError as error:
         again = shlex.join(
             [
@@ -912,11 +913,27 @@ def put_waiting(text: str, numbers: Sequence[int]) -> str:
     return body.put_first(rest, [], [WAITS.format(number) for number in numbers])
 
 
-def put_unwaiting(text: str, line: str) -> str:
-    """body.put_ready without the waiting lines."""
+def put_working(text: str) -> str:
+    """text with body.EMPTY_NEEDS closing Needs attention, without its waiting lines."""
     lines, newline = body.lines_of(text)
-    rest = newline.join(found for found in lines if not WAITING.fullmatch(found.rstrip()))
-    return body.put_ready(rest, line)
+    rest = newline.join(line for line in lines if not WAITING.fullmatch(line.rstrip()))
+    return body.put_first(rest, [], [body.EMPTY_NEEDS])
+
+
+def unchecked(text: str) -> list[str]:
+    """The unchecked items under Needs attention of text."""
+    found = body.needs(body.lines_of(text)[0]) or ()
+    return [held.rstrip() for _, checked, held in found if not checked]
+
+
+def drop_needs(text: str, number: str) -> str:
+    """text without Needs attention; raises ValueError where it holds an unchecked item."""
+    if found := unchecked(text):
+        raise ValueError(
+            f"keeps {body.NEEDS_ATTENTION}, unchecked: {'; '.join(found)}; "
+            f"run `epc pr draft {number}`"
+        )
+    return body.with_section(text, body.NEEDS_ATTENTION, [])
 
 
 def held(
@@ -936,14 +953,10 @@ def held(
     base, default = base_pull(session, pull), session.default_branch(pull.repo)
     if base is None and default and pull.base != default:
         gates.append(unopened_base(session, pull))
-    unchecked = [
-        text.rstrip()
-        for _, checked, text in body.needs(body.lines_of(pull.body)[0]) or ()
-        if not checked
-    ]
+    open_items = unchecked(pull.body)
     checks = session.checks(pull.repo, pull)
     gates += (
-        [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
+        [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(open_items)}"] if open_items else []
     )
     failed = [run for run in checks.runs if run.result in provider.FAILED]
     if failed:
@@ -1007,7 +1020,7 @@ def ready(
     A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
     for each, and nothing else changes.
     Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit ends Needs attention with body.ready_line;
+    one body edit drops Needs attention, as drop_needs does;
     the user is unassigned;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
@@ -1077,10 +1090,10 @@ def ready(
             + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
             file=out,
         )
+        drop = Edit(details.reference, drop_needs, fix_item(details, cwd))
+        if session.edit_body(repo, number, drop):
+            print(f"{details.reference} removed {body.NEEDS_ATTENTION}", file=out)
         user = session.user
-        line = body.ready_line(approve=approves(details, user))
-        if session.edit_body(repo, number, Edit(details.reference, put_unwaiting, line)):
-            print(f"{details.reference} needs attention: {body.unmarked(line)}", file=out)
         if user is None:
             print(
                 f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
@@ -1118,13 +1131,6 @@ def request_review(
             f"{pull.reference} is ready; its review request of {user} failed: {error}; run `{rerun}` again"
         ) from None
     print(f"{pull.reference} requested the review of {user}", file=out)
-
-
-def approves(pull: provider.Details, user: str | None) -> bool:
-    """Whether user approves pull before its merge:
-    another login opened pull, compared without case.
-    user is the user's login, None where it went unread."""
-    return user is not None and pull.author.lower() != user.lower()
 
 
 def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -1188,7 +1194,8 @@ def draft(
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body.
-    A draft PR loses its waiting lines, else passes unchanged.
+    A draft PR loses its waiting lines and gains Needs attention where it lacks one,
+    else passes unchanged.
     Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
     unassigns the user and removes the user's review request;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
@@ -1216,20 +1223,17 @@ def draft(
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        if details.state == "draft":
-            if awaited(details.body):
-                edit = Edit(details.reference, put_unwaiting, body.EMPTY_NEEDS)
-                if session.edit_body(repo, number, edit):
-                    shown = body.unmarked(body.EMPTY_NEEDS)
-                    print(f"{details.reference} needs attention: {shown}", file=out)
+        drafted = details.state == "draft"
+        feature = None if drafted else feature_of(session, details)
+        lines = body.lines_of(details.body)[0]
+        lacks = body.section(lines, body.NEEDS_ATTENTION) is None
+        if not drafted or lacks or awaited(details.body):
+            if session.edit_body(repo, number, Edit(details.reference, put_working)):
+                shown = body.unmarked(body.EMPTY_NEEDS)
+                print(f"{details.reference} needs attention: {shown}", file=out)
+        if drafted:
             print(f"{details.reference} is a draft already", file=out)
             return 0
-        feature = feature_of(session, details)
-        if session.edit_body(
-            repo, number, Edit(details.reference, body.put_ready, body.EMPTY_NEEDS)
-        ):
-            shown = body.unmarked(body.EMPTY_NEEDS)
-            print(f"{details.reference} needs attention: {shown}", file=out)
         user = session.user
         if user is None:
             print(

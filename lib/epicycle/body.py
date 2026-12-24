@@ -23,21 +23,12 @@ NEEDS_ATTENTION = "Needs attention"
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
 # List items: the host shows the title and state of a PR a list item names.
 EMPTY_NEEDS = "- Nothing: agents are working"
-EMPTY_READY = "- Nothing: ready to merge"
-EMPTY_APPROVE = "- Nothing: ready to approve and merge"
 # The empty-section line of a list with no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
 PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions")
-EMPTY = re.compile(
-    "|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_APPROVE, EMPTY_LIST, EMPTY_AGAIN)))
-)
-
-
-def ready_line(approve: bool = False) -> str:
-    """approve: the user approves the PR before the merge."""
-    return EMPTY_APPROVE if approve else EMPTY_READY
+EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_LIST, EMPTY_AGAIN))))
 
 
 def lines_of(body: str) -> tuple[list[str], str]:
@@ -219,6 +210,8 @@ def with_section(text: str, name: str, held: Sequence[str]) -> str:
     else at the end.
     Empty held drops the section."""
     lines, newline = lines_of(text)
+    if not held and section(lines, name) is None:
+        return text
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     if ending:
         lines.pop()
@@ -396,10 +389,6 @@ def blocks(*held: Sequence[str]) -> list[str]:
         if block:
             out += [*([""] if out else []), *block]
     return out
-
-
-def put_ready(text: str, line: str) -> str:
-    return put_first(text, [], [line]) if needs(lines_of(text)[0]) else put_first(text, [line])
 
 
 def check_need(text: str, name: str) -> tuple[str, bool, int]:

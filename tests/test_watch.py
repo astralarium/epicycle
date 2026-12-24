@@ -719,7 +719,7 @@ class WatchTest(unittest.TestCase):
             REPO,
             3,
             "alice",
-            body="## Needs attention\n\n- Nothing: ready to merge\n",
+            body="Text.\n",
             created=at(-60),
         )
 
