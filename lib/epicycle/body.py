@@ -13,7 +13,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from typing import Any
 
-HEADING = re.compile(r"#{1,2}\s")
+# A section's opening line: a # or ## heading, or a collapsed section's.
+HEADING = re.compile(rf"#{{1,2}}\s|(?:{fields.COLLAPSED.pattern})\Z")
 COMMENT = re.compile(r"<!--.*-->\s*")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
@@ -112,13 +113,13 @@ def unfenced(lines: list[str]) -> list[int]:
 
 
 def preamble(lines: list[str]) -> list[int]:
-    """The indexes of the lines outside a fence ahead of the first # or ## heading."""
+    """The indexes of the lines outside a fence ahead of the first section."""
     return list(itertools.takewhile(lambda index: not HEADING.match(lines[index]), unfenced(lines)))
 
 
 def sections(lines: list[str]) -> list[int]:
     """The index each section opens at: the text before the first heading, if any,
-    then each # or ## heading outside a fence."""
+    then each section's opening outside a fence."""
     starts = [index for index in unfenced(lines) if HEADING.match(lines[index])]
     if any(line.strip() for line in lines[: starts[0] if starts else len(lines)]):
         starts.insert(0, 0)
@@ -126,13 +127,45 @@ def sections(lines: list[str]) -> list[int]:
 
 
 def section(lines: list[str], name: str) -> tuple[int, int] | None:
-    """(heading index of the section titled name, index where the next section opens);
+    """(opening index of the section titled name, index where the next section opens);
     None for no such section."""
     starts = [index for index in unfenced(lines) if HEADING.match(lines[index])]
     for at, start in enumerate(starts):
-        if lines[start].lstrip("#").strip() == name:
+        if title(lines[start]) == name:
             return start, starts[at + 1] if at + 1 < len(starts) else len(lines)
     return None
+
+
+def title(line: str) -> str:
+    """The name of the section line opens."""
+    held = fields.collapsed_name(line)
+    return line.lstrip("#").strip() if held is None else held
+
+
+def block_ends(lines: list[str], span: tuple[int, int]) -> tuple[int, int]:
+    """(index past the text, index past the block) of the section at span.
+    A collapsed block's </details> sits between the two:
+    the pair of its opening, counting the tags at the left margin outside fences.
+    A heading's section and a block left open give span's end twice."""
+    if fields.COLLAPSED.fullmatch(lines[span[0]]):
+        depth = 1
+        for index in unfenced(lines):
+            line = lines[index]
+            if not span[0] < index < span[1]:
+                continue
+            if line.startswith("<details"):
+                depth += "</details>" not in line
+            elif GROUP_END.fullmatch(line):
+                depth -= 1
+                if not depth:
+                    return index, index + 1
+    return span[1], span[1]
+
+
+def content(lines: list[str], span: tuple[int, int]) -> list[str]:
+    """The text of the section at span, without its opening and a collapsed block's tags."""
+    text, past = block_ends(lines, span)
+    return blocks(trimmed(lines[span[0] + 1 : text]), trimmed(lines[past : span[1]]))
 
 
 def marker_lines(lines: list[str], marker: str) -> list[int]:
@@ -310,7 +343,11 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
     if span is None:
-        heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
+        heads = [
+            index
+            for index in unfenced(lines)
+            if lines[index].startswith("## ") or fields.COLLAPSED.fullmatch(lines[index])
+        ]
         cut = heads[0] if heads else len(lines)
         # put_marked rewrites a marked part: the section goes above one that opens the body.
         above = next((index for index in reversed(range(cut)) if lines[index].strip()), None)
@@ -383,7 +420,7 @@ def check_need(text: str, name: str) -> tuple[str, bool, int]:
     return newline.join(lines), False, left - 1
 
 
-DECISIONS = "Decisions"
+DECISIONS = fields.DECISIONS
 TOPIC = re.compile(r"<details>\s*<summary>\s*<b>(.*?)</b>\s*</summary>\s*")
 GROUP_END = re.compile(r"</details>\s*")
 DECISION = re.compile(r"[-*+]\s+(.*)")
@@ -471,10 +508,13 @@ def decisions(
     return groups, found
 
 
-def put_decision(text: str, name: str, held: str, topic: str | None = None) -> str:
+def put_decision(
+    text: str, name: str, held: str, topic: str | None = None, collapse: bool = False
+) -> str:
     """text with the Decision name holding held, as decision_lines gives.
     It replaces the Decision of name, else goes last, or last in the topic group topic names
     where the Decisions hold groups.
+    A missing section opens collapsed where collapse, else as a heading.
     Raises ValueError, naming the groups, for a new name when topic names no group."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
@@ -488,15 +528,12 @@ def put_decision(text: str, name: str, held: str, topic: str | None = None) -> s
         heads = [index for index in unfenced(lines) if fields.heading_task(lines[index])]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
+        part = fields.collapsed(DECISIONS, new) if collapse else [f"## {DECISIONS}", "", *new]
         return (
-            newline.join(
-                head
-                + ([""] if head else [])
-                + [f"## {DECISIONS}", "", *new]
-                + ([""] + tail if tail else [])
-            )
+            newline.join(head + ([""] if head else []) + part + ([""] + tail if tail else []))
             + ending
         )
+    span = span[0], block_ends(lines, span)[0]
     groups, found = decisions(lines, span)
     at = next(((start, stop) for held_name, start, stop in found if held_name == name), None)
     if at is None:
@@ -569,6 +606,7 @@ def held_decisions(text: str) -> tuple[dict[str, str], list[str]]:
     span = section(lines, DECISIONS)
     if span is None:
         return {}, []
+    span = span[0], block_ends(lines, span)[0]
     found = decisions(lines, span)[1]
     named_text, unnamed, covered = {}, [], set()
     for name, start, stop in found:

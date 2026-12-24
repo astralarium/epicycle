@@ -48,15 +48,15 @@ def title_of(title: str) -> str:
 
 
 def section_text(path: str | Path) -> list[str]:
-    """Refuses an unreadable or empty file, and, outside a fenced block, a # or ## heading
+    """Refuses an unreadable or empty file, and, outside a fenced block, a section opening
     or a Waits for entry that is no task id."""
     text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
     for index in body.unfenced(lines):
         if body.HEADING.match(lines[index]):
             raise Failure(
-                f"--file {path} holds the heading {lines[index].strip()!r}; epc writes the task's heading; "
-                "make it ### or lower"
+                f"--file {path} holds the section opening {lines[index].strip()!r}; "
+                "epc writes the task's opening; drop the line"
             )
     for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
         if not layout.TASK.fullmatch(entry):
@@ -68,7 +68,7 @@ def section_text(path: str | Path) -> list[str]:
 
 
 def task_sections(lines: list[str]) -> dict[str, tuple[int, int]]:
-    """Returns task -> (index of its section's heading, index where the next section opens)."""
+    """Returns task -> (index of its section's opening, index where the next section opens)."""
     starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
     out = {}
     for at, start in enumerate(starts):
@@ -84,19 +84,39 @@ def with_block(lines: list[str], at: int, block: list[str]) -> list[str]:
 
 
 def put_section(
-    lines: list[str], task: str, title: str, text: list[str], after: str | None = None
+    lines: list[str], task: str, name: str, text: list[str], after: str | None = None
 ) -> list[str]:
+    """lines with task's section, named name, written whole, collapsed and closed.
+    Raises ValueError where text's <details> tags do not pair."""
     sections = task_sections(lines)
+    block = fields.collapsed(name, text)
+    if body.block_ends(block, (0, len(block)))[0] != len(block) - 1:
+        raise ValueError(
+            f"the section of {task} holds unpaired <details> tags; "
+            "give each <details> line its </details> line"
+        )
     if task in sections:
-        start, end = sections[task]
-        return lines[: start + 1] + ["", *text] + ([""] if end < len(lines) else []) + lines[end:]
+        tail = lines[body.block_ends(lines, sections[task])[1] :]
+        gap = [""] if tail and tail[0].strip() else []
+        return lines[: sections[task][0]] + block + gap + tail
     if after in sections:
         at = sections[after][1]
     elif sections:
         at = max(end for _, end in sections.values())
     else:
         at = len(lines)
-    return with_block(lines, at, [fields.heading(task, title), "", *text])
+    return with_block(lines, at, block)
+
+
+def dropped_section(lines: list[str], task: str) -> list[str]:
+    span = task_sections(lines).get(task)
+    if span is None:
+        return lines
+    stop = body.block_ends(lines, span)[1]
+    while stop < len(lines) and not lines[stop].strip():
+        stop += 1
+    kept = lines[: span[0]] + lines[stop:]
+    return kept if stop < len(lines) else body.trimmed(kept)
 
 
 class Body:
@@ -191,7 +211,7 @@ def added(
         text = held.text()
     if section is not None:
         held = Body(text)
-        held.lines = put_section(held.lines, task, title, section, after)
+        held.lines = put_section(held.lines, task, f"{task} {title}", section, after)
         text = held.text()
     return text, task
 
@@ -201,13 +221,15 @@ def edited(
 ) -> str:
     index, line = open_entry(text, reference, task, item, "edit")
     held = Body(text)
-    sections = task_sections(held.lines)
     if title is not None:
+        span = task_sections(held.lines).get(task)
+        if span and section is None:
+            past_text = body.block_ends(held.lines, span)[0]
+            section = body.trimmed(held.lines[span[0] + 1 : past_text])
         held.lines[index] = fields.TaskLine(task, title, line.status).text()
-        if task in sections:
-            held.lines[sections[task][0]] = fields.heading(task, title)
     if section is not None:
-        held.lines = put_section(held.lines, task, line.title if title is None else title, section)
+        name = f"{task} {line.title if title is None else title}"
+        held.lines = put_section(held.lines, task, name, section)
     return held.text()
 
 
@@ -979,6 +1001,11 @@ def opening(
             + "`"
         )
     if named is None:
+        if sections.closes:
+            raise Failure(
+                f"--file holds {sections.closes[0]!r}, and a PR without an Epic line would read it "
+                "as its feature issue; drop the Closes lines, or pass --epic <epic>"
+            )
         return tracking.Opening(None, sections)
     try:
         known = membership.key(named) in epic.milestone_epics(session, [own, named[0]])
@@ -1013,6 +1040,7 @@ def struck(text: str, reference: str, task: str, item: str, status: str) -> str:
         return text
     lines = Body(text)
     lines.lines[index] = fields.TaskLine(task, line.title, status).text()
+    lines.lines = dropped_section(lines.lines, task)
     return lines.text()
 
 
@@ -1202,7 +1230,10 @@ def feature_view(ws: layout.Workspace, repo: str, task: str, branch: str | None)
             lambda: missing,
         )
     held = task_sections(lines).get(task)
-    out += ["", *body.trimmed(lines[held[0] : held[1]])] if held else ["", "section: none"]
+    if held:
+        out += ["", *body.blocks([f"## {body.title(lines[held[0]])}"], body.content(lines, held))]
+    else:
+        out += ["", "section: none"]
     out += [
         "",
         f"task review: {items.plural(len(rounds), 'round')} recorded",

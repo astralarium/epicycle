@@ -23,6 +23,7 @@ from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import body  # noqa: E402
+from epicycle import fields  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
@@ -42,10 +43,18 @@ def written(*lines: str) -> str:
     return f"## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\n{held}\n"
 
 
-def one_task(number: int = 34, head: str = f"- Epic: #33\n{BASE}", repo: str = "repo") -> str:
+def block(name: str, *text: str) -> str:
+    """The collapsed section name holding the lines text, as epc writes it."""
+    return "\n".join(fields.collapsed(name, list(text))) + "\n"
+
+
+def one_task(
+    number: int = 34, head: str = f"- Epic: #33\n{BASE}", repo: str = "repo", *text: str
+) -> str:
     """The body posted for a file holding section()."""
     task = f"{repo}#{number}.1"
-    return f"{head}\n\n{written(f'- [ ] {task} The first: Planned')}## {task} The first\n"
+    line = f"- [ ] {task} The first: Planned"
+    return f"{head}\n\n{written(line)}{block(f'{task} The first', *text)}"
 
 
 class PlanAddTest(unittest.TestCase):
@@ -139,8 +148,21 @@ class PlanAddTest(unittest.TestCase):
             "  - Alternatives: other, since it costs more.\n"
             "- **Depends on.** `feat/later` task 1 builds on this one.\n"
         )
-        self.post(self.file("a.md", "`feat/a`: one", rest=f"{decisions}\n{section()}"))
-        self.assertIn(decisions, self.entry(34)["body"])
+        later = "## Later\n\nA note.\n"
+        rest = f"{decisions}\n{section()}\nThe first.\n\n{later}"
+        self.post(self.file("a.md", "`feat/a`: one", rest=rest))
+        held = decisions.removeprefix("## Decisions\n\n").rstrip("\n").split("\n")
+        self.assertEqual(
+            self.entry(34)["body"],
+            f"- Epic: #33\n{BASE}\n\n{written('- [ ] repo#34.1 The first: Planned')}"
+            f"{block('Decisions', *held)}\n{block('repo#34.1 The first', 'The first.')}\n{later}",
+        )
+        collapsed = f"{block('Decisions', *held)}\n{section()}"
+        self.post(self.file("b.md", "`feat/b`: two", rest=collapsed))
+        self.assertEqual(
+            self.entry(35)["body"],
+            one_task(35).replace("<details>", f"{block('Decisions', *held)}\n<details>"),
+        )
 
     def test_epc_plan_add_puts_each_issue_in_the_milestone_naming_the_epic_as_the_epics_last_sub_issue(
         self,
@@ -319,22 +341,29 @@ class PlanAddTest(unittest.TestCase):
             self.entry(34)["body"],
             "- Epic: #33\n- Base: `main`\n\n"
             + written("- [ ] repo#34.1 One: Planned", "- [ ] repo#34.2 Two: Planned")
-            + "## repo#34.1 One\n\nSee repo#34.2; keep FN.1 and N.x.\n\n"
-            "### After repo#34.2 lands\n\n## repo#34.2 Two\n",
+            + block(
+                "repo#34.1 One",
+                "See repo#34.2; keep FN.1 and N.x.",
+                "",
+                "### After repo#34.2 lands",
+            )
+            + "\n"
+            + block("repo#34.2 Two"),
         )
 
     def test_epc_plan_add_leaves_an_n_k_inside_a_code_span_or_a_fenced_block_as_written(
         self,
     ) -> None:
         rest = (
-            "## repo#N.1 One\n\nRun `N.1` and ``a ` N.2``, then N.3 and `N.4\n\n"
+            "## repo#N.1 One `N.1`\n\nRun `N.1` and ``a ` N.2``, then N.3 and `N.4\n\n"
             "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\nN.8\n"
         )
         self.post(self.file("a.md", "`feat/a`: one", rest=rest))
         self.assertTrue(
             self.entry(34)["body"].endswith(
-                "## repo#34.1 One\n\nRun `N.1` and ``a ` N.2``, then 34.3 and `34.4\n\n"
-                "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n34.8\n"
+                "<b>repo#34.1 One <code>N.1</code></b></summary>\n\n"
+                "Run `N.1` and ``a ` N.2``, then 34.3 and `34.4\n\n"
+                "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n34.8\n\n</details>\n"
             ),
             self.entry(34)["body"],
         )
@@ -685,7 +714,7 @@ class PlanAddTest(unittest.TestCase):
                 + head.split("\n\n")[1]
                 + "\n\n"
                 + written("- [ ] repo#34.2 `epc` second: Planned", "- [ ] repo#34.1 First: Planned")
-                + "## Decisions\n"
+                + "<details><summary><b>Decisions</b></summary>\n"
             ),
             posted,
         )
@@ -761,7 +790,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(
             self.host.issues[OTHER][3]["body"].endswith(
                 "- **Waits for**: other#2.2, other#1.1\n\n"
-                "`feat/later` task 1\n\n```\n`feat/a` task 1\n```\n"
+                "`feat/later` task 1\n\n```\n`feat/a` task 1\n```\n\n</details>\n"
             ),
             self.host.issues[OTHER][3]["body"],
         )
@@ -773,7 +802,7 @@ class PlanAddTest(unittest.TestCase):
                 rest=section("other#N.1") + "\n- **Waits for**: `feat/e` task 1\n",
             ),
         )
-        self.assertTrue(self.host.issues[OTHER][4]["body"].endswith("- **Waits for**: repo#35.1\n"))
+        self.assertIn("- **Waits for**: repo#35.1\n", self.host.issues[OTHER][4]["body"])
 
     def test_epc_plan_add_refuses_a_waits_for_naming_a_branch_no_earlier_file_is_titled_for(
         self,
@@ -821,7 +850,7 @@ class PlanAddTest(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertEqual(
                     self.entry(number)["body"],
-                    one_task(number) + "\n- **Waits for**: repo#34.1\n",
+                    one_task(number, f"- Epic: #33\n{BASE}", "repo", "- **Waits for**: repo#34.1"),
                 )
 
 
@@ -923,13 +952,24 @@ class PlanAddPullTest(HostCase):
         self.assertEqual(
             issue["body"],
             f"- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [x] repo#41.1 y: {commit}\n\n"
-            "## Decisions\n\n- **one.** A Decision.\n  Its second line.\n",
+            + block("Decisions", "- **one.** A Decision.", "  Its second line."),
         )
         self.assertEqual(issue["milestone"]["title"], "01 Kit")
         self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 41)])
         self.assertEqual(self.body(PULL), "- Closes #41\n" + PULL_HEAD + PULL_TAIL)
         self.assertIn(f"{REPO}#41 posted: `fix/y`: y\n", out)
         self.assertIn(f"{REPO}#40 Closes #41\n", out)
+
+    def test_epc_plan_add_pr_keeps_the_prs_further_closes_lines_under_its_new_first_line(
+        self,
+    ) -> None:
+        epic = "- Epic: #33\n"
+        self.finished_patch(body=PULL_BODY.replace(epic, epic + "- Closes #9\n"))
+        self.add()
+        self.assertTrue(
+            self.body(PULL).startswith("- Closes #41\n- Closes #9\n- Epic: #33\n"),
+            self.body(PULL),
+        )
 
     def test_epc_plan_add_pr_with_an_app_writes_the_owner_line_on_the_feature_issue_it_opens(
         self,
@@ -940,7 +980,7 @@ class PlanAddPullTest(HostCase):
         self.assertEqual(
             self.host.issues[REPO][41]["body"],
             f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [x] repo#41.1 y: "
-            f"{commit}\n\n## Decisions\n\n- **one.** A Decision.\n  Its second line.\n",
+            f"{commit}\n\n" + block("Decisions", "- **one.** A Decision.", "  Its second line."),
         )
         self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
 
@@ -1122,7 +1162,12 @@ class PlanAddPullTest(HostCase):
         self.add()
         self.assertTrue(
             self.host.issues[REPO][41]["body"].endswith(
-                "## Decisions\n\n- **one.** A Decision.\n  Its second line.\n- **two.** Another.\n"
+                block(
+                    "Decisions",
+                    "- **one.** A Decision.",
+                    "  Its second line.",
+                    "- **two.** Another.",
+                )
             )
         )
         self.assertEqual(self.body(PULL), "- Closes #41\n" + PULL_HEAD + PULL_TAIL)
@@ -1171,8 +1216,10 @@ class PlanAddPullTest(HostCase):
         self.add()
         self.assertEqual(
             self.host.issues[REPO][41]["body"],
-            f"- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [x] repo#41.1 y: {commit}\n\n## Decisions\n\n"
-            "- **one.** A Decision.\n  Its second line.\n- **two.** After N.2.\n",
+            f"- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [x] repo#41.1 y: {commit}\n\n"
+            + block(
+                "Decisions", "- **one.** A Decision.", "  Its second line.", "- **two.** After N.2."
+            ),
         )
         self.assertIn(f"{REPO}#40 Closes #41, already\n", self.add().stdout)
         self.assertEqual(len(self.issue_posts()), 1)
@@ -1225,7 +1272,7 @@ class PlanAddPullTest(HostCase):
         self.assertEqual(
             issue["body"],
             f"- Base: `main`\n\n## Tasks\n\n- [x] repo#41.1 y: {commit}\n\n"
-            "## Decisions\n\n- **one.** A Decision.\n  Its second line.\n",
+            + block("Decisions", "- **one.** A Decision.", "  Its second line."),
         )
         self.assertIsNone(issue["milestone"])
         self.assertEqual(self.host.status_name(REPO, 41), "Backlog")

@@ -17,6 +17,7 @@ from test_tracking import LIB
 from test_tracking import REPO
 from test_tracking import git
 
+from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import tasks  # noqa: E402
 
@@ -119,6 +120,14 @@ class TaskStartWaitsTest(TaskWaitsCase):
         with self.subTest("a box ticked without a commit"):
             body = feature_body("repo#12.2", second=second)
             self.host.edit(REPO, 12, body=body.replace("- [ ] repo#12.2", "- [x] repo#12.2"))
+            self.refuses(
+                f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
+                "they finish"
+            )
+        with self.subTest("a collapsed section"):
+            body = feature_body(None, second=second)
+            collapsed = fields.collapsed("repo#12.3 Third", ["- **Waits for**: repo#12.2"])
+            self.host.edit(REPO, 12, body=body.replace(THIRD, "\n".join(collapsed)))
             self.refuses(
                 f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` once "
                 "they finish"

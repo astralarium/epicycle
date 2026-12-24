@@ -114,10 +114,17 @@ def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[
 
 def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
     """Adds Needs attention, then Tasks with a Planned line for each of headings,
-    ahead of text's first section."""
+    ahead of text's first section, and collapses Decisions and each section of headings."""
     lines = text.split("\n")
-    cut = next(index for index in body.unfenced(lines) if body.HEADING.match(lines[index]))
-    head = body.trimmed(lines[:cut])
+    starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
+    names = {index: f"{task} {title}" for index, task, title in headings}
+    sections = []
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        name = names.get(start, body.title(lines[start]))
+        if start in names or name == body.DECISIONS:
+            sections.append(fields.collapsed(name, body.content(lines, (start, end))))
+        else:
+            sections.append(body.trimmed(lines[start:end]))
     added = [
         f"## {body.NEEDS_ATTENTION}",
         "",
@@ -129,9 +136,8 @@ def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
             fields.TaskLine(task, title, fields.PLANNED_STATUS).text()
             for _, task, title in headings
         ),
-        "",
     ]
-    return "\n".join([*head, "", *added, *lines[cut:]])
+    return "\n".join([*body.blocks(body.trimmed(lines[: starts[0]]), added, *sections), ""])
 
 
 def read_file(path: str | Path) -> Plan:
@@ -327,7 +333,13 @@ def filled(text: str, number: int, kept: str | None = None) -> str:
     span = body.section(lines, kept) if kept else None
     for index in body.unfenced(lines):
         if span is None or not span[0] <= index < span[1]:
-            lines[index] = outside_spans(lines[index], lambda part: TASK_ID.sub(f"{number}.", part))
+            # A collapsed section's summary holds its code spans as <code>.
+            parts = fields.CODE_SPAN.split(lines[index])
+            parts[::2] = [
+                outside_spans(part, lambda held: TASK_ID.sub(f"{number}.", held))
+                for part in parts[::2]
+            ]
+            lines[index] = "".join(parts)
     return "\n".join(lines)
 
 
@@ -755,7 +767,7 @@ def patch_plan(patch: Patch) -> Plan:
         raise items.Failure(f"{pull.reference}: the title {summary!r} {tasks.STATUS_IN_TITLE}")
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
-    held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
+    held = body.content(lines, span) if span else []
     text = "\n".join(
         [
             fields.base_line(pull.base),
@@ -763,7 +775,7 @@ def patch_plan(patch: Patch) -> Plan:
             f"## {tracking.TASKS}",
             "",
             fields.TaskLine(f"{patch.name}#N.1", summary, patch.commit).text(),
-            *(["", f"## {body.DECISIONS}", "", *held] if held else []),
+            *(["", *fields.collapsed(body.DECISIONS, held)] if held else []),
             "",
         ]
     )
@@ -835,7 +847,8 @@ def pull_lines(text: str, number: int, epic_lines: list[str]) -> str:
     lines, newline = body.lines_of(text)
     held = {index for index in body.preamble(lines) if fields.EPIC.fullmatch(lines[index])}
     kept = [line for index, line in enumerate(lines) if index not in held]
-    return without_decisions(newline.join(kept[:1] + epic_lines + kept[1:]))
+    at = next((i for i, line in enumerate(kept) if not fields.closes_in(line)), len(kept))
+    return without_decisions(newline.join(kept[:at] + epic_lines + kept[at:]))
 
 
 def moved(
@@ -870,7 +883,7 @@ def moved(
         for name, decision in given.items():
             if name not in held:
                 try:
-                    text = body.put_decision(text, name, decision)
+                    text = body.put_decision(text, name, decision, collapse=True)
                 except ValueError as error:
                     raise items.Failure(
                         f"{issue.reference}: {error}; run "
