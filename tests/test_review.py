@@ -698,13 +698,14 @@ class ReviewRecordTest(ReviewCase):
         path = self.file(
             "f", "F1 defect  lib/x.py:3\n" + "x\n" * 33000 + "\nDefects: 1, suggestions: 0\n"
         )
-        run = self.epc("review", "record", "12", "--md", path, ok=False)
+        other = self.file("g", "Defects: 0, suggestions: 0\n")
+        run = self.epc("review", "record", "12", "--md", path, "--lg", other, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(
             run.stderr,
             r"^epc review record: the record of the feature review would run to [0-9]+ "
-            r"characters, past the host's 65536; shorten %s, then run `epc review record 12 --commit %s --md %s` again\n$"
-            % (path, self.head("feat/x"), path),
+            r"characters, past the host's 65536; shorten %s, %s, then run `epc review record 12 --commit %s --md %s --lg %s` again\n$"
+            % (path, other, self.head("feat/x"), path, other),
         )
         self.assertEqual(self.host.writes, [])
 
@@ -723,6 +724,25 @@ class ReviewRecordTest(ReviewCase):
             said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
             "first, or run `epc review record 13 --round 1 --file <rulings>`",
         )
+
+    def test_a_round_on_the_last_rounds_commit_is_refused_once_the_item_holds_a_later_one(
+        self,
+    ) -> None:
+        self.feature_pull()
+        read = self.head("feat/x")
+        round_of = ("record", "12", "--commit", read, "--md")
+        self.epc("review", *round_of, self.file("f", FINDINGS))
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
+        run = self.epc("review", *round_of, self.file("f", FINDINGS))
+        self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: already recorded\n")
+        writes = len(self.host.writes)
+        self.refused(
+            *round_of,
+            self.file("g", "Defects: 0, suggestions: 0\n"),
+            said=f"the feature review has read up to {read[:12]}; name the commit the reviewers "
+            "read since then",
+        )
+        self.assertEqual(len(self.host.writes), writes)
 
     def test_a_round_on_the_head_of_a_round_whose_defects_are_all_refuted_refuses(self) -> None:
         self.feature_pull()
@@ -798,7 +818,7 @@ class ReviewRecordTest(ReviewCase):
         self.epic()
         said = (
             "owner/repo#13 is merged, its feature review closed; review it in the epic review: "
-            "run `epc review record 33 --commit <sha> --xl <file> --lg <file>`"
+            "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file> --lg <file>`"
         )
         for number in ("13", "12"):
             with self.subTest(number=number):
@@ -812,7 +832,7 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "33", "--xl", self.file("f", FINDINGS))
         said = (
             "owner/repo#13 is merged, its feature review closed; review it in the epic review: "
-            "run `epc review record 33 --commit <sha> --xl <file>`"
+            "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file>`"
         )
         self.refused("record", "13", "--md", self.file("g", FINDINGS), said=said)
 
@@ -1124,24 +1144,6 @@ class TaskRecordTest(ReviewCase):
         self.assertEqual(self.spans(data)[1], ((head, self.head("task/feat/x/repo-12.2")),))
         self.assertEqual(data["rounds"][1]["findings"][0]["ruling"], "fixed")
 
-    def test_epc_review_record_refuses_a_tasks_record_past_the_hosts_limit_naming_the_reviewer_outputs(
-        self,
-    ) -> None:
-        writes = len(self.host.writes)
-        path = self.file(
-            "f", "F1 defect  lib/x.py:3\n" + "x\n" * 33000 + "\nDefects: 1, suggestions: 0\n"
-        )
-        other = self.file("g", "Defects: 0, suggestions: 0\n")
-        run = self.epc("review", "record", "repo#12.2", "--md", path, "--lg", other, ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertRegex(
-            run.stderr,
-            r"^epc review record: the record of the task review of repo#12.2 would run to "
-            r"[0-9]+ characters, past the host's 65536; shorten %s, %s, then run `epc review record 'repo#12\.2' --commit %s --md %s --lg %s` again\n$"
-            % (path, other, self.head("task/feat/x/repo-12.2"), path, other),
-        )
-        self.assertEqual(len(self.host.writes), writes)
-
     def test_a_record_comment_by_an_author_outside_the_core_trust_level_counts_for_no_task(
         self,
     ) -> None:
@@ -1316,6 +1318,8 @@ class EpicReposTest(ReviewCase):
         refused = self.epc(*round_of, "--commit", repo[1], ok=False)
         self.assertEqual(refused.returncode, 1)
         self.assertIn(f"owner/lib {lib[0][:12]}..{lib[1][:12]}", refused.stderr)
+        surplus = ("--commit", repo[1], "--commit", lib[1], "--commit", "ab" * 20)
+        self.assertIn("ab" * 20, self.epc(*round_of, *surplus, ok=False).stderr)
         self.assertEqual(self.host.writes, [])
         run = self.epc(*round_of, "--commit", repo[1], "--commit", lib[1])
         self.assertEqual(
@@ -1345,6 +1349,11 @@ class EpicReposTest(ReviewCase):
                 f"range of owner/lib: {lib[1][:12]}..{lib[1][:12]}",
             ],
         )
+        primary = self.ws / "main" / "lib"
+        fix = self.commit(primary, "fix: x", name="fix.txt")
+        git("push", "-q", "origin", "main", cwd=primary)
+        self.epc(*round_of, "--commit", repo[1], "--commit", fix)
+        self.assertEqual(self.spans(self.record(33, "epic")[1])[1], ((lib[1], fix),))
 
     def test_epc_review_record_of_an_epic_its_repos_milestone_names_records_while_another_repos_milestones_go_unread(
         self,
@@ -1817,6 +1826,19 @@ class ReadyChecksTest(ReviewCase):
         self.epc("review", "record", "12", "--commit", read, "--md", self.file("f", CLEAN))
         self.checked()
         self.assertIn(later[:12], self.ready_refused())
+
+    def test_a_round_on_a_commit_older_than_the_last_rounds_is_refused_and_ready_still_names_its_defect(
+        self,
+    ) -> None:
+        older = self.head("feat/x")
+        self.commit(self.ws / "feat/x" / "repo", "feat: later", name="later.txt")
+        self.round(("lg", FINDINGS))
+        path = self.file("f", CLEAN)
+        run = self.epc("review", "record", "12", "--commit", older, "--md", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(self.head("feat/x")[:12], run.stderr)
+        self.checked()
+        self.assertIn("F1 unruled", self.ready_refused())
 
     def test_epc_pr_ready_refuses_a_commit_made_between_a_tasks_review_and_its_finish(
         self,

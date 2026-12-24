@@ -71,6 +71,7 @@ class Span:
     primary: Path
     start: str
     head: str
+    tip: str = ""  # the item's head, once head is the commit a round names
 
 
 @dataclass
@@ -103,7 +104,8 @@ def flags(kind: str, rounds: Sequence[dict[str, Any]] = ()) -> str:
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
     if rounds:
         sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
-    return " ".join(["--commit <sha>", *(f"--{size} <file>" for size in sizes)])
+    commit = "--commit <sha> [--commit <sha>...]" if kind == "epic" else "--commit <sha>"
+    return " ".join([commit, *(f"--{size} <file>" for size in sizes)])
 
 
 def short(commit: str) -> str:
@@ -875,14 +877,14 @@ def ending(review: Review, commits: Sequence[str]) -> list[Span]:
             break
         # A base merged since the review moves the start past the commit.
         start = git("merge-base", span.start, commit, cwd=span.primary)
-        out.append(replace(span, start=start, head=commit))
+        out.append(replace(span, start=start, head=commit, tip=span.head))
     if len(out) < len(review.spans) or left:
         held = ", ".join(
             f"{span.repo} {short(span.start)}..{short(span.head)}" for span in review.spans
         )
         raise Failure(
             f"the {review.label} takes one --commit in each of {held}, past the start, not "
-            f"{', '.join(commits)}; name the sha the reviewers read"
+            f"{', '.join(commits)}; name a commit of that range"
         )
     return out
 
@@ -929,7 +931,7 @@ def recorded(
         {"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans
     ]
     moved = [span for span in spans if span["from"] != span["to"]]
-    if rounds and not moved and unchanged(review, rounds, texts, found, out, ran):
+    if rounds and unchanged(review, rounds, texts, found, out, ran, bool(moved)):
         return 0
     held = {
         "ranges": moved or spans,
@@ -988,11 +990,25 @@ def unchanged(
     texts: list[str],
     found: list[dict[str, Any]],
     out: TextIO,
-    ran: tuple[str, str] | None = None,
+    ran: tuple[str, str] | None,
+    moved: bool,
 ) -> bool:
-    """Prints a rerun of the last round as recorded and returns True.
-    Refuses other findings on its heads, unless the last round holds a defect ruled fixed
-    and each other defect ruled in PASSING, which a new round confirms: then returns False."""
+    """Prints a rerun of the last round as recorded and returns True;
+    returns False where a new round records.
+    Refuses a commit older than the last one read in its repo. Where no range moved,
+    refuses that commit once the item's head is past it, and other findings on the head,
+    unless a new round confirms: a defect ruled fixed and each other defect ruled in PASSING."""
+    heads = last_heads(rounds)
+    lasts = [
+        (span, reached(span.primary, heads.get(span.repo.lower()), span.tip))
+        for span in review.spans
+    ]
+    older = any(
+        last and last != span.head and worktree.is_ancestor(span.primary, span.head, last)
+        for span, last in lasts
+    )
+    if moved and not older:
+        return False
     last = rounds[-1]["findings"]
     if (ran and ran[0]) == rounds[-1].get("check") and [
         (finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found
@@ -1005,6 +1021,11 @@ def unchanged(
             file=out,
         )
         return True
+    if older or any(span.head != span.tip for span in review.spans):
+        read = ", ".join(short(commit) for _, commit in lasts if commit)
+        raise Failure(
+            f"the {review.label} has read up to {read}; name the commit the reviewers read since then"
+        )
     defects = [finding for finding in last if finding["kind"] == "defect"]
     held = [finding.get("ruling") for finding in defects]
     if "fixed" in held and all(ruling in (*PASSING, "fixed") for ruling in held):

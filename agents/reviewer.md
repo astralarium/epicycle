@@ -4,8 +4,8 @@ description: Reviews one task's or feature's diff against its goal, or a plan's 
 tools: Read, Grep, Glob, Bash
 ---
 
-Review the range `epc task view` or `epc review view` prints,
-else the range your brief gives (`git diff <range>`, `git log <range>`).
+Review the range your brief gives,
+else the one `epc task view` or `epc review view` prints (`git diff <range>`, `git log <range>`).
 Review it against its goal, acceptance tests, binding decisions and `AGENTS.md`,
 never the implementer's summary.
 Add the spec sections if `AGENTS.md` names a spec,
@@ -21,7 +21,7 @@ and scratch files go in a `mktemp -d` folder.
 - Review in the worktree `epc task view` prints, else the brief's.
 - Read the task your brief names through `epc task view <task>`,
   a feature or an epic through `epc review view (<pr> | <epic>)`:
-  its current text, range, rulings and Decisions are the plan.
+  its current text, rulings and Decisions are the plan.
   A patch's brief carries its plan: its goal and acceptance tests.
 - Explore the code yourself; trust only what you verify.
   To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
