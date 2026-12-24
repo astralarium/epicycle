@@ -431,12 +431,6 @@ class GitHub:
             f"allows rebase merging; turn it off in {PULL_REQUESTS}",
         ),
         (
-            "allow_auto_merge",
-            False,
-            "auto-merge",
-            f"allows auto-merge; turn it off in {PULL_REQUESTS}",
-        ),
-        (
             "delete_branch_on_merge",
             True,
             "head branch deletion",
