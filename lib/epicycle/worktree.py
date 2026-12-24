@@ -35,6 +35,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import lock
+from . import privacy
 from . import provider
 from . import tracking
 from . import workspace
@@ -2195,6 +2196,10 @@ def one_line(text: object) -> str:
     return "; ".join(line.strip() for line in str(text).splitlines() if line.strip())
 
 
+# The fix for a private term in a commit made before the step that refuses it.
+HELD_FIX = "ask the user to rewrite that commit without the term"
+
+
 class Moved(Failure):
     """A feature branch that moved during a task commit's build, locally or on origin.
     ref: the branch as named; detail: git's refusal or None."""
@@ -2210,10 +2215,14 @@ def push_commit(
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
     With the agents' app, first refuses a feature another bot owns (check_owner).
+    Then refuses, as Unpushed, where a commit the push would send holds a private term.
     Returns the push's Failure; None where it passed."""
     check_owner(ws, repo, feature, writer)
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
+    found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
+    if found:
+        return Unpushed("\n".join(found))
     try:
         if writer.url is None:
             shown("push", "-q", "origin", f"{commit}:refs/heads/{feature}", cwd=cwd, echo=True)
@@ -2602,6 +2611,9 @@ def settle(
     primary, feature_at = layout.path(ws, repo), layout.path(ws, repo, feature)
     if git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
         raise Moved(feature)
+    checkout = layout.path(ws, repo, feature, task)
+    fix = f"take it out of the files in {checkout} and commit there, or out of the -m message"
+    check_private(ws, primary, commit, fix, f"then run `{rerun}` again")
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
@@ -2626,6 +2638,21 @@ def settle(
                 primary, feature, feature_at, commit, error, tracking.finish_command(task, feature)
             )
         ) from None
+
+
+def check_private(
+    ws: layout.Workspace, primary: Path, commit: str, fix: str, then: str, held_then: str = ""
+) -> None:
+    """Refuses commit, about to move a feature, where it holds a private term,
+    or a commit under it that origin lacks does; without origin, only commit is read.
+    held_then: the rerun for a term under commit, where then does not serve."""
+    parents = git("rev-list", "--parents", "-n", "1", commit, cwd=primary).split()[1:]
+    found = []
+    if has_origin(primary):
+        found = privacy.refusals(primary, parents, HELD_FIX, held_then or then, workspace=ws.root)
+    found = found or privacy.refusals(primary, [commit], fix, then, parents, ws.root)
+    if found:
+        raise Failure("\n".join(found))
 
 
 def finish_squashed(
@@ -3194,6 +3221,23 @@ def commit_merge(
                 f"`git -C {shlex.quote(str(checkout))} add -A && git -C {shlex.quote(str(checkout))} commit --amend --no-edit`, then "
                 f"`epc worktree merge --continue {shlex.quote(feature)}`"
             ) from None
+    git_in = f"git -C {shlex.quote(str(checkout))}"
+    fix = (
+        f"take it out of the files in {checkout}, or out of the message, then run "
+        f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
+    )
+    # The merge sits on the head a rewrite replaces, so it is dropped and made again.
+    abort = shlex.join(["epc", "worktree", "merge", "--abort", feature])
+    named = ["--repo", repo] if len(ws.repos) > 1 else []
+    redo = shlex.join(["epc", "worktree", "merge", feature, base, *named])
+    check_private(
+        ws,
+        primary,
+        commit,
+        fix,
+        f"then run `{continue_command(feature)}`",
+        f"then run `{abort}`, then `{redo}`",
+    )
     commit = authored(checkout, feature, branch, commit, writer)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)

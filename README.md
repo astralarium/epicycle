@@ -50,6 +50,11 @@ The kit's rules for writing prose and comments are opt-in.
 To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
 in a repo's `AGENTS.md` and run `epc install`.
 
+To keep names out of your repos, list them in your workspace's `.epicycle/private-terms`,
+one term a line; `#` opens a comment at the start of a line or after a space.
+A term matches in any case as whole words: `acme-portal` matches `AcmePortal` and `acme_portal`,
+`acme` leaves `acmes`, and a push that holds a term is refused.
+
 ## Codex
 
 The kit installs its skills, agents and guard hook for Codex too, untested in a Codex session.

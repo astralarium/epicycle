@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import config
+from . import privacy
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -146,6 +147,14 @@ def pre_push(args: list[str], refs: str) -> int:
     remote = args[0] if args else "the remote"
     url = args[1] if len(args) > 1 else None
     refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
+    if not refusals:
+        tips = [f[1] for f in map(str.split, refs.splitlines()) if f and not ZERO.fullmatch(f[1])]
+        refusals = privacy.refusals(
+            root,
+            tips,
+            "rewrite that commit of your branch without the term, a later commit does not drop it",
+            "then push again; the user's override is `git push --no-verify`",
+        )
     for reason in refusals:
         print(f"{hook}: {reason}", file=sys.stderr)
     if refusals:

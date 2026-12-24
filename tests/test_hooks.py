@@ -806,6 +806,47 @@ class HookTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pre-push: git-lfs is missing", result.stderr)
 
+    def test_pre_push_refuses_a_private_term_in_what_origin_lacks_from_a_worktree_outside_the_workspace(
+        self,
+    ) -> None:
+        ws = self.dir / "ws"
+        work, outside = ws / "main" / "app", self.dir / "outside"
+        work.mkdir(parents=True)
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
+        (ws / ".epicycle").mkdir()
+        remote = self.dir / "remote.git"
+        git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
+        consumer(work, config(), self.env)
+        git("remote", "add", "origin", remote, cwd=work)
+        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: for Acme", cwd=work)
+        git("push", "-q", "--no-verify", "origin", "main", cwd=work)
+        (ws / ".epicycle" / "private-terms").write_text("acme\n")
+        git("worktree", "add", "-q", "-b", "feat/x", outside, cwd=work, env=self.env)
+
+        def push() -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", "origin", "feat/x", cwd=outside, env=self.env, check=False)
+
+        def held() -> str:
+            return git("for-each-ref", "--format=%(refname) %(objectname)", cwd=remote).stdout
+
+        passed = push()
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        git(
+            "commit", "-q", "--allow-empty", "-m", "feat: add AcmePortal", cwd=outside, env=self.env
+        )
+        before = held()
+        refused = push()
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("pre-push: the message of ", refused.stderr)
+        self.assertIn("'acme'", refused.stderr)
+        self.assertEqual(held(), before)
+        self.assertIn("rewrite that commit of your branch", refused.stderr)
+        git(
+            "commit", "-q", "--amend", "--allow-empty", "-m", "feat: add", cwd=outside, env=self.env
+        )
+        passed = push()
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+
     def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_an_unknown_field(
         self,
     ) -> None:

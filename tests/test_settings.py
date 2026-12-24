@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pty
 import select
 import shutil
 import subprocess
+import threading
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
@@ -643,6 +645,13 @@ def on_terminal(
     return process.wait(60), shown.decode().replace("\r\n", "\n"), stderr
 
 
+def drain(main: int) -> None:
+    """Reads the pty at main until its terminal closes: a full pty blocks the command writing it."""
+    with contextlib.suppress(OSError):
+        while os.read(main, 4096):
+            pass
+
+
 class FixLines:
     """The lines of the changes, as Session gives them and epc doctor --fix prints them."""
 
@@ -796,6 +805,8 @@ class DoctorFixTest(FixLines, HostCase):
                 stdin, typed, stdout = (
                     (terminal, None, subprocess.PIPE) if on == "stdin" else (None, "y\n", terminal)
                 )
+                reader = threading.Thread(target=drain, args=(main,))
+                reader.start()
                 try:
                     run = subprocess.run(
                         [str(EPC), "doctor", "--fix"],
@@ -809,8 +820,9 @@ class DoctorFixTest(FixLines, HostCase):
                         stdout=stdout,
                     )
                 finally:
-                    os.close(main)
                     os.close(terminal)
+                    reader.join()
+                    os.close(main)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(self.host.writes, [])
 
