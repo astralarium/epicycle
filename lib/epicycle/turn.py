@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import os
+import pkgutil
 import select
 import shlex
 import shutil
@@ -225,6 +227,16 @@ class Passing:
             signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
 
 
+def load_kit() -> None:
+    """Imports each module of the kit, before a command waits.
+    The kit's own workspace runs a checkout,
+    which `epc sync` can move to another version meanwhile.
+    The steps of a check turn load the kit once the turn starts."""
+    package = __name__.rpartition(".")[0]
+    for module in pkgutil.iter_modules([str(Path(__file__).parent)]):
+        importlib.import_module(f"{package}.{module.name}")
+
+
 def run_passing(
     argv: list[str], checkout: str | Path, env: dict[str, str], turn: bool = True
 ) -> tuple[int, str, bool]:
@@ -238,6 +250,7 @@ def run_passing(
     Once the process exits, epc exits 128 + the signal's number.
     Returns (exit status, the last line of stderr, whether that line showed).
     Refuses, with turn, where PATH holds no epc."""
+    load_kit()
     if turn:
         epc = shutil.which("epc", path=env.get("PATH", os.defpath))
         if epc is None:
