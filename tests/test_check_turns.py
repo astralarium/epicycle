@@ -1627,5 +1627,25 @@ class SignalPassingTest(unittest.TestCase):
         self.assertEqual(namespace["killing"], [])
 
 
+class LoadedTest(unittest.TestCase):
+    def test_a_command_that_waits_loads_the_whole_kit_first(self) -> None:
+        lib = Path(turn.__file__).parent
+        waits = {
+            "a check": "from epicycle import turn; turn.run_passing(['true'], '.', {}, turn=False)",
+            "a watch": "from epicycle import watch; watch.Waiter('epc watch', sys.stderr, print)",
+        }
+        for name, wait in waits.items():
+            with self.subTest(name):
+                code = f"import sys; sys.path.insert(0, sys.argv[1]); {wait}; print(*sys.modules)"
+                run = subprocess.run(
+                    [sys.executable, "-B", "-c", code, str(lib.parent)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                kit = {f"epicycle.{path.stem}" for path in lib.glob("*.py")}
+                self.assertLessEqual(kit - {"epicycle.__init__"}, set(run.stdout.split()))
+
+
 if __name__ == "__main__":
     unittest.main()

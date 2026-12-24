@@ -452,7 +452,8 @@ def drafts(ws: layout.Workspace, feature: Feature) -> list[Step]:
     session = feature.session
     with unread(session.host):
         pull = session.details(feature.own, feature.opened_pull.number)
-        reasons = items.held(session, pull, ws.root)[0]
+        # The user may have merged the PR since the plan listed it.
+        reasons = items.held(session, pull, ws.root)[0] if pull.state == "open" else []
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")

@@ -258,7 +258,6 @@ and one naming the settings its token cannot read; the lines leave its result un
 | -- | -- |
 | Squash merging only: merge commits and rebase merging off | each PR is one commit on the default branch |
 | The default squash merge message: Pull request title and description | the squash commit holds the text `epc pr ready` checks |
-| Auto-merge off | the user merges each PR |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |

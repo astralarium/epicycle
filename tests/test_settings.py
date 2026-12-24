@@ -74,7 +74,7 @@ class HostCase(KitTest):
 
 def differing(host: HostStub, **fields: Any) -> None:
     fields.setdefault("allow_merge_commit", True)
-    fields.setdefault("allow_auto_merge", True)
+    fields.setdefault("allow_rebase_merge", True)
     host.settings(REPO, reported=["test"], protection=False, **fields)
     host.check_run(REPO, SHA, "lint")
 
@@ -110,7 +110,6 @@ class SettingsTest(HostCase):
             squash_merge_commit_title="COMMIT_OR_PR_TITLE",
             squash_merge_commit_message="COMMIT_MESSAGES",
             allow_rebase_merge=True,
-            allow_auto_merge=True,
             delete_branch_on_merge=False,
             protection={
                 "allow_force_pushes": {"enabled": True},
@@ -129,7 +128,6 @@ class SettingsTest(HostCase):
                 f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's message from elsewhere than the PR's "
                 f"description; {SQUASH_DEFAULT}",
                 f"epc doctor: needs user: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
-                f"epc doctor: needs user: main/consumer: {REPO} allows auto-merge; turn it off in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
                 f"branches in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
@@ -171,7 +169,6 @@ class SettingsTest(HostCase):
             squash_merge_commit_title=None,
             squash_merge_commit_message=None,
             allow_rebase_merge=None,
-            allow_auto_merge=None,
             delete_branch_on_merge=None,
         )
         self.host.deny(
@@ -183,7 +180,7 @@ class SettingsTest(HostCase):
             [
                 f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: merge commits, squash merging, "
                 "squash commit title, squash commit message, rebase merging, "
-                "auto-merge, head branch deletion, pull request required, force pushes blocked, deletion restricted, "
+                "head branch deletion, pull request required, force pushes blocked, deletion restricted, "
                 "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
                 f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"
             ],
@@ -689,7 +686,7 @@ class FixLines:
     CHECKS = f"{REPO}'s main: create a ruleset requiring the checks lint, test"
     CHANGES = [
         f"{REPO}: turn merge commits off",
-        f"{REPO}: turn auto-merge off",
+        f"{REPO}: turn rebase merging off",
         BRANCH_RULES,
         CHECKS,
     ]
@@ -697,7 +694,7 @@ class FixLines:
     PLANNED = [f"epc doctor: ok: to apply: {change}" for change in CHANGES]
     APPLIED = [
         f"epc doctor: ok: applied: {REPO}: turn merge commits off",
-        f"epc doctor: ok: applied: {REPO}: turn auto-merge off",
+        f"epc doctor: ok: applied: {REPO}: turn rebase merging off",
         f"epc doctor: ok: applied: {BRANCH_RULES}: ruleset 2",
         f"epc doctor: ok: applied: {CHECKS}: ruleset 3",
     ]
@@ -705,7 +702,7 @@ class FixLines:
     ASKED = [
         f"! {REPO} merge commits: on → off",
         f"  reaches everyone working in {REPO}",
-        f"! {REPO} auto-merge: on → off",
+        f"! {REPO} rebase merging: on → off",
         f"  reaches everyone working in {REPO}",
         f"! {REPO}'s main ruleset default branch rules: none → requiring {GIVES}",
         f"  reaches everyone who pushes to {REPO}'s main, admins included",
@@ -772,7 +769,8 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(run.stderr, "")
         writes = self.host.writes
         self.assertEqual(
-            writes[0], (f"/repos/{REPO}", {"allow_merge_commit": False, "allow_auto_merge": False})
+            writes[0],
+            (f"/repos/{REPO}", {"allow_merge_commit": False, "allow_rebase_merge": False}),
         )
         self.assertEqual(
             [
@@ -988,7 +986,7 @@ class DoctorFixTest(FixLines, HostCase):
             run.stderr.splitlines(),
             [
                 f"epc doctor: failed: main/consumer: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
-                for name in ("merge commits", "auto-merge")
+                for name in ("merge commits", "rebase merging")
             ],
         )
         self.assertLessEqual(set(self.DONE[2:]), set(run.stdout.splitlines()))

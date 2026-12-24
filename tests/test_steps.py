@@ -456,6 +456,18 @@ class DraftStepTest(StepsCase):
         self.assertEqual(self.commands(lines), ["epc pr draft 13"])
         self.assertIn("checks failed", lines[0])
 
+    def test_epc_next_names_no_epc_pr_draft_for_a_pr_merged_since_the_list_of_open_prs(
+        self,
+    ) -> None:
+        _, sha = self.make("feat/x", 12, pull=13, draft=False)
+        self.host.check_run("owner/repo", sha, "build", conclusion="failure")
+        self.host.answers["/repos/owner/repo/issues/13"] = {
+            **self.host.answers["/repos/owner/repo/issues/13"],
+            "state": "closed",
+            "pull_request": {"merged_at": "2026-01-02T00:00:00Z"},
+        }
+        self.assertNotIn("epc pr draft 13", self.commands())
+
     def test_epc_next_names_epc_pr_draft_and_no_merge_for_a_ready_pr_whose_base_conflicts_with_it_then_the_merge_of_the_draft(
         self,
     ) -> None:
