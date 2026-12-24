@@ -614,25 +614,33 @@ def fetch_head(primary: Path, pull: provider.Details) -> None:
             )
 
 
-def covering_squashes(
-    ws: layout.Workspace, repo: str, pull: provider.Details, ref: str
+def landings(
+    ws: layout.Workspace, session: provider.Session, pull: provider.Details, name: str, ref: str
 ) -> list[str]:
-    """The squash commits of ref whose PR's head holds pull's head or merge commit."""
-    primary = layout.path(ws, repo)
-    commits = [commit for commit in (pull.sha, pull.merge_commit_sha) if commit]
-
-    def present() -> set[str]:
-        return {commit for commit in commits if has_commit(primary, commit)}
-
-    held = present()
-    if not held:
-        return []
-    squashes = worktree.counted_squashes(ws, repo, *held, ref)
-    # The heads that read fetched may bring the other commit, a squash commit into a feature.
-    if (brought := present()) != held:
-        held = brought
-        squashes = worktree.counted_squashes(ws, repo, *held, ref)
-    return [squash for squash, _, shared in squashes if held & shared]
+    """The commits on the first-parent line of ref, the default branch name, that brought pull:
+    its merge, else those of the PRs whose head holds it, any number of merges away."""
+    primary = layout.path(ws, repo_of(ws, pull.repo))
+    out, chain = [], [pull]
+    for one in chain:
+        commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
+        landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
+        for commit in landed:
+            line, later = (
+                git("rev-list", option, f"{commit}..{ref}", cwd=primary).split()
+                for option in ("--first-parent", "--ancestry-path")
+            )
+            found = [entry for entry in line if entry in later]
+            on_line = not found or rev(primary, f"{found[-1]}^1") == commit
+            out.append(commit if on_line else found[-1])
+        if landed or one.base == name:
+            continue
+        fetch_head(primary, one)
+        for taker in session.head_pulls(pull.repo, one.base, "closed"):
+            if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
+                fetch_head(primary, taker)
+                if any(is_ancestor(primary, commit, taker.sha) for commit in commits):
+                    chain.append(taker)
+    return out
 
 
 def epic_spans(
@@ -651,45 +659,23 @@ def epic_spans(
         name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
-            squash = pull.merge_commit_sha
-            if squash == pull.sha or not worktree.squash_parent(primary, squash, [ref]):
-                squash = None
-            elsewhere = pull.base != name
-            if elsewhere and not squash:
-                fetch_head(primary, pull)
-            present = pull.sha and has_commit(primary, pull.sha)
-            reached = present and is_ancestor(primary, pull.sha, ref)
-            if elsewhere and not (reached or squash):
-                if covering := covering_squashes(ws, repo_of(ws, repo), pull, ref):
-                    merges += [(position(primary, found), found) for found in covering]
-                    continue
-                if present:
-                    raise Failure(
-                        f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, "
-                        f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
-                        f"{name} through its PR, reopened where closed, or a new one: run `gh pr "
-                        f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
-                        f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
-                        f"origin/{name}, run `epc sync`"
-                    )
-            if not (reached or squash):
+            found = landings(ws, session, pull, name, ref)
+            merges += [(position(primary, commit), commit) for commit in found]
+            if found:
+                continue
+            if pull.base != name and pull.sha and has_commit(primary, pull.sha):
                 raise Failure(
-                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
-                    f"origin/{name}; run `epc sync`"
+                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, "
+                    f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
+                    f"{name} through its PR, reopened where closed, or a new one: run `gh pr "
+                    f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
+                    f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
+                    f"origin/{name}, run `epc sync`"
                 )
-            found = git(
-                "rev-list",
-                "--first-parent",
-                "--ancestry-path",
-                f"{squash or pull.sha}..{ref}",
-                cwd=primary,
-            ).split()
-            merge = found[-1] if found else None
-            # A squash commit on the first-parent line is itself the PR's merge.
-            if squash and (not merge or rev(primary, f"{merge}^1") == squash):
-                merge = squash
-            if merge:
-                merges.append((position(primary, merge), merge))
+            raise Failure(
+                f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
+                f"origin/{name}; run `epc sync`"
+            )
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
@@ -1310,9 +1296,12 @@ def unreviewed(
     except a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes."""
     try:
-        base = worktree.base_of(primary, pull.repo, pull.base)[1]
+        base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
-        base = None
+        base = []
+    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), pull.sha, *base)
+    with worktree.replacing(primary, squashes) as env:
+        outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
     log = git(
         "log",
         "--reverse",
@@ -1328,7 +1317,7 @@ def unreviewed(
         commit, *parents = commits.split()
         named = trailer_tasks(trailers)
         if len(parents) == 2:
-            if base is None or not is_ancestor(primary, parents[1], base):
+            if parents[1] in outside:
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
             elif not replayed(ws, pull, primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
@@ -1349,8 +1338,7 @@ def replayed(
     parents: Sequence[str],
 ) -> bool:
     """Whether the merge commit holds what epc worktree merge makes of its parents, cleanly."""
-    repo = repo_of(ws, pull.repo)
-    squashes = worktree.counted_squashes(ws, repo, *parents, branches=worktree.pull_branches(pull))
+    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
     with worktree.replacing(primary, squashes) as env:
         return clean_merge(primary, commit, parents, env)
 

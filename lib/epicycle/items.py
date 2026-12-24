@@ -953,20 +953,28 @@ def held(
 ) -> tuple[list[str], provider.Checks]:
     """(gates, checks): the gates epc pr ready refuses pull on, each naming its fix,
     and pull's head checks.
-    The gates: review.ready_gates, read in the workspace holding cwd;
+    The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
     no unchecked item in Needs attention;
     no failed check, pending ones passing;
     no conflict that conflict_gates names;
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
+    from epicycle import worktree
 
+    checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
+    if place := placed(pull, cwd):
+        base = f"refs/remotes/origin/{pull.base}"
+        fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
+        why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
+        if why := why or worktree.finished(*place, pull.base, base, fix):
+            return [why], checks
     gates = review.ready_gates(session, pull, cwd) + task_gates(pull, cwd)
-    base, default = base_pull(session, pull), session.default_branch(pull.repo)
+    base = base_pull(session, pull)
     if base is None and default and pull.base != default:
         gates.append(unopened_base(session, pull))
     open_items = unchecked(pull.body)
-    checks = session.checks(pull.repo, pull)
     gates += (
         [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(open_items)}"] if open_items else []
     )

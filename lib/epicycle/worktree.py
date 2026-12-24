@@ -25,6 +25,7 @@ from pathlib import Path
 from types import FrameType
 from types import FunctionType
 from typing import Any
+from typing import NamedTuple
 from typing import TypeVar
 
 from . import agent
@@ -1204,10 +1205,8 @@ def removal(
                 f"{task_fixes(task, feature)}"
             )
         try:
-            unmerged = commits_outside(ws, repo, revs, refs)
-            # A branch with an open PR is not merged by an earlier PR of its own.
-            if not unmerged and has_open_pull(ws, repo, branch):
-                unmerged = commits_outside(ws, repo, revs, refs, [branch])
+            squashes = counted_squashes(ws, repo, *revs, *refs)
+            why = finished(ws, repo, branch, revs[-1])
         except (provider.HostError, Failure) as error:
             # epc sync alone holds a base to origin's.
             rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
@@ -1215,37 +1214,19 @@ def removal(
                 f"{branch} of {repo} holds commits outside {holders}, the merged PRs unread: "
                 f"{one_line(error)}; run `{rerun}` again"
             ) from None
+        with replacing(primary, squashes) as env:
+            unmerged = git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env)
         if unmerged:
             pull = closed_pull(ws, repo, branch) if closed else None
             if pull is None:
                 raise Failure(
-                    f"{branch} of {repo} holds commits outside {holders}; merge them first"
+                    why or f"{branch} of {repo} holds commits outside {holders}; merge them first"
                 )
             check_past(primary, target, branch, revs, pull)
             return Removal(repo, primary, target, branch, closed=pull)
     if task is not None and not squashed and has_ref(primary, f"refs/heads/{branch}"):
         check_squashed(primary, repo, feature, task, branch)
     return Removal(repo, primary, target, branch)
-
-
-def commits_outside(
-    ws: layout.Workspace,
-    repo: str,
-    revs: Sequence[str],
-    refs: Sequence[str],
-    branches: Sequence[str] = (),
-) -> bool:
-    """Whether revs hold a commit outside refs, a squash merge counting as a merge
-    (counted_squashes, which takes branches). Raises HostError and Failure."""
-    primary = layout.path(ws, repo)
-    with replacing(primary, counted_squashes(ws, repo, *revs, *refs, branches=branches)) as env:
-        return bool(git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env))
-
-
-def has_open_pull(ws: layout.Workspace, repo: str, branch: str) -> bool:
-    """False for an origin without a provider. Raises HostError."""
-    host, own = tracking.served(ws, repo)
-    return host is not None and bool(provider.session_of(host).head_pulls(own, branch, "open"))
 
 
 def closed_pull(ws: layout.Workspace, repo: str, branch: str) -> provider.Details | None:
@@ -2889,15 +2870,18 @@ def squash_parent(primary: Path, squash: str, held: Sequence[str]) -> str | None
     return None
 
 
-def counted_squashes(
-    ws: layout.Workspace, repo: str, *sides: str, branches: Sequence[str] = ()
-) -> list[tuple[str, list[str], set[str]]]:
-    """(squash commit, the parents to read it with: its own, then its PR's head,
-    the commits that head shares with sides past the default branch)
-    for each PR squash-merged into origin's default branch that a merge of sides must know:
-    a side holds the squash commit, and the PR's head shares such a commit.
-    branches: those merged. None where the PR of one is among those, for git's plain merge,
-    so that a revert on the default branch keeps that branch's work.
+class Squash(NamedTuple):
+    """A squash-merged PR, as counted_squashes finds it."""
+
+    commit: str
+    parents: list[str]  # to read the commit with: its own, then the PR's head
+    shared: set[str]  # the commits past the default branch that the PR's head and the sides hold
+    pull: provider.Details
+
+
+def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squash]:
+    """Each PR squash-merged into origin's default branch that a merge of sides must know:
+    a side holds the squash commit, and the PR's head shares a commit with sides.
     Fetches such a head the primary lacks, raising Unread where that fails.
     A side naming no commit is left out.
     None without an origin that a provider serves,
@@ -2936,16 +2920,38 @@ def counted_squashes(
     for pull, parent in found:
         shared = outside.keys() & git("rev-list", pull.sha, "--not", ref, cwd=primary).split()
         if shared:
-            if pull.head in branches and not pull.fork:
-                return []
-            squashes.append((pull.merge_commit_sha, [parent, pull.sha], shared))
+            squashes.append(Squash(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
     return squashes
 
 
+NEW_BRANCH = (
+    "bring reverted work back with the Revert button of the PR that reverted it, "
+    "and put other work on a new branch: run `epc worktree add <branch>`"
+)
+
+
+def finished(
+    ws: layout.Workspace, repo: str, branch: str, tip: str, fix: str = NEW_BRANCH
+) -> str | None:
+    """Why branch takes no merge and goes into none, with fix: its PR was squash-merged,
+    and tip, its head, holds commits of that PR past the default branch.
+    None for a branch that goes on. Raises HostError and Failure."""
+    default = default_branch("origin", cwd=layout.path(ws, repo))
+    for squash in counted_squashes(ws, repo, tip, f"refs/remotes/origin/{default}"):
+        pull = squash.pull
+        if pull.head == branch and not pull.fork:
+            return f"{branch} holds the commits of {pull.reference}, its squash-merged PR; {fix}"
+    return None
+
+
+def lasting_base(ws: layout.Workspace, repo: str, name: str, ref: str) -> tuple[str, str]:
+    """The base (its branch name, its ref), a finished one giving way to the default branch."""
+    gone = finished(ws, repo, name, ref)
+    return default_base(layout.path(ws, repo), repo) if gone else (name, ref)
+
+
 @contextlib.contextmanager
-def replacing(
-    primary: Path, squashes: list[tuple[str, list[str], set[str]]]
-) -> Generator[dict[str, str]]:
+def replacing(primary: Path, squashes: list[Squash]) -> Generator[dict[str, str]]:
     """The variables under which git reads each of squashes (counted_squashes) as a merge commit,
     for the span of the block; none for no squashes.
     The replacement refs sit in a folder of this process, gone with the block;
@@ -2964,9 +2970,10 @@ def replacing(
     folder = f"{SQUASHED}{os.getpid()}-{next(REPLACINGS)}/"
     env = {"GIT_REPLACE_REF_BASE": folder}
     try:
-        for squash, parents, _ in squashes:
-            shown("replace", "-f", "--graft", squash, *parents, cwd=primary, echo=False, env=env)
-        first = squashes[0][0]
+        for squash in squashes:
+            args = ["--graft", squash.commit, *squash.parents]
+            shown("replace", "-f", *args, cwd=primary, echo=False, env=env)
+        first = squashes[0].commit
         if len(git("rev-list", "--parents", "-n", "1", first, cwd=primary, env=env).split()) != 3:
             raise Failure(
                 f"git reads no replacement in {primary}; unset GIT_NO_REPLACE_OBJECTS and "
@@ -2982,18 +2989,12 @@ def replacement_refs(primary: Path, folder: str) -> list[str]:
     return git("for-each-ref", "--format=%(refname)", folder, cwd=primary).splitlines()
 
 
-def pull_branches(pull: provider.Details) -> list[str]:
-    """The branches of this repo that the PR merges: its base, and its head unless a fork's."""
-    return [pull.base] if pull.fork else [pull.base, pull.head]
-
-
 def stale(ws: layout.Workspace, repo: str, pull: provider.Details) -> bool:
     """Whether the base the host records for pull is stale (git.stale_base),
     a squash-merged PR's commits counting as merged. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
     sides = (pull.sha, f"refs/remotes/origin/{pull.base}", pull.base_sha)
-    squashes = counted_squashes(ws, repo, *sides, branches=pull_branches(pull))
-    with replacing(primary, squashes) as env:
+    with replacing(primary, counted_squashes(ws, repo, *sides)) as env:
         return stale_base(primary, pull.sha, pull.base, pull.base_sha, env=env)
 
 
@@ -3006,9 +3007,7 @@ def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> 
         return []
     return [
         squash
-        for squash, _, shared in counted_squashes(
-            ws, repo, pull.sha, base, branches=pull_branches(pull)
-        )
+        for squash, _, shared, _ in counted_squashes(ws, repo, pull.sha, base)
         if is_ancestor(primary, squash, base)
         and not is_ancestor(primary, squash, pull.sha)
         # A shared commit the head holds.
@@ -3200,10 +3199,25 @@ def merge_base_steps(
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
-    # One commit from here on: another epc's fetch may move the ref.
-    ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
-    if is_ancestor(primary, ref, f"refs/heads/{feature}"):
-        head = f"refs/heads/{feature}"
+    head = f"refs/heads/{feature}"
+    try:
+        if not base:
+            name, named = lasting_base(ws, repo, name, named)
+        # One commit from here on: another epc's fetch may move the ref.
+        ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
+        default = default_branch("origin", cwd=primary)
+        way_on = f"run `{shlex.join(['epc', 'worktree', 'merge', feature, str(default), '--repo', repo])}`"
+        if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
+            way_on = f"{feature} holds {default} already, so it needs no merge"
+        refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
+        squashes = counted_squashes(ws, repo, head, ref)
+    except (provider.HostError, Failure) as error:
+        raise Failure(
+            f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
+        ) from None
+    if refused:
+        raise Failure(refused)
+    if is_ancestor(primary, ref, head):
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3
         if (
             not merged
@@ -3216,22 +3230,10 @@ def merge_base_steps(
         if failed:
             raise Failure("; ".join(failed))
         return None
-    try:
-        squashes = counted_squashes(
-            ws, repo, f"refs/heads/{feature}", ref, branches=[feature, name]
-        )
-    except (provider.HostError, Failure) as error:
-        raise Failure(
-            f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
-        ) from None
     with replacing(primary, squashes) as env:
-        if not git("rev-list", "-1", ref, "--not", f"refs/heads/{feature}", cwd=primary, env=env):
+        if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
             raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
-        paths = (
-            steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref), env)
-            if clean_only
-            else []
-        )
+        paths = steps_clean(primary, head, merge_steps(ref), env) if clean_only else []
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
         raise Failure(

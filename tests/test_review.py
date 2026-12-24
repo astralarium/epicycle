@@ -569,6 +569,41 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
+    def test_epc_review_record_of_an_epic_covers_a_pr_two_squash_merges_from_main(self) -> None:
+        self.host.git_remote(REPO, self.ws / ".remotes" / "repo.git")
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        before = self.head("main")
+        bases = {"feat/q": "main", "feat/p": "feat/q", "feat/c": "feat/p"}
+        for branch, base in bases.items():
+            git("checkout", "-q", "-b", branch, base, cwd=self.primary)
+            self.commit(self.primary, f"feat: {branch}", name=f"{branch[5:]}.txt")
+        for number, (branch, base) in zip((19, 17, 15), reversed(bases.items())):
+            sha = self.head(branch)
+            git("push", "-q", "origin", f"{branch}:refs/pull/{number}/head", cwd=self.primary)
+            git("checkout", "-q", base, cwd=self.primary)
+            git("merge", "-q", "--squash", branch, cwd=self.primary)
+            git("commit", "-qm", f"feat: {branch} (#{number})", cwd=self.primary)
+            title = f"`{branch}`: a feature"
+            self.host.issue(REPO, number - 1, "alice", title=title, body=FEATURE, state="closed")
+            self.host.pull(
+                REPO,
+                number,
+                "alice",
+                head=branch,
+                base=base,
+                merged=True,
+                body=f"- Closes #{number - 1}",
+                sha=sha,
+                merge_commit=self.head(base),
+            )
+            self.host.stamp(REPO, number, "2999-01-01T00:00:00Z")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        self.host.sub_issues(REPO, 33, (REPO, 18), (REPO, 16), (REPO, 14))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
     def test_epc_review_record_of_an_epic_reads_a_merged_patch_its_features_list_holds_as_finished(
         self,
     ) -> None:

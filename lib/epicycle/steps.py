@@ -339,6 +339,7 @@ def moves(
     """The moved heads the feature takes,
     its base first then the PRs of ready whose head the primary holds:
     each head holding commits the feature lacks, with the paths it conflicts in.
+    A finished base gives way to the default branch, and a finished head is left out.
     A base or a head that names no ref in the primary, or whose branch is in left, is left out."""
     primary, local = feature.primary, f"refs/heads/{feature.branch}"
     heads = []
@@ -372,9 +373,11 @@ def moves(
     found = []
     for name, argument, ref in heads:
         with unread(feature.session.host):
-            squashes = worktree.counted_squashes(
-                ws, feature.repo, local, ref, branches=[feature.branch, name]
-            )
+            if argument is None:
+                name, ref = worktree.lasting_base(ws, feature.repo, name, ref)
+            elif worktree.finished(ws, feature.repo, name, ref):
+                continue
+            squashes = worktree.counted_squashes(ws, feature.repo, local, ref)
         with worktree.replacing(primary, squashes) as env:
             if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
                 continue
@@ -530,7 +533,8 @@ def merges(
     left: Container[str] = (),
     due: bool = False,
 ) -> list[Step]:
-    """The merge steps of a feature whose PR is a draft or which has none.
+    """The merge steps of a feature whose PR is a draft or which has none,
+    or the step saying why it is finished.
     due: as for takes_clean."""
     if feature.merging():
         return [
@@ -542,6 +546,12 @@ def merges(
                 True,
             )
         ]
+    local = f"refs/heads/{feature.branch}"
+    with unread(feature.session.host):
+        why = worktree.finished(ws, feature.repo, feature.branch, local)
+    if why:
+        # A clean merge of another feature waits for no BROKEN step.
+        return [Step(BROKEN, feature.branch, why, [], True)]
     found = moves(ws, feature, ready, left)
     # A conflict with the base comes first; ready PRs are judged after its merge.
     found = [move for move in found if move.argument is None and move.paths] or found
