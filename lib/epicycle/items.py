@@ -12,6 +12,7 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import fields
 from epicycle import layout
 from epicycle import provider
 from epicycle.git import Failure as GitFailure
@@ -402,8 +403,13 @@ def write_decision(
     topic: str | None,
     out: TextIO,
 ) -> None:
+    from epicycle import epic
+
+    feature = holder.kind == "issue" and bool(epic.FEATURE_TITLE.match(holder.title))
     written = session.edit_body(
-        holder.repo, holder.number, Edit(holder.reference, body.put_decision, name, text, topic)
+        holder.repo,
+        holder.number,
+        Edit(holder.reference, body.put_decision, name, text, topic, feature),
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
@@ -612,8 +618,8 @@ WRITTEN = ("Delivers", "Verification", body.DECISIONS)
 
 class Sections:
     """The sections of a PR body in the file at path:
-    Delivers and Verification, and named Decisions.
-    Refuses a section epc writes, an unknown or repeated section, text before the first section
+    Delivers and Verification, and named Decisions, after any further `- Closes #<n>` lines.
+    Refuses a section epc writes, an unknown or repeated section, other text ahead of them
     and a Decision with no name or a repeated name."""
 
     def __init__(self, path: str | Path) -> None:
@@ -623,10 +629,13 @@ class Sections:
         )
         outside = body.unfenced(lines)
         starts = [index for index in outside if body.HEADING.match(lines[index])]
-        if not starts or starts[0] > 0:
+        ahead = [line.strip() for line in lines[: starts[0] if starts else 0] if line.strip()]
+        if not starts or not all(map(fields.closes_in, ahead)):
             raise Failure(
-                f"{flag} holds text ahead of its first section; put the text under ## Delivers or ## Verification"
+                f"{flag} holds text ahead of its first section; put the text under ## Delivers or "
+                "## Verification, or write `- Closes #<n>`"
             )
+        self.closes = ahead
         self.sections = {}
         for at, start in enumerate(starts):
             name = lines[start].lstrip("#").strip()
@@ -664,7 +673,10 @@ class Sections:
     def __call__(self, text: str, topic: str | None = None) -> str:
         """text with these sections, and Needs attention where text lacks one.
         These Decisions replace those of their names;
-        a new one goes in the topic group topic names."""
+        a new one goes in the topic group topic names.
+        Further Closes lines replace those of text."""
+        if self.closes:
+            text = with_closes(text, self.closes)
         if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         for name in WRITTEN[:2]:
@@ -678,7 +690,28 @@ class Sections:
         return [
             *(name for name in WRITTEN[:2] if name in self.sections),
             *(f"Decision {name}" for name in self.decisions),
+            *(line.lstrip("- ") for line in self.closes),
         ]
+
+
+def with_closes(text: str, closes: list[str]) -> str:
+    """text with the further Closes lines of closes, under its first line,
+    in place of those of its preamble; unchanged where closes names the first line's issue alone.
+    Raises ValueError where that line is no Closes or Epic line:
+    a Closes line there would name the PR's feature issue."""
+    lines, newline = body.lines_of(text)
+    if not (fields.closes_in(lines[0]) or fields.epic_in(lines[0])):
+        raise ValueError(
+            "the PR opens with no Closes or Epic line to hold further Closes lines under; "
+            "drop them from the file"
+        )
+    first = fields.closes_in(lines[0])
+    further = [line for line in dict.fromkeys(closes) if fields.closes_in(line) != first]
+    if not further:
+        return text
+    old = {index for index in body.preamble(lines)[1:] if fields.closes_in(lines[index])}
+    rest = [line for index, line in enumerate(lines) if index and index not in old]
+    return newline.join([lines[0], *further, *rest])
 
 
 def pr_body(

@@ -134,6 +134,40 @@ def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
     return "\n".join([*head, "", *added, *lines[cut:]])
 
 
+def with_blocks(text: str) -> str:
+    """text with its Decisions and each task section collapsed."""
+    lines = text.split("\n")
+    starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
+    parts = [body.trimmed(lines[: starts[0]])]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        name = body.title(lines[start])
+        if name == body.DECISIONS or fields.heading_task(TASK_ID.sub("1.", lines[start])):
+            parts.append(fields.collapsed(name, body.content(lines, (start, end))))
+        else:
+            parts.append(body.trimmed(lines[start:end]))
+    return "\n".join([*body.blocks(*parts), ""])
+
+
+def check_plain(path: str | Path, lines: list[str], first: int) -> None:
+    """Refuses a collapsed Decisions or task section,
+    and a section that leaves a fenced or <details> block open.
+    first: the file's line number of lines[0]."""
+    for index in body.unfenced(lines):
+        found = fields.COLLAPSED.fullmatch(TASK_ID.sub("1.", lines[index]))
+        if found:
+            form = SECTION if found[2] else f"## {body.DECISIONS}"
+            raise items.Failure(
+                f"{path}:{first + index}: the collapsed section {lines[index].strip()!r}; "
+                f"write its opening as {form} and drop its </details> line"
+            )
+    starts = body.sections(lines)
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        try:
+            body.check_closed(lines[start:end], f"{path}:{first + start}: the section")
+        except ValueError as error:
+            raise items.Failure(str(error)) from None
+
+
 def read_file(path: str | Path) -> Plan:
     """A file holds a title line, a blank line, then the body; the title names the branch.
     The body holds a Base line, Decisions and task sections; the plan's body gains
@@ -157,6 +191,7 @@ def read_file(path: str | Path) -> Plan:
     text = "\n".join(lines[2:]).strip("\n") + "\n"
     first = next((number for number, line in enumerate(lines[2:], 3) if line), 3)
     held = text.split("\n")
+    check_plain(path, held, first)
     base = base_index(text)
     if base is None:
         raise items.Failure(
@@ -301,7 +336,8 @@ def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], 
             return found[0]
         return f"{earlier.name}#{number}.{found[2]}"
 
-    filled_in = fields.SIBLING.sub(task_id, text)
+    # Collapsed once filled in: a summary line holds its code spans as <code>.
+    filled_in = with_blocks(fields.SIBLING.sub(task_id, text))
     return with_epic(rebased(filled_in, same_repo(numbers, plan.repo)), epic_ref)
 
 
@@ -327,7 +363,13 @@ def filled(text: str, number: int, kept: str | None = None) -> str:
     span = body.section(lines, kept) if kept else None
     for index in body.unfenced(lines):
         if span is None or not span[0] <= index < span[1]:
-            lines[index] = outside_spans(lines[index], lambda part: TASK_ID.sub(f"{number}.", part))
+            # A collapsed section's summary holds its code spans as <code>.
+            parts = fields.CODE_SPAN.split(lines[index])
+            parts[::2] = [
+                outside_spans(part, lambda held: TASK_ID.sub(f"{number}.", held))
+                for part in parts[::2]
+            ]
+            lines[index] = "".join(parts)
     return "\n".join(lines)
 
 
@@ -755,7 +797,11 @@ def patch_plan(patch: Patch) -> Plan:
         raise items.Failure(f"{pull.reference}: the title {summary!r} {tasks.STATUS_IN_TITLE}")
     lines = body.lines_of(pull.body)[0]
     span = body.section(lines, body.DECISIONS)
-    held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
+    held = body.content(lines, span) if span else []
+    try:
+        body.check_closed(held, f"{pull.reference}: the {body.DECISIONS} section")
+    except ValueError as error:
+        raise items.Failure(str(error)) from None
     text = "\n".join(
         [
             fields.base_line(pull.base),
@@ -835,7 +881,8 @@ def pull_lines(text: str, number: int, epic_lines: list[str]) -> str:
     lines, newline = body.lines_of(text)
     held = {index for index in body.preamble(lines) if fields.EPIC.fullmatch(lines[index])}
     kept = [line for index, line in enumerate(lines) if index not in held]
-    return without_decisions(newline.join(kept[:1] + epic_lines + kept[1:]))
+    at = next((i for i, line in enumerate(kept) if not fields.closes_in(line)), len(kept))
+    return without_decisions(newline.join(kept[:at] + epic_lines + kept[at:]))
 
 
 def moved(
@@ -870,7 +917,7 @@ def moved(
         for name, decision in given.items():
             if name not in held:
                 try:
-                    text = body.put_decision(text, name, decision)
+                    text = body.put_decision(text, name, decision, collapse=True)
                 except ValueError as error:
                     raise items.Failure(
                         f"{issue.reference}: {error}; run "

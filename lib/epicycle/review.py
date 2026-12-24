@@ -1216,7 +1216,7 @@ def decisions(session: provider.Session, item: provider.Details) -> list[str]:
         ]
     lines = body.lines_of(item.body)[0]
     span = body.section(lines, "Decisions")
-    held = body.trimmed(lines[span[0] + 1 : span[1]]) if span else []
+    held = body.content(lines, span) if span else []
     return ["", f"Decisions of {item.reference}:" + ("" if held else " none"), *held]
 
 

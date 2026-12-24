@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 
 # A task line's rank, which its status gives.
@@ -20,6 +21,14 @@ STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
 EXACT = re.compile(rf"(.*): +({PLANNED_STATUS}|{COMMIT})")
 NOTED = re.compile(rf"(.*): +((?:{OPENINGS}).*)")
 HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s.*)?")
+DECISIONS = "Decisions"
+# The opening line of a collapsed section, Decisions or a task's: its name, then the task.
+COLLAPSED = re.compile(
+    rf"<details><summary><b>({DECISIONS}|([^\s:<]+#\d+\.\d+)(?:\s.*)?)</b></summary>\s*"
+)
+BACKTICKED = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
+CODE = re.compile(r"<code>(.*?)</code>")
+CODE_SPAN = re.compile(r"(<code>.*?</code>)")
 
 
 def started_status(task_branch: str) -> str:
@@ -98,14 +107,27 @@ def holds_status(title: str) -> bool:
     return found is None or (found.title, found.status) != (title, PLANNED_STATUS)
 
 
-def heading(task: str, title: str) -> str:
-    return f"## {task} {title}"
+def collapsed(name: str, held: list[str]) -> list[str]:
+    """The lines of the collapsed section name holding held, closed.
+    The summary line is HTML: the host reads no Markdown there."""
+    shown = BACKTICKED.sub(r"<code>\2</code>", html.escape(name, quote=False))
+    opening = f"<details><summary><b>{shown}</b></summary>"
+    return [opening, "", *held, *([""] if held else []), "</details>"]
+
+
+def collapsed_name(line: str) -> str | None:
+    """The name, as collapsed took it, of the section line opens; None for no such opening."""
+    found = COLLAPSED.fullmatch(line)
+    return html.unescape(CODE.sub(r"`\1`", found[1])) if found else None
 
 
 def heading_task(line: str) -> str | None:
-    """Returns the task a section's heading names."""
+    """Returns the task a section's opening names."""
     found = HEADING.fullmatch(line)
-    return found[1] if found else None
+    if found:
+        return found[1]
+    held = COLLAPSED.fullmatch(line)
+    return held[2] if held else None
 
 
 # A Waits for: a list item at the left margin, in any case, marker or bold.

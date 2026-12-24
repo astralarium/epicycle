@@ -78,8 +78,34 @@ class TaskLineTest(unittest.TestCase):
 
 class HeadingTest(unittest.TestCase):
     def test_a_task_heading_reads_back_its_task(self) -> None:
-        self.assertEqual(fields.heading_task(fields.heading("repo#12.2", "X")), "repo#12.2")
-        self.assertIsNone(fields.heading_task("## Review"))
+        for line, task in (
+            ("## repo#12.2 X", "repo#12.2"),
+            ("<details><summary><b>repo#12.2 X</b></summary>", "repo#12.2"),
+            ("## Review", None),
+            ("<details><summary><b>Decisions</b></summary>", None),
+            ("<details><summary><b>Kit</b></summary>", None),
+            ("<details><summary>repo#12.2 X</summary>", None),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(fields.heading_task(line), task)
+
+
+class CollapsedTest(unittest.TestCase):
+    def test_a_collapsed_section_escapes_its_name_marks_its_code_and_reads_it_back(self) -> None:
+        for name, shown in (
+            ("Decisions", "Decisions"),
+            (
+                "repo#12.2 `epc run <n>` takes A&B",
+                "repo#12.2 <code>epc run &lt;n&gt;</code> takes A&amp;B",
+            ),
+            ("repo#12.2 a <code> tag", "repo#12.2 a &lt;code&gt; tag"),
+        ):
+            with self.subTest(name=name):
+                opening = f"<details><summary><b>{shown}</b></summary>"
+                self.assertEqual(
+                    fields.collapsed(name, ["Held."]), [opening, "", "Held.", "", "</details>"]
+                )
+                self.assertEqual(fields.collapsed_name(opening), name)
 
 
 class WaitsForTest(unittest.TestCase):

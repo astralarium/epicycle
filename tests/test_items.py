@@ -948,7 +948,8 @@ class NeedsTest(WriteCase):
         self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2")
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/18"),
-            "## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n## Decisions\n\n- **release.** Ship 0.2\n\n"
+            "## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n"
+            "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>\n\n"
             "## repo#18.1 First\n\nText.",
         )
         self.assertEqual(
@@ -1245,7 +1246,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(
             self.body(self.FEATURE),
             "## Tasks\n\n- [x] repo#18.1 First: 0123456789ab\n- [ ] repo#18.2 Second: Planned\n\n"
-            "## Decisions\n\n- **release.** Ship 0.2",
+            "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>",
         )
 
     def test_a_body_edit_leaves_the_body_as_it_stands_where_a_newer_edit_follows_its_own(
@@ -1505,6 +1506,20 @@ class DecideTest(WriteCase):
             self.body(ISSUE),
         )
 
+    def test_epc_issue_decide_on_a_feature_issue_opens_decisions_collapsed_and_adds_inside(
+        self,
+    ) -> None:
+        tasks = "## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
+        section = "<details><summary><b>repo#7.1 First</b></summary>\n\nText.\n\n</details>\n"
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body=tasks + section)
+        self.decide("7", "Budgets", "One.", "-R", REPO)
+        self.decide("7", "Names", "Two.", "-R", REPO)
+        self.assertEqual(
+            self.body(ISSUE),
+            f"{tasks}<details><summary><b>Decisions</b></summary>\n\n- **Budgets.** One.\n"
+            f"- **Names.** Two.\n\n</details>\n\n{section}",
+        )
+
     def test_epc_issue_decide_replaces_a_decision_with_its_indented_lines_and_its_table(
         self,
     ) -> None:
@@ -1625,7 +1640,10 @@ class DecideTest(WriteCase):
         self.assertIn(f"run `epc issue decide 7 a --file {path}`\n", run.stderr)
         self.assertEqual(self.host.writes, [])
         self.decide("7", "a", "A")
-        self.assertEqual(self.body(ISSUE), "## Tasks\n\n## Decisions\n\n- **a.** A\n")
+        self.assertEqual(
+            self.body(ISSUE),
+            "## Tasks\n\n<details><summary><b>Decisions</b></summary>\n\n- **a.** A\n\n</details>\n",
+        )
 
 
 SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
@@ -1763,6 +1781,24 @@ class PrBodyTest(WriteCase):
         held = SECTIONS + "\n- Closes #9\n- Epic: #34\n"
         self.write(held)
         self.assertEqual(self.body(), OPENING + "\n" + held)
+
+    def test_epc_pr_body_replaces_the_further_closes_lines_with_the_files(self) -> None:
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        run = self.write("- Closes #9\n- Closes #7\n\n" + SECTIONS)
+        self.assertIn("Closes #9", run.stdout)
+        self.write("- Closes #10\n\n" + SECTIONS)
+        self.write(SECTIONS)
+        self.write("- Closes #7\n\n" + SECTIONS)
+        self.assertEqual(
+            self.body(),
+            OPENING.replace("- Closes #7\n", "- Closes #7\n- Closes #10\n") + "\n" + SECTIONS,
+        )
+
+    def test_epc_pr_body_refuses_closes_lines_on_a_pr_whose_first_line_takes_none(self) -> None:
+        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body=NEEDS + "Nothing.\n")
+        run = self.write("- Closes #9\n\n" + SECTIONS, ok=False)
+        self.assertIn("owner/repo#8", run.stderr)
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_body_replaces_delivers_and_verification_on_a_rerun(self) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
@@ -3578,8 +3614,8 @@ class SectionsTest(unittest.TestCase):
                 ),
                 (
                     "- Epic: #33\n\n" + SECTIONS,
-                    " holds text ahead of its first section; "
-                    "put the text under ## Delivers or ## Verification",
+                    " holds text ahead of its first section; put the text under ## Delivers or "
+                    "## Verification, or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Notes\n\n- x\n",
@@ -3588,8 +3624,8 @@ class SectionsTest(unittest.TestCase):
                 ),
                 (
                     "The fix.\n\n" + SECTIONS,
-                    " holds text ahead of its first section; "
-                    "put the text under ## Delivers or ## Verification",
+                    " holds text ahead of its first section; put the text under ## Delivers or "
+                    "## Verification, or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Decisions\n\n- Unnamed.\n",
@@ -3644,6 +3680,15 @@ class GateTest(unittest.TestCase):
 class NeedsBodyTest(unittest.TestCase):
     def test_a_body_without_a_heading_gains_needs_attention_at_its_end(self) -> None:
         self.assertEqual(body.put_need("Text.", "a", "A"), f"Text.\n\n{NEEDS}- [ ] **a.** A")
+
+    def test_an_item_on_a_body_without_needs_attention_goes_above_its_collapsed_sections(
+        self,
+    ) -> None:
+        held = "<details><summary><b>Decisions</b></summary>\n\n- **a.** A\n\n</details>"
+        self.assertEqual(
+            body.put_need(f"- Base: `main`\n\n{held}", "a", "A"),
+            f"- Base: `main`\n\n{NEEDS}- [ ] **a.** A\n\n{held}",
+        )
 
     def test_a_bodys_final_newline_stays(self) -> None:
         self.assertEqual(body.put_need("Text.\n", "a", "A"), f"Text.\n\n{NEEDS}- [ ] **a.** A\n")

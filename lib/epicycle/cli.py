@@ -129,8 +129,8 @@ finish commits locally, leaves the push and host steps for a rerun, and exits 1.
 A patch's `<repo>#0.1` takes its <branch>.
 The first finish opens the PR with --file's sections, as pr body writes them,
 and --epic's Epic line."""
-TASK_CANCEL = """Drop the task folder and branch with their work and strike the task's line,
-`Cancelled: <reason>`.
+TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
+`Cancelled: <reason>`, and drop its section.
 A patch's `<repo>#0.1` takes its <branch>.
 Cancelling a patch drops it and comments the reason on its PR, closed unmerged."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
@@ -217,7 +217,8 @@ An empty --new drops the passage.
 Each file's final newline is left out.
 Files differing only in trailing whitespace refuse.
 A PR takes `epc pr body`."""
-BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest."""
+BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
+`- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
 A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
@@ -238,7 +239,8 @@ as a feature issue of the repo its task ids <repo>#N.<k> name,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
 A body holds its Base line, its Decisions and a section ## <repo>#N.<k> <title> for each task;
-the issue gains the Epic line, Needs attention and a Planned task line for each section.
+the issue gains the Epic line, Needs attention and a Planned task line for each section,
+and collapses its Decisions and each task section.
 Takes an <epic> or --backlog, and files or --pr.
 The issue's number fills its task ids and the Base of a later file naming its branch in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
