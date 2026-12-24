@@ -249,7 +249,7 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             )
         primary = layout.path(ws, repo)
         if not (primary / ".git").is_dir():
-            raise Failure(f"the primary checkout of {repo} is missing at {primary}")
+            raise Failure(f"the primary checkout of {repo} is missing at {primary}; run `epc sync`")
         out.append(repo)
     return out
 
@@ -1121,7 +1121,7 @@ def holding_refs(
 def checked_out_submodules(target: Path) -> list[str]:
     """git worktree remove refuses them."""
     out = []
-    for line in git("ls-files", "--stage", cwd=target).splitlines():
+    for line in git("ls-files", "--stage", "-z", cwd=target).split("\0"):
         mode, _, rest = line.partition(" ")
         path = rest.partition("\t")[2]
         if mode == "160000" and (target / path / ".git").exists():

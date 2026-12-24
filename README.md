@@ -26,6 +26,12 @@ Use `epc setup` to set up this folder
 
 List commands with `epc`; print usage with `epc <command> -h`.
 
+A workspace holds a project once.
+To bring a second clone of a repo into it, run `epc repo combine <path of the clone>` there.
+The run brings the clone's branches and tags
+and names what stays only in the clone, such as uncommitted files and stashes.
+Do what each line says and run it again, until it names the folders to delete.
+
 ## Configure
 
 Each agent has a size, `sm`, `md`, `lg` or `xl`,
