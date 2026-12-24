@@ -20,7 +20,7 @@ from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 MARK = "<!-- epc-lists -->"
-TASKS = "## Tasks\n\n- [ ] repo#{n}.1 First: Planned\n"
+TASKS = "## Tasks\n\n- [ ] `#{n}.1` First: Planned\n"
 
 
 class PlanMoveCase(HostCase):

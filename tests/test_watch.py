@@ -759,7 +759,7 @@ class WatchTest(unittest.TestCase):
             lambda: self.host.edit(
                 REPO,
                 1,
-                body=body.replace("1 A task: Planned", "1 A task: In progress (`task/feat/x/1`)"),
+                body=body.replace("1 A task: Planned", "1 A task: In progress"),
             )
         )
 

@@ -938,7 +938,7 @@ class NeedsTest(WriteCase):
             18,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n## repo#18.1 First\n\nText.",
+            body="## Tasks\n\n- [ ] `#18.1` First: Planned\n\n## `#18.1` First\n\nText.",
         )
         self.host.pull(
             REPO,
@@ -951,9 +951,9 @@ class NeedsTest(WriteCase):
         self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2")
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/18"),
-            "## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n"
+            "## Tasks\n\n- [ ] `#18.1` First: Planned\n\n"
             "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>\n\n"
-            "## repo#18.1 First\n\nText.",
+            "## `#18.1` First\n\nText.",
         )
         self.assertEqual(
             self.body(), f"- Closes #18\n\n{NEEDS}- [x] **release.** Which version ships?\n"
@@ -1197,7 +1197,7 @@ class BodyCheckTest(WriteCase):
             18,
             "alice",
             title="`feat/x`: a feature",
-            body=f"{lines}## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned",
+            body=f"{lines}## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned",
         )
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Closes #18\n\n{needs}")
 
@@ -1239,7 +1239,7 @@ class BodyCheckTest(WriteCase):
         self.other_writes(
             self.FEATURE,
             lambda held: held.replace(
-                "- [ ] repo#18.1 First: Planned", "- [x] repo#18.1 First: 0123456789ab"
+                "- [ ] `#18.1` First: Planned", "- [x] `#18.1` First: 0123456789ab"
             ),
         )
         run = self.epc(
@@ -1248,7 +1248,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(
             self.body(self.FEATURE),
-            "## Tasks\n\n- [x] repo#18.1 First: 0123456789ab\n- [ ] repo#18.2 Second: Planned\n\n"
+            "## Tasks\n\n- [x] `#18.1` First: 0123456789ab\n- [ ] `#18.2` Second: Planned\n\n"
             "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>",
         )
 
@@ -1489,31 +1489,33 @@ class DecideTest(WriteCase):
             REPO,
             7,
             "alice",
-            body="- Epic: #33\n\n## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
-            "## repo#7.1 First\n\nText.\n",
+            body="- Epic: #33\n\n## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
+            "## `#7.1` First\n\nText.\n",
         )
         run = self.decide(
             "7", "Budgets", "Each task grows the header by its allotment.\n", "-R", REPO
         )
         self.assertEqual(
             self.body(ISSUE),
-            "- Epic: #33\n\n## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
+            "- Epic: #33\n\n## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
             "## Decisions\n\n- **Budgets.** Each task grows the header by its allotment."
-            "\n\n## repo#7.1 First\n\nText.\n",
+            "\n\n## `#7.1` First\n\nText.\n",
         )
         self.assertEqual(run.stdout, "owner/repo#7 decided: Budgets\n")
         self.decide("7", "Names", "Natural keys.", "-R", REPO)
         self.assertIn(
             "## Decisions\n\n- **Budgets.** Each task grows the header by its allotment.\n"
-            "- **Names.** Natural keys.\n\n## repo#7.1 First",
+            "- **Names.** Natural keys.\n\n## `#7.1` First",
             self.body(ISSUE),
         )
 
     def test_epc_issue_decide_on_a_feature_issue_opens_decisions_collapsed_and_adds_inside(
         self,
     ) -> None:
-        tasks = "## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
-        section = "<details><summary><b>repo#7.1 First</b></summary>\n\nText.\n\n</details>\n"
+        tasks = "## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
+        section = (
+            "<details><summary><b><code>#7.1</code> First</b></summary>\n\nText.\n\n</details>\n"
+        )
         self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body=tasks + section)
         self.decide("7", "Budgets", "One.", "-R", REPO)
         self.decide("7", "Names", "Two.", "-R", REPO)
@@ -2745,7 +2747,7 @@ class ReadyRecordsTest(ReviewCase):
             12,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] repo#12.2 Second: Planned\n- [ ] repo#12.3 Third: Planned\n",
+            body="## Tasks\n\n- [ ] `#12.2` Second: Planned\n- [ ] `#12.3` Third: Planned\n",
         )
         self.host.pull(
             REPO,

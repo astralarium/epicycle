@@ -1650,11 +1650,11 @@ def replan(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> 
 
     def planned(text: str) -> str:
         lines, newline = body.lines_of(text)
-        held = tracking.task_lines(lines).get(task)
+        held = tracking.task_lines(lines, repo).get(task)
         owner[:] = [tracking.other_owner(session, text)]
         if held is None or held[1].rank != fields.STARTED or held[1].blocked or owner[0]:
             return text
-        lines[held[0]] = fields.TaskLine(task, held[1].title, fields.PLANNED_STATUS).text()
+        lines[held[0]] = fields.TaskLine(task.name, held[1].title, fields.PLANNED_STATUS).text()
         return newline.join(lines)
 
     try:
@@ -1794,6 +1794,18 @@ def remove_folders(
     return 0
 
 
+# A task named by an owner/repo that is no repo's origin, and the fix.
+NO_ORIGIN = "the workspace holds no repo whose origin is {own}"
+ADD_REPO = "run `epc repo add <url>`"
+
+
+def origin_repo(ws: layout.Workspace, own: str) -> str | None:
+    """The workspace's repo whose origin is own, an owner/repo on the host."""
+    return next(
+        (name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()), None
+    )
+
+
 def task_named(ws: layout.Workspace, text: str, cwd: str | Path | None) -> layout.Task:
     """The task a user typed as text: <repo>#<n>.<k>, <owner>/<repo>#<n>.<k>, #<n>.<k> or <n>.<k>.
     A name without a repo takes the repo of the checkout holding cwd, else the one repo of ws."""
@@ -1802,13 +1814,9 @@ def task_named(ws: layout.Workspace, text: str, cwd: str | Path | None) -> layou
         raise Failure(f"{text} names no task; write {TASK_FORM}")
     own, repo, digits = match["own"], match["repo"], match["digits"]
     if own is not None:
-        repo = next(
-            (name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()), None
-        )
+        repo = origin_repo(ws, own)
         if repo is None:
-            raise Failure(
-                f"the workspace holds no repo whose origin is {own}; run `epc repo add <url>`"
-            )
+            raise Failure(f"{NO_ORIGIN.format(own=own)}; {ADD_REPO}")
     elif repo is None:
         repo = layout.place(ws, cwd or Path.cwd()).repo
         if repo is None and len(ws.repos) != 1:

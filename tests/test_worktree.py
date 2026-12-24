@@ -301,7 +301,7 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
             1,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] app#1.1 First: In progress (`task/feat/x/app-1.1`)",
+            body="## Tasks\n\n- [ ] `#1.1` First: In progress",
         )
         host.stored = "token"
         folder = Path(tempfile.mkdtemp(dir=self.dir))
@@ -1310,7 +1310,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
             12,
             "alice",
             title="`feat/x`: a feature",
-            body="- Base: `feat/w`\n\n## Tasks\n\n- [ ] app#12.1 First: Planned",
+            body="- Base: `feat/w`\n\n## Tasks\n\n- [ ] `#12.1` First: Planned",
         )
         return ws, self.head("refs/heads/feat/w", ws / "main" / "app")
 
@@ -2305,7 +2305,7 @@ class ForkSyncTest(HostCase):
 
 class TaskRemoveLineTest(HostCase):
     ISSUE = f"/repos/{REPO}/issues/18"
-    STARTED = "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)"
+    STARTED = "## Tasks\n\n- [ ] `#18.1` First: In progress"
 
     def setUp(self) -> None:
         super().setUp()
@@ -2322,7 +2322,7 @@ class TaskRemoveLineTest(HostCase):
         run = self.epc("worktree", "remove", "repo#18.1", env=app)
         self.assertIn(f"{REPO}#18 task repo#18.1: Planned\n", run.stdout)
         self.assertTrue(
-            self.body(self.ISSUE).endswith("- [ ] repo#18.1 First: Planned"), self.body(self.ISSUE)
+            self.body(self.ISSUE).endswith("- [ ] `#18.1` First: Planned"), self.body(self.ISSUE)
         )
         self.assertFalse(self.folder.exists())
         self.epc("task", "start", "repo#18.1", env=app)
@@ -2349,7 +2349,7 @@ class TaskRemoveLineTest(HostCase):
         feature = self.ws / "feat/x" / "repo"
         self.commit(feature, "feat: first\n\nTask: repo#18.1")
         checked = (
-            f"## Tasks\n\n- [x] repo#18.1 First: {host_git('rev-parse', 'HEAD', cwd=feature)[:12]}"
+            f"## Tasks\n\n- [x] `#18.1` First: {host_git('rev-parse', 'HEAD', cwd=feature)[:12]}"
         )
         self.feature_issue(body=checked)
         run = self.epc("worktree", "remove", "repo#18.1")
@@ -4430,7 +4430,7 @@ class SquashTest(WorktreeTestCase):
                 number,
                 "alice",
                 title=f"`{branch}`: a feature",
-                body=f"## Tasks\n\n- [ ] app#{number}.1 One: Planned",
+                body=f"## Tasks\n\n- [ ] `#{number}.1` One: Planned",
                 state="closed" if number == 18 else "open",
             )
         parent = self.branch("feat/parent")
@@ -6916,7 +6916,7 @@ class AgentCommitTest(HostCase):
         self.app()
         checkout = self.task()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 First: In progress "
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
             "(`task/feat/x/repo-18.1`)"
         )
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
@@ -6945,7 +6945,7 @@ class AgentCommitTest(HostCase):
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.app()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 First: In progress "
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
             "(`task/feat/x/repo-18.1`)"
         )
         run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
@@ -6998,7 +6998,7 @@ class AgentCommitTest(HostCase):
     ) -> None:
         self.app()
         self.feature_issue(
-            body="- Owner: `Agents[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 First: Planned"
+            body="- Owner: `Agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
         self.task()
         self.finish()

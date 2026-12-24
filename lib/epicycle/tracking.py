@@ -21,7 +21,6 @@ from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
-from .git import task_branch
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -47,20 +46,21 @@ def title_branch(title: str) -> str | None:
     return match.group(1) if match else None
 
 
-def started(branch: str, task: str) -> str:
-    return fields.started_status(task_branch(branch, task))
+def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
+    """named_lines of an issue of repo, by task."""
+    return {layout.Task(f"{repo}{name}"): held for name, held in named_lines(lines).items()}
 
 
-def task_lines(lines: list[str]) -> dict[str, tuple[int, fields.TaskLine]]:
-    """Returns task -> (line index, its line); a task's first line counts."""
+def named_lines(lines: list[str]) -> dict[str, tuple[int, fields.TaskLine]]:
+    """Returns name -> (line index, its line); a task's first line counts."""
     span = body.section(lines, TASKS)
     if span is None:
         return {}
     out = {}
     for index in body.unfenced(lines):
         found = fields.task_line(lines[index].rstrip()) if span[0] < index < span[1] else None
-        if found and found.task not in out:
-            out[found.task] = index, found
+        if found and found.name not in out:
+            out[found.name] = index, found
     return out
 
 
@@ -68,19 +68,19 @@ def fix_item(ws: layout.Workspace, issue: provider.Details) -> str:
     return str(issue.number) if len(ws.repos) == 1 else issue.reference
 
 
-def put(text: str, task: str, status: str, title: str | None = None) -> str:
+def put(text: str, task: layout.Task, status: str, title: str | None = None) -> str:
     """Returns text with the line of task moved forward to status.
     A task without a line gains one where title is given.
     A line only moves forward; a struck line stays."""
     lines, newline = body.lines_of(text)
-    found = task_lines(lines)
-    held = found.get(task)
-    moved_to = fields.TaskLine(task, title or "", status)
+    found = named_lines(lines)
+    held = found.get(task.name)
+    moved_to = fields.TaskLine(task.name, title or "", status)
     if held is not None:
         index, line = held
         if line.rank >= moved_to.rank:
             return text
-        lines[index] = fields.TaskLine(task, line.title, status).text()
+        lines[index] = fields.TaskLine(task.name, line.title, status).text()
         return newline.join(lines)
     if title is None:
         return text
@@ -109,7 +109,7 @@ def put(text: str, task: str, status: str, title: str | None = None) -> str:
     return newline.join(lines)
 
 
-def moved(text: str, moves: Iterable[tuple[str, str, str | None]]) -> tuple[str, list[str]]:
+def moved(text: str, moves: Iterable[tuple[layout.Task, str, str | None]]) -> tuple[str, list[str]]:
     """Returns (text with its task lines moved forward, the changes made)."""
     changes = []
     for task, status, title in moves:
@@ -123,7 +123,7 @@ def moved(text: str, moves: Iterable[tuple[str, str, str | None]]) -> tuple[str,
 def write(
     session: provider.Session,
     issue: provider.Details,
-    moves: list[tuple[str, str, str | None]],
+    moves: list[tuple[layout.Task, str, str | None]],
 ) -> None:
     """Moves issue's task lines forward and prints each change."""
     edit = items.Edit(None, moved, moves)
@@ -426,11 +426,10 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
     if issue is not None:
         held = [
             named
-            for named, (_, line) in task_lines(body.lines_of(issue.body)[0]).items()
+            for named, (_, line) in task_lines(body.lines_of(issue.body)[0], repo).items()
             if line.rank in (fields.PLANNED, fields.STARTED)
             and not line.blocked
-            and (found := layout.task(named))
-            and (found.repo, found.number) == (repo, issue.number)
+            and named.number == issue.number
         ]
         listed = (
             f"start one of its open tasks, {', '.join(held)}, or add one"
@@ -453,10 +452,10 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
         )
 
 
-def start(session: provider.Session, issue: provider.Details, branch: str, task: str) -> None:
+def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
     """A host failure warns; Owned (another bot's feature) raises."""
     try:
-        write(session, issue, [(task, started(branch, task), None)])
+        write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
         unwritten(issue, task, error, f"epc task start {task}")
     progress(session, issue)
@@ -1306,10 +1305,8 @@ def next_number(text: str, repo: str, number: int) -> int:
     """Struck lines count, and so does a task's section without a line."""
     lines = body.lines_of(text)[0]
     headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
-    named = map(layout.task, [*task_lines(lines), *filter(None, headed)])
-    return 1 + max(
-        (task.k for task in named if task and (task.repo, task.number) == (repo, number)), default=0
-    )
+    named = (layout.Task(f"{repo}{name}") for name in [*named_lines(lines), *filter(None, headed)])
+    return 1 + max((task.k for task in named if task.number == number), default=0)
 
 
 def finish_command(
@@ -1358,7 +1355,7 @@ def check_feature(
         ]
     except (provider.HostError, Failure) as error:
         return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
-    entries = task_lines(body.lines_of(issue.body)[0])
+    entries = task_lines(body.lines_of(issue.body)[0], repo)
     for task in tasks:
         held = entries.get(task)
         if task.number == issue.number and (held is None or held[1].rank == fields.PLANNED):

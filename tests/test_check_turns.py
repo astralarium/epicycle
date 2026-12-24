@@ -955,7 +955,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.addCleanup(host.__exit__)
         host.repo("example/plain")
         host.permission("example/plain", "alice", "write")
-        body = "## Tasks\n\n- [ ] plain#1.1 First: Planned"
+        body = "## Tasks\n\n- [ ] `#1.1` First: Planned"
         host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
         self.env = dict(self.env, **host.env())
         head = self.head("HEAD", feature)

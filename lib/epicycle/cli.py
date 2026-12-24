@@ -114,9 +114,11 @@ A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
 TASK_ADD = """Add a Planned task after the --after task, else last.
-A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
+A `- **Waits for**:` line of the section names each task it waits for as `#<n>.<k>`,
+or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
 TASK_EDIT = """Rewrite the task's title and section.
-A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
+A `- **Waits for**:` line of the section names each task it waits for as `#<n>.<k>`,
+or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
 TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
@@ -255,20 +257,22 @@ A round on the head of the last round, with one defect ruled fixed and each othe
 confirms the fixes."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
-as a feature issue of the repo its task ids <repo>#N.<k> name,
+as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
+else of the repo a bare issue number would name,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
-A body holds its Base line, its Decisions and a section ## <repo>#N.<k> <title> for each task;
+A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
 Takes an <epic> or --backlog, and files or --pr.
-The issue's number fills its task ids and the Base of a later file naming its branch in that repo.
+The issue's number fills its task ids #N.<k> and the Base of a later file naming its branch
+in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
-its task `<repo>#<n>.1` finished at the PR's commit, holding the PR's Decisions;
+its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),

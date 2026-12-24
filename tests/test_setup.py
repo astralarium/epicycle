@@ -187,16 +187,16 @@ class EndedBodyTest(unittest.TestCase):
         self,
     ) -> None:
         text = (
-            "## Tasks\n\n- [ ] web#1.1 Adopt the epicycle workflow: In progress\n"
-            "- ~~web#1.2 Fix web's checks~~: Cancelled: covered\n- [ ] web#1.3 Fix the docs: Planned\n"
+            "## Tasks\n\n- [ ] `#1.1` Adopt the epicycle workflow: In progress\n"
+            "- ~~`#1.2` Fix web's checks~~: Cancelled: covered\n- [ ] `#1.3` Fix the docs: Planned\n"
         )
         self.assertEqual(
-            setup.ended_body(text, "web"),
-            "## Tasks\n\n- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n"
-            "- ~~web#1.2 Fix web's checks~~: Cancelled: covered\n"
-            "- ~~web#1.3 Fix the docs~~: Cancelled: adoption ended\n",
+            setup.ended_body(text),
+            "## Tasks\n\n- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended\n"
+            "- ~~`#1.2` Fix web's checks~~: Cancelled: covered\n"
+            "- ~~`#1.3` Fix the docs~~: Cancelled: adoption ended\n",
         )
-        self.assertEqual(setup.ended_fixes(text, "web", "web#1.1"), ["web#1.3"])
+        self.assertEqual(setup.ended_fixes(text, "#1.1"), ["#1.3"])
 
 
 class FolderTest(unittest.TestCase):
@@ -1392,7 +1392,7 @@ class ApplyTest(FolderTest):
             "alice",
             title=setup.ISSUE_TITLE,
             body=f"## Needs attention\n\n- [ ] Propose lib's check.feature\n\n## Tasks\n\n"
-            f"- [x] lib#5.1 {setup.TASK_TITLE}: 0123456789ab\n",
+            f"- [x] `#5.1` {setup.TASK_TITLE}: 0123456789ab\n",
         )
         lib = self.checkout(self.outside / "lib", "lib", origin="https://github.com/alice/lib.git")
         out = self.setup(cwd=lib)
@@ -1789,13 +1789,13 @@ class WorkspaceTestCase(KitTest):
     def questions(self, out: str) -> list[str]:
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
-    def adoption(self, name: str, number: int = 5, status: str = "In progress") -> None:
+    def adoption(self, name: str, number: int = 5, status: str = "Planned") -> None:
         self.host.issue(
             f"alice/{name}",
             number,
             "alice",
             title=setup.ISSUE_TITLE,
-            body=f"## Needs attention\n\n## Tasks\n\n- [ ] {name}#{number}.1 {setup.TASK_TITLE}: {status}\n",
+            body=f"## Needs attention\n\n## Tasks\n\n- [ ] `#{number}.1` {setup.TASK_TITLE}: {status}\n",
         )
 
     def feature_pull(self, repo: str, number: int, **fields: Any) -> None:
@@ -1913,7 +1913,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             "alice",
             title=setup.ISSUE_TITLE,
             body="## Needs attention\n\n- [ ] Propose consumer's check.feature\n\n## Tasks\n\n"
-            f"- [x] consumer#3.1 {setup.TASK_TITLE}: 0123456789ab\n",
+            f"- [x] `#3.1` {setup.TASK_TITLE}: 0123456789ab\n",
         )
         out = self.setup()
         self.assertIn(
@@ -2828,13 +2828,12 @@ class AdoptTest(AdoptTestCase):
                 self.assertEqual(issue["title"], "`chore/epicycle`: adopt the epicycle workflow")
                 self.assertEqual(
                     self.created(f"alice/{name}"),
-                    f"{NEEDS}## Tasks\n\n- [ ] {name}#1.1 Adopt the epicycle workflow: Planned\n",
+                    f"{NEEDS}## Tasks\n\n- [ ] `#1.1` Adopt the epicycle workflow: Planned\n",
                 )
                 self.assertEqual(
                     issue["body"],
                     f"- Owner: `agents[bot]`\n\n{NEEDS}## Tasks\n\n- [ ] "
-                    f"{name}#1.1 Adopt the epicycle workflow: In progress "
-                    f"(`task/chore/epicycle/{name}-1.1`)\n",
+                    f"`#1.1` Adopt the epicycle workflow: In progress\n",
                 )
                 self.assertNotIn(other, issue["body"])
             with self.subTest("the task's start", name=name):
@@ -2929,7 +2928,7 @@ class AdoptTest(AdoptTestCase):
             5,
             "alice",
             title="`chore/epicycle`: another summary",
-            body=f"## Needs attention\n\n## Tasks\n\n- [ ] lib#5.1 {setup.TASK_TITLE}: In progress\n",
+            body=f"## Needs attention\n\n## Tasks\n\n- [ ] `#5.1` {setup.TASK_TITLE}: Planned\n",
         )
         result = self.apply(adopting("lib"))
         self.assertEqual(self.last(result), f"Next, {setup.REVIEW_DELIVER}")
@@ -2942,7 +2941,7 @@ class AdoptTest(AdoptTestCase):
         self,
     ) -> None:
         self.adoptable("lib")
-        held = f"## Needs attention\n\n## Tasks\n\n- [ ] lib#5.1 {setup.TASK_TITLE}: In progress\n"
+        held = f"## Needs attention\n\n## Tasks\n\n- [ ] `#5.1` {setup.TASK_TITLE}: Planned\n"
         self.host.issue(
             "alice/lib",
             5,
@@ -2952,7 +2951,7 @@ class AdoptTest(AdoptTestCase):
         )
         result = self.apply(adopting("lib"), ok=False)
         self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
-        for value in ("alice/lib/issues/5", "lib#5.1", setup.TASK_TITLE, setup.AGAIN):
+        for value in ("alice/lib/issues/5", "#5.1", setup.TASK_TITLE, setup.AGAIN):
             self.assertIn(value, result.stderr)
         self.assertNotIn("epc install", self.ran(result))
         self.host.edit("alice/lib", 5, body=held)
@@ -3075,7 +3074,7 @@ class AdoptTest(AdoptTestCase):
         doc = self.adoptable("lib", "web", "doc")
         web = self.ws / "main" / "web"
         self.apply({"repos": {"lib": {"adopt": {}}, "web": {"adopt": False}}})
-        self.assertIn("lib#1.1 Adopt the epicycle workflow", self.issue()["body"])
+        self.assertIn("`#1.1` Adopt the epicycle workflow", self.issue()["body"])
         for name, primary in (("web", web), ("doc", doc)):
             with self.subTest(name=name):
                 self.assertNotIn(f"alice/{name}", self.host.issues)
@@ -3677,7 +3676,7 @@ class FinishTest(AdoptTestCase):
         web = self.ws / "main" / "web"
         with self.subTest("the ended repo's issue closes, its task line struck"):
             self.assertIn(
-                "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
+                "- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
                 self.issue("alice/web")["body"],
             )
             self.assertEqual(
@@ -3692,7 +3691,7 @@ class FinishTest(AdoptTestCase):
             self.assertFalse((self.ws / "chore/epicycle" / "web").exists())
             self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
         with self.subTest("the other repo's adoption stays"):
-            self.assertIn("- [x] lib#1.1 Adopt the epicycle workflow: ", self.issue()["body"])
+            self.assertIn("- [x] `#1.1` Adopt the epicycle workflow: ", self.issue()["body"])
             self.assertEqual(self.issue()["state"], "open")
             self.assertTrue((self.ws / "chore/epicycle" / "lib").exists())
         with self.subTest("the remote branch's deletion is the user's"):
@@ -3703,7 +3702,7 @@ class FinishTest(AdoptTestCase):
             self.assertEqual(self.last(result), "Next, run `epc setup`")
         result = self.apply(adopting("lib", lib="true"))
         with self.subTest("the rerun keeps the other repo's adoption"):
-            self.assertIn("- [x] lib#1.1 Adopt the epicycle workflow: ", self.issue()["body"])
+            self.assertIn("- [x] `#1.1` Adopt the epicycle workflow: ", self.issue()["body"])
             self.assertEqual(self.issue()["state"], "open")
             self.assertEqual(self.items(result, "user"), [])
             self.assertNotIn(self.WEB, result.stdout)
@@ -3747,7 +3746,7 @@ class FinishTest(AdoptTestCase):
         self.adoptable("lib")
         self.apply(adopting("lib"))
         body = re.sub(
-            r"- \[ \] (lib#1\.1 Adopt the epicycle workflow): .*",
+            r"- \[ \] (`#1\.1` Adopt the epicycle workflow): .*",
             r"- ~~\1~~: Cancelled: adoption ended",
             self.issue()["body"],
         )
@@ -3843,7 +3842,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.pulls("alice/web")[0]["state"], "closed")
         self.assertIsNone(self.pulls("alice/web")[0]["merged_at"])
         self.assertIn(
-            "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
+            "- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
             self.issue("alice/web")["body"],
         )
         paths = [path for path, _ in self.host.writes[writes:]]
@@ -3903,10 +3902,10 @@ class FinishTest(AdoptTestCase):
             result.stdout,
         )
         self.assertEqual(
-            [line for line in self.issue("alice/web")["body"].splitlines() if "web#1." in line],
+            [line for line in self.issue("alice/web")["body"].splitlines() if "`#1." in line],
             [
-                "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended",
-                "- ~~web#1.2 Fix web's checks~~: Cancelled: adoption ended",
+                "- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended",
+                "- ~~`#1.2` Fix web's checks~~: Cancelled: adoption ended",
             ],
         )
         self.assertFalse(fix.exists())
@@ -4319,7 +4318,7 @@ class RefusedWriteTest(AdoptTestCase):
         self.host.refuse("/repos/alice/web/issues/1", None)
         self.end("web")
         self.assertIn(
-            "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
+            "- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
             self.issue("alice/web")["body"],
         )
 
@@ -4371,7 +4370,7 @@ class RefusedWriteTest(AdoptTestCase):
         result = self.end("web")
         self.assertIn("ended web's adoption; web stays unmanaged\n", result.stdout)
         self.assertIn(
-            "- ~~web#1.1 Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
+            "- ~~`#1.1` Adopt the epicycle workflow~~: Cancelled: adoption ended\n",
             self.issue("alice/web")["body"],
         )
         self.assertFalse((self.ws / "chore/epicycle" / "web").exists())

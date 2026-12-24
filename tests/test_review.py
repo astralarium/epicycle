@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import review  # noqa: E402
 from epicycle.git import has_commit  # noqa: E402
 
-TASKS = "## Tasks\n\n- [ ] repo#12.2 Second: Planned"
+TASKS = "## Tasks\n\n- [ ] `#12.2` Second: Planned"
 FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"
 EPIC = "## Aim\n\nAn aim.\n\n## Decisions\n\n- **Epic rule.** The epic decides.\n"
 FINDINGS = (
@@ -30,7 +30,7 @@ FINDINGS = (
     "F2 suggestion  lib/y.py:1\nClaim: a name.\nEvidence: the line.\n\nDefects: 1, suggestions: 1\n"
 )
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
-TWO = "## Tasks\n\n- [ ] repo#12.1 First: Planned\n- [ ] repo#12.2 Second: Planned\n"
+TWO = "## Tasks\n\n- [ ] `#12.1` First: Planned\n- [ ] `#12.2` Second: Planned\n"
 
 
 class ReviewCase(HostCase):
@@ -282,7 +282,7 @@ class ReviewRecordTest(ReviewCase):
         start, head = self.head("feat/x"), self.head("task/feat/x/repo-12.2")
         self.assertEqual(
             run.stdout,
-            "owner/repo#12 task repo#12.2: Review 1 (`task/feat/x/repo-12.2`)\n"
+            "owner/repo#12 task repo#12.2: Review 1\n"
             f"owner/repo#12 task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): "
             "1 defect, 1 suggestion\n",
         )
@@ -302,7 +302,7 @@ class ReviewRecordTest(ReviewCase):
             comment["body"],
         )
         self.assertIn(
-            "- [ ] repo#12.2 Second: Review 1 (`task/feat/x/repo-12.2`)",
+            "- [ ] `#12.2` Second: Review 1",
             self.body(f"/repos/{REPO}/issues/12"),
         )
         self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), head)
@@ -325,7 +325,7 @@ class ReviewRecordTest(ReviewCase):
             [((self.head("feat/x"), first),), ((first, self.head("task/feat/x/repo-12.2")),)],
         )
         self.assertIn(
-            "- [ ] repo#12.2 Second: Review 2 (`task/feat/x/repo-12.2`)",
+            "- [ ] `#12.2` Second: Review 2",
             self.body(f"/repos/{REPO}/issues/12"),
         )
         self.assertTrue(
@@ -339,14 +339,14 @@ class ReviewRecordTest(ReviewCase):
         self.task_review()
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.assertIn("- [x] repo#12.2 Second: ", self.body(f"/repos/{REPO}/issues/12"))
+        self.assertIn("- [x] `#12.2` Second: ", self.body(f"/repos/{REPO}/issues/12"))
         run = self.epc(
             "review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n")
         )
         self.assertEqual(run.stdout, "owner/repo#12 task review of repo#12.2, round 1: F1 fixed\n")
         _, data = self.record(12, "repo#12.2")
         self.assertEqual(data["rounds"][0]["findings"][0]["ruling"], "fixed")
-        self.assertIn("- [x] repo#12.2 Second: ", self.body(f"/repos/{REPO}/issues/12"))
+        self.assertIn("- [x] `#12.2` Second: ", self.body(f"/repos/{REPO}/issues/12"))
 
     def test_epc_review_record_12_records_a_feature_review_round_in_one_marked_comment_on_the_pr_its_range_opening_at_the_merge_base_of_the_feature_and_its_base(
         self,
@@ -1247,9 +1247,7 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         self.task_review()
         self.host.app(installed=True)
-        owned = "- Owner: `other[bot]`\n\n" + FEATURE.replace(
-            "Planned", "In progress (`task/feat/x/repo-12.2`)"
-        )
+        owned = "- Owner: `other[bot]`\n\n" + FEATURE.replace("Planned", "In progress")
         self.feature_issue(body=owned, number=12)
         run = self.epc(
             "review",
@@ -1359,9 +1357,7 @@ class TaskTakeRecordTest(ReviewCase):
     def taken(self, off_branch: bool) -> str:
         """Returns the task branch's start."""
         self.host.app(installed=True)
-        self.feature_issue(
-            body=TASKS.replace("Planned", "Review 1 (`task/feat/x/repo-12.2`)"), number=12
-        )
+        self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
         self.epc("worktree", "add", "feat/x")
         start = self.head("feat/x")
         reviewed = (
@@ -1862,7 +1858,7 @@ class CheckRoundTest(ReviewCase):
         self.commit(checkout, "fix: x", name="fix.txt")
         self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
         self.assertIn(
-            "- [ ] repo#12.2 Second: Review 2 (`task/feat/x/repo-12.2`)",
+            "- [ ] `#12.2` Second: Review 2",
             self.body(f"/repos/{REPO}/issues/12"),
         )
 
@@ -1954,7 +1950,7 @@ class ReadyChecksTest(ReviewCase):
             12,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] repo#12.2 Second: Planned\n- [ ] repo#12.3 Third: Planned\n",
+            body="## Tasks\n\n- [ ] `#12.2` Second: Planned\n- [ ] `#12.3` Third: Planned\n",
         )
         self.host.pull(
             REPO,

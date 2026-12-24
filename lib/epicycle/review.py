@@ -85,7 +85,7 @@ class Review:
     key: str  # task id, "feature" or "epic"
     item: str  # the item as a fix names it
     spans: list[Span] = field(default_factory=list)  # empty when only rulings change
-    task: str | None = None
+    task: layout.Task | None = None
     branch: str | None = None  # the task's feature branch
     fix: str | None = None  # the feature issue as a fix names it
     sources: list[provider.Details] = field(
@@ -1017,8 +1017,7 @@ def recorded(
         again,
     )
     if review.task:
-        assert review.branch is not None
-        status = fields.review_status(len(rounds), task_branch(review.branch, review.task))
+        status = fields.review_status(len(rounds))
         tasks.write(
             review.session,
             review.holder,

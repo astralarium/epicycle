@@ -10,40 +10,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import fields  # noqa: E402
 
 COMMIT = "0123456789ab"
-BRANCH = "task/feat/x/repo-12.2"
 
 
 def read(line: str) -> tuple[str, str, str, int]:
     found = fields.task_line(line)
     assert found is not None
-    return found.task, found.title, found.status, found.rank
+    return found.name, found.title, found.status, found.rank
 
 
 class TaskLineTest(unittest.TestCase):
     def test_a_line_of_each_status_reads_back_with_its_box_or_strike(self) -> None:
         for status, rank, mark in (
-            (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] repo#12.2 fix: the x:"),
-            (fields.started_status(BRANCH), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
-            (fields.review_status(2, BRANCH), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
-            (fields.blocked_status("#30"), fields.STARTED, "- [ ] repo#12.2 fix: the x:"),
-            (COMMIT, fields.DONE, "- [x] repo#12.2 fix: the x:"),
-            (fields.cancelled_status("covered"), fields.CANCELLED, "- ~~repo#12.2 fix: the x~~:"),
+            (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] `#12.2` fix: the x:"),
+            (fields.STARTED_STATUS, fields.STARTED, "- [ ] `#12.2` fix: the x:"),
+            (fields.review_status(2), fields.STARTED, "- [ ] `#12.2` fix: the x:"),
+            (fields.blocked_status("#30"), fields.STARTED, "- [ ] `#12.2` fix: the x:"),
+            (COMMIT, fields.DONE, "- [x] `#12.2` fix: the x:"),
+            (fields.cancelled_status("covered"), fields.CANCELLED, "- ~~`#12.2` fix: the x~~:"),
         ):
             with self.subTest(status=status):
-                line = fields.TaskLine("repo#12.2", "fix: the x", status).text()
+                line = fields.TaskLine("#12.2", "fix: the x", status).text()
                 self.assertEqual(line, f"{mark} {status}")
-                self.assertEqual(read(line), ("repo#12.2", "fix: the x", status, rank))
+                self.assertEqual(read(line), ("#12.2", "fix: the x", status, rank))
 
     def test_the_status_decides_the_reading_whatever_the_box_holds(self) -> None:
-        started = fields.started_status(BRANCH)
+        started = fields.STARTED_STATUS
         for line, status, rank in (
-            (f"- [x] repo#12.2 X: {started}", started, fields.STARTED),
-            ("- [x] repo#12.2 X: Planned", "Planned", fields.PLANNED),
-            (f"- [ ] repo#12.2 X: {COMMIT}", COMMIT, fields.DONE),
-            ("- [x] repo#12.2 X", "Planned", fields.PLANNED),
-            ("- [x] repo#12.2 X: checked", "Planned", fields.PLANNED),
-            (f"- [x] repo#12.2 X: {COMMIT} reverted", "Planned", fields.PLANNED),
-            ("- [ ] repo#12.2 X: Cancelled: covered", "Planned", fields.PLANNED),
+            (f"- [x] `#12.2` X: {started}", started, fields.STARTED),
+            ("- [x] `#12.2` X: Planned", "Planned", fields.PLANNED),
+            (f"- [ ] `#12.2` X: {COMMIT}", COMMIT, fields.DONE),
+            ("- [x] `#12.2` X", "Planned", fields.PLANNED),
+            ("- [x] `#12.2` X: checked", "Planned", fields.PLANNED),
+            (f"- [x] `#12.2` X: {COMMIT} reverted", "Planned", fields.PLANNED),
+            ("- [ ] `#12.2` X: Cancelled: covered", "Planned", fields.PLANNED),
         ):
             with self.subTest(line=line):
                 self.assertEqual(read(line)[2:], (status, rank))
@@ -51,13 +50,13 @@ class TaskLineTest(unittest.TestCase):
     def test_a_note_after_a_started_statuss_opening_words_keeps_the_task_started(self) -> None:
         for status in (
             "In progress, on hold",
-            f"{fields.review_status(1, BRANCH)}: waiting: CI",
+            f"{fields.review_status(1)}: waiting: CI",
             "Blocked by the user's word: see the PR",
-            f"{fields.started_status(BRANCH)}: rebased onto: {COMMIT}",
+            f"{fields.STARTED_STATUS}: rebased onto: {COMMIT}",
             "Blocked by #30, was: Planned",
         ):
             with self.subTest(status=status):
-                line = f"- [ ] repo#12.2 fix: the x: {status}"
+                line = f"- [ ] `#12.2` fix: the x: {status}"
                 self.assertEqual(read(line)[1:], ("fix: the x", status, fields.STARTED))
 
     def test_a_title_that_opens_a_status_after_a_colon_holds_a_status(self) -> None:
@@ -73,21 +72,23 @@ class TaskLineTest(unittest.TestCase):
     def test_a_struck_line_reads_cancelled_whatever_its_status(self) -> None:
         for end in ("", " Planned", f" {COMMIT}"):
             with self.subTest(end=end):
-                self.assertEqual(read(f"- ~~repo#12.2 X~~:{end}")[3], fields.CANCELLED)
+                self.assertEqual(read(f"- ~~`#12.2` X~~:{end}")[3], fields.CANCELLED)
 
 
 class HeadingTest(unittest.TestCase):
-    def test_a_task_heading_reads_back_its_task(self) -> None:
-        for line, task in (
-            ("## repo#12.2 X", "repo#12.2"),
-            ("<details><summary><b>repo#12.2 X</b></summary>", "repo#12.2"),
+    def test_a_task_heading_reads_back_its_tasks_name(self) -> None:
+        opening = fields.collapsed(fields.section_name("#12.2", "X"), [])[0]
+        for line, name in (
+            ("## `#12.2` X", "#12.2"),
+            (opening, "#12.2"),
             ("## Review", None),
+            ("## #12.2 X", None),
             ("<details><summary><b>Decisions</b></summary>", None),
             ("<details><summary><b>Kit</b></summary>", None),
-            ("<details><summary>repo#12.2 X</summary>", None),
+            ("<details><summary><code>#12.2</code> X</summary>", None),
         ):
             with self.subTest(line=line):
-                self.assertEqual(fields.heading_task(line), task)
+                self.assertEqual(fields.heading_task(line), name)
 
 
 class CollapsedTest(unittest.TestCase):
@@ -95,10 +96,10 @@ class CollapsedTest(unittest.TestCase):
         for name, shown in (
             ("Decisions", "Decisions"),
             (
-                "repo#12.2 `epc run <n>` takes A&B",
-                "repo#12.2 <code>epc run &lt;n&gt;</code> takes A&amp;B",
+                "`#12.2` `epc run <n>` takes A&B",
+                "<code>#12.2</code> <code>epc run &lt;n&gt;</code> takes A&amp;B",
             ),
-            ("repo#12.2 a <code> tag", "repo#12.2 a &lt;code&gt; tag"),
+            ("`#12.2` a <code> tag", "<code>#12.2</code> a &lt;code&gt; tag"),
         ):
             with self.subTest(name=name):
                 opening = f"<details><summary><b>{shown}</b></summary>"
@@ -111,29 +112,29 @@ class CollapsedTest(unittest.TestCase):
 class WaitsForTest(unittest.TestCase):
     def test_a_waits_for_reads_the_same_in_any_case_marker_or_bold(self) -> None:
         for line in (
-            "- **Waits for**: repo#12.1, repo#14.1",
-            "- **Waits for:** repo#12.1, repo#14.1",
-            "- Waits for: repo#12.1, repo#14.1",
-            "- __waits for__ : repo#12.1, repo#14.1",
-            "* **WAITS FOR**: repo#12.1, repo#14.1",
-            "+ Waits For:repo#12.1,repo#14.1",
-            "1. **Waits for**: repo#12.1, repo#14.1",
+            "- **Waits for**: #12.1, owner/lib#14.1",
+            "- **Waits for:** #12.1, owner/lib#14.1",
+            "- Waits for: #12.1, owner/lib#14.1",
+            "- __waits for__ : #12.1, owner/lib#14.1",
+            "* **WAITS FOR**: #12.1, owner/lib#14.1",
+            "+ Waits For:#12.1,owner/lib#14.1",
+            "1. **Waits for**: #12.1, owner/lib#14.1",
         ):
             with self.subTest(line=line):
-                self.assertEqual(fields.waits_for([line]), ["repo#12.1", "repo#14.1"])
+                self.assertEqual(fields.waits_for([line]), ["#12.1", "owner/lib#14.1"])
 
     def test_an_indented_item_or_a_sentence_naming_waits_for_is_text(self) -> None:
         lines = [
-            "  - **Waits for**: repo#12.1",
-            "Waits for: repo#12.1",
-            "- The task Waits for: repo#12.1",
+            "  - **Waits for**: #12.1",
+            "Waits for: #12.1",
+            "- The task Waits for: #12.1",
             "- **Goal**: a Waits for of `none` is refused.",
         ]
         self.assertEqual(fields.waits_for(lines), [])
 
     def test_each_entry_of_every_waits_for_is_read_an_empty_one_too(self) -> None:
-        lines = ["- Waits for:", "- **Waits for**: none,", "  `repo#12.1`", "", "  text"]
-        self.assertEqual(fields.waits_for(lines), ["", "none", "`repo#12.1`"])
+        lines = ["- Waits for:", "- **Waits for**: none,", "  `#12.1`", "", "  text"]
+        self.assertEqual(fields.waits_for(lines), ["", "none", "`#12.1`"])
 
 
 class HeaderLineTest(unittest.TestCase):

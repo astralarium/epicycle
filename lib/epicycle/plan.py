@@ -43,13 +43,18 @@ ISSUE_TYPE = "Feature"
 BACKLOG = "Backlog"
 TODO = "Todo"
 KEPT = ("In progress", "In review")
-# N in a task id <repo>#N.<k> becomes the issue number.
+# N in a task id #N.<k> becomes the issue number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
-TASK_REPO = re.compile(rf"(?<![\w.-])({layout.REPO_PATTERN})#N\.(?=[0-9])")
+# A task section's heading in a feature file.
+TASK_HEADING = re.compile(
+    rf"##\s+(?P<own>{fields.OWNER_REPO})?(?P<name>#N\.[0-9]+)\s+(?P<title>\S.*?)\s*"
+)
+# The collapsed opening of a task section, which a feature file may not hold.
+FOLDED_TASK = re.compile(rf"<details><summary><b>(?:<code>)?(?:{fields.OWNER_REPO})?#N\.")
 BACKTICKS = re.compile(r"`+")
 # A Markdown heading of any level.
 HEADED = re.compile(r" {0,3}#{1,6}\s")
-SECTION = "## <repo>#N.<k> <title>"
+SECTION = "## #N.<k> <title>"
 
 
 @dataclass
@@ -58,8 +63,8 @@ class Plan:
     title: str
     body: str
     branch: str
-    name: str  # the workspace repo its task ids <repo>#N.<k> name
-    repo: str = ""  # the owner/repo to post in, set by placed_in
+    # the owner/repo to post in; "" until placed_in gives a file without one its default
+    repo: str = ""
     kept: Optional[str] = None  # the section the task-id fill leaves unchanged
     # (the file's line number, entry) of each Waits for entry of a task section
     waits: list[tuple[int, str]] = dataclasses.field(default_factory=list)
@@ -76,8 +81,10 @@ def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slu
         )
 
 
-def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[int, str, str]]:
-    """Returns (index, task, title) of each task section's heading.
+def task_headings(
+    path: str | Path, lines: list[str], first: int
+) -> list[tuple[int, re.Match[str]]]:
+    """Returns (index, TASK_HEADING match) of each task section's heading.
     Refuses another heading whose first word is a task id, and a second section of one task.
     first: the file's line number of lines[0]."""
     out, seen = [], set()
@@ -85,35 +92,38 @@ def task_headings(path: str | Path, lines: list[str], first: int) -> list[tuple[
         line = lines[index]
         words = line.split(None, 2)
         first_word = words[1].strip("`") if HEADED.match(line) and len(words) > 1 else ""
-        if not (TASK_ID.search(first_word) or layout.TASK.search(first_word)):
+        if not (TASK_ID.search(first_word) or re.search(fields.NAME, first_word)):
             continue
-        task = fields.heading_task(TASK_ID.sub("1.", line))
-        if not (
-            task
-            and layout.TASK.fullmatch(task)
-            and len(words) == 3
-            and TASK_ID.search(words[1])
-            and TASK_ID.sub("1.", words[1]) == task
-        ):
+        found = TASK_HEADING.fullmatch(line)
+        if not found:
             raise items.Failure(
                 f"{path}:{first + index}: the heading {line.strip()!r} names a task id in another "
                 f"form; write {SECTION}"
             )
-        if words[1] in seen:
+        if found["name"] in seen:
             raise items.Failure(
-                f"{path}:{first + index}: a second section of {words[1]}; give each task one "
+                f"{path}:{first + index}: a second section of {found['name']}; give each task one "
                 f"{SECTION}"
             )
-        if fields.holds_status(words[2].strip()):
+        if fields.holds_status(found["title"]):
             raise items.Failure(
-                f"{path}:{first + index}: the title {words[2].strip()!r} {tasks.STATUS_IN_TITLE}"
+                f"{path}:{first + index}: the title {found['title']!r} {tasks.STATUS_IN_TITLE}"
             )
-        seen.add(words[1])
-        out.append((index, words[1], words[2].strip()))
+        seen.add(found["name"])
+        out.append((index, found))
     return out
 
 
-def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
+def without_own(lines: list[str], own: str) -> list[str]:
+    """lines with each id <own>#N.<k> outside code as #N.<k>."""
+    prefix = re.compile(rf"(?<![\w./-]){re.escape(own)}(?=#N\.[0-9])", re.IGNORECASE)
+    out = list(lines)
+    for index in body.unfenced(lines):
+        out[index] = outside_spans(lines[index], lambda part: prefix.sub("", part))
+    return out
+
+
+def with_generated(text: str, headings: list[tuple[int, re.Match[str]]]) -> str:
     """Adds Needs attention, then Tasks with a Planned line for each of headings,
     ahead of text's first section."""
     lines = text.split("\n")
@@ -127,8 +137,8 @@ def with_generated(text: str, headings: list[tuple[int, str, str]]) -> str:
         f"## {tracking.TASKS}",
         "",
         *(
-            fields.TaskLine(task, title, fields.PLANNED_STATUS).text()
-            for _, task, title in headings
+            fields.TaskLine(found["name"], found["title"], fields.PLANNED_STATUS).text()
+            for _, found in headings
         ),
         "",
     ]
@@ -141,8 +151,10 @@ def with_blocks(text: str) -> str:
     starts = [index for index in body.unfenced(lines) if body.HEADING.match(lines[index])]
     parts = [body.trimmed(lines[: starts[0]])]
     for start, end in zip(starts, [*starts[1:], len(lines)]):
-        name = body.title(lines[start])
-        if name == body.DECISIONS or fields.heading_task(TASK_ID.sub("1.", lines[start])):
+        name, found = body.title(lines[start]), TASK_HEADING.fullmatch(lines[start])
+        if found:
+            name = fields.section_name(found["name"], found["title"])
+        if found or name == body.DECISIONS:
             parts.append(fields.collapsed(name, body.content(lines, (start, end))))
         else:
             parts.append(body.trimmed(lines[start:end]))
@@ -154,9 +166,10 @@ def check_plain(path: str | Path, lines: list[str], first: int) -> None:
     and a section that leaves a fenced or <details> block open.
     first: the file's line number of lines[0]."""
     for index in body.unfenced(lines):
-        found = fields.COLLAPSED.fullmatch(TASK_ID.sub("1.", lines[index]))
-        if found:
-            form = SECTION if found[2] else f"## {body.DECISIONS}"
+        task = FOLDED_TASK.match(lines[index])
+        found = fields.COLLAPSED.fullmatch(lines[index])
+        if task or found:
+            form = SECTION if task or (found and found[2]) else f"## {body.DECISIONS}"
             raise items.Failure(
                 f"{path}:{first + index}: the collapsed section {lines[index].strip()!r}; "
                 f"write its opening as {form} and drop its </details> line"
@@ -214,17 +227,24 @@ def read_file(path: str | Path) -> Plan:
     headings = task_headings(path, held, first)
     if not headings:
         raise items.Failure(f"{path}: its body holds no task section; add {SECTION}")
-    names = task_repos(text)
-    if len(names) > 1:
+    owners = {found["own"].lower(): found["own"] for _, found in headings if found["own"]}
+    if len(owners) > 1:
         raise items.Failure(
-            f"{path}: its task ids name the repos {', '.join(names)}; a feature is one repo: "
-            "split it into a file per repo"
+            f"{path}: its task sections name the repos {', '.join(sorted(owners.values()))}; a feature "
+            "is one repo: split it into a file per repo"
         )
+    repo = next(iter(owners.values()), "")
+    if repo:
+        held = without_own(held, repo)
+        text = "\n".join(held)
+        headings = task_headings(path, held, first)
+    starts = [index for index in body.unfenced(held) if body.HEADING.match(held[index])]
+    ends = dict(zip(starts, [*starts[1:], len(held)]))
     waits = []
-    for start, end in tasks.task_sections([TASK_ID.sub("1.", line) for line in held]).values():
-        for at, entries in fields.waits_lines(tasks.unfenced_within(held, start + 1, end)):
+    for start, _ in headings:
+        for at, entries in fields.waits_lines(tasks.unfenced_within(held, start + 1, ends[start])):
             waits += [(first + start + 1 + at, entry) for entry in entries]
-    return Plan(str(path), title, with_generated(text, headings), branch, names[0], waits=waits)
+    return Plan(str(path), title, with_generated(text, headings), branch, repo, waits=waits)
 
 
 def with_siblings(plans: list[Plan]) -> list[Plan]:
@@ -243,55 +263,37 @@ def with_siblings(plans: list[Plan]) -> list[Plan]:
             sibling = fields.SIBLING.fullmatch(entry)
             if sibling and sibling[1] in earlier:
                 continue
-            if not layout.TASK.fullmatch(TASK_ID.sub("1.", entry)):
+            found_id = fields.WAIT.fullmatch(TASK_ID.sub("1.", entry))
+            # N stands for this file's issue number, which names no task of another repo.
+            if not found_id or (
+                TASK_ID.search(entry)
+                and found_id["own"]
+                and found_id["own"].lower() != plan.repo.lower()
+            ):
                 raise items.Failure(
                     f"{plan.path}:{number}: the Waits for entry {entry!r} is no task id; write "
-                    f"{layout.TASK_FORM}, <repo>#N.<k> or `<branch>` task <k> of an earlier file, "
-                    "with commas between them; drop the line for a task that waits for none"
+                    f"{fields.NAME_FORM}, {fields.OWNED_FORM}, #N.<k> or `<branch>` task <k> of an "
+                    "earlier file, with commas between them; drop the line for a task that waits for none"
                 )
         out.append(dataclasses.replace(plan, earlier=earlier))
     return out
 
 
-def task_repos(text: str) -> list[str]:
-    found = set()
-    lines = text.split("\n")
-    for index in body.unfenced(lines):
-        outside_spans(lines[index], lambda part: found.update(TASK_REPO.findall(part)) or part)
-    return sorted(found)
-
-
-def placed_in(
-    plans: list[Plan], names: dict[str, str | None] | None, repo: str | None, host: provider.GitHub
-) -> list[Plan]:
-    """Places each plan in the repo its task ids name."""
-    placed = []
+def placed_in(plans: list[Plan], cwd: str | Path) -> list[Plan]:
+    """Gives each plan without a repo the repo a bare issue number would name from cwd."""
+    placed, spelled = [], {}
     for plan in plans:
-        own = (
-            repo is not None
-            and plan.name == repo.rpartition("/")[2]
-            and plan.name not in (names or {})
-        )
-        if own:
-            where = repo
-        elif names is None:
-            raise items.Failure(
-                f"{plan.path}: its task ids name {plan.name}; run `epc plan add` inside the workspace holding "
-                f"{plan.name}"
-            )
-        elif plan.name in names:
-            where = names[plan.name]
-            if where is None:
+        repo = plan.repo
+        if not repo:
+            try:
+                repo = items.default_repo(cwd)[1]
+            except items.Failure as error:
                 raise items.Failure(
-                    f"{plan.path}: its task ids name {plan.name}, whose origin is off {host.name}; "
-                    f"move the file's tasks to a {host.name} repo of the epic"
-                )
-        else:
-            raise items.Failure(
-                f"{plan.path}: its task ids name {plan.name}, a repo the workspace lacks; "
-                "run `epc repo add <url>`, or name a repo of the workspace"
-            )
-        placed.append(dataclasses.replace(plan, repo=where))
+                    f"{plan.path}: its task ids name no repo: {str(error).split('; ')[0]}; open each task "
+                    "with ## <owner>/<repo>#N.<k> <title>, or run `epc plan add` in a checkout of its repo"
+                ) from None
+        # One spelling for each repo, which later comparisons read.
+        placed.append(dataclasses.replace(plan, repo=spelled.setdefault(repo.lower(), repo)))
     return placed
 
 
@@ -335,7 +337,8 @@ def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], 
         number = numbers.get((earlier.repo, earlier.branch)) if earlier else None
         if not earlier or number is None or text.count("\n", 0, found.start()) not in free:
             return found[0]
-        return f"{earlier.name}#{number}.{found[2]}"
+        own = "" if earlier.repo.lower() == plan.repo.lower() else earlier.repo
+        return f"{own}#{number}.{found[2]}"
 
     # Collapsed once filled in: a summary line holds its code spans as <code>.
     filled_in = with_blocks(fields.SIBLING.sub(task_id, text))
@@ -360,17 +363,31 @@ def outside_spans(line: str, edit: Callable[[str], str]) -> str:
 
 
 def filled(text: str, number: int, kept: str | None = None) -> str:
+    """text with the issue's number for N, outside fenced blocks, code spans and the section kept.
+    The ids epc writes as code, a section's opening and a task line, are filled too."""
     lines = text.split("\n")
     span = body.section(lines, kept) if kept else None
-    for index in body.unfenced(lines):
-        if span is None or not span[0] <= index < span[1]:
-            # A collapsed section's summary holds its code spans as <code>.
-            parts = fields.CODE_SPAN.split(lines[index])
-            parts[::2] = [
-                outside_spans(part, lambda held: TASK_ID.sub(f"{number}.", held))
-                for part in parts[::2]
-            ]
-            lines[index] = "".join(parts)
+    free = [
+        index for index in body.unfenced(lines) if span is None or not span[0] <= index < span[1]
+    ]
+
+    def fill_written(pattern: re.Pattern[str], index: int) -> None:
+        if found := pattern.match(lines[index]):
+            lines[index] = f"{found[1]}{number}{lines[index][found.end() :]}"
+
+    for index in free:
+        fill_written(fields.UNFILLED_OPENING, index)
+    # Read after the openings, which end the Tasks section once filled.
+    listed = body.section(lines, tracking.TASKS)
+    for index in free:
+        if listed and listed[0] < index < listed[1]:
+            fill_written(fields.UNFILLED_LINE, index)
+        # A collapsed section's summary holds its code spans as <code>.
+        parts = fields.CODE_SPAN.split(lines[index])
+        parts[::2] = [
+            outside_spans(part, lambda held: TASK_ID.sub(f"{number}.", held)) for part in parts[::2]
+        ]
+        lines[index] = "".join(parts)
     return "\n".join(lines)
 
 
@@ -674,13 +691,11 @@ def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: 
     return found[-1][:12]
 
 
-def made_from(issue: provider.Details, name: str, commit: str) -> bool:
-    entries = tracking.task_lines(body.lines_of(issue.body)[0])
-    return any(
-        entries[task][1].status == commit
-        for task in (f"{name}#{issue.number}.1", f"{name}#N.1")
-        if task in entries
-    )
+def made_from(issue: provider.Details, commit: str) -> bool:
+    # A post that stopped short leaves N in the line.
+    held = filled(issue.body.replace("\r\n", "\n"), issue.number, body.DECISIONS)
+    entry = tracking.named_lines(held.split("\n")).get(f"#{issue.number}.1")
+    return entry is not None and entry[1].status == commit
 
 
 def patch_of(
@@ -734,7 +749,7 @@ def patch_of(
             f"{pull.reference} names the feature issue {issue_ref} in its Closes line; drop its Closes line, "
             f"or reopen {issue_ref}"
         )
-    if issue is not None and not made_from(issue, name, commit):
+    if issue is not None and not made_from(issue, commit):
         finish = f"`{tracking.finish_command(task, pull.head, None, None)}`"
         if not has_ref(layout.path(ws, name), f"refs/heads/{pull.head}"):
             take = shlex.join([*add_command(ws, name, pull.head), "--take"])
@@ -809,7 +824,7 @@ def patch_plan(patch: Patch) -> Plan:
             "",
             f"## {tracking.TASKS}",
             "",
-            fields.TaskLine(f"{patch.name}#N.1", summary, patch.commit).text(),
+            fields.TaskLine("#N.1", summary, patch.commit).text(),
             *(["", f"## {body.DECISIONS}", "", *held] if held else []),
             "",
         ]
@@ -821,7 +836,6 @@ def patch_plan(patch: Patch) -> Plan:
         f"`{pull.head}`: {summary}",
         text,
         pull.head,
-        patch.name,
         pull.repo,
         body.DECISIONS,
     )
@@ -1027,7 +1041,7 @@ def main(
     try:
         if pull is None:
             read = [read_file(path) for path in files]
-            plans = with_siblings(placed_in(read, names, place and place[0], host))
+            plans = with_siblings(placed_in(read, cwd))
             session = provider.session_of(host)
             if root is not None:
                 check_patches(session, config.load_workspace(root), names, plans, head)
