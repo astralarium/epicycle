@@ -371,7 +371,7 @@ a preview that reached general availability leaves this list; a changed one is f
 
 Check also the `core` block's rules that work around a habit of current models:
 
-- Waiting on background work, in Delegation:
+- Waiting on background work, in Checks:
   retires once the models the kit supports wait on their completion notices unprompted.
 
 Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:

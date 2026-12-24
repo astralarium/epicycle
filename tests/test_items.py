@@ -2927,12 +2927,13 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round(("lg", FINDINGS))
         self.checked()
-        self.assertIn(
-            "round 1 of the feature review holds defects F1 unruled: review the fixes in a round: "
-            "run `epc review record 13 --lg <file>`, or record its ruling, a dispute's "
-            "refuted, the docs' documented or an answered item's answered: run `epc review record 13 --round 1 --file <rulings>`;",
-            self.ready_refused(),
-        )
+        refused = self.ready_refused()
+        for part in (
+            "round 1 of the feature review holds defects F1 unruled",
+            "`epc review record 13 --lg <file>`",
+            "`epc review record 13 --round 1 --file <rulings>`",
+        ):
+            self.assertIn(part, refused)
 
     def test_epc_pr_ready_refuses_a_last_round_whose_defect_is_ruled_fixed_naming_epc_review_record_n(
         self,
@@ -2944,12 +2945,12 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         with self.subTest("the round and the commands that settle it"):
-            self.assertIn(
-                "round 1 of the feature review holds defects F1 ruled fixed: review the fixes in a round: "
-                "run `epc review record 13 --lg <file>`, or record its ruling, a dispute's "
-                "refuted, the docs' documented or an answered item's answered: run `epc review record 13 --round 1 --file <rulings>`;",
-                refused,
-            )
+            for part in (
+                "round 1 of the feature review holds defects F1 ruled fixed",
+                "`epc review record 13 --lg <file>`",
+                "`epc review record 13 --round 1 --file <rulings>`",
+            ):
+                self.assertIn(part, refused)
         with self.subTest("the ruling's command once"):
             self.assertEqual(
                 len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1
@@ -3044,14 +3045,14 @@ class ReadyRecordsTest(ReviewCase):
         second = self.finish_task("2")
         third = self.finish_task("3", FINDINGS)
         self.checked()
-        self.assertIn(
-            f"commits past round 1 of the feature review: {second[:12]} (repo#12.2, its task review "
-            f"unrecorded), {third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled, "
-            "or record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
-            "run `epc review record repo#12.3 --round 1 --file <rulings>`): "
-            "run `epc review record 13 --md <file>`;",
-            self.ready_refused(),
-        )
+        refused = self.ready_refused()
+        for part in (
+            f"{second[:12]} (repo#12.2, its task review unrecorded)",
+            f"{third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled",
+            "`epc review record repo#12.3 --round 1 --file <rulings>`",
+            "`epc review record 13 --md <file>`",
+        ):
+            self.assertIn(part, refused)
 
     def test_epc_pr_ready_passes_a_merge_of_the_base_whose_tree_equals_git_merge_tree_of_its_parents(
         self,

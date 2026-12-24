@@ -23,6 +23,7 @@ Where the repo names no check, report that under Open.
 - Write the acceptance tests with the code, each named by the behaviour it shows.
   Acceptance lines that share a setup and a run share a test,
   and a line an existing test shows takes no new test.
+  A line that names a rule takes one table test of the rule's function.
   A change that removes a flag, command, output line or write
   removes its tests and assertions and adds none for its absence,
   except for user data a command now keeps.
@@ -33,21 +34,14 @@ Where the repo names no check, report that under Open.
   An acceptance line on what prose says is a review check and takes no test.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch, with the brief's trailer if it gives one.
-  Stage the changed files by path.
-  A commit runs the scoped check, `check.commit`, where the repo names that check.
-  Leave the whole check, `check.feature`, to the finish;
-  run any other check of the task before the commit.
-  Before the commit, run the verify skill's Quick runs direct, else the tests the change touches.
-  Run each suite-wide run under `epc check` or `epc lock`.
-  Run a command that can outlast its timeout, as each of those two can, in the background,
-  and wait for its completion notice; poll no process.
-  Leave `epc task finish` to the orchestrator.
+  Before the commit, run the verify skill's Quick runs, else the tests the change touches,
+  and any check of the task that `epc task finish` does not run.
 - Return with each step committed and the runs above passed.
 - Answer each finding by its ID: `F<n>`,
   or `<task> R<n>F<n>`, `<pr> R<n>F<n>` or `<epic> R<n>F<n>`
   for a brief's findings from another review.
-  Mark a defect *fixed* (what changed) or *disputed* with spec text, a test or a measurement.
-  Mark a suggestion *fixed* or *disputed* with a reason.
+  Mark a defect *fixed* (what changed) or *refuted* with spec text, a test or a measurement.
+  Mark a suggestion *fixed* or *refuted* with a reason.
   Change only what the findings require.
 
 Return:
@@ -56,6 +50,6 @@ Return:
 Summary: <what now works, by acceptance test>
 Commits: <hash and header of each>
 Check: <commands run and result>
-Findings: <F1 fixed: … / F2 disputed: …>   (fix rounds only)
+Findings: <F1 fixed: … / F2 refuted: …>   (fix rounds only)
 Open: <anything blocked or out of scope>
 ```

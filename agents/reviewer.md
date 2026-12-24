@@ -24,14 +24,11 @@ and scratch files go in a `mktemp -d` folder.
   its current text, range, rulings and Decisions are the plan.
   A patch's brief carries its plan: its goal and acceptance tests.
 - Explore the code yourself; trust only what you verify.
-  Run the verify skill's Quick runs direct, falling back to the tests the range touches,
-  to substantiate a finding; run each suite-wide run under `epc check` or `epc lock`,
-  and leave the whole check to the finish.
-  For a fork PR, read only and run nothing: a fork PR's code runs only in CI.
+  To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,
   `<ws>/.notes/unmanaged/<repo>.md`,
-  leaving out sign-off and the CLA, which the deliver skill's The host covers.
+  leaving out sign-off and the CLA, which are the user's items.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
 - A fix review checks the fixes: each defect fixed, nothing regressed.
@@ -47,8 +44,9 @@ and scratch files go in a `mktemp -d` folder.
   or a spec rule the task owns left unimplemented;
 - a correctness bug: a concrete input or interleaving that gives a wrong result,
   a crash, data loss or a data race;
-- a behaviour in the goal without an acceptance test,
-  or an acceptance test that passes without exercising its rule;
+- a boundary without a test: a refusal that protects work, an approval or a token,
+  or the data a refused or failed run leaves untouched;
+- an acceptance test that passes without exercising its rule;
 - a test that fails where no behaviour broke:
   one pinning the wording of prose, or one pinning internals behind the public seam;
 - a test the range adds that checks what another test checks,
@@ -64,7 +62,7 @@ and scratch files go in a `mktemp -d` folder.
   if `AGENTS.md` names accepted designs, without a recorded decision.
 
 **Suggestions**: naming, structure, duplication, simplification,
-comments, test clarity, a conventions-note rule based on history,
+comments, test clarity, any other missing test, a conventions-note rule based on history,
 the form of prose and comments,
 an end-to-end test where a unit test would do.
 
@@ -77,38 +75,35 @@ but consider if simpler fixes are better.
 
 ## Plan mode
 
-Given an epic's feature issues in place of a commit range,
+Given feature issues in place of a commit range,
 review them against the code at their base, the host's API and the epic's Decisions.
-Read the host's API only through `gh api` GET requests; write nothing to the host.
-These findings take the place of the Findings lists, and the review runs no check.
+Read the host's API with `gh api` GET requests only; write nothing to the host.
+These lists replace those of Findings, and the review runs no check.
+
+A new epic: review the order of its features and its Decisions.
+A feature with its tasks: also try its risky parts, in a prototype in the scratch folder.
+An outline holds a goal, Decisions, open questions and one task section with a Goal:
+the tasks, files and tests it leaves out are no defect.
 
 **Defects**:
 
-- a claim that the code or the host's API contradicts;
-- a behaviour of the goal that no acceptance test covers,
-  a refusal and the data a refused or failed run leaves untouched included;
-- an acceptance test that tests prose,
-  or the absence of a removed flag, command, output line or write,
-  except for user data a command now keeps;
+- a claim that the code, the host's API or a prototype contradicts;
+- an untested boundary, as in Findings;
+- an acceptance test of prose,
+  or of the absence of something removed, except user data a command now keeps;
 - a task that needs files outside its list, or work a later task holds;
-- a breaking change to an interface others depend on without `!`,
-  or a `!` on a change that breaks none, as `AGENTS.md` defines `!`;
-- where `AGENTS.md` names the project's releases,
-  a foundational change whose task's Interface field doesn't say
-  whether it comes before or after the next release;
-- a `Depends on` that misses an open feature whose work the feature uses or would redo;
-- a `Depends on` entry that sets a wait without giving the reason;
-- a `Depends on` entry that waits for a merge where a ready PR would do;
-- a task that uses another task's work but doesn't list that task under Waits for;
-- a task whose Waits for contradicts its feature's `Depends on`;
-- a Base that names a feature in another repo;
-- a Base that names a feature outside the feature's `Depends on`;
+- a `!` missing from a change that breaks an interface, or set on one that breaks none,
+  as `AGENTS.md` defines `!`;
+- a foundational change without its release mark, where `AGENTS.md` names the project's releases;
+- a task that uses another task's work which its Waits for line leaves out;
+- a Base in another repo;
+- an order that builds a feature before work it uses;
 - two issues that contradict each other, or an issue that contradicts a Decision;
-- an open feature the change makes wrong or incomplete, in a Decision or a task;
+- an open feature the change makes wrong or incomplete;
 - an open choice that decides a task;
 - a task verified by `check: <command>` whose change needs judgement.
 
-**Suggestions**: wording, task split, naming.
+**Suggestions**: wording, task split, naming, any other missing test.
 
 ## Output
 

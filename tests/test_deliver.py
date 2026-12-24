@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-TEMPLATES = ROOT / "skills" / "deliver" / "templates"
+DELIVER = ROOT / "skills" / "deliver"
+TEMPLATES = DELIVER / "templates"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body  # noqa: E402
 from epicycle import cli  # noqa: E402
@@ -33,7 +33,7 @@ def epc_options(command: cli.Parser) -> set[str]:
 
 class DeliverTest(unittest.TestCase):
     def test_each_epc_command_and_option_the_skill_names_is_one_epc_accepts(self) -> None:
-        raw = DELIVER.read_text(encoding="utf-8")
+        raw = "\n".join(p.read_text(encoding="utf-8") for p in sorted(DELIVER.glob("*.md")))
         spans = [s for s in SPAN.findall(raw) if s.startswith("epc ")]
         self.assertTrue(spans)
         outside = [
