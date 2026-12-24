@@ -63,6 +63,11 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
+def commands(refused: str) -> list[str]:
+    """The commands a refusal prints."""
+    return re.findall(r"`((?:epc|git|mv) [^`]*)`", refused)
+
+
 def without(tree: Snapshot, *prefixes: str) -> Snapshot:
     return {
         path: entry
@@ -339,7 +344,9 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(
             self.refused("project", cwd=self.outside),
             f"epc convert: {folder / 'app'} and {folder / 'main' / 'app'} each go to "
-            f"{folder / 'main' / 'app'}; rename one, then convert\n",
+            f"{folder / 'main' / 'app'}; run `epc convert <name>=<path>`; for several checkouts, "
+            "name each and add `--dir <the workspace's folder>`\n"
+            f"epc convert: {folder / 'main' / 'app'} exists; move it aside, then convert\n",
         )
         self.assertEqual(snapshot(self.outside), before)
 
@@ -408,73 +415,320 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         for checkout in (app / "lib", separate):
             with self.subTest(checkout=checkout.name):
-                self.assertEqual(
-                    self.refused(cwd=checkout),
-                    f"epc convert: {checkout} is no primary checkout: its .git is a file; convert a "
-                    "checkout whose .git is a folder\n",
+                refused = self.refused(cwd=checkout)
+                self.assertIn(f"{checkout} is no primary checkout", refused)
+                self.assertIn(
+                    f"`epc repo combine {checkout} --repo <the name that prints>`", refused
                 )
                 self.assertEqual(snapshot(self.outside), before)
 
-    def test_following_the_refusal_of_a_folder_holding_a_bare_repo_lets_convert_run(self) -> None:
+    def test_following_the_move_of_a_worktree_a_folder_borrows_lets_convert_run(self) -> None:
         remote = self.remote()
-
-        def bare(path: Path) -> Path:
-            run("git", "clone", "-q", "--bare", remote, path, cwd=self.dir)
-            return path
-
-        beside = self.outside / "beside"
-        self.worktree(bare(beside / "app.git"), "feat/x", beside / "tree")
-        self.checkout(remote, beside / "lib")
-        at_main = self.outside / "at-main"
-        bare(at_main / "main")
-        self.checkout(remote, at_main / "lib")
-        hidden = self.outside / "hidden"
-        self.worktree(bare(hidden / ".bare"), "feat/x", hidden / "tree")
-        self.checkout(remote, hidden / "lib")
         linked = self.outside / "linked"
         self.worktree(self.checkout(remote, linked / "lib"), "feat/x", linked / "main")
         elsewhere = self.checkout(remote, self.outside / "elsewhere")
         borrowed = self.outside / "borrowed"
         self.checkout(remote, borrowed / "lib")
         self.worktree(elsewhere, "feat/y", borrowed / "main")
-        before = snapshot(self.outside)
-        # (the folder, the linked worktrees it holds, the bare repos it holds)
-        cases = (
-            (beside, ("tree",), ("app.git",)),
-            (at_main, (), ("main",)),
-            (hidden, ("tree",), ()),
-            (linked, ("main",), ()),
-            (borrowed, ("main",), ()),
-        )
-        printed = {}
-        for folder, trees, bares in cases:
+        for folder in (linked, borrowed):
             with self.subTest(folder=folder.name):
-                printed[folder] = refused = self.refused(cwd=folder)
-                for name in (*trees, *bares):
-                    self.assertIn(str(folder / name), refused)
+                before = snapshot(self.outside)
+                refused = self.refused(cwd=folder)
                 self.assertEqual(snapshot(self.outside), before)
-        for folder, trees, bares in cases:
-            with self.subTest("followed", folder=folder.name):
-                moved = []
-                commands = re.findall(r"`(git -C [^`]* worktree move [^`]*)`", printed[folder])
-                self.assertEqual(len(commands), len(trees))
-                for command in commands:
-                    moved.append(self.dir / f"{folder.name}-tree")
-                    new = shlex.quote(str(moved[-1]))
-                    run(*shlex.split(command.replace("<new path>", new)), cwd=self.dir)
-                for name in bares:
-                    new = self.dir / f"{folder.name}-{name}"
-                    os.rename(folder / name, new)
-                    repair = "git -C <new path> worktree repair"
-                    self.assertIn(f"`{repair}`", printed[folder])
-                    run(
-                        *shlex.split(repair.replace("<new path>", shlex.quote(str(new)))),
-                        cwd=self.dir,
-                    )
-                for tree in moved:
-                    git("status", cwd=tree)
+                (command,) = commands(refused)
+                new = self.dir / f"{folder.name}-tree"
+                run(*shlex.split(command.replace("<new path>", str(new))), cwd=self.dir)
                 out = self.convert("--worktrees", cwd=folder).stdout
                 self.assertTrue((folder / "main" / "lib" / ".git").is_dir(), out)
+
+    def follow(
+        self, refused: str, cwd: Path, values: Mapping[str, object], upto: int | None = None
+    ) -> Path:
+        """Runs the first upto commands of the refusal refused as printed, each <…> filled from
+        values, a list with each of its items, from cwd and then from the workspace folder a
+        command builds, which it returns."""
+
+        def fill(found: re.Match[str]) -> str:
+            value = values[found[0]]
+            return shlex.join(map(str, value if isinstance(value, list) else [value]))
+
+        for command in commands(refused)[:upto]:
+            args = shlex.split(re.sub(r"<[^>]*>(\.\.\.)?", fill, command))
+            if args[0] == "epc":
+                run(sys.executable, "-B", EPC, *args[1:], cwd=cwd, env=self.env)
+            else:
+                run(*args, cwd=cwd, env=self.env)
+            if args[1] == "init":
+                cwd = cwd / args[2]
+            elif "--dir" in args:
+                cwd = cwd / args[args.index("--dir") + 1]
+        return cwd
+
+    def assertBuilt(self, ws: Path, **branches: tuple[str, ...]) -> None:
+        """ws passes epc doctor, and main/<repo> holds each branch of branches."""
+        run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env)
+        for repo, names in branches.items():
+            held = git("branch", "--format=%(refname:short)", cwd=ws / "main" / repo).split()
+            self.assertLessEqual(set(names), set(held), repo)
+
+    def work(self, checkout: Path, branch: str) -> None:
+        """Commits on a new branch of the checkout."""
+        git("switch", "-q", "-c", branch, cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", f"feat: {branch}", cwd=checkout)
+
+    def test_the_commands_of_the_refusal_of_two_clones_build_one_repo_holding_both(self) -> None:
+        remote = self.remote()
+        folder = self.outside / "project"
+        app = self.checkout(remote, folder / "app")
+        second = self.checkout(remote, folder / "app-2")
+        self.checkout(self.remote(name="lib"), folder / "lib")
+        self.work(second, "feat/second")
+        refused = self.refused(cwd=folder)
+        self.assertIn(f"{app}, {second} are clones of {remote};", refused)
+        values = {"<path>...": [app, folder / "lib"], "<the workspace's folder>": folder}
+        values.update({"<each other clone>": second, "<its repo's name>": "app"})
+        ws = self.follow(refused, folder, values)
+        self.assertEqual(ws, folder)
+        self.assertBuilt(ws, app=("feat/second",), lib=("main",))
+
+    def test_the_command_of_the_refusal_of_another_clone_of_a_listed_repo_combines_it(
+        self,
+    ) -> None:
+        remote = self.remote()
+        ws = self.checkout(remote, self.outside / "ws")
+        self.convert(cwd=ws)
+        inside = self.checkout(remote, ws / "app-2")
+        outside = self.checkout(remote, self.outside / "app")
+        self.work(outside, "feat/outside")
+        for args, cwd, clone in (
+            (("app-2",), ws, inside),
+            ((outside, "--dir", ws), self.outside, outside),
+        ):
+            with self.subTest(clone=clone.name):
+                refused = self.refused(*args, cwd=cwd)
+                self.assertIn(f"{clone} is another clone of app;", refused)
+                self.follow(refused, ws, {})
+        self.assertBuilt(ws, app=("feat/outside",))
+
+    def test_a_new_clone_of_a_repo_another_workspace_holds_converts_and_leaves_that_one_whole(
+        self,
+    ) -> None:
+        ws = self.checkout(self.remote(), self.outside / "ws")
+        self.convert(cwd=ws)
+        listed = ws / "main" / "app"
+        new = self.outside / "new"
+        refused = self.refused(listed, "--dir", new, cwd=self.outside)
+        self.assertIn(f"{listed} sits in the workspace {ws}; name a checkout outside {ws}", refused)
+        clone = self.checkout(self.dir / "app.git", self.outside / "copy")
+        self.convert(clone, "--dir", new, cwd=self.outside)
+        self.assertBuilt(new, app=("main",))
+        self.assertBuilt(ws, app=("main",))
+
+    def test_each_refusal_of_a_checkouts_name_stands_on_its_own_line(self) -> None:
+        ws = self.checkout(self.remote(), self.outside / "ws")
+        self.convert(cwd=ws)
+        other = self.checkout(self.remote(name="other"), self.outside / "other")
+        unnamed = self.checkout(self.remote(name="lib"), self.outside / "unnamed")
+        git("remote", "set-url", "origin", self.dir / "-x.git", cwd=unnamed)
+        held, nameless = self.refused(
+            f"app={other}", unnamed, "--dir", ws, cwd=self.outside
+        ).splitlines()
+        self.assertIn(f"the workspace {ws} holds app; name the checkout: <name>={other}", held)
+        self.assertIn("takes the repo name '-x'", nameless)
+        self.assertIn("`epc convert <name>=<path>`", nameless)
+
+    def test_the_command_for_a_linked_worktree_of_a_workspace_quotes_its_folder(self) -> None:
+        ws = self.checkout(self.remote(), self.outside / "my ws")
+        self.convert(cwd=ws)
+        tree = self.worktree(ws / "main" / "app", "feat/x", self.outside / "tree")
+        self.assertEqual(
+            commands(self.refused(tree, "--dir", "new", cwd=self.outside)),
+            [f"epc convert --worktrees {shlex.quote(str(ws))}"],
+        )
+
+    def test_the_printed_moves_of_a_worktree_holding_others_leave_none_cut_off(self) -> None:
+        folder = self.outside / "project"
+        app = self.checkout(self.remote(), folder / "app")
+        self.worktree(app, "other", folder / "feat")
+        inner = self.worktree(app, "feat/inner", folder / "feat/inner/app")
+        (inner / "kept.txt").write_text("kept\n")
+        self.worktree(app, "feat/x", folder / "aaa")
+        args = ("app", "--dir", ".", "--worktrees")
+        result = self.run_convert(*args, cwd=folder)
+        for attempt in range(4):
+            if result.returncode == 0:
+                break
+            first = result.stderr.splitlines()[0]
+            self.follow(first, folder, {"<new path>": self.dir / f"moved-{attempt}"})
+            result = self.run_convert(*args, cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = git("worktree", "list", "--porcelain", cwd=folder / "main" / "app")
+        self.assertNotIn("prunable", listed)
+        self.assertEqual((folder / "feat/inner" / "app" / "kept.txt").read_text(), "kept\n")
+
+    def test_two_clones_with_an_ssh_and_an_https_origin_are_refused_as_one_repo(self) -> None:
+        remote = self.remote()
+        folder = self.outside / "project"
+        urls = ("git@github.com:alice/app.git", "https://github.com/alice/app.git")
+        for name, url in zip(("app", "app-2"), urls):
+            checkout = self.checkout(remote, folder / name)
+            git("remote", "set-url", "origin", url, cwd=checkout)
+        self.assertIn(
+            f"{folder / 'app'}, {folder / 'app-2'} are clones of {urls[0]};",
+            self.refused(cwd=folder),
+        )
+
+    def test_the_commands_of_the_one_refusal_of_a_bare_repo_and_its_worktrees_build_a_workspace(
+        self,
+    ) -> None:
+        for case, shared in (("alone", False), ("shared", True)):
+            with self.subTest(case=case):
+                folder = self.outside / case
+                remote = self.remote(name=f"core-{case}")
+                other = self.remote(name=f"lib-{case}")
+                bare = folder / ".bare"
+                run("git", "clone", "-q", "--bare", remote, bare, cwd=self.dir)
+                trees = [self.worktree(bare, f"feat/{name}", folder / name) for name in ("x", "y")]
+                git("commit", "-q", "--allow-empty", "-m", "feat: x", cwd=trees[0])
+                lib = self.checkout(remote if shared else other, folder / "lib")
+                (line,) = self.refused(cwd=folder).splitlines()
+                self.assertIn(f"{bare} is a bare repo, which convert cannot move", line)
+                self.assertIn(f"{trees[0]}, {trees[1]}", line)
+                ws = self.outside / f"{case}-ws"
+                core = f"core-{case}"
+                values = {"<new folder>": ws, "<its origin's URL>": remote}
+                values["<the name that prints>"] = core
+                values |= {"<path>": lib, "<that workspace>": ws}
+                # The last command adds lib, a clone of the bare repo's origin where shared.
+                self.follow(line, folder, values, upto=None if not shared else -1)
+                if shared:
+                    refused = self.refused(lib, "--dir", ws, cwd=folder)
+                    self.follow(refused, ws, {})
+                else:
+                    self.assertTrue((ws / "main" / f"lib-{case}" / ".git").is_dir())
+                self.assertBuilt(ws, **{core: ("feat/x",)})
+
+    def test_the_commands_of_two_bare_repos_build_one_workspace(self) -> None:
+        folder = self.outside / "project"
+        remotes = {name: self.remote(name=name) for name in ("app", "lib")}
+        for name, remote in remotes.items():
+            run("git", "clone", "-q", "--bare", remote, folder / f"{name}.git", cwd=self.dir)
+        ws = self.outside / "ws"
+        lines = self.refused(cwd=folder).splitlines()
+        for first, line in zip((True, False), lines, strict=True):
+            (name,) = [n for n in remotes if f"{folder / n}.git is a bare repo" in line]
+            # The second needs no epc init: the workspace stands.
+            todo = commands(line)[0 if first else 1 : -1]
+            values = {"<new folder>": ws, "<its origin's URL>": remotes[name]}
+            values["<the name that prints>"] = name
+            self.follow(" ".join(f"`{c}`" for c in todo), folder if first else ws, values)
+        self.assertBuilt(ws, app=("main",), lib=("main",))
+
+    def test_the_commands_of_the_refusal_of_a_bare_repo_without_origin_push_it_and_combine_it(
+        self,
+    ) -> None:
+        bare = self.outside / "project" / "app.git"
+        run("git", "clone", "-q", "--bare", self.remote(), bare, cwd=self.dir)
+        git("remote", "remove", "origin", cwd=bare)
+        git("branch", "feat/x", cwd=bare)
+        url = self.dir / "pushed" / "app.git"
+        run("git", "init", "-q", "--bare", "-b", "main", url, cwd=self.dir)
+        ws = self.outside / "ws"
+        values = {"<url>": url, "<the name that prints>": "app", "<new folder>": ws}
+        # No other checkout to add.
+        self.follow(self.refused(cwd=bare), self.outside, values, upto=-1)
+        self.assertBuilt(ws, app=("main",))
+        self.assertTrue(git("rev-parse", "origin/feat/x", cwd=ws / "main" / "app"))
+
+    def test_the_command_of_the_refusal_of_a_folder_name_that_names_no_repo_builds_a_workspace(
+        self,
+    ) -> None:
+        folder = self.outside / "project"
+        app = self.checkout(self.remote(), folder / "my app")
+        self.work(app, "feat/x")
+        self.checkout(self.remote(name="lib"), folder / "lib")
+        refused = self.refused(cwd=folder)
+        self.assertIn("repos holds 'my app', which names no repo folder", refused)
+        # Several checkouts: each one named, and the printed --dir added.
+        (command,) = commands(refused)
+        (flag,) = re.findall(r"`(--dir [^`]*)`", refused)
+        named = f"{shlex.quote(f'app={app}')} lib={folder / 'lib'}"
+        command = command.replace("<name>=<path>", named)
+        flag = flag.replace("<the workspace's folder>", str(folder))
+        run(EPC, *shlex.split(f"{command} {flag}")[1:], cwd=folder, env=self.env)
+        self.assertBuilt(folder, app=("feat/x",), lib=("main",))
+
+    def test_the_command_of_the_refusal_of_a_name_converts_one_checkout_in_place(self) -> None:
+        source = self.remote(name="my app")
+        app = self.checkout(source, self.outside / "q")
+        refused = self.refused(cwd=app)
+        self.assertIn("takes the repo name 'my app'", refused)
+        self.follow(refused, app, {"<name>": "app", "<path>": app})
+        self.assertBuilt(app, app=("main",))
+
+    def test_one_relative_origin_of_two_repos_is_refused_with_the_command_that_makes_it_absolute(
+        self,
+    ) -> None:
+        for present in (True, False):
+            with self.subTest(present=present):
+                folder = self.outside / str(present)
+                checkouts = []
+                for parent, name in (("a", "x"), ("b", "y")):
+                    checkout = self.checkout(
+                        self.remote(name=f"{name}-{present}"), folder / parent / name
+                    )
+                    git("remote", "set-url", "origin", "../o.git", cwd=checkout)
+                    checkouts.append(checkout)
+                    if present:
+                        run("git", "init", "-q", "--bare", folder / parent / "o.git", cwd=self.dir)
+                x, y = checkouts
+                args = (f"x={x}", f"y={y}", "--dir", folder / "n", "--dry-run")
+                result = self.run_convert(*args, cwd=folder)
+                (line,) = [t for t in result.stdout.splitlines() if "refused: " in t]
+                self.assertIn(f"{x} and {y} have the origin ../o.git", line)
+                self.follow(line, folder, {"<path>": x, "<absolute path>": folder / "a" / "o.git"})
+                self.convert(*args, cwd=folder)
+
+    def test_the_commands_move_a_locked_worktree_or_one_with_submodules_out_of_one_that_moves(
+        self,
+    ) -> None:
+        remote = self.remote()
+        for case in ("locked", "submodule"):
+            with self.subTest(case=case):
+                folder = self.outside / case
+                app = self.checkout(remote, folder / "app")
+                self.worktree(app, "other", folder / "feat")
+                options = ("--lock",) if case == "locked" else ()
+                inner = self.worktree(app, "feat/inner", folder / "feat/inner/app", *options)
+                if case == "submodule":
+                    git(
+                        "-c",
+                        "protocol.file.allow=always",
+                        "submodule",
+                        "add",
+                        "-q",
+                        self.remote(name="sub"),
+                        "sub",
+                        cwd=inner,
+                    )
+                    git("commit", "-qm", "feat: sub", cwd=inner)
+                    (inner / "sub" / "README.md").write_text("edited\n")
+                args = ("app", "--dir", ".", "--worktrees")
+                refused = self.refused(*args, cwd=folder)
+                self.assertIn(f"{inner} sits in the worktree {folder / 'feat'},", refused)
+                moved = self.dir / f"moved-{case}"
+                for _ in range(3):
+                    self.follow(refused, folder, {"<new path>": moved})
+                    result = self.run_convert(*args, cwd=folder)
+                    if result.returncode == 0:
+                        break
+                    refused = result.stderr
+                self.assertEqual(result.returncode, 0, result.stderr)
+                placed = folder / "feat/inner" / "app"
+                self.assertEqual(git("branch", "--show-current", cwd=placed), "feat/inner")
+                if case == "submodule":
+                    self.assertEqual((placed / "sub" / "README.md").read_text(), "edited\n")
+                    self.assertIn("sub", git("status", "--porcelain", cwd=placed))
 
     def test_epc_convert_refuses_a_workspace_folder_or_main_it_cannot_use_in_each_form_moving_nothing(
         self,
@@ -547,7 +801,7 @@ class ConvertTest(unittest.TestCase):
             (("app", "--dir", "two/app/new"), (other / "new", other)),
             (("named/lib", "--dir", "ws"), (ws, named_lib)),
             (("ws/main/lib", "--dir", "out"), (ws / "main" / "lib", ws)),
-            (("app", "two/app", "--dir", "out"), (app, other, self.outside / "out/main/app")),
+            (("app", "two/app", "--dir", "out"), (app, other)),
         )
         before = snapshot(self.outside)
         for args, named in cases:
@@ -585,8 +839,7 @@ class ConvertTest(unittest.TestCase):
         ):
             with self.subTest(args=args, cwd=cwd.name):
                 refused = self.refused(*args, cwd=cwd)
-                # The folder that holds a bare repo takes the other fix.
-                for value in (*named, *(() if cwd == folder else ("`epc clone <url>`",))):
+                for value in (*named, "epc repo combine"):
                     self.assertIn(str(value), refused)
                 self.assertEqual(snapshot(self.outside), before)
 
@@ -1327,18 +1580,6 @@ class ConvertTest(unittest.TestCase):
             },
         )
 
-    def test_epc_convert_refuses_two_checkouts_with_one_origin_before_anything_moves(self) -> None:
-        folder = self.outside / "project"
-        remote = self.remote()
-        self.checkout(remote, folder / "app")
-        self.checkout(remote, folder / "copy")
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused("project", cwd=self.outside),
-            f"epc convert: repos app and copy share the origin {remote}\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-
     def test_epc_convert_of_a_checkout_holding_bin_epc_and_no_version_pins_the_newest_release(
         self,
     ) -> None:
@@ -2031,7 +2272,7 @@ class ConvertTest(unittest.TestCase):
                 self.assertEqual(
                     self.refused(cwd=cwd),
                     f"epc convert: {other} sits in the workspace {ws} and is no checkout of the workspace; move it "
-                    f"out of the workspace, then run `epc convert <path> --dir {ws}`\n",
+                    f"out of the workspace, then run `epc convert <its new path> --dir {ws}`\n",
                 )
                 self.assertEqual(snapshot(self.outside), before)
 

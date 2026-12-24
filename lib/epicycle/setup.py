@@ -21,6 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 from . import agent
 from . import body
@@ -488,6 +489,16 @@ class Host:
             return None, f"PRs are unread on GitHub: {error}"
         return (found[-1] if found else None), None
 
+    def parent(self, url: str) -> str | None:
+        """The key of the repo the one at url forks, from what offer read of it;
+        None where it read none."""
+        host, name = provider.provider(url)
+        if host is None or name is None or self.user_session is None:
+            return None
+        data = self.user_session.repos.get(name.lower())
+        parent = host.parent(data) if data else None
+        return convert.repo_key(host.name, parent) if parent else None
+
 
 def prerequisite_lines(
     host: Host, cwd: Path, python: tuple[int, ...] = tuple(sys.version_info[:2])
@@ -683,7 +694,7 @@ def target_dir(folder: Path, answers: Answers) -> str | None:
 
 def examine(folder: Path, answers: Answers) -> State:
     top = layout.checkout_root(folder)
-    bare = convert.bare_refusal(top, folder) is not None
+    bare = convert.bare_repo(top, folder) is not None
     if top is not None and not bare and not convert.is_primary(top):
         primary = linked_primary(top)
         if primary is not None:
@@ -1073,15 +1084,85 @@ def found_lines(state: State, repos: list[Repo]) -> list[str]:
     return out + [f"  {repo.line()}" for repo in repos]
 
 
-def ask(state: State, repos: list[Repo]) -> list[str]:
-    """The lines of plain setup: the state, the repos without a check, the action items,
+class Checkout(NamedTuple):
+    """A checkout of the folder as one_project compares it, by the keys of convert.url_key.
+
+    forked  the keys of the repos its origin forks
+    keys    those and the keys of its remotes
+    """
+
+    move: convert.Move
+    origin: str
+    forked: set[str]
+    keys: set[str]
+
+
+def one_project(state: State, host: Host) -> list[str]:
+    """The note on each set of checkouts of the folder that look like one project,
+    as the keys of one meet those of another.
+    It names the one that stays and the commands combining the others with it.
+    Clones of one origin alone get no note, as convert refuses them."""
+    if state.kind != CHECKOUTS or state.plan is None:
+        return []
+    groups: list[tuple[set[str], list[Checkout]]] = []
+    for move in state.plan.moves:
+        remotes = state.plan.remotes.get(move.name, {})
+        if "origin" not in remotes:
+            continue
+        keys = {name: convert.url_key(url, move.source) for name, url in remotes.items()}
+        forked = {k for k in (keys.get(config.UPSTREAM), host.parent(remotes["origin"])) if k}
+        found = Checkout(move, keys["origin"], forked, forked | set(keys.values()))
+        group = next((group for group in groups if group[0] & found.keys), None)
+        if group is None:
+            groups.append((set(found.keys), [found]))
+        else:
+            group[0].update(found.keys)
+            group[1].append(found)
+    projects = []  # (the checkout that stays, those to combine with it)
+    for _, group in groups:
+        if len({found.origin for found in group}) > 1:
+            stays = max(group, key=lambda s: sum(s.origin in o.keys for o in group if o is not s))
+            projects.append((stays, [found for found in group if found is not stays]))
+    combined = [found.move for _, others in projects for found in others]
+    kept = [shlex.quote(str(move.source)) for move in state.plan.moves if move not in combined]
+    command = " ".join(["epc convert", *kept, "--dir", shlex.quote(str(state.folder))])
+    out = []
+    for stays, others in projects:
+        base = stays.move.source
+        name = "<name>"
+        with contextlib.suppress(WorkspaceRefusal):
+            name = workspace.repo_name(state.plan.remotes[stays.move.name]["origin"])
+        forks = [found for found in others if stays.origin in found.forked]
+        steps = [
+            f"`epc repo combine {shlex.quote(str(found.move.source))} --repo {name}"
+            + (" --remote origin`" if forks[:1] == [found] else "`")
+            for found in others
+        ]
+        why = "; ".join(
+            f"{found.move.source} is a fork of it"
+            if found in forks
+            else f"{found.move.source} shares a remote URL with it"
+            for found in others
+        )
+        out.append(
+            f"note: {base} and {', '.join(str(found.move.source) for found in others)} "
+            f"look like one project: {why}; to make them one repo where {base} stays, "
+            f"run `{command}`, then there {', '.join(steps)}, then `epc setup`"
+        )
+    return out
+
+
+def ask(state: State, repos: list[Repo], notes: Sequence[str] = ()) -> list[str]:
+    """The lines of plain setup: the state, the notes, the repos without a check, the action items,
     then the questions as one block and the default answers where the closing runs --plan;
     nothing to do where the workspace is settled and setup asks no question."""
-    out = found_lines(state, repos)
+    out = found_lines(state, repos) + list(notes)
     found = refusals(state)
     if found:
         line = closing(state, repos, Answers(), ASK)
         assert line
+        if notes:
+            line += " Where a note names the checkouts of a refusal, the user picks one of the two."
         return out + refusal_lines(found) + [line]
     out += no_check_lines(state, repos) + item_lines(repos)
     asked = questions(state, repos)
@@ -1965,11 +2046,8 @@ def closing(
     command = {ASK: ASK_COMMAND, PLAN: PLAN_COMMAND}.get(mode, AGAIN)
     outside = state.kind != WORKSPACE
     if outside and refusals(state):
-        return {
-            ASK: "Fix each refusal, then run `epc setup` again.",
-            PLAN: "Fix each refusal, then run `epc setup --plan` again.",
-            APPLY: f"Fix each refusal, then run {command}",
-        }[mode]
+        then = {ASK: "`epc setup` again", PLAN: "`epc setup --plan` again", APPLY: command}[mode]
+        return f"Tell the user each refusal, ask them for each <…>, run the fixes, then run {then}."
     if asked:
         return ASK_LINE
     if held:
@@ -2166,7 +2244,7 @@ def main(
         lines = (
             plan_lines(state, resolved(state, answers or Answers(), repos), repos, env)
             if args.plan
-            else ask(state, repos)
+            else ask(state, repos, one_project(state, host))
         )
     print("\n".join(lines))
     return 0

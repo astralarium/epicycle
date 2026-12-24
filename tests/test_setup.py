@@ -8,6 +8,7 @@ import json
 import os
 import pty
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -749,7 +750,11 @@ class SetupTest(FolderTest):
             with self.subTest(mode=mode):
                 out = self.setup(*mode, cwd=folder, answers=answers)
                 refused = [line for line in out.splitlines() if line.startswith("refused: ")]
-                for value in (bare, f"git -C {bare} worktree move {folder / 'main'} "):
+                for value in (
+                    bare,
+                    folder / "main",
+                    f"epc repo combine {bare} --repo <the name that prints>",
+                ):
                     self.assertIn(str(value), "\n".join(refused))
                 self.assertNotIn(PLAN_CLOSING, out)
         self.assertEqual(snapshot(self.outside), before)
@@ -1464,7 +1469,7 @@ class ApplyTest(FolderTest):
         before = snapshot(self.outside)
         out = self.apply({}, bare)
         self.assertIn(f"refused: {bare} ", out)
-        self.assertIn("`epc clone <url>`", out)
+        self.assertIn(f"`epc repo combine {bare} --repo <the name that prints>`", out)
         self.assertEqual(self.ran(out), [])
         self.assertEqual(snapshot(self.outside), before)
 
@@ -1538,7 +1543,7 @@ class ApplyTest(FolderTest):
             f"unlock {locked}`; then convert (the agent's fix)\n",
             out,
         )
-        self.assertEqual(self.last(out), f"Fix each refusal, then run {AGAIN}")
+        self.assertTrue(self.last(out).endswith(f"run {AGAIN}."), out)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_apply_rerun_after_the_building_skips_it_and_continues_in_the_workspace(
@@ -1575,6 +1580,95 @@ class ApplyTest(FolderTest):
         self.assertWorkspace(ws, "app", "lib", "web")
         self.assertIn(f"found: {ws}, a workspace\n", out)
         self.assertEqual(self.last(out), READY)
+
+    def github(self, *repos: str) -> dict[str, str]:
+        """Makes a bare repo per owner/repo, all of one history, and returns the env in which git
+        reads them at their GitHub URLs."""
+        github = self.dir / "github"
+        source = self.remote()
+        for repo in repos:
+            run("git", "clone", "-q", "--bare", source, github / f"{repo}.git", cwd=self.dir)
+        return dict(
+            self.env,
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{github}/.insteadOf",
+            GIT_CONFIG_VALUE_0="https://github.com/",
+        )
+
+    def cloned(self, path: Path, repo: str) -> Path:
+        """A checkout of repo of github() at path, its origin the GitHub URL."""
+        run("git", "clone", "-q", self.dir / "github" / f"{repo}.git", path, cwd=self.dir)
+        git("remote", "set-url", "origin", f"https://github.com/{repo}.git", cwd=path)
+        return path
+
+    def notes(self, out: str) -> list[str]:
+        return [line for line in out.splitlines() if line.startswith("note: ")]
+
+    def test_the_commands_of_the_note_on_forks_beside_their_parent_build_one_repo_of_them(
+        self,
+    ) -> None:
+        env = self.github("up/app", "alice/app", "bob/app", "alice/lib")
+        for name in ("up/app", "alice/app", "alice/lib"):
+            self.host.repo(name)
+        self.host.repo("bob/app", parent="up/app")
+        folder = self.folder("project")
+        # Forks sort before their parent; alice's is one by its upstream, bob's by the host.
+        first = self.cloned(folder / "a-fork", "alice/app")
+        git("remote", "add", "upstream", "https://github.com/up/app.git", cwd=first)
+        second = self.cloned(folder / "b-fork", "bob/app")
+        self.cloned(folder / "app", "up/app")
+        self.cloned(folder / "lib", "alice/lib")
+        git("switch", "-q", "-c", "feat/x", cwd=first)
+        git("commit", "-q", "--allow-empty", "-m", "feat: x", cwd=first)
+        (note,) = self.notes(self.setup(cwd=folder))
+        commands = re.findall(r"`(epc [^`]*)`", note)
+        self.assertEqual(
+            commands,
+            [
+                f"epc convert {folder / 'app'} {folder / 'lib'} --dir {folder}",
+                f"epc repo combine {first} --repo app --remote origin",
+                f"epc repo combine {second} --repo app",
+                "epc setup",
+            ],
+        )
+        for command in commands:
+            run(EPC, *shlex.split(command)[1:], cwd=folder, env=env)
+        primary = folder / "main" / "app"
+        remotes = json.loads((folder / "epicycle.json").read_text())["repos"]["app"]["remotes"]
+        self.assertEqual(sorted(remotes), ["origin", "upstream"])
+        self.assertIn("alice/app", remotes["origin"])
+        self.assertTrue(git("rev-parse", "feat/x", cwd=primary))
+        run(EPC, "doctor", cwd=folder, env=env)
+
+    def test_the_note_on_a_shared_remote_url_adds_no_question_or_request_and_leaves_a_workspace_alone(
+        self,
+    ) -> None:
+        self.github("alice/app", "bob/app")
+        self.host.repo("alice/app")
+        self.host.repo("bob/app")
+        folder = self.folder("project")
+        app = self.cloned(folder / "app", "alice/app")
+        other = self.cloned(folder / "bob-app", "bob/app")
+        for checkout in (app, other):
+            git("remote", "add", "team", "https://github.com/corp/app.git", cwd=checkout)
+
+        def read() -> tuple[str, list[str]]:
+            start = len(self.host.requests)
+            return self.setup(cwd=folder), sorted(self.host.requests[start:])
+
+        read()  # caches the app's tokens
+        shared = read()
+        git("remote", "remove", "team", cwd=other)
+        alone = read()
+        outputs, requests = (shared[0], alone[0]), (shared[1], alone[1])
+        (note,) = self.notes(outputs[0])
+        self.assertIn(f"`epc repo combine {other} --repo app`", note)
+        self.assertEqual(self.notes(outputs[1]), [])
+        self.assertEqual(outputs[0].replace(f"{note}\n", ""), outputs[1])
+        self.assertEqual(requests[0], requests[1])
+        git("remote", "add", "team", "https://github.com/corp/app.git", cwd=other)
+        run(EPC, "convert", cwd=folder, env=self.env)
+        self.assertEqual(self.notes(self.setup(cwd=folder)), [])
 
 
 class WorkspaceTestCase(KitTest):
