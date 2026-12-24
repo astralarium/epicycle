@@ -390,7 +390,9 @@ tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
 and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
 and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
 The commits since the previous tag pick the bump;
-the tag message holds their `BREAKING CHANGE:` footers.
+the tag message holds their `BREAKING CHANGE:` footers,
+and the title of a breaking commit without a readable one.
+A footer opening with `none` is left out.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 A run failing after its tag is pushed resumes with "Re-run failed jobs".
