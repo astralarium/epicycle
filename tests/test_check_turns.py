@@ -551,6 +551,21 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
             self.head("HEAD", feature),
         )
 
+    def test_a_pr_check_whose_worktree_changes_while_it_waits_refuses_and_records_nothing(
+        self,
+    ) -> None:
+        feature = self.checked_merge()
+        release = self.hold()
+        process, out, err = self.start(self.epc_argv("worktree", "check", "feat/x"), cwd=self.ws)
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        (feature / "loose.txt").write_text("loose\n")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn(f"{feature} holds uncommitted changes", err.read_text())
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+        )
+
     def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(
         self,
     ) -> None:

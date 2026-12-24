@@ -2815,7 +2815,7 @@ def merge(
     clean_only: bool = False,
 ) -> int:
     """Takes base's new commits into feature as one --no-ff merge, finished as commit_merge does.
-    A clean merge runs no check.
+    A clean merge runs no check.feature; resume runs it.
     A conflict stops with the task worktree holding the merge, its base's lines shown.
     resume checks and finishes the merge committed there; abort drops it (abort_merge).
     The merge has no line on the feature issue: its commit carries no Task trailer.

@@ -134,7 +134,7 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   the pre-commit hook runs it at each commit and takes no check turn.
 - `check.feature`, the full local check:
   `epc task finish`, `epc worktree merge --continue` and `epc check` run it in the check turn.
-  A clean base merge runs no check.
+  A clean base merge runs no `check.feature`.
 - `check.pr`, `check.feature` by default:
   `epc worktree check` and `epc check --pr` run it in the check turn.
   A repo whose `check.feature` selects tests names a whole run here.

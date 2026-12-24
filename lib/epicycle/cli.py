@@ -83,7 +83,7 @@ With the agents' app, the feature issue's Owner line names the bot that owns the
 Add writes the line where the issue has none and refuses another bot's feature;
 --take rewrites it."""
 WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
-A clean merge runs no check; --continue runs check.feature.
+A clean merge runs no check.feature; --continue runs it.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
 Where a check.feature is named, the merge holds the check turn from its build to its push.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
