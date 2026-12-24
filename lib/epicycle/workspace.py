@@ -1355,19 +1355,24 @@ def default_branch(checkout: str | Path) -> str | None:
     return read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout) or None
 
 
+def work_branch(checkout: str | Path, default: str | None) -> str | None:
+    """The branch checkout holds where it is another than default, origin's default branch;
+    None too where checkout lacks origin's ref of default, as under a stale origin/HEAD."""
+    held = read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout)
+    if held is None or default is None or default == held:
+        return None
+    return held if has_ref(checkout, f"refs/remotes/origin/{default}") else None
+
+
 def work_branch_line(
-    checkout: str | Path, primary: Path, repo: str | None, branch: str | None = None
+    checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
     """The user's steps that move the work branch of the primary checkout at primary,
-    read in checkout, to its own folder; None where checkout holds the default branch or none,
-    or a branch other than branch,
-    and where it lacks origin's ref of the default branch, as under a stale origin/HEAD.
-    repo: what --repo names, in a workspace of several repos."""
-    held = read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout)
-    default = default_branch(checkout)
-    if held is None or default is None or held == default or branch not in (None, held):
-        return None
-    if not has_ref(checkout, f"refs/remotes/origin/{default}"):
+    read in checkout, to its own folder; None for no work branch and for one that takes no folder.
+    repo: what --repo names, in a workspace of several repos.
+    default: origin's default branch."""
+    held = work_branch(checkout, default)
+    if default is None or held is None or held.split("/")[0].lower() == layout.PRIMARY:
         return None
     add = ["epc", "worktree", "add", held, *(["--repo", repo] if repo else [])]
     return (
@@ -2585,10 +2590,17 @@ class Plan:
             len({*(self.workspace.repos if self.workspace else ()), *(m.name for m in self.moves)})
             > 1
         )
+        from . import sync  # sync imports this module
+
         for move in self.moves:
             # A bare repo's primary checkout is made on the default branch.
             if not isinstance(move, Bare):
-                line = work_branch_line(move.source, move.target, move.name if several else None)
+                line = work_branch_line(
+                    move.source,
+                    move.target,
+                    move.name if several else None,
+                    sync.origin_default(move.source),
+                )
                 out += [line] if line else []
         for move in moving:
             for name, url, named in relative_remotes(move.source, self.remotes.get(move.name, {})):

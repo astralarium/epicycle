@@ -285,6 +285,15 @@ class SelfConsumptionTest(unittest.TestCase):
             result.stdout.index("epc: by the new code"),
         )
 
+    def test_epc_sync_leaves_the_kit_it_runs_from_on_a_work_branch_tracking_the_default_branch(
+        self,
+    ) -> None:
+        ws = self.new_sync_code()
+        git("switch", "-q", "-c", "feat/x", "--track", "origin/main", cwd=self.kit)
+        head = git("rev-parse", "HEAD", cwd=self.kit)
+        self.assert_ok(self.epc("sync", cwd=ws))
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
+
     def test_a_sync_restarted_on_new_code_exits_1_naming_a_clones_failed_setup(self) -> None:
         app = self.dir / "app"
         run("git", "init", "-q", "-b", "main", app, cwd=self.dir)

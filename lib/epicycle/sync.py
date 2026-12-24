@@ -27,6 +27,7 @@ from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import read_git
 from .git import task_branch
 
 ORIGIN_TIMEOUT = 60
@@ -360,9 +361,9 @@ class Work:
         return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
 
 
-def ls_remote(primary: Path, refs: list[str]) -> str:
+def ls_remote(primary: Path, *args: str) -> str:
     """git ls-remote's stdout: no prompt, and a Failure past ORIGIN_TIMEOUT seconds."""
-    args = ["ls-remote", "origin", *refs]
+    args = ("ls-remote", *args)
     try:
         run = subprocess.run(
             ["git", *config.bare_args(primary), *args],
@@ -383,10 +384,21 @@ def origin_tips(primary: Path, branches: list[str]) -> dict[str, str]:
     """branch -> origin's tip of each branch it holds, by git ls-remote."""
     refs = [f"refs/heads/{branch}" for branch in branches]
     out = {}
-    for line in ls_remote(primary, refs).splitlines():
+    for line in ls_remote(primary, "origin", *refs).splitlines():
         commit, _, ref = line.partition("\t")
         out[ref.removeprefix("refs/heads/")] = commit
     return out
+
+
+def origin_default(primary: Path, ask: bool = True) -> str | None:
+    """origin's default branch as the hooks read it: origin/HEAD, else, with ask, origin's HEAD."""
+    head = read_git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=primary)
+    if head or not ask:
+        return head.removeprefix("refs/remotes/origin/") if head else None
+    try:
+        return hooks.symref_target(ls_remote(primary, "--symref", "origin", "HEAD"))
+    except Failure:
+        return None
 
 
 def fetch_reasons(
@@ -410,10 +422,12 @@ def fetch_reasons(
     ]
 
 
-def forwarding(primary: Path) -> tuple[str | None, str | None]:
+def forwarding(primary: Path, default: str | None) -> tuple[str | None, str | None]:
     """(the upstream and what keeps primary from it), one of them None:
     the upstream's name where primary can fast-forward to a commit beyond its HEAD, else why not.
-    (None, None) where primary holds its upstream's tip already or is ahead of it."""
+    (None, None) where primary holds its upstream's tip already or is ahead of it,
+    and for a work branch tracking none of its name (workspace.work_branch).
+    default: origin's default branch."""
     run = subprocess.run(
         ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
         cwd=primary,
@@ -421,6 +435,9 @@ def forwarding(primary: Path) -> tuple[str | None, str | None]:
         text=True,
         env=config.project_env(),
     )
+    held = workspace.work_branch(primary, default)
+    if held and run.stdout.strip() != f"origin/{held}":
+        return None, None
     if run.returncode != 0:
         return None, (
             f"the primary checkout {primary} tracks no branch; run "
@@ -441,13 +458,17 @@ def forwarding(primary: Path) -> tuple[str | None, str | None]:
 
 
 def work(
-    ws: layout.Workspace, heads: Iterable[tuple[str, str]] = (), fetching: bool = True
+    ws: layout.Workspace,
+    heads: Iterable[tuple[str, str]] = (),
+    fetching: bool = True,
+    defaults: dict[str, str | None] | None = None,
 ) -> Work:
     """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
     heads: (repo, branch) pairs whose origin tips count beside the default branch
     and the features' bases.
     A primary without an origin or whose origin goes unread (Work.unread) has no fetch due;
     fetching False skips the read of origin.
+    defaults: repo -> origin_default, where the caller has read it.
     A removal is judged on the refs the primaries hold."""
     found = Work()
     primaries = present_primaries(ws)
@@ -464,10 +485,11 @@ def work(
             else:
                 if reasons:
                     found.fetch[repo] = "; ".join(reasons)
-        upstream, stuck = forwarding(primary)
-        steps = workspace.work_branch_line(primary, primary, repo if len(ws.repos) > 1 else None)
-        if steps:
-            upstream, stuck = None, steps
+        if defaults is None:
+            default = origin_default(primary, ask=fetching)
+        else:
+            default = defaults[repo]
+        upstream, stuck = forwarding(primary, default)
         if upstream:
             found.forward[repo] = upstream
         if stuck:
@@ -682,9 +704,10 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
     return failed
 
 
-def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> None:
-    """Prints a line per task worktree of the workspace, opening with its task id."""
-    root = ws.root.resolve()
+def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
+    """Prints a line per task worktree of the workspace, opening with its task id;
+    returns a failure per worktree git cannot read."""
+    failed, root = [], ws.root.resolve()
     for repo, primary in primaries.items():
         for entry in worktree.worktrees(primary):
             place = Path(entry.path)
@@ -698,8 +721,12 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> None:
             refs = [f"refs/heads/{feature}", f"refs/heads/{task_branch(feature, task)}"]
             if not all(has_ref(primary, ref) for ref in refs):
                 continue
-            ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
-            changed = git("status", "--porcelain", cwd=place)
+            try:
+                ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
+                changed = git("status", "--porcelain", cwd=place)
+            except Failure as error:
+                failed.append(f"{task} in {place} went unread: {worktree.one_line(error)}")
+                continue
             state = [
                 f"{items.plural(ahead, 'commit')} ahead of {feature}",
                 "uncommitted changes" if changed else "no uncommitted changes",
@@ -709,6 +736,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> None:
             if layout.task_issue(task) == 0:
                 view.append(feature)
             print(f"{task} in progress: {', '.join(state)}; run `{shlex.join(view)}`")
+    return failed
 
 
 def update_primary(
@@ -734,7 +762,7 @@ def update_own_code(
         if primary.resolve() != code:
             continue
         failed, fetched = update_primary(ws, repo, primary, sessions)
-        upstream = forwarding(primary)[0] if fetched else None
+        upstream = forwarding(primary, origin_default(primary))[0] if fetched else None
         if upstream:
             head = git("rev-parse", "HEAD", cwd=primary)
             fast_forward(primary, upstream)
@@ -769,9 +797,15 @@ def sync(cwd: str | Path | None = None) -> int:
         failed += found
         if ran:
             fetched.append(repo)
-    todo = work(ws, fetching=False)
+    defaults = {repo: origin_default(primary) for repo, primary in primaries.items()}
+    todo = work(ws, fetching=False, defaults=defaults)
     for repo in fetched:
         failed += forward_primary(primaries[repo], repo, todo)
+    for repo, primary in primaries.items():
+        several = repo if len(ws.repos) > 1 else None
+        steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
+        if steps:
+            print(f"epc: {steps}")
     failed += write_harness(ws)
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
@@ -798,7 +832,7 @@ def sync(cwd: str | Path | None = None) -> int:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
     failed += host_steps(ws, features)
-    task_lines(ws, primaries)
+    failed += task_lines(ws, primaries)
     sys.stdout.flush()
     failed += delete_unused_versions(ws)
     sys.stdout.flush()

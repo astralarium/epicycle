@@ -526,7 +526,14 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
     held = checked_out(primary, branch)
     if held and not plan.held:
         check_gone(ws, repo, held)
-        raise Failure(f"{branch} of {repo} is checked out in {held}")
+        steps = None
+        if workspace.same_path(held, primary):
+            from . import sync  # sync imports this module
+
+            several = repo if len(ws.repos) > 1 else None
+            default = sync.origin_default(primary)
+            steps = workspace.work_branch_line(primary, primary, several, default)
+        raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
     return plan
 
 
@@ -562,11 +569,6 @@ def feature_plan(
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
         check_moved(ws, repo, branch)
-        steps = workspace.work_branch_line(
-            primary, primary, repo if len(ws.repos) > 1 else None, branch
-        )
-        if steps:
-            raise Failure(steps)
         plan = existing(ws, repo, branch, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
