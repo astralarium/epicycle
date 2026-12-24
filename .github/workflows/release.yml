@@ -1,6 +1,7 @@
 # Cuts the next release from main: runs the check workflow, tags the next vMAJOR.MINOR.PATCH
 # (lib/epicycle/release.py), pushes the tag, and publishes the package to PyPI
 # through trusted publishing.
+# The environments and ruleset it needs: DEVELOPMENT.md, Releases.
 name: release
 
 on:
@@ -40,8 +41,9 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: release # holds the key that may push a release tag
     permissions:
-      contents: write
+      contents: read
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -49,7 +51,7 @@ jobs:
         with:
           ref: ${{ github.sha }} # the commit the check ran on
           fetch-depth: 0 # the history and tags since the previous release
-          persist-credentials: true # pushes the tag
+          persist-credentials: false
       - id: tag
         env:
           MAJOR: ${{ inputs.major }}
@@ -59,8 +61,20 @@ jobs:
           args=()
           if [ "$MAJOR" = true ]; then args=(--major); fi
           tag=$(PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}")
-          git push origin "refs/tags/$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # Only this step holds the key; the code run before it is reviewed main.
+      - env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          (umask 077 && printf '%s\n' "$RELEASE_KEY" > "$dir/key")
+          # GitHub's published host key (docs: "GitHub's SSH key fingerprints").
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=$dir/known_hosts -o GlobalKnownHostsFile=/dev/null"
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$TAG"
 
   build:
     needs: tag
