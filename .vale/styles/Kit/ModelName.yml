@@ -1,8 +1,0 @@
-extends: existence
-message: "'%s' names a model; name a size: sm, md, lg or xl."
-level: error
-scope: raw
-ignorecase: true
-nonword: true
-raw:
-  - '\b(?:opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b|\b(?:claude|gpt|o[134]|codex)-[\w.]+'

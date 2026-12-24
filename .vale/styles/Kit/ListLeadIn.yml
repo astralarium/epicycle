@@ -1,8 +1,0 @@
-extends: existence
-message: "'%s' leads into a list; say what the list holds."
-level: suggestion
-scope: raw
-ignorecase: true
-nonword: true
-raw:
-  - '\bone of:(?=[ \t]*\n(?:[ \t]*\n)*[ \t]*(?:[-*+]|\d+\.)[ \t])'

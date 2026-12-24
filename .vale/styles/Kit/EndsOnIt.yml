@@ -1,7 +1,0 @@
-extends: existence
-message: "'%s' ends a clause; name what 'it' is where the reader needs the name."
-level: suggestion
-ignorecase: true
-nonword: true
-raw:
-  - '\b[A-Za-z]+ it(?=[.;:,!?)]|$)'

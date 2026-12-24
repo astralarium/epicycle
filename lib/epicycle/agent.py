@@ -623,20 +623,11 @@ class Tokens:
         return names[1] if names is not None else None
 
 
-def token(repo: str | None, cwd: str | Path) -> str:
+def token(repo: str, cwd: str | Path) -> str:
     """Raises NoApp where no source names the app."""
-    root, data = workspace_config(cwd)
-    app = find_app(root, data)
-    repo = repo or default_repo(cwd, data)
-    if not REPO.fullmatch(repo):
-        raise Failure(f"-R takes <owner>/<repo>: {repo!r}")
+    app = find_app(*workspace_config(cwd))
     check_key(app)
     return installation_token(app, repo)[0]
-
-
-def main(repo: str | None, cwd: str | Path) -> int:
-    print(token(repo, cwd))
-    return 0
 
 
 def has_app(cwd: str | Path) -> bool:

@@ -158,7 +158,6 @@ READ_ONLY = (
     "pr view",
     "issue view",
     "review view",
-    "agent token",
     "agent env",
     "check",
 )
@@ -320,9 +319,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
 
             if args.action == "env":
                 return agent.env(Path.cwd())
-            if args.action == "setup":
-                return agent.setup(args.name)
-            return agent.main(args.repo, Path.cwd())
+            return agent.setup(args.name)
         if args.command == "doctor":
             from epicycle import doctor
 

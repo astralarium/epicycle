@@ -564,6 +564,21 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 
 
 class PushRefusalTest(unittest.TestCase):
+    def test_a_push_from_a_checkout_whose_config_is_broken_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            subprocess.run(["git", "init", "-q", root], check=True, env=ENV)
+            (Path(root) / "epicycle.json").write_text("{")
+            pushed = subprocess.run(
+                [sys.executable, str(ROOT / "hooks" / "pre-push"), "origin", "url"],
+                cwd=root,
+                env=ENV,
+                input="",
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(pushed.returncode, 1, pushed.stderr)
+        self.assertIn("epicycle.json", pushed.stderr)
+
     def test_a_push_is_refused_naming_the_ref_and_the_way_on(self) -> None:
         new, none = "1" * 40, "0" * 40
         for refs, refusal in (

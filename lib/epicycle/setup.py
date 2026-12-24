@@ -28,6 +28,7 @@ from . import config
 from . import environment
 from . import fields
 from . import harness
+from . import hooks
 from . import launcher
 from . import layout
 from . import provider
@@ -148,6 +149,9 @@ OFF_GITHUB = f"{UNMANAGED}origin off GitHub"
 NOT_FOUND = f"{UNMANAGED}not found on GitHub"
 NO_ORIGIN = "no origin"
 SKIPPED = "{name}: {why}; skipped"
+HOOKS_STOP = (
+    "{name}: its hooks under core.hooksPath {held} stop running; move their work into check.commit"
+)
 # What plain setup prints of a workspace whose default plan holds no step and asks no question.
 NOTHING = "nothing to do"
 
@@ -1043,7 +1047,9 @@ def questions(state: State, repos: list[Repo]) -> list[tuple[str, str, str]]:
         out.append(
             (
                 f"{repo.name}'s check: a command run from its root at each task's finish; propose one from "
-                "its CI, scripts and docs",
+                "its CI, scripts and docs. It needs current packages: pnpm 11 installs them itself, "
+                "pnpm 10 with `verifyDepsBeforeRun: install` in `pnpm-workspace.yaml`, and npm needs "
+                "an install in the check",
                 "none",
                 f"repos.{repo.name}.adopt.check.feature",
             )
@@ -1352,6 +1358,7 @@ def adoption_steps(state: State, repos: list[Repo], answers: Answers) -> list[st
     if built:
         steps.append(f"adopt {', '.join(repo.name for repo in built)} on {FEATURE}")
     steps += [f"{repo.name}: {remaining(repo, answers)}" for repo in adopting]
+    steps += hooks_lines(state, built)
     steps += [f"{repo.name}: {repo.skip}; no step" for repo in adopted if repo.stage == ADOPTED]
     if not adopted:
         steps.append("adopt no repo")
@@ -1360,6 +1367,18 @@ def adoption_steps(state: State, repos: list[Repo], answers: Answers) -> list[st
         for repo in repos
         if repo.skip and repo.stage not in (ADOPTED, MERGED)
     ]
+
+
+def hooks_lines(state: State, repos: list[Repo]) -> list[str]:
+    """A line for each repo of repos whose core.hooksPath the install unsets or overrides."""
+    moved = {move.name: move.source for move in state.plan.moves} if state.plan else {}
+    out = []
+    for repo in repos:
+        folder = repo.primary or moved.get(repo.name)
+        held = hooks.turned_aside(folder) if repo.local and folder else None
+        if held is not None:
+            out.append(HOOKS_STOP.format(name=repo.name, held=held))
+    return out
 
 
 def plan_lines(
@@ -1810,7 +1829,17 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
     (path / layout.CONFIG).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     _, setup = adopt_commands(data)
     setup = None if answers.skips_setup(repo.name) else setup
-    code = run_shell(setup, path) if setup else 0
+    try:
+        code = (
+            workspace.run_keeping_shims(
+                path, lambda: run_shell(setup, path), lambda status: status == 0
+            )
+            if setup
+            else 0
+        )
+    except workspace.Failure:
+        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        raise
     if code:
         workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(SETUP_FAILED.format(name=repo.name, command=setup, code=code))

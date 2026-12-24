@@ -56,7 +56,7 @@ KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings line: finding number, ruling, reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
-RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
+RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
@@ -230,8 +230,8 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
             number, ruling = int(match.group(1)), match.group(2)
             if ruling not in RULINGS:
                 raise Failure(
-                    f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, disputed, stands, "
-                    "refuted, documented, answered or confirmed"
+                    f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, refuted, "
+                    "documented, answered or confirmed"
                 )
             if ruling == "confirmed" and not (match.group(3) or "").strip():
                 raise Failure(
@@ -1311,7 +1311,7 @@ def confirming(left: list[tuple[int, str | None]]) -> str:
 
 def ruling_fix(item: str, number: int) -> str:
     return (
-        f"record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
+        "record its ruling, refuted by evidence, documented in the docs or answered by the user: "
         f"run `epc review record {item} --round {number} --file <rulings>`"
     )
 

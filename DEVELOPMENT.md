@@ -60,18 +60,16 @@ a missing tool, or one at another version, fails the check:
 | `mdformat` | 1.0.0 | Markdown's layout |
 | `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
 | `mdformat-frontmatter` | 2.3.0 | mdformat keeping front matter as written |
-| `vale` | 3.32.0 | prose: a sentence starting mid-line, Markdown's line width, front matter fields on one line; no model named in the kit's texts; suggestions on wording and lists |
 | `shellcheck-py` | 0.12.0.1 | ShellCheck 0.12.0: the shell scripts, and the workflows' `run:` scripts |
 | `actionlint-py` | 1.7.12.25 | actionlint 1.7.12: the workflows |
 
 Install them once per machine,
-the Python tools into a venv outside the checkout and any temporary folder
+into a venv outside the checkout and any temporary folder
 (`shellcheck-py` needs Python 3.11 or later), and put that venv's `bin` on `PATH`:
 
 ```sh
 python3 -m venv <lint venv>
 <lint venv>/bin/pip install ruff==0.17.7 ty==1.5.0 mdformat==1.0.0 mdformat-gfm==1.0.0 mdformat-frontmatter==2.3.0 shellcheck-py==0.12.0.1 actionlint-py==1.7.12.25
-npm install -g @vale-cli/vale@3.32.0
 ```
 
 In each clone, have `git blame` pass over the commits that reformat the tree:
@@ -168,25 +166,30 @@ Its interface holds for every v0.2.x kit and every later launcher:
   128 + n for a command ended by signal n, 127 for one the launcher cannot find,
   126 for one it cannot run.
   A launcher refusal is one line on stderr with exit status 75, the command unrun.
+- A turn holds a whole-file `flock` on the lock file `lock/check` of the cache folder
+  (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
+  read as an absolute real path):
+  exclusive in v0.2.0's launcher, at least shared in a later one,
+  taken before any lock of its own.
+- A request made inside a turn runs its command at once, whichever launcher holds the turn;
+  every other request waits.
+  A request is inside where `lock/holder` holds the pid of its `EPICYCLE_TURN` marker
+  or of an ancestor, or where it holds the turn's `lock/check` descriptor.
+- So a launcher keeps a line ending in `pid <pid>` in `lock/holder` while it holds a turn,
+  and passes the command that descriptor and the marker,
+  `<pid>:<absolute real path of lock/check>`.
+  It removes or replaces neither file.
+- A kit finds the launcher as `epc` on `PATH`, passes its environment to each check it runs
+  and reads no launcher variable.
+
+The launcher's own, free to change with the launcher:
+
 - Options precede `--`; v0.2.0's only option is `-h`.
   An unknown option refuses in one line naming `pipx upgrade epicycle`.
 - A waiting request says so on stderr and waits without limit.
-- A command in a turn hands the turn to the processes it starts:
-  a kit passes its environment to each check it runs and reads no launcher variable.
-- The launcher is `epc` on `PATH`, as the hook shims find it.
-- The lock's files live in `lock/` of the cache folder
-  (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
-  read as an absolute real path).
-  Only the launcher writes there; no launcher removes or replaces a file.
-- A turn holds a whole-file `flock` on `lock/check`:
-  exclusive in v0.2.0's launcher, at least shared in a later one,
-  taken before any lock of its own.
-  `lock/holder` holds a line per held turn,
-  `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`;
-  each launcher writes its own line while it holds `lock/check`.
-  A waiting request opens both files without truncating them.
-- The command holds the turn through the `lock/check` descriptor it inherits.
-  When the command exits, the launcher removes its line and releases the turn,
+- A line of `lock/holder` reads
+  `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`.
+- When the command exits, the launcher removes its line and releases the turn,
   so a process left running holds none.
   If the launcher is killed,
   its line stays and the turn lasts until the last process holding the descriptor exits;
@@ -198,17 +201,9 @@ Its interface holds for every v0.2.x kit and every later launcher:
   and kills what is left at a second signal two seconds or more after the first, or 10 s on.
   Under a `ps` lacking those options and no `/proc`,
   and for a process `epc` cannot signal, those processes run on outside the turn.
-- The command's environment holds the marker `EPICYCLE_TURN`,
-  `<pid>:<absolute real path of lock/check>`.
-  A request that finds the lock held runs its command at once, inside that turn,
-  if a line of `lock/holder` holds the pid of a marker naming that lock
-  or of an ancestor of the request,
-  or if the request holds the turn's descriptor; every other request waits.
-  Every launcher waits for and nests in a turn any launcher holds.
+- The serving order, the wording of its lines,
+  files a later launcher adds to `lock/` and locks taken after `lock/check`.
 
-The launcher's own, free to change with it:
-files a later launcher adds to `lock/`, locks taken after `lock/check`, the serving order,
-and the wording of its lines.
 v0.2.0's launcher holds one turn at a time per user and machine.
 
 ## Git hooks and agent guard
@@ -225,6 +220,13 @@ and `epc pr ready` a PR head's.
 
 The user's override `git push --no-verify` skips `pre-push` and its Git LFS upload.
 Git LFS is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
+
+When it writes the shims, and after a `checkout.setup`, a `check.feature` or a `check.pr`,
+`epc` unsets a `core.hooksPath` of the repo's own that turns them aside,
+so the work of the hooks it named belongs in `check.commit`.
+Where a user's or system's value turns them aside,
+`epc` overrides that value by setting the repo's own to its hooks folder.
+After a command, a repo without `epicycle.json` keeps its value.
 
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
@@ -301,9 +303,6 @@ a library call newer than 3.9, and a union evaluated at run time.
 ty reads every Python source either way.
 `tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
-A Vale suggestion prints on a line changed since the base and never fails.
-The first run in each checkout that reads a Python file downloads Vale's Python grammar
-(`vale sync`), which needs the network.
 Fixture marker pairs stay empty;
 `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
 The check per change kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
@@ -352,7 +351,7 @@ a preview that reached general availability leaves this list; a changed one is f
 
 Check also the `core` block's rules that work around a habit of current models:
 
-- Waiting on background work, in Delegation:
+- Waiting on background work, in Checks:
   retires once the models the kit supports wait on their completion notices unprompted.
 
 Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
