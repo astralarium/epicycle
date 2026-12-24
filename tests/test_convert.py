@@ -977,33 +977,118 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_convert_refuses_a_worktree_holding_submodules_whose_way_to_its_git_dir_the_move_changes(
+    def submodule_app(self, path: Path) -> Path:
+        """A checkout at path with a submodule holding a nested one."""
+        allow = ("-c", "protocol.file.allow=always")
+        sub = self.checkout(self.remote(name="sub"), self.dir / "sub-work")
+        git(*allow, "submodule", "add", "-q", self.remote(name="nested"), "nested", cwd=sub)
+        git("commit", "-qm", "feat: nested", cwd=sub)
+        app = self.checkout(self.remote(), path)
+        git(*allow, "submodule", "add", "-q", sub, "sub", cwd=app)
+        git("commit", "-qm", "feat: sub", cwd=app)
+        return app
+
+    def submodule_worktree(self, app: Path, branch: str, path: Path) -> Path:
+        self.worktree(app, branch, path)
+        allow = ("-c", "protocol.file.allow=always")
+        git(*allow, "submodule", "update", "-q", "--init", "--recursive", cwd=path)
+        return path
+
+    def submodule_worktrees(self) -> tuple[Path, Path, Path]:
+        """(app, a worktree beside it, one inside it), each worktree with a nested submodule
+        and an edit in a submodule."""
+        app = self.submodule_app(self.outside / "app")
+        beside, inside = self.outside / "app-feature", app / "trees" / "inner"
+        for worktree, branch, edited in (
+            (beside, "feat/beside", "sub/nested"),
+            (inside, "feat/inner", "sub"),
+        ):
+            self.submodule_worktree(app, branch, worktree)
+            (worktree / edited / "src" / "code.txt").write_text("edited\n")
+        return app, beside, inside
+
+    def submodule_state(self, worktree: Path) -> list[str]:
+        return [
+            git("submodule", "status", "--recursive", cwd=worktree),
+            *(
+                git("status", "--porcelain", cwd=worktree / folder)
+                for folder in (".", "sub", "sub/nested")
+            ),
+        ]
+
+    def test_epc_convert_worktrees_moves_a_worktree_with_its_submodules_and_their_edits(
         self,
     ) -> None:
-        app = self.checkout(self.remote(), self.outside / "app")
-        submodules = ("-c", "protocol.file.allow=always")
-        git(*submodules, "submodule", "add", "-q", self.remote(name="sub"), "sub", cwd=app)
-        git("commit", "-qm", "feat: sub", cwd=app)
-        beside, inside = self.outside / "app-feature", app / "trees" / "inner"
-        for worktree, branch in ((beside, "feat/beside"), (inside, "feat/inner")):
-            git("worktree", "add", "-q", "-b", branch, worktree, cwd=app)
-            git(*submodules, "submodule", "update", "-q", "--init", cwd=worktree)
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused("--worktrees", cwd=app),
-            "epc convert: "
-            + "; ".join(
-                f"the worktree {worktree} holds submodules, which lose their git dirs in the move; run "
-                f"`git -C {worktree} submodule deinit --all`, then convert"
-                for worktree in (beside, inside)
-            )
-            + "\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
-        for worktree in (beside, inside):
-            git("submodule", "deinit", "-q", "--all", cwd=worktree)
+        app, beside, inside = self.submodule_worktrees()
+        before = [self.submodule_state(worktree) for worktree in (beside, inside)]
         self.convert("--worktrees", cwd=app)
-        self.assertEqual(git("status", "--porcelain", cwd=app / "feat/inner" / "app"), "")
+        moved = [app / "feat/beside" / "app", app / "feat/inner" / "app"]
+        self.assertEqual([self.submodule_state(worktree) for worktree in moved], before)
+
+    def test_epc_convert_keeps_the_submodules_of_a_worktree_that_stays_while_its_primary_moves(
+        self,
+    ) -> None:
+        folder = self.outside / "project"
+        app = self.submodule_app(folder / "app")
+        stays = self.submodule_worktree(app, "feat/x", folder / "feat/x" / "app")
+        before = self.submodule_state(stays)
+        self.convert(cwd=folder)
+        self.assertEqual(self.submodule_state(stays), before)
+
+    def test_epc_convert_keeps_a_submodules_own_git_folder_in_a_worktree_where_nothing_moves(
+        self,
+    ) -> None:
+        ws = self.submodule_app(self.outside / "ws")
+        self.convert(cwd=ws)
+        main = ws / "main" / "app"
+        worktree = self.submodule_worktree(main, "feat/x", ws / "feat/x" / "app")
+        own = self.checkout(self.remote(name="own"), worktree / "own")
+        git("submodule", "add", "-q", self.dir / "own.git", "own", cwd=worktree)
+        self.convert(cwd=ws)
+        self.assertTrue((own / ".git").is_dir())
+
+    def test_a_convert_whose_relink_fails_puts_everything_back_and_names_no_worktree_to_repair(
+        self,
+    ) -> None:
+        app = self.submodule_app(self.outside / "app")
+        beside = self.submodule_worktree(app, "feat/x", self.outside / "app-feature")
+        # A gitlink without a .gitmodules entry, which git cannot relink.
+        run("git", "init", "-q", "emb", cwd=beside)
+        git("commit", "-qm", "chore: start", "--allow-empty", cwd=beside / "emb")
+        git("add", "emb", cwd=beside)
+
+        def files() -> dict[str, tuple[str | bytes | None, int]]:
+            tree = snapshot(self.outside).items()
+            return {path: (content, mode) for path, (content, mode, _) in tree}
+
+        before = files()
+        stderr = self.refused("--worktrees", cwd=app)
+        self.assertIn("moved none", stderr)
+        self.assertIn("'emb'", stderr)
+        self.assertNotIn("run `", stderr)
+        self.assertEqual(files(), before)
+
+    def test_a_move_that_fails_after_relinking_submodules_leaves_every_file_as_it_was(
+        self,
+    ) -> None:
+        app, _, _ = self.submodule_worktrees()
+
+        def files() -> dict[str, tuple[str | bytes | None, int]]:
+            tree = snapshot(self.outside).items()
+            return {path: (content, mode) for path, (content, mode, _) in tree}
+
+        def failing(primary: Path, worktrees: list[convert.Worktree]) -> list[str]:
+            for tree in worktrees:
+                git("status", "--porcelain", cwd=tree.target / "sub" / "nested")
+            return ["stopped"]
+
+        before = files()
+        root, moves, refusals = convert.in_place(app)
+        plan = convert.Plan(root, None, moves, refusals, worktrees=True)
+        with mock.patch.object(convert, "misplaced", failing):
+            with self.assertRaisesRegex(Failure, "stopped"):
+                convert.place(plan.moves, plan.strays, plan.linked)
+        self.assertEqual(files(), before)
 
     def test_epc_convert_names_each_relative_remote_url_with_the_path_it_named_before_the_move(
         self,
