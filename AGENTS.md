@@ -105,7 +105,7 @@ Never force-push, rewrite pushed history or skip hooks.
 
 ### Checks
 
-A commit, `epc task finish` and `epc worktree merge` run the repo's checks.
+A commit, `epc task finish` and `epc worktree merge --continue` run the repo's checks.
 Run one of these checks yourself only to find out why it failed.
 Run the tests your change touches directly.
 Run a whole suite through `epc check` or `epc lock -- <command>`, which take turns on this machine.

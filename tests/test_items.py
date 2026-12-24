@@ -2772,6 +2772,37 @@ class ReadyRecordsTest(ReviewCase):
             "run `epc pr ready 13` again once these clear\n",
         )
 
+    def test_epc_pr_ready_takes_a_check_of_another_commit_with_the_same_files_alone(
+        self,
+    ) -> None:
+        self.round()
+        self.epc("worktree", "check", "feat/x")
+
+        def pushed(*commit: str) -> str:
+            git("commit", "-q", "--allow-empty", *commit, cwd=self.feature)
+            git("push", "-q", "origin", "feat/x", cwd=self.feature)
+            head = self.head("feat/x")
+            self.host.pulls[REPO][13]["head"]["sha"] = head
+            self.host.commit(REPO, head, T1)
+            return head
+
+        with self.subTest("the same files"):
+            pushed("-m", "chore: empty")
+            self.assertNotIn("check.pr passed", self.ready_refused())
+        with self.subTest("a recorded commit git no longer holds"):
+            git("config", "branch.feat/x.epc-checked", "1" * 40, cwd=self.primary)
+            stderr = self.ready_refused()
+            self.assertIn(f"check.pr passed on {'1' * 12}, not the head", stderr)
+        with self.subTest("other files"):
+            self.epc("worktree", "check", "feat/x")
+            checked = self.head("feat/x")
+            (self.feature / "other.txt").write_text("other\n")
+            git("add", "other.txt", cwd=self.feature)
+            head = pushed("-m", "chore: other files")
+            self.assertIn(
+                f"check.pr passed on {checked[:12]}, not the head {head[:12]}", self.ready_refused()
+            )
+
     def test_epc_pr_ready_names_the_push_where_the_record_holds_the_local_head_and_the_pr_an_older_one(
         self,
     ) -> None:

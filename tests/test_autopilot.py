@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import io
-import json
 import os
 import signal
 import subprocess
@@ -168,12 +167,6 @@ class PilotCase(StepsCase):
         script.write_text(f"#!/bin/sh\n{body}\n")
         script.chmod(0o755)
         return [str(script)]
-
-    def failing_check(self, command: str = "false") -> None:
-        path = self.ws / "epicycle.json"
-        config = json.loads(path.read_text())
-        config["repos"]["repo"]["check"] = command
-        path.write_text(json.dumps(config))
 
 
 class RunTest(PilotCase):
@@ -434,17 +427,6 @@ class ExitTest(PilotCase):
 
 class LinesTest(PilotCase):
     MISMATCH = "owner/repo#5: assignees differ; run `epc issue needs owner/repo#5 --assign`"
-
-    def test_epc_autopilot_sends_a_merges_check_output_to_stderr_and_keeps_running(self) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.failing_check("echo 'tests/test_a.py: 3 passed'")
-        self.advance()
-        run = self.pilot()
-        self.assertEqual(
-            (run.status, run.ran()), (None, ["epc worktree merge --clean-only feat/x"])
-        )
-        self.assertEqual([line for line in run.lines if "test_a.py" in line], [])
-        self.assertIn("tests/test_a.py: 3 passed", run.err)
 
     def test_epc_autopilot_survives_a_step_line_it_cannot_split(self) -> None:
         self.advance(fetch=False)

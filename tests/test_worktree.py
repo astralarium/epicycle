@@ -3007,7 +3007,9 @@ class MergeTest(WorktreeTestCase):
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "app"
         self.assertIn(f"setup {checkout}", self.log.read_text().splitlines())
         self.assertIn(f"teardown {checkout}", self.log.read_text().splitlines())
-        self.assertIn(f"git -C {checkout} merge -q --no-ff --no-commit", out)
+        self.assertIn(
+            f"git -C {checkout} -c merge.conflictStyle=zdiff3 merge -q --no-ff --no-commit", out
+        )
 
     def test_epc_worktree_merge_stops_on_a_conflict_naming_the_files_and_continue_takes_the_resolution(
         self,
@@ -3020,6 +3022,11 @@ class MergeTest(WorktreeTestCase):
             stderr,
         )
         self.assertEqual(self.head("HEAD", feature), head)
+        conflict = (checkout / "README.md").read_text().split("|||||||", 1)
+        with self.subTest("the conflict shows the base's lines"):
+            self.assertEqual(len(conflict), 2, conflict)
+            base = git("show", f"{main}~:README.md", cwd=checkout)
+            self.assertIn(base, conflict[1].split("=======")[0])
         self.assertIn(
             f"{checkout} holds a merge under way; resolve the merge, then run `git -C {checkout} commit --no-edit`",
             self.merge("--continue", "feat/x", ok=False).stderr,
@@ -3369,7 +3376,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn(
             "task/feat/x/merge holds no merge of main on the head of feat/x; run "
-            f"`git -C {checkout} reset -q --hard feat/x && git -C {checkout} merge --no-ff -m ",
+            f"`git -C {checkout} reset -q --hard feat/x && git -C {checkout} -c merge.conflictStyle=zdiff3 merge --no-ff -m ",
             stderr,
         )
         self.assertIn(f" {main}`, then `epc worktree merge --continue feat/x`", stderr)
@@ -3625,7 +3632,8 @@ class MergeTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature = self.feature()
-        self.checking(feature, self.mover(1))
+        # check.commit runs at the merge's commit, after the fetch of origin and ahead of the push.
+        self.checking(feature, {"commit": self.mover(1)})
         self.publish(feature)
         self.push_commit("app")
         stderr = self.merge("feat/x", ok=False).stderr
@@ -5472,13 +5480,6 @@ class AgentCommitTest(HostCase):
         self.finish()
         self.pushed_after(held)
 
-    def test_epc_worktree_merge_pushes_with_a_token_read_after_its_check(self) -> None:
-        self.app()
-        self.moved_main()
-        held = self.checked("mv {cache} {held}\n")
-        self.epc("worktree", "merge", "feat/x")
-        self.pushed_after(held)
-
     def test_epc_task_finish_whose_app_token_goes_unread_at_its_push_names_fixing_it_and_finishing_again(
         self,
     ) -> None:
@@ -5507,7 +5508,10 @@ class AgentCommitTest(HostCase):
         self.app()
         head, _ = self.moved_main()
         config = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle" / "agent.json"
-        self.checked(f"mv {{cache}} {{held}}\nrm {shlex.quote(str(config))}\n")
+        setup = self.script("setup", f"rm {shlex.quote(str(config))}\n")
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["checkout"] = {"setup": shlex.quote(str(setup))}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
         run = self.epc("worktree", "merge", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
@@ -5867,7 +5871,8 @@ class AgentCommitTest(HostCase):
             run.stderr,
         )
         self.assertIn(
-            f"merge --no-ff {main[:12]}`, then `epc worktree merge --continue feat/x`", run.stderr
+            f"-c merge.conflictStyle=zdiff3 merge --no-ff {main[:12]}`, then `epc worktree merge --continue feat/x`",
+            run.stderr,
         )
         self.assertEqual(host_git("rev-parse", "HEAD", cwd=checkout), head)
         self.assertIsNone(self.pushed())
