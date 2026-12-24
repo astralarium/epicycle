@@ -4235,6 +4235,7 @@ class SquashTest(WorktreeTestCase):
             sides = ("origin/feat/parent", "origin/main")
             self.assertEqual(worktree.counted_squashes(ws, "app", *sides), [])
             squash = self.squash(7, parent)
+            self.assertEqual(worktree.counted_squashes(ws, "app", *sides), [])
             git("fetch", "-q", "origin", cwd=self.main)
             found = worktree.counted_squashes(ws, "app", *sides)
         self.assertEqual([entry.commit for entry in found], [squash])

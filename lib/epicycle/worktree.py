@@ -2860,14 +2860,40 @@ REPLACINGS = itertools.count()
 DAY = 86400
 
 
-def squash_parent(primary: Path, squash: str, held: Sequence[str]) -> str | None:
-    """The parent of the commit squash, where it has one and a ref of held holds it."""
-    if not has_commit(primary, squash):
-        return None
-    parents = git("rev-list", "--parents", "-n", "1", squash, cwd=primary).split()[1:]
-    if len(parents) == 1 and any(is_ancestor(primary, squash, ref) for ref in held):
-        return parents[0]
-    return None
+def known_parents(primary: Path, commits: Sequence[str]) -> dict[str, list[str]]:
+    """commit -> its parents, for each of commits that the primary holds."""
+    if not commits:
+        return {}
+    args = ("--no-walk", "--parents", "--ignore-missing")
+    lines = git("rev-list", *args, *commits, cwd=primary).splitlines()
+    return {commit: parents for commit, *parents in map(str.split, lines)}
+
+
+def squash_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -> dict[str, str]:
+    """commit -> its parent, for each of commits that has one and that a ref of held holds."""
+    known = known_parents(primary, commits)
+    single = {commit: parents[0] for commit, parents in known.items() if len(parents) == 1}
+    if not single:
+        return {}
+    unheld = set(git("rev-list", *single, "--not", *held, cwd=primary).split())
+    return {commit: parent for commit, parent in single.items() if commit not in unheld}
+
+
+def commits_past(primary: Path, heads: Sequence[str], ref: str) -> dict[str, set[str]]:
+    """head -> the commits it holds that ref lacks."""
+    if not heads:
+        return {}
+    lines = git("rev-list", "--parents", *heads, "--not", ref, cwd=primary).splitlines()
+    parents = {commit: rest for commit, *rest in map(str.split, lines)}
+    past = {}
+    for head in heads:
+        past[head], ahead = set(), [head]
+        while ahead:
+            commit = ahead.pop()
+            if commit in parents and commit not in past[head]:
+                past[head].add(commit)
+                ahead += parents[commit]
+    return past
 
 
 class Squash(NamedTuple):
@@ -2904,21 +2930,27 @@ def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squas
     oldest = min(map(int, outside.values())) - DAY
     since = datetime.datetime.fromtimestamp(oldest, datetime.timezone.utc)
     tip = git("rev-parse", ref, cwd=primary)
-    found = []
-    for pull in session.merged_pulls(own, default, tip, since.strftime(provider.STAMP)):
-        squash = pull.merge_commit_sha
-        parent = squash != pull.sha and squash_parent(primary, squash, held)
-        if parent:
-            found.append((pull, parent))
-    missing = [f"pull/{pull.number}/head" for pull, _ in found if not has_commit(primary, pull.sha)]
+    pulls = [
+        pull
+        for pull in session.merged_pulls(own, default, tip, since.strftime(provider.STAMP))
+        if pull.merge_commit_sha not in ("", pull.sha)
+    ]
+    parents = squash_parents(primary, [pull.merge_commit_sha for pull in pulls], held)
+    found = [
+        (pull, parents[pull.merge_commit_sha]) for pull in pulls if pull.merge_commit_sha in parents
+    ]
+    heads = [pull.sha for pull, _ in found]
+    known = known_parents(primary, heads)
+    missing = [f"pull/{pull.number}/head" for pull, _ in found if pull.sha not in known]
     if missing:
         try:
             git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
         except Failure as error:
             raise Unread(f"origin of {repo} went unread: {one_line(error)}") from None
+    past = commits_past(primary, heads, ref)
     squashes = []
     for pull, parent in found:
-        shared = outside.keys() & git("rev-list", pull.sha, "--not", ref, cwd=primary).split()
+        shared = outside.keys() & past[pull.sha]
         if shared:
             squashes.append(Squash(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
     return squashes
