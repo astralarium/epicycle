@@ -562,6 +562,11 @@ def feature_plan(
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
         check_moved(ws, repo, branch)
+        steps = workspace.work_branch_line(
+            primary, primary, repo if len(ws.repos) > 1 else None, branch
+        )
+        if steps:
+            raise Failure(steps)
         plan = existing(ws, repo, branch, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base

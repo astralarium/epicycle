@@ -32,6 +32,7 @@ from . import layout
 from .git import Failure
 from .git import branch_config
 from .git import git
+from .git import has_ref
 from .git import read_git
 
 if TYPE_CHECKING:
@@ -1354,6 +1355,27 @@ def default_branch(checkout: str | Path) -> str | None:
     return read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout) or None
 
 
+def work_branch_line(
+    checkout: str | Path, primary: Path, repo: str | None, branch: str | None = None
+) -> str | None:
+    """The user's steps that move the work branch of the primary checkout at primary,
+    read in checkout, to its own folder; None where checkout holds the default branch or none,
+    or a branch other than branch,
+    and where it lacks origin's ref of the default branch, as under a stale origin/HEAD.
+    repo: what --repo names, in a workspace of several repos."""
+    held = read_git("symbolic-ref", "-q", "--short", "HEAD", cwd=checkout)
+    default = default_branch(checkout)
+    if held is None or default is None or held == default or branch not in (None, held):
+        return None
+    if not has_ref(checkout, f"refs/remotes/origin/{default}"):
+        return None
+    add = ["epc", "worktree", "add", held, *(["--repo", repo] if repo else [])]
+    return (
+        f"{primary} is on {held}, not {default}; the user commits any changes, then runs "
+        f"`git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}`, then `{shlex.join(add)}`"
+    )
+
+
 def suggested_base(
     checkout: str | Path, branch: str, others: Iterable[str], placed: Collection[str] = ()
 ) -> tuple[str, str] | None:
@@ -2559,6 +2581,15 @@ class Plan:
         out = []
         if moving or self.strays:
             out.append("update paths to the old checkouts in scripts, aliases and editor settings")
+        several = (
+            len({*(self.workspace.repos if self.workspace else ()), *(m.name for m in self.moves)})
+            > 1
+        )
+        for move in self.moves:
+            # A bare repo's primary checkout is made on the default branch.
+            if not isinstance(move, Bare):
+                line = work_branch_line(move.source, move.target, move.name if several else None)
+                out += [line] if line else []
         for move in moving:
             for name, url, named in relative_remotes(move.source, self.remotes.get(move.name, {})):
                 out.append(

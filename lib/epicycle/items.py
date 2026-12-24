@@ -1002,7 +1002,13 @@ def ready(
         )
         primary = primary_of(details, cwd)
         if primary is not None:
-            git("fetch", "-q", "origin", cwd=primary)
+            try:
+                git("fetch", "-q", "origin", cwd=primary)
+            except GitFailure as error:
+                raise Failure(
+                    f"{details.reference} stays as it is: {' '.join(str(error).split())}; "
+                    f"run `{again}` again once origin answers"
+                ) from None
             if stale_base(primary, details.sha, details.base, details.base_sha):
                 # epc sync sets the base of a PR with a feature worktree only.
                 add = (

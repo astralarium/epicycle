@@ -27,6 +27,7 @@ from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import task_branch
 
 ORIGIN_TIMEOUT = 60
 
@@ -464,6 +465,9 @@ def work(
                 if reasons:
                     found.fetch[repo] = "; ".join(reasons)
         upstream, stuck = forwarding(primary)
+        steps = workspace.work_branch_line(primary, primary, repo if len(ws.repos) > 1 else None)
+        if steps:
+            upstream, stuck = None, steps
         if upstream:
             found.forward[repo] = upstream
         if stuck:
@@ -678,6 +682,35 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
     return failed
 
 
+def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> None:
+    """Prints a line per task worktree of the workspace, opening with its task id."""
+    root = ws.root.resolve()
+    for repo, primary in primaries.items():
+        for entry in worktree.worktrees(primary):
+            place = Path(entry.path)
+            if root / layout.TASKS not in place.parents or not (place / ".git").exists():
+                continue
+            laid, feature, folder = layout.laid_out(ws, place.relative_to(root).parts)
+            task = layout.folder_task(folder) if folder else None
+            # A peer and the merge task are no task of repo.
+            if laid != repo or feature is None or task is None or entry.peer:
+                continue
+            refs = [f"refs/heads/{feature}", f"refs/heads/{task_branch(feature, task)}"]
+            if not all(has_ref(primary, ref) for ref in refs):
+                continue
+            ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
+            changed = git("status", "--porcelain", cwd=place)
+            state = [
+                f"{items.plural(ahead, 'commit')} ahead of {feature}",
+                "uncommitted changes" if changed else "no uncommitted changes",
+            ]
+            view = ["epc", "task", "view", task]
+            # A patch's task id repeats across branches.
+            if layout.task_issue(task) == 0:
+                view.append(feature)
+            print(f"{task} in progress: {', '.join(state)}; run `{shlex.join(view)}`")
+
+
 def update_primary(
     ws: layout.Workspace, repo: str, primary: Path, sessions: dict[str, provider.Session]
 ) -> tuple[list[str], bool]:
@@ -765,6 +798,7 @@ def sync(cwd: str | Path | None = None) -> int:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
     failed += host_steps(ws, features)
+    task_lines(ws, primaries)
     sys.stdout.flush()
     failed += delete_unused_versions(ws)
     sys.stdout.flush()

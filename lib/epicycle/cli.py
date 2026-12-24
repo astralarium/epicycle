@@ -54,6 +54,7 @@ A fork's refused sync prints one note.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
+It names each task in progress in the workspace.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
 add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
@@ -178,6 +179,7 @@ DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <nam
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
+Ready fetches origin first.
 A draft holding another open PR's commits, or whose base is its branch, stays a draft:
 Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 Ready refuses
@@ -190,7 +192,6 @@ a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head that epc worktree check passed on none,
 a head commit with a marked block that differs from the pinned kit's,
-fetched where the workspace lacks it,
 no feature review, or a last round with a defect not ruled
 refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.

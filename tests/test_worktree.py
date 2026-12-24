@@ -4484,6 +4484,58 @@ class SyncTest(WorktreeTestCase):
             if line.startswith("worktree ")
         ]
 
+    def test_the_steps_for_a_primary_checkout_on_a_work_branch_move_the_branch_to_its_folder_with_its_work(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, feature = ws / "main" / "app", ws / "feat/x" / "app"
+        git("switch", "-q", "-c", "feat/x", cwd=primary)
+        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
+        self.commit(primary)
+        (primary / "wip.txt").write_text("wip\n")
+        stderr = self.sync(ok=False).stderr
+        steps = stderr.removeprefix("epc sync: ").strip()
+        said = f"{primary} is on feat/x, not main; the user commits any changes, then runs "
+        self.assertTrue(steps.startswith(said), steps)
+        self.assertIn(steps, self.refused("feat/x", cwd=ws))
+        git("add", "-A", cwd=primary)
+        git("commit", "-qm", "feat: wip", cwd=primary)
+        head = self.head("HEAD", primary)
+        for command in re.findall("`([^`]+)`", steps):
+            program, *args = shlex.split(command)
+            if program == "git":
+                git(*args, cwd=ws)
+            else:
+                self.epc(*args, cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual((feature / "wip.txt").read_text(), "wip\n")
+
+    def test_epc_sync_gives_a_work_branch_its_steps_and_neither_fast_forwards_it_nor_names_an_upstream(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        switch = f"`git -C {primary} switch main`"
+        git("switch", "-q", "-c", "feat/x", cwd=primary)
+        stderr = self.sync(ok=False).stderr
+        self.assertIn(switch, stderr)
+        self.assertNotIn("set-upstream-to", stderr)
+        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
+        self.push_commit("app")
+        head = self.head("HEAD", primary)
+        self.assertIn(switch, self.sync(ok=False).stderr)
+        self.assertEqual(self.head("HEAD", primary), head)
+
+    def test_epc_sync_fast_forwards_the_default_branch_under_a_stale_origin_head(self) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", cwd=primary)
+        commit = self.push_commit("app")
+        self.sync()
+        self.assertEqual(self.head("HEAD", primary), commit)
+
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
