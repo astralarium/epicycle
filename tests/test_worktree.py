@@ -2960,6 +2960,36 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             self.head("HEAD", feature),
         )
 
+    def test_a_finish_where_check_pr_is_another_command_leaves_the_pr_check_to_run(self) -> None:
+        ws, feature, checkout = self.task()
+        self.checking(checkout, {"feature": "true", "pr": 'echo pr >>"$KIT_TEST_LOG"'})
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
+        self.epc("worktree", "check", "feat/x", cwd=ws)
+        self.assertIn("pr", self.log.read_text().splitlines())
+
+    def test_a_finish_whose_commit_hook_stages_a_file_records_nothing(self) -> None:
+        ws, feature, checkout = self.task()
+        stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
+        self.checking(checkout, {"commit": stage, "feature": "true"})
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(git("show", "HEAD:gen.txt", cwd=feature), "gen")
+        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
+
+    def test_a_finish_whose_check_the_workspace_entry_names_records_nothing(self) -> None:
+        ws, _, _ = self.plain_task(check="true")
+        self.finish("plain#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "plain"), "")
+
+    def test_a_finish_whose_check_fails_keeps_the_former_record(self) -> None:
+        ws, _, checkout = self.task()
+        self.checking(checkout, "false")
+        git("config", "branch.feat/x.epc-checked", "1" * 40, cwd=ws / "main" / "app")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "1" * 40
+        )
+
     def test_epc_task_finish_into_a_detached_feature_worktree_names_git_switch(self) -> None:
         ws, feature, checkout = self.task()
         git("switch", "-q", "--detach", cwd=feature)
@@ -3156,6 +3186,10 @@ class MergeTest(WorktreeTestCase):
         self.merge("--continue", "feat/x")
         self.assert_merged(feature, head, main)
         self.assertEqual((feature / "README.md").read_text(), "both\n")
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "app"),
+            self.head("HEAD", feature),
+        )
 
     def refused_merge(
         self, feature: Path, head: str, checkout: Path, waiting: bool = False
@@ -3988,6 +4022,37 @@ class WorktreeCheckTest(WorktreeTestCase):
         self.assertEqual(self.log.read_text().splitlines(), [f"pr {feature}"])
         self.assertEqual(self.branch_config(self.KEY, primary), head)
         self.assertIn(f"epc: checked feat/x of plain at {head[:12]}\n", out)
+
+    def test_a_clean_merge_that_changes_the_files_leaves_the_pr_check_to_run_again(self) -> None:
+        ws, feature = self.feature()
+        self.checking(feature, 'echo ran >>"$KIT_TEST_LOG"')
+
+        def runs() -> int:
+            self.epc("worktree", "check", "feat/x", cwd=ws)
+            return self.log.read_text().splitlines().count("ran")
+
+        self.assertEqual((runs(), runs()), (1, 1))
+        self.push_commit("app")
+        self.epc("worktree", "merge", "feat/x", cwd=ws)
+        self.assertEqual(runs(), 2)
+
+    def test_epc_worktree_check_runs_again_where_the_checkout_names_no_check_of_its_own(
+        self,
+    ) -> None:
+        feature, _ = self.checked()
+
+        def entry(check: object) -> None:
+            data = json.loads((self.ws / "epicycle.json").read_text())
+            data["repos"]["plain"].pop("check", None)
+            data["repos"]["plain"].update({"check": check} if check else {})
+            (self.ws / "epicycle.json").write_text(json.dumps(data))
+
+        entry(None)
+        for _ in range(2):
+            run = self.epc("worktree", "check", "feat/x", cwd=self.ws)
+            self.assertIn("holds no check", run.stderr)
+        entry({"pr": "exit 3"})
+        self.assertIn("exit 3", self.refused("feat/x", cwd=self.ws, action="check"))
 
     def test_epc_worktree_check_records_nothing_where_check_pr_fails(self) -> None:
         feature, primary = self.checked(merge="exit 3")

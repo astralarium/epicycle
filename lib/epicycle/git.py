@@ -51,6 +51,19 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
     return run.stdout.strip() if run.returncode == 0 else None
 
 
+def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
+    """Whether checked is head or a commit holding its files; False where git lacks checked."""
+    if not checked:
+        return False
+    if checked == head:
+        return True
+    trees = [
+        read_git("rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", cwd=primary)
+        for commit in (checked, head)
+    ]
+    return trees[0] is not None and trees[0] == trees[1]
+
+
 def branch_config(primary: str | Path, branch: str, key: str) -> str | None:
     """None where unset."""
     return read_git("config", "--get", f"branch.{branch}.{key}", cwd=primary)

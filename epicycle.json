@@ -1,7 +1,6 @@
 {
   "check": {
     "commit": "./check --changed",
-    "feature": "./check",
-    "pr": "./check --full"
+    "feature": "./check"
   }
 }
