@@ -205,6 +205,10 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             return workspace.clone(args.urls, args.dir, fork=args.fork)
         if args.command == "convert":
             return convert.convert(args.paths, args.dir, args.dry_run, args.worktrees)
+        if args.command == "repo" and args.action == "combine":
+            from epicycle import combine
+
+            return combine.combine(args.path, args.repo, args.remote)
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
