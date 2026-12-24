@@ -101,7 +101,7 @@ class StepsCase(HostCase):
             head=branch,
             draft=draft,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Epic: #33\n\n## Needs attention\n\n- Nothing: ready to merge",
+            body="- Epic: #33",
         )
         if not draft:
             git("worktree", "remove", str(checkout), cwd=self.primary)
@@ -663,7 +663,7 @@ class PlanHoldsTest(StepsCase):
             head="feat/y",
             draft=True,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Closes #14\n\n## Needs attention\n\n- Nothing: ready to merge",
+            body="- Closes #14",
         )
         self.epic(("repo", 12), ("repo", 14))
         new = self.advance("feat/x", name="x2.txt")
@@ -687,7 +687,7 @@ class PlanHoldsTest(StepsCase):
             head="feat/y",
             draft=True,
             sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Closes #14\n\n## Needs attention\n\n- Nothing: ready to merge",
+            body="- Closes #14",
         )
         self.epic(("repo", 12), ("repo", 14))
         self.pr("feat/x", 12, 13, False, self.advance("feat/x", name="x2.txt"))

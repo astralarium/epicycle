@@ -748,6 +748,20 @@ class WaitingTest(PilotCase):
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
 
+    def test_epc_pr_ready_refused_the_mark_keeps_the_waiting_line_and_epc_next_names_it_again(
+        self,
+    ) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        self.merge_first()
+        self.epc("sync")
+        self.host.refuse("/graphql")
+        self.epc("pr", "ready", "15", ok=False)
+        self.host.refuse("/graphql", None)
+        self.assertTrue(self.draft())
+        self.assertIn("- Ready once #13 merges", self.waiting_body())
+        self.assertIn("epc pr ready 15", self.commands())
+
     def test_epc_pr_ready_after_the_awaited_merge_refuses_until_epc_sync_sets_the_base_again(
         self,
     ) -> None:

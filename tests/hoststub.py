@@ -1409,7 +1409,7 @@ sys.exit(answer["status"])
     ) -> None:
         """An open feature issue titled for branch with task lines,
         and its PR numbered pull when given: ready unless draft,
-        its Closes line naming the issue."""
+        its Closes line naming the issue, a draft's body with Needs attention."""
         owned = f"- Owner: `{owner}`\n\n" if owner else ""
         self.issue(
             repo,
@@ -1426,7 +1426,8 @@ sys.exit(answer["status"])
                 head=branch,
                 draft=draft,
                 sha=sha,
-                body=f"- Closes #{number}\n\n## Needs attention\n\n- Nothing: ready to merge",
+                body=f"- Closes #{number}"
+                + ("\n\n## Needs attention\n\n- Nothing: agents are working" if draft else ""),
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:

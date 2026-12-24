@@ -181,6 +181,7 @@ READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
 A draft holding another open PR's commits, or whose base is its branch, stays a draft:
 Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
+A ready PR has no Needs attention: ready removes the section with all text in it.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
@@ -197,7 +198,7 @@ refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
-Needs attention ends with `- Nothing: agents are working` and keeps its items,
+Needs attention returns, ending with `- Nothing: agents are working`,
 the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
