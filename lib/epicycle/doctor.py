@@ -20,6 +20,7 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
+from . import style
 from . import sync
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
@@ -241,6 +242,10 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     return problems
 
 
+# A repo's line: (the repo's folder, what holds).
+OF_REPO = re.compile(rf"({layout.PRIMARY}/[^ :]+): (.*)", re.DOTALL)
+# The command a line says to run.
+RUN = re.compile(r"run `([^`]+)`")
 # A summary line of a handed-off doctor.
 FAILED = re.compile(r"[0-9]+ failed")
 
@@ -255,11 +260,13 @@ def handed_off(folder: Path, root: Path) -> list[str]:
     except OSError as error:
         return [f"cannot run {command}: {error.strerror}"]
     prefix = "epc doctor: "
+    word = f"{style.FAILED}: "  # a release before the words prints none
     found = [
-        line[len(prefix) :]
+        line[len(prefix) :].removeprefix(word)
         for line in run.stderr.splitlines()
-        if line.startswith(prefix) and not FAILED.fullmatch(line[len(prefix) :])
+        if line.startswith(prefix)
     ]
+    found = [problem for problem in found if not FAILED.fullmatch(problem)]
     if run.returncode != 0 and not found:
         found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
     return found if run.returncode != 0 else []
@@ -322,15 +329,18 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
     return problems + found, folder
 
 
-def unused_versions(workspace: layout.Workspace) -> list[str]:
+def unused_versions(workspace: layout.Workspace) -> list[tuple[str, str]]:
     """No problem while a checkout's config fails to read."""
     unused, unread = sync.unused_versions(workspace)
     return (
         []
         if unread
         else [
-            f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
-            "workspace pins; run `epc sync`"
+            (
+                style.NOTE,
+                f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
+                "workspace pins; run `epc sync`",
+            )
             for folder in unused
         ]
     )
@@ -427,28 +437,34 @@ def unread_lines(name: str, found: provider.Settings) -> list[str]:
 
 def settings_lines(
     workspace: layout.Workspace, repo: str, rel: str, sessions: dict[str, provider.Session | str]
-) -> list[str]:
+) -> list[tuple[str, str]]:
+    """The notices of repo's settings on the host."""
     from epicycle import provider
 
     try:
         read = repo_settings(workspace, repo, sessions)
     except provider.HostError as error:
-        return [f"{rel}: {error}"]
+        return [(style.NOTE, f"{rel}: {error}")]
     if read is None:
         return []
-    _, name, found = read
-    lines = [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+    session, name, found = read
+    lines = [(style.NEEDS, f"{rel}: {line}") for line in found.differs]
+    # An unread setting is the user's to fix only where their token's access would read it.
+    admin = any(reason == session.host.ADMIN_READ for _, reason in found.unread)
+    kind = style.NEEDS if admin else style.NOTE
+    lines += [(kind, f"{rel}: {line}") for line in unread_lines(name, found)]
     if found.changes:
-        lines.append(
+        apply = (
             f"{rel}: to apply these settings, run `epc doctor --fix` in a terminal outside an agent "
             "session"
         )
+        lines.append((style.NEEDS, apply))
     return lines
 
 
 def fork_lines(
     workspace: layout.Workspace, repo: str, rel: str, sessions: dict[str, provider.Session | str]
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[tuple[str, str]]]:
     """Returns (problems, notices); a notice where the host's parent fails to read."""
     from epicycle import provider
 
@@ -468,7 +484,7 @@ def fork_lines(
     try:
         parent = user_session(host, sessions).parent(name)
     except provider.HostError as error:
-        return [], [f"{rel}: the parent of {name} is unread: {error}"]
+        return [], [(style.NOTE, f"{rel}: the parent of {name} is unread: {error}")]
     if parent is not None and parent.lower() == upstream.lower():
         return [], []
     held = f"it forks {parent}" if parent else "it forks none"
@@ -492,63 +508,69 @@ def fix(directory: Path, yes: bool) -> int:
         return report(*doctor(directory))
     failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    settled = fix_settings(workspace, yes)
+    failed += fix_settings(workspace, yes)
     sys.stdout.flush()
     problems, notices, ok = doctor(directory)
-    status = report(failed + problems, notices, ok)
-    return status if settled else 1
+    return report(failed + problems, notices, ok)
 
 
-def fix_settings(workspace: layout.Workspace, yes: bool) -> bool:
+def fix_settings(workspace: layout.Workspace, yes: bool) -> list[str]:
     """Applies the changes once the user answers yes at the terminal, or unasked where yes.
     Does nothing in an agent session, or without a terminal or yes.
-    Returns False where a read or a change failed."""
+    Returns a line per failed read or change, for the report."""
     from epicycle import provider
 
     if environment.agent_session():
-        return True
+        return []
     if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return True
-    sessions, planned, settled = {}, [], True
+        return []
+    sessions, planned, failed = {}, [], []
     for repo in workspace.repos:
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
             read = repo_settings(workspace, repo, sessions)
         except provider.HostError as error:
-            print(f"epc doctor: {rel}: {error}", file=sys.stderr)
-            settled = False
+            failed.append(f"{rel}: {error}")
             continue
         if read is None:
             continue
         session, name, found = read
         for change in found.changes:
-            print(f"epc doctor: {change.line}")
+            show_change(change)
         if found.changes:
-            planned.append((session, name, found.changes))
+            planned.append((rel, session, name, found.changes))
     if not planned:
-        return settled
+        return failed
     if not yes:
-        print("epc doctor: Apply these changes? [y/N] ", end="", flush=True)
+        ask = "Apply these changes? [y/N] "
+        print(style.line(ask, style.NEEDS, sys.stdout), end="", flush=True)
         try:
             answer = input()
         except EOFError:
             answer = ""
             print()
         if answer.strip().lower() not in ("y", "yes"):
-            print("epc doctor: none applied")
-            return settled
-    for session, name, changes in planned:
+            style.say("none applied")
+            return failed
+    for rel, session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
-            print(f"epc doctor: applied: {line}")
-        sys.stdout.flush()
-        for line in refused:
-            print(f"epc doctor: failed: {line}", file=sys.stderr)
-        settled = settled and not refused
-    return settled
+            style.doctor(style.OK, f"applied: {line}")
+        failed += [f"{rel}: {line}" for line in refused]
+    return failed
 
 
-def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]:
+def show_change(change: provider.Change) -> None:
+    """A change --fix applies: at a terminal its value now and after, and whom it reaches."""
+    if not style.styled(sys.stdout):
+        style.doctor(style.OK, f"to apply: {change.line}")
+        return
+    arrow = style.symbol("→", "->", sys.stdout)
+    style.say(f"{change.setting}: {change.now} {arrow} {change.new}", style.NEEDS)
+    print(style.color(style.render(f"  reaches {change.reach}", sys.stdout), style.DIM))
+
+
+def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[tuple[str, str]]]:
     """Returns (problems, notices)."""
     workspace = layout.Workspace(
         Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
@@ -566,7 +588,9 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
                 f"the harness's {stale}; run `epc install` at the workspace root"
                 for stale in dry.stale
             ]
-            notices += [f"the harness: {note}" for note in dry.notes]
+            notices += [
+                (getattr(note, "kind", style.NOTE), f"the harness: {note}") for note in dry.notes
+            ]
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
     released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
@@ -583,11 +607,14 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             continue
         with contextlib.suppress(Failure):
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
-                notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
+                notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
         if not kit_config.repo_problems(repo, workspace.repos[repo]):
-            notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
+            notices += [
+                (style.NOTE, f"{rel}: {notice}")
+                for notice in entry_doubles(workspace, repo, primary)
+            ]
         if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
-            notices.append(f"{rel}: {no_note(workspace, repo)}")
+            notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
         if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
@@ -596,7 +623,8 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
             problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
             pinned = launcher.read_pin(primary)[0]
             if released and pinned and pinned != workspace.version:
-                notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
+                pins = f"{rel}: pins {pinned}, and the workspace {workspace.version}"
+                notices.append((style.NOTE, pins))
         problems += moved_worktrees(workspace, repo, rel)
         problems += [
             f"{rel}: {layout.gone_line(primary, record)}"
@@ -615,7 +643,7 @@ def workspace_doctor(workspace: layout.Workspace) -> tuple[list[str], list[str]]
     return problems, notices
 
 
-def app_lines(workspace: layout.Workspace) -> tuple[list[str], list[str]]:
+def app_lines(workspace: layout.Workspace) -> tuple[list[str], list[tuple[str, str]]]:
     """Returns (problems, notices).
     Applies to a workspace holding a repo whose origin is on GitHub."""
     from epicycle import agent
@@ -639,16 +667,52 @@ def app_lines(workspace: layout.Workspace) -> tuple[list[str], list[str]]:
     return agent.doctor(workspace.root, repos) if repos else ([], [])
 
 
-def report(problems: list[str], notices: list[str], ok: str) -> int:
-    for notice in notices:
-        print(f"epc doctor: {notice}")
-    for problem in problems:
-        print(f"epc doctor: {problem}", file=sys.stderr)
-    if problems:
-        print(f"epc doctor: {len(problems)} failed", file=sys.stderr)
+def report(problems: list[str], notices: list[tuple[str, str]], ok: str) -> int:
+    """Prints doctor's findings, grouped by repo at a terminal, else a line each.
+    A notice is (its kind, its text)."""
+    if style.styled(sys.stdout) and style.styled(sys.stderr):
+        show_report(problems, notices, ok)
     else:
-        print(f"epc doctor: {ok} ok")
+        for kind, notice in notices:
+            style.doctor(kind, notice)
+        for problem in problems:
+            style.doctor(style.FAILED, problem)
+        if not problems:
+            style.doctor(style.OK, ok)
     return 1 if problems else 0
+
+
+def show_report(problems: list[str], notices: list[tuple[str, str]], ok: str) -> None:
+    """The failures and notes under the workspace and each repo,
+    then the summary, and last what needs the user, with its count and commands."""
+    needs = [text for kind, text in notices if kind == style.NEEDS]
+    findings = [(style.FAILED, problem) for problem in problems]
+    findings += [(kind, text) for kind, text in notices if kind != style.NEEDS]
+    groups = {}
+    for kind, finding in findings:
+        found = OF_REPO.fullmatch(finding)
+        rel, text = found.groups() if found else ("workspace", finding)
+        groups.setdefault(rel, []).append((kind, text))
+    for rel, lines in groups.items():
+        style.say(rel)
+        for kind, text in lines:
+            style.say(f"  {text}", kind)
+    if groups:
+        print()
+    if problems:
+        style.say(f"{len(problems)} failed", style.FAILED)
+    else:
+        style.say(f"{ok} ok", style.OK)
+    if not needs:
+        return
+    print()
+    for text in needs:
+        style.say(text, style.NEEDS)
+    if len(needs) > 1:
+        commands = dict.fromkeys(command for text in needs for command in RUN.findall(text))
+        run = ", then ".join(f"`{command}`" for command in commands)
+        count = f"{len(needs)} need you"
+        style.say(f"{count}: run {run}" if run else count, style.NEEDS)
 
 
 # Seconds doctor's request for the check turn runs; one still waiting then has a working lock.
@@ -694,7 +758,9 @@ def pin_label(version: str | None, commit: str | None) -> str:
     return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
 
 
-def doctor(directory: Path, checkout_alone: bool = False) -> tuple[list[str], list[str], str]:
+def doctor(
+    directory: Path, checkout_alone: bool = False
+) -> tuple[list[str], list[tuple[str, str]], str]:
     """Returns (problems, notices, what passed), report's arguments.
     checkout_alone examines directory's checkout and leaves the workspace unexamined."""
     place = layout.locate(directory)

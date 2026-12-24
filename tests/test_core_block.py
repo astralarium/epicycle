@@ -238,14 +238,14 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: main/{path.name}: AGENTS.md holds no core block; run `epc install`",
+            f"epc doctor: failed: main/{path.name}: AGENTS.md holds no core block; run `epc install`",
             result.stderr,
         )
         self.assertIn(
-            "epc doctor: the harness's AGENTS.md differs from what the harness writes",
+            "epc doctor: failed: the harness's AGENTS.md differs from what the harness writes",
             result.stderr,
         )
-        self.assertIn("epc doctor: 2 failed", result.stderr)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
         self.assertIn("AGENTS.md is missing; run `epc install`", result.stderr)
@@ -267,7 +267,7 @@ class CoreBlockTest(unittest.TestCase):
         (path / "CLAUDE.md").write_text("## Models\n\nThe worker model for sweeps.\n")
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: main/{path.name}: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md",
+            f"epc doctor: failed: main/{path.name}: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md",
             result.stderr,
         )
 
@@ -286,7 +286,7 @@ class CoreBlockTest(unittest.TestCase):
                 f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
                 result.stderr,
             )
-        self.assertIn("epc doctor: 2 failed", result.stderr)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()

@@ -14,6 +14,7 @@ from typing import Optional
 from . import config
 from . import environment
 from . import launcher
+from . import style
 
 SETUP = """Print the folder's state and the questions, each with its default and JSON key.
 --plan and --apply read JSON on stdin:
@@ -399,7 +400,7 @@ class Parser(argparse.ArgumentParser):
     summary: str = ""
 
     def error(self, message: str) -> NoReturn:
-        print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
+        style.error(self.prog, f"{message}; {self.prog} -h prints its usage")
         self.exit(2)
 
     def parse_known_args(

@@ -33,6 +33,7 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import provider
+from . import style
 from . import tracking
 from . import workspace
 from . import worktree
@@ -740,8 +741,7 @@ def called(label: str, command: Callable[[], int]) -> int:
     try:
         return command()
     except (config.ConfigError, WorkspaceRefusal, launcher.Failure, layout.LayoutError) as error:
-        for line in filter(None, str(error).splitlines()):
-            print(f"epc {label}: {line}", file=sys.stderr)
+        style.error(f"epc {label}", str(error))
     except Exception:
         traceback.print_exc()
     return 1
@@ -831,7 +831,7 @@ def stop_at_issues(state: State, repos: list[Repo]) -> None:
         if repo.offered and repo.workspace is None and repo.adoption is not None
     ]
     if held or unread or elsewhere:
-        print("\n".join(found_lines(state, repos)), flush=True)
+        show(found_lines(state, repos))
     if held:
         raise Failure(SEVERAL.format(refs=joined(held)))
     if unread:
@@ -971,7 +971,11 @@ def refusals(state: State) -> list[convert.Refusal]:
 
 def refusal_lines(found: list[convert.Refusal]) -> list[str]:
     return [
-        f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)" for refusal in found
+        style.Marked(
+            style.NEEDS if refusal.user else style.FAILED,
+            f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)",
+        )
+        for refusal in found
     ]
 
 
@@ -1087,7 +1091,7 @@ def ask(state: State, repos: list[Repo]) -> list[str]:
     asked = questions(state, repos)
     line = closing(state, repos, Answers(), ASK, asked)
     if line is None:
-        return out + [NOTHING]
+        return out + [style.Marked(style.OK, NOTHING)]
     if asked:
         out += ["Questions:"] + [
             f"  {number}. {text}. Default: {default}. Key: {key}"
@@ -1630,7 +1634,8 @@ def apply(state: State, given: Answers, repos: list[Repo], env: dict[str, str] |
 
 
 def resume_line(env: dict[str, str] | None, root: Path, folder: Path, answers: Answers) -> str:
-    return f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
+    text = f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
+    return style.Marked(style.NEEDS, text)
 
 
 def apply_workspace(
@@ -1664,7 +1669,7 @@ def apply_workspace(
                 for repo in deleting
             ],
             "action items:",
-            *[f"  the user: {delete_item(repo)}" for repo in deleting],
+            *[user_item(delete_item(repo)) for repo in deleting],
             line,
         ]
     if state.update:
@@ -1677,7 +1682,7 @@ def apply_workspace(
         try:
             adopt(state, repos, answers, host, AGAIN)
         except Stopped as stop:
-            return [*([DOCTOR_FAILED] if status else []), str(stop)]
+            return [*([style.Marked(style.FAILED, DOCTOR_FAILED)] if status else []), str(stop)]
         state, repos = reread(held, host)
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
@@ -1686,8 +1691,8 @@ def apply_workspace(
     out += no_check_lines(state, repos) + item_lines(repos)
     line = closing(state, repos, answers, APPLY)
     if status:
-        return out + [DOCTOR_FAILED, *filter(None, [line])]
-    return out + [line or NOTHING]
+        return out + [style.Marked(style.FAILED, DOCTOR_FAILED), *filter(None, [line])]
+    return out + [line or style.Marked(style.OK, NOTHING)]
 
 
 def no_check_item(name: str) -> str:
@@ -1932,7 +1937,11 @@ def delete_item(repo: Repo, verb: str = "run") -> str:
 def item_lines(repos: list[Repo]) -> list[str]:
     """The action items in a workspace: the user's reopening of each closed PR."""
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
-    return ["action items:", *[f"  the user: {item}" for item in user]] if user else []
+    return ["action items:", *map(user_item, user)] if user else []
+
+
+def user_item(item: str) -> str:
+    return style.Marked(style.NEEDS, f"  the user: {item}")
 
 
 def deletion(held: Sequence[Repo]) -> str:
@@ -1944,7 +1953,7 @@ def deletion(held: Sequence[Repo]) -> str:
 def confirm_line(answers: Answers, held: Sequence[Repo] = (), install: bool = False) -> str:
     then = "they install the agents' app and confirm" if install else "they confirm"
     then += f" and {deletion(held)}" if held else ""
-    return f"{CONFIRM} {then}, run:\n{apply_command(answers)}"
+    return style.Marked(style.NEEDS, f"{CONFIRM} {then}, run:\n{apply_command(answers)}")
 
 
 def closing(
@@ -1975,7 +1984,7 @@ def closing(
     if held:
         if mode == PLAN and starts(repos, answers):
             return confirm_line(answers, held)
-        return f"Next, once {deletion(held)}, run {command}"
+        return style.Marked(style.NEEDS, f"Next, once {deletion(held)}, run {command}")
     if outside or (mode == PLAN and starts(repos, answers)):
         return confirm_line(answers)
     ending = [repo.name for repo in repos if repo.stage == ENDING]
@@ -1992,7 +2001,7 @@ def closing(
         return f"Next, {REVIEW_DELIVER if any(repo.stage == TASK for repo in left) else DELIVER}"
     closed = [repo.name for repo in repos if repo.stage == CLOSED]
     if closed:
-        return f"Next, once {reopen_waits(closed)}, run {command}"
+        return style.Marked(style.NEEDS, f"Next, once {reopen_waits(closed)}, run {command}")
     if settled(state, repos):
         return None
     return f"Next, run {command}"
@@ -2105,8 +2114,17 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
         f"closed {name}'s adoption issue {adoption.url} as {NOT_PLANNED}",
     ]
     if remote_branch(repo):
-        out += ["action items:", f"  the user: {delete_item(repo)}"]
+        out += ["action items:", user_item(delete_item(repo))]
     return out + ["Next, run `epc setup`"]
+
+
+def show(lines: list[str]) -> None:
+    """Prints setup's lines; at a terminal the first line of a style.Marked one takes its mark."""
+    for entry in lines:
+        first, *rest = entry.split("\n")
+        style.say(first, getattr(entry, "kind", None))
+        for part in rest:
+            style.say(part)
 
 
 def main(
@@ -2119,7 +2137,9 @@ def main(
         raise Failure(missing[0])
     if missing:
         rerun = "`epc setup --plan` with the same answers" if args.plan else "`epc setup`"
-        print("\n".join(missing + [f"Then run {rerun}."]))
+        for line in missing:
+            style.say(line, style.NEEDS)
+        style.say(f"Then run {rerun}.")
         return 0
     answers = read_answers("plan" if args.plan else "apply") if args.plan or args.apply else None
     held = layout.find_workspace(cwd)
@@ -2149,14 +2169,14 @@ def main(
             ) from None
         except layout.LayoutError as error:
             raise Failure(str(error)) from None
-        print("\n".join(lines))
+        show(lines)
         return 0
     if args.end:
         raise Failure("--end goes with an adoption, in a workspace; run `epc setup` there")
     state = examine(cwd, answers or Answers())
     if state.kind == LINKED:
-        print(f"found: {cwd}, {LINKED}")
-        print(f"Run `cd {shlex.quote(str(state.primary))} && epc setup`")
+        style.say(f"found: {cwd}, {LINKED}")
+        style.say(f"Run `cd {shlex.quote(str(state.primary))} && epc setup`", style.NEEDS)
         return 0
     repos = read_repos(state, answers or Answers(), host)
     stop_at_issues(state, repos)
@@ -2168,5 +2188,5 @@ def main(
             if args.plan
             else ask(state, repos)
         )
-    print("\n".join(lines))
+    show(lines)
     return 0

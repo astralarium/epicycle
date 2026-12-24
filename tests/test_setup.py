@@ -346,8 +346,9 @@ class SetupTest(FolderTest):
         (ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
         result = run(EPC, "doctor", cwd=ws, env=env, check=False)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("epc doctor: needs git 2.39 or later; found git 2.38.1\n", result.stderr)
-        self.assertRegex(result.stderr, r"epc doctor: [0-9]+ failed\n$")
+        self.assertIn(
+            "epc doctor: failed: needs git 2.39 or later; found git 2.38.1\n", result.stderr
+        )
         result = run(EPC, "guard", "--cwd", ws, "--", "git status", cwd=ws, env=env, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -2216,7 +2217,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         unused = self.ws / ".epicycle" / "v0.8.0"
         unused.mkdir()
         for out in (self.setup(), self.plan()):
-            self.assertRegex(out, r"(?s)\Aepc doctor: .*v0\.8\.0.*\nfound: ")
+            self.assertRegex(
+                out, r"(?s)\A(epc doctor: [^\n]*\n)*?epc doctor: note: [^\n]*v0\.8\.0.*\nfound: "
+            )
             self.assertTrue(unused.is_dir())
         with self.subTest("a notice leaves plain setup nothing to do"):
             self.assertEqual(self.setup().splitlines()[-1], READY)
@@ -2250,7 +2253,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     ) -> None:
         self.host.settings("alice/consumer", reported=["test"], allow_merge_commit=True)
         out = self.setup("--apply", answers={})
-        self.assertRegex(out, r"(?m)^epc doctor: main/consumer: .*`epc doctor --fix`")
+        self.assertRegex(out, r"(?m)^epc doctor: needs user: main/consumer: .*`epc doctor --fix`")
         self.assertEqual(changes(self.host), [])
         with self.subTest("notices leave nothing to do"):
             self.assertEqual(out.splitlines()[-1], READY)
@@ -3248,7 +3251,7 @@ class AdoptTest(AdoptTestCase):
         (self.ws / ".epicycle" / "v0.8.0").mkdir()
         (self.ws / "AGENTS.md").write_text("# Workspace\n")
         result = self.apply({})
-        results = re.findall(r"(?m)^epc doctor: v0\.9\.0 .*ok$", result.stdout)
+        results = re.findall(r"(?m)^epc doctor: ok: v0\.9\.0 ", result.stdout)
         self.assertEqual(len(results), 1, result.stdout)
         self.assertFalse((self.ws / ".epicycle" / "v0.8.0").exists())
         self.assertIn("<!-- epicycle:workspace -->", (self.ws / "AGENTS.md").read_text())

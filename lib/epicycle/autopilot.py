@@ -21,6 +21,7 @@ from . import launcher
 from . import layout
 from . import provider
 from . import steps
+from . import style
 from . import watch
 from . import worktree
 from .git import Failure
@@ -342,7 +343,7 @@ def main(
             pilot.say(f"stopped before the watch began; run `{shlex.join(again)}` again")
         return 0
     except (watch.Failure, items.Failure, provider.HostError) as error:
-        print(f"epc autopilot: {error}", file=err)
+        style.emit(f"epc autopilot: {error}", style.FAILED, err)
         return 1
     finally:
         for number, handler in held.items():
