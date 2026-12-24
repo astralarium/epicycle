@@ -38,6 +38,12 @@ MARK = "<!-- epc-lists -->"
 EPIC = f"/repos/{REPO}/issues/33"
 
 
+def finished(*lines: str) -> list[str]:
+    """The collapsed block of the finished entries."""
+    count = sum(line[:1].isdigit() for line in lines)
+    return [f"<details><summary>Finished: {count}</summary>", "", *lines, "", "</details>"]
+
+
 def git(*args: str, cwd: str | Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
 
@@ -224,8 +230,8 @@ class EpicTest(unittest.TestCase):
                 "",
                 "1. #13",
                 "   - #42",
-                "2. #12",
-                "   - #40",
+                "",
+                *finished("1. #12", "   - #40"),
                 "",
                 "## Open items",
                 "",
@@ -311,7 +317,10 @@ class EpicTest(unittest.TestCase):
         )
         self.host.pull(REPO, 41, "alice", head="feat/a", state="closed", body="- Closes #99")
         self.refresh()
-        self.assertEqual(self.lists()[:4], ["## Features", "", "1. #12", "   - #40"])
+        self.assertEqual(
+            self.lists()[:10],
+            ["## Features", "", "Nothing open.", "", *finished("1. #12", "   - #40")],
+        )
         self.assertNotIn("   - #41", self.lists())
 
     def test_epc_epic_refresh_lists_a_features_pr_under_its_sub_issue_alone_its_epic_line_counting_no_patch(
@@ -338,7 +347,8 @@ class EpicTest(unittest.TestCase):
                 "",
                 "1. #12",
                 "   - #40",
-                "2. #13",
+                "",
+                *finished("1. #13"),
                 "",
                 "## Open items",
                 "",
@@ -406,16 +416,88 @@ class EpicTest(unittest.TestCase):
             self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."]
         )
 
-    def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_ordinal_and_its_prs(
+    def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_place_and_its_prs(
         self,
     ) -> None:
         listed = f"{MARK}\n## Features\n\n1. #12\n2. `refactor/config`\n   - #9\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
-        self.host.pull(REPO, 9, "alice", head="refactor/config", merged=True)
+        self.host.pull(REPO, 9, "alice", head="refactor/config")
         self.refresh()
         self.assertEqual(
             self.lists()[:6],
             ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"],
+        )
+
+    def test_epc_epic_refresh_splits_a_one_list_body_into_open_and_finished_entries_and_a_rerun_changes_nothing(
+        self,
+    ) -> None:
+        listed = (
+            f"{MARK}\n## Features\n\n1. #12\n2. #40\n3. #13\n4. `fix/c`\n   - #41\n"
+            f"5. `fix/d`\n   - #42\n6. #14\n{MARK}"
+        )
+        subs = [
+            self.feature(12, "feat/a", state="closed"),
+            self.feature(13, "feat/b"),
+            self.feature(14, "feat/c", state="closed"),
+        ]
+        self.epic(body=listed, subs=subs)
+        self.host.pull(REPO, 7, "alice", head="feat/a", body="- Closes #12", merged=True)
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33", merged=True)
+        self.host.pull(REPO, 41, "alice", head="fix/c", body="- Epic: #33")
+        self.host.pull(REPO, 42, "alice", head="fix/d", body="- Epic: #33", state="closed")
+        self.refresh()
+        self.assertEqual(
+            self.lists(),
+            [
+                "## Features",
+                "",
+                "1. #13",
+                "2. `fix/c`",
+                "   - #41",
+                "",
+                *finished(
+                    "1. #12",
+                    "   - #7",
+                    "2. `fix/b`",
+                    "   - #40",
+                    "3. `fix/d`",
+                    "   - #42",
+                    "4. #14",
+                ),
+                "",
+                "## Open items",
+                "",
+                "Nothing open.",
+            ],
+        )
+        self.assertIn("already current", self.refresh())
+
+    def test_a_newly_finished_entry_goes_to_the_end_of_the_finished_ones_and_an_open_patch_keeps_its_place(
+        self,
+    ) -> None:
+        block = "\n".join(finished("1. #14"))
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. `fix/b`\n   - #40\n3. #13\n\n{block}\n{MARK}"
+        subs = [
+            self.feature(12, "feat/a", state="closed"),
+            self.feature(13, "feat/b"),
+            self.feature(14, "feat/c", state="closed"),
+        ]
+        self.epic(body=listed, subs=subs)
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33")
+        self.refresh()
+        self.assertEqual(
+            self.lists()[:14],
+            [
+                "## Features",
+                "",
+                "1. `fix/b`",
+                "   - #40",
+                "2. #13",
+                "",
+                *finished("1. #14", "2. #12"),
+                "",
+                "## Open items",
+            ],
         )
 
     def test_epc_epic_refresh_lists_an_open_patchs_pr_naming_the_epic(self) -> None:
@@ -578,7 +660,7 @@ class EpicTest(unittest.TestCase):
     def patch_pulls(self) -> None:
         self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33")
 
-    def test_a_patch_listed_in_the_branch_form_stays_one_entry_with_its_ordinal(
+    def test_a_patch_listed_in_the_branch_form_stays_one_entry_in_its_place(
         self,
     ) -> None:
         listed = f"{MARK}\n## Features\n\n1. #12\n5. `fix/b`\n   - #40\n{MARK}"
@@ -592,15 +674,15 @@ class EpicTest(unittest.TestCase):
                 "## Features",
                 "",
                 "1. #12",
-                "2. `fix/a`",
-                "   - #39",
-                "3. `fix/b`",
+                "2. `fix/b`",
                 "   - #40",
+                "3. `fix/a`",
+                "   - #39",
                 "",
             ],
         )
 
-    def test_a_patch_in_the_bare_form_converts_to_the_branch_form_keeping_its_ordinal(self) -> None:
+    def test_a_patch_in_the_bare_form_converts_to_the_branch_form_keeping_its_place(self) -> None:
         listed = f"{MARK}\n## Features\n\n1. #12\n7. #40\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a")])
         self.patch_pulls()
@@ -640,26 +722,6 @@ class EpicTest(unittest.TestCase):
             "owner/repo#40 left out of owner/repo#33: listed under its feature issue", out
         )
 
-    def test_a_branch_entry_whose_nested_pr_merged_stays(self) -> None:
-        listed = f"{MARK}\n## Features\n\n1. `fix/b`\n   - #40\n2. #12\n{MARK}"
-        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
-        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33", merged=True)
-        self.refresh()
-        self.assertEqual(
-            self.lists(),
-            [
-                "## Features",
-                "",
-                "1. `fix/b`",
-                "   - #40",
-                "2. #12",
-                "",
-                "## Open items",
-                "",
-                "Nothing open.",
-            ],
-        )
-
     def test_a_public_epic_leaves_a_private_repos_patch_out_of_the_branch_form(self) -> None:
         self.host.repo(LIB, private=True)
         self.epic(subs=[self.feature(12, "feat/a")])
@@ -689,26 +751,6 @@ class EpicTest(unittest.TestCase):
                 f"owner/lib#{number} left out of owner/repo#33: an issue or PR of a private repo in a public issue",
                 out,
             )
-
-    def test_a_listed_patch_keeps_its_ordinal_once_merged(self) -> None:
-        listed = f"{MARK}\n## Features\n\n1. #40\n2. #12\n{MARK}"
-        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
-        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33", merged=True)
-        self.refresh()
-        self.assertEqual(
-            self.lists(),
-            [
-                "## Features",
-                "",
-                "1. `fix/b`",
-                "   - #40",
-                "2. #12",
-                "",
-                "## Open items",
-                "",
-                "Nothing open.",
-            ],
-        )
 
     def test_a_listed_pr_whose_body_names_no_epic_line_of_it_is_dropped_with_a_note(self) -> None:
         listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n{MARK}"
@@ -811,7 +853,7 @@ class EpicTest(unittest.TestCase):
         listed = f"{MARK}\n## Features\n\n1. `a`\n   - #9\n1. `b`\n   - #10\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a")])
         for number in (9, 10):
-            self.host.pull(REPO, number, "alice", head=f"x{number}", merged=True)
+            self.host.pull(REPO, number, "alice", head=f"x{number}")
         self.refresh()
         self.assertEqual(self.lists()[2:7], ["1. `a`", "   - #9", "2. `b`", "   - #10", "3. #12"])
 
@@ -862,6 +904,17 @@ class EpicTest(unittest.TestCase):
         )
         self.refresh()
         self.assertEqual(self.lists()[2:5], ["1. #12", "   - #8", "   - gone/repo#4"])
+
+    def test_a_finished_entry_whose_pr_the_host_has_gone_stays_finished(self) -> None:
+        block = "\n".join(finished("1. `fix/z`", "   - gone/repo#4"))
+        self.epic(
+            body=f"{MARK}\n## Features\n\n1. #12\n\n{block}\n{MARK}",
+            subs=[self.feature(12, "feat/a")],
+        )
+        self.refresh()
+        self.assertEqual(
+            self.lists()[2:10], ["1. #12", "", *finished("1. `fix/z`", "   - gone/repo#4")]
+        )
 
     def test_an_entry_whose_issue_left_the_sub_issues_is_dropped_with_a_note(self) -> None:
         self.epic(
@@ -1011,7 +1064,7 @@ class EpicTest(unittest.TestCase):
         )
         out = self.refresh()
         self.assertEqual(
-            self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."]
+            self.lists()[:9], ["## Features", "", "Nothing open.", "", *finished("1. #12")]
         )
         self.assertIn("owner/repo#33 closed: its features merged\n", out)
 
@@ -1028,9 +1081,10 @@ class EpicTest(unittest.TestCase):
             [
                 "## Features",
                 "",
-                "1. #12",
-                "2. `fix/b`",
+                "1. `fix/b`",
                 "   - #41",
+                "",
+                *finished("1. #12"),
                 "",
                 "## Open items",
                 "",
