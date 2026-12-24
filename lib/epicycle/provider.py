@@ -156,7 +156,8 @@ class Settings:
 @dataclass(frozen=True)
 class Change:
     line: str  # the change as epc doctor --fix prints it
-    fields: dict[str, bool]  # the repo fields it sets by a PATCH of the repo; empty for the others
+    # The repo fields it sets by a PATCH of the repo; empty for the others.
+    fields: dict[str, bool | str]
     ruleset: dict[
         str, Any
     ]  # the ruleset it creates, or merges into the existing one; empty for the others
@@ -389,19 +390,35 @@ class GitHub:
             "is a fork with issues off; turn on Issues in Settings > General > Features",
         ),
     )
+    SQUASH_DEFAULT = (
+        "set the default squash merge message to Pull request title and description in "
+        + PULL_REQUESTS
+    )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
         (
             "allow_merge_commit",
-            True,
+            False,
             "merge commits",
-            f"refuses merge commits; allow them in {PULL_REQUESTS}",
+            f"allows merge commits; turn them off in {PULL_REQUESTS}",
         ),
         (
             "allow_squash_merge",
-            False,
+            True,
             "squash merging",
-            f"allows squash merging; turn it off in {PULL_REQUESTS}",
+            f"refuses squash merging; allow it in {PULL_REQUESTS}",
+        ),
+        (
+            "squash_merge_commit_title",
+            "PR_TITLE",
+            "squash commit title",
+            f"takes a squash commit's title from elsewhere than the PR's title; {SQUASH_DEFAULT}",
+        ),
+        (
+            "squash_merge_commit_message",
+            "PR_BODY",
+            "squash commit message",
+            f"takes a squash commit's message from elsewhere than the PR's description; {SQUASH_DEFAULT}",
         ),
         (
             "allow_rebase_merge",
@@ -623,19 +640,28 @@ class GitHub:
         return merged
 
     def repo_fields(
-        self, repo: str, data: dict[str, Any], expected: tuple[tuple[str, bool, str, str], ...]
+        self,
+        repo: str,
+        data: dict[str, Any],
+        expected: tuple[tuple[str, bool | str, str, str], ...],
     ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
         for setting, value, name, line in expected:
-            if not isinstance(data.get(setting), bool):
+            if not isinstance(data.get(setting), type(value)):
                 unread.append((name, self.ADMIN_READ))
-            elif data[setting] is not value:
+            elif data[setting] != value:
                 differs.append(f"{repo} {line}")
-                changes.append(
-                    Change(f"{repo}: turn {name} {'on' if value else 'off'}", {setting: value}, {})
-                )
+                fields = {setting: value}
+                if setting == "squash_merge_commit_message":
+                    # The host takes a squash commit's message only along with its title.
+                    fields["squash_merge_commit_title"] = "PR_TITLE"
+                if isinstance(value, bool):
+                    change = f"turn {name} {'on' if value else 'off'}"
+                else:
+                    change = f"set the {name} to {value}"
+                changes.append(Change(f"{repo}: {change}", fields, {}))
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:

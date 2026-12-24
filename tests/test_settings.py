@@ -32,6 +32,9 @@ REPO = "owner/consumer"
 SHA = "f" * 40
 PULL_REQUESTS = "Settings > General > Pull Requests"
 RULESETS = "Settings > Rules > Rulesets"
+SQUASH_DEFAULT = (
+    f"set the default squash merge message to Pull request title and description in {PULL_REQUESTS}"
+)
 WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
 APPROVING_ACTIONS = (
     f"{REPO}'s Actions approve pull requests; turn off Allow GitHub Actions to create and approve "
@@ -70,14 +73,9 @@ class HostCase(KitTest):
 
 
 def differing(host: HostStub, **fields: Any) -> None:
-    host.settings(
-        REPO,
-        reported=["test"],
-        allow_squash_merge=True,
-        allow_auto_merge=True,
-        protection=False,
-        **fields,
-    )
+    fields.setdefault("allow_merge_commit", True)
+    fields.setdefault("allow_auto_merge", True)
+    host.settings(REPO, reported=["test"], protection=False, **fields)
     host.check_run(REPO, SHA, "lint")
 
 
@@ -107,8 +105,10 @@ class SettingsTest(HostCase):
         self.host.settings(
             REPO,
             reported=["test"],
-            allow_merge_commit=False,
-            allow_squash_merge=True,
+            allow_merge_commit=True,
+            allow_squash_merge=False,
+            squash_merge_commit_title="COMMIT_OR_PR_TITLE",
+            squash_merge_commit_message="COMMIT_MESSAGES",
             allow_rebase_merge=True,
             allow_auto_merge=True,
             delete_branch_on_merge=False,
@@ -122,8 +122,12 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO} refuses merge commits; allow them in {PULL_REQUESTS}",
-                f"epc doctor: main/consumer: {REPO} allows squash merging; turn it off in {PULL_REQUESTS}",
+                f"epc doctor: main/consumer: {REPO} allows merge commits; turn them off in {PULL_REQUESTS}",
+                f"epc doctor: main/consumer: {REPO} refuses squash merging; allow it in {PULL_REQUESTS}",
+                f"epc doctor: main/consumer: {REPO} takes a squash commit's title from elsewhere than the PR's title; "
+                f"{SQUASH_DEFAULT}",
+                f"epc doctor: main/consumer: {REPO} takes a squash commit's message from elsewhere than the PR's "
+                f"description; {SQUASH_DEFAULT}",
                 f"epc doctor: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
                 f"epc doctor: main/consumer: {REPO} allows auto-merge; turn it off in {PULL_REQUESTS}",
                 f"epc doctor: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
@@ -164,6 +168,8 @@ class SettingsTest(HostCase):
             reported=["test"],
             allow_merge_commit=None,
             allow_squash_merge=None,
+            squash_merge_commit_title=None,
+            squash_merge_commit_message=None,
             allow_rebase_merge=None,
             allow_auto_merge=None,
             delete_branch_on_merge=None,
@@ -175,7 +181,8 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: main/consumer: {REPO}'s settings unread: merge commits, squash merging, rebase merging, "
+                f"epc doctor: main/consumer: {REPO}'s settings unread: merge commits, squash merging, "
+                "squash commit title, squash commit message, rebase merging, "
                 "auto-merge, head branch deletion, pull request required, force pushes blocked, deletion restricted, "
                 "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
                 f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"
@@ -659,14 +666,14 @@ class FixLines:
     BRANCH_RULES = f"{REPO}'s main: create a ruleset requiring {GIVES}"
     CHECKS = f"{REPO}'s main: create a ruleset requiring the checks lint, test"
     CHANGES = [
-        f"{REPO}: turn squash merging off",
+        f"{REPO}: turn merge commits off",
         f"{REPO}: turn auto-merge off",
         BRANCH_RULES,
         CHECKS,
     ]
     ASK = "epc doctor: Apply these changes? [y/N] "
     APPLIED = [
-        f"epc doctor: applied: {REPO}: turn squash merging off",
+        f"epc doctor: applied: {REPO}: turn merge commits off",
         f"epc doctor: applied: {REPO}: turn auto-merge off",
         f"epc doctor: applied: {BRANCH_RULES}: ruleset 2",
         f"epc doctor: applied: {CHECKS}: ruleset 3",
@@ -721,7 +728,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(run.stderr, "")
         writes = self.host.writes
         self.assertEqual(
-            writes[0], (f"/repos/{REPO}", {"allow_squash_merge": False, "allow_auto_merge": False})
+            writes[0], (f"/repos/{REPO}", {"allow_merge_commit": False, "allow_auto_merge": False})
         )
         self.assertEqual(
             [
@@ -786,7 +793,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertTrue(self.link.is_symlink())
         self.assertNotIn(self.ASK, run.stdout)
         self.assertNotIn("applied", run.stdout)
-        self.assertIn(f"{REPO} allows squash merging", run.stdout)
+        self.assertIn(f"{REPO} allows merge commits", run.stdout)
         self.assertEqual(self.host.writes, [])
 
     def unlink(self) -> None:
@@ -940,10 +947,37 @@ class DoctorFixTest(FixLines, HostCase):
             run.stderr.splitlines(),
             [
                 f"epc doctor: failed: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
-                for name in ("squash merging", "auto-merge")
+                for name in ("merge commits", "auto-merge")
             ],
         )
         self.assertLessEqual(set(self.APPLIED[2:]), set(run.stdout.splitlines()))
+
+    def test_epc_doctor_fix_sets_the_merge_settings_to_squash_merging_alone_with_the_prs_title_and_description(
+        self,
+    ) -> None:
+        self.host.settings(
+            REPO,
+            reported=["test"],
+            allow_merge_commit=True,
+            allow_squash_merge=False,
+            squash_merge_commit_message="COMMIT_MESSAGES",
+        )
+        self.fix(answer="y\n")
+        self.assertEqual(
+            self.host.writes,
+            [
+                (
+                    f"/repos/{REPO}",
+                    {
+                        "allow_merge_commit": False,
+                        "allow_squash_merge": True,
+                        "squash_merge_commit_title": "PR_TITLE",
+                        "squash_merge_commit_message": "PR_BODY",
+                    },
+                )
+            ],
+        )
+        self.assertEqual([line for line in self.report() if REPO in line], [])
 
     def test_epc_doctor_fix_prints_the_actions_approval_change_among_its_changes_turns_it_off_in_one_write_holding_the_default_workflow_permissions_it_read_and_doctor_then_names_nothing(
         self,
@@ -951,7 +985,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.settings(
             REPO,
             reported=["test"],
-            allow_squash_merge=True,
+            allow_merge_commit=True,
             actions_approve=True,
             workflow_permissions="write",
         )
@@ -959,10 +993,10 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(
             run.stdout.splitlines(),
             [
-                f"epc doctor: {REPO}: turn squash merging off",
+                f"epc doctor: {REPO}: turn merge commits off",
                 f"epc doctor: {REPO}: turn Actions approvals off",
                 f"{self.ASK}y",
-                f"epc doctor: applied: {REPO}: turn squash merging off",
+                f"epc doctor: applied: {REPO}: turn merge commits off",
                 f"epc doctor: applied: {REPO}: turn Actions approvals off",
                 *self.report(),
             ],

@@ -613,27 +613,27 @@ def edit(
 
 
 # The PR body sections an agent writes, in order; epc writes Needs attention.
-WRITTEN = ("Delivers", "Verification", body.DECISIONS)
+WRITTEN = ("Delivers", body.DECISIONS)
 
 
 class Sections:
     """The sections of a PR body in the file at path:
-    Delivers and Verification, and named Decisions, after any further `- Closes #<n>` lines.
+    Delivers and named Decisions, after any further `- Closes #<n>` lines.
     Refuses a section epc writes, an unknown or repeated section, other text ahead of them
     and a Decision with no name or a repeated name."""
 
     def __init__(self, path: str | Path) -> None:
         flag = f"--file {path}"
         lines = body.trimmed(
-            body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Verification"))[0]
+            body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Decisions"))[0]
         )
         outside = body.unfenced(lines)
         starts = [index for index in outside if body.HEADING.match(lines[index])]
         ahead = [line.strip() for line in lines[: starts[0] if starts else 0] if line.strip()]
         if not starts or not all(map(fields.closes_in, ahead)):
             raise Failure(
-                f"{flag} holds text ahead of its first section; put the text under ## Delivers or "
-                "## Verification, or write `- Closes #<n>`"
+                f"{flag} holds text ahead of its first section; put the text under ## Delivers, "
+                "or write `- Closes #<n>`"
             )
         self.closes = ahead
         self.sections = {}
@@ -679,16 +679,15 @@ class Sections:
             text = with_closes(text, self.closes)
         if draft and body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
-        for name in WRITTEN[:2]:
-            if name in self.sections:
-                text = body.with_section(text, name, self.sections[name])
+        if "Delivers" in self.sections:
+            text = body.with_section(text, "Delivers", self.sections["Delivers"])
         for name, held in self.decisions.items():
             text = body.put_decision(text, name, held, topic)
         return text
 
     def names(self) -> list[str]:
         return [
-            *(name for name in WRITTEN[:2] if name in self.sections),
+            *(["Delivers"] if "Delivers" in self.sections else []),
             *(f"Decision {name}" for name in self.decisions),
             *(line.lstrip("- ") for line in self.closes),
         ]

@@ -1137,11 +1137,8 @@ class BaseLineTest(unittest.TestCase):
         self.assertEqual(tracking.with_base(text, "- Base: `main`"), f"- Base: `main`\n\n{text}")
 
 
-PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
-PATCH_BODY = (
-    "## Needs attention\n\n- Nothing: agents are working\n\n## Delivers\n\n- The fix.\n\n## Verification\n\n"
-    "- `./check`: passes"
-)
+PATCH_SECTIONS = "## Delivers\n\n- The fix.\n"
+PATCH_BODY = "## Needs attention\n\n- Nothing: agents are working\n\n## Delivers\n\n- The fix."
 
 
 class FeaturePullTest(HostCase):

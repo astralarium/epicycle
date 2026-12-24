@@ -34,7 +34,7 @@ COMMIT = "0123456789ab"
 LINES = f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: Planned"
 SECTIONS = "## repo#12.1 First\n\nThe first.\n\n## repo#12.2 Second\n\nThe second.\n"
 BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
-PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
+PATCH_SECTIONS = "## Delivers\n\n- The fix.\n"
 PATCH_FIX = (
     "where a feature holds repo#0.1, run `epc plan add <epic> --pr <pr>`; else run "
     "`epc task start repo#0.1 <branch>`, or `epc plan add <epic> <file>`"
@@ -1232,7 +1232,7 @@ class PatchFeatureTest(TaskStartCase):
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 
-    def test_epc_task_finish_of_a_patchs_task_with_file_and_epic_opens_its_pr_holding_the_epic_line_delivers_and_verification(
+    def test_epc_task_finish_of_a_patchs_task_with_file_and_epic_opens_its_pr_holding_the_epic_line_and_delivers(
         self,
     ) -> None:
         path = self.section(
@@ -1248,7 +1248,7 @@ class PatchFeatureTest(TaskStartCase):
         self.assertEqual(
             pull["body"],
             "- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working\n\n"
-            "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+            "## Delivers\n\n- The fix.\n\n"
             "## Decisions\n\n- **Scope.** The parser alone.",
         )
 

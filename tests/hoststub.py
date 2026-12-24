@@ -1195,8 +1195,10 @@ sys.exit(answer["status"])
         answer = self.answers[f"/repos/{repo}"]
         answer.update(
             default_branch=branch,
-            allow_merge_commit=True,
-            allow_squash_merge=False,
+            allow_merge_commit=False,
+            allow_squash_merge=True,
+            squash_merge_commit_title="PR_TITLE",
+            squash_merge_commit_message="PR_BODY",
             allow_rebase_merge=False,
             allow_auto_merge=False,
             delete_branch_on_merge=True,

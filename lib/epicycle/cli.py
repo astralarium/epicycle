@@ -183,6 +183,9 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 A ready PR has no Needs attention: ready removes the section with all text in it.
 Ready refuses
+in a repo holding epicycle.json, a title with ` (#<n>)` and description
+that fail the commit-message check,
+there, a title without `!` where a commit of the feature is breaking,
 a base besides the default without an open PR,
 a failed check,
 a recorded base that is stale, which epc sync sets again,

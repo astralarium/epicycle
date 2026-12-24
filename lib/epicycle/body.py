@@ -27,7 +27,7 @@ EMPTY_NEEDS = "- Nothing: agents are working"
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions")
+PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Decisions")
 EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_LIST, EMPTY_AGAIN))))
 
 

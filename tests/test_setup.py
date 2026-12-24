@@ -131,8 +131,10 @@ def url_answers(url: str, adopt: bool | Json = False, name: str = "app") -> Json
 
 
 ADMIN_READ = {
-    "allow_merge_commit": True,
-    "allow_squash_merge": False,
+    "allow_merge_commit": False,
+    "allow_squash_merge": True,
+    "squash_merge_commit_title": "PR_TITLE",
+    "squash_merge_commit_message": "PR_BODY",
     "allow_rebase_merge": False,
     "allow_auto_merge": False,
     "delete_branch_on_merge": True,
@@ -2216,7 +2218,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_apply_applies_no_repository_setting_and_prints_doctors_line_naming_the_users_command(
         self,
     ) -> None:
-        self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
+        self.host.settings("alice/consumer", reported=["test"], allow_merge_commit=True)
         out = self.setup("--apply", answers={})
         self.assertRegex(out, r"(?m)^epc doctor: main/consumer: .*`epc doctor --fix`")
         self.assertEqual(changes(self.host), [])

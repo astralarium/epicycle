@@ -16,9 +16,11 @@ from typing import TextIO
 
 from . import body
 from . import check
+from . import commit_message
 from . import config
 from . import epic
 from . import fields
+from . import harness
 from . import items
 from . import layout
 from . import membership
@@ -1237,6 +1239,11 @@ def finished_task(
     )
 
 
+def trailer_tasks(trailers: str) -> list[str]:
+    """The tasks among a commit's Task: trailer values, joined by commas."""
+    return [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+
+
 def unreviewed(
     ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
@@ -1260,7 +1267,7 @@ def unreviewed(
     for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
         commits, _, trailers = entry.partition("\x00")
         commit, *parents = commits.split()
-        named = [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+        named = trailer_tasks(trailers)
         if len(parents) == 2:
             if base is None or not worktree.is_ancestor(primary, parents[1], base):
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
@@ -1306,6 +1313,86 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
 
 
+def breaking_commits(
+    session: provider.Session, ws: layout.Workspace, pull: provider.Details, primary: Path
+) -> list[str]:
+    """Each breaking commit of pull's head past its base whose Task: trailer names a task
+    of pull's feature issue, or a patch's task, as its short hash and header."""
+    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        return []
+    log = git(
+        "log",
+        "--no-merges",
+        "--no-show-signature",
+        "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%B%x00",
+        f"{worktree.base_of(primary, pull.repo, pull.base)[1]}..{pull.sha}",
+        cwd=primary,
+    ).split("\0")
+    found = []
+    for commit, trailers, message in zip(log[0::3], log[1::3], log[2::3]):
+        lines = commit_message.message_lines(message, committed=True)
+        header = lines[0] if lines else ""
+        if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
+            found.append((trailer_tasks(trailers), f"{short(commit.strip())} `{header}`"))
+    if not found:
+        return []
+    feature = items.feature_of(session, pull)
+    own = (repo_of(ws, feature.repo), feature.number) if feature else (repo_of(ws, pull.repo), 0)
+    return [
+        named
+        for tasks_named, named in found
+        if any((task.partition("#")[0], layout.task_issue(task)) == own for task in tasks_named)
+    ]
+
+
+def marked(title: str) -> str:
+    """title with `!` ahead of its colon, quoted for a shell, a Draft: prefix kept;
+    <title> for a title outside the commit header's form."""
+    rest = title.removeprefix(provider.DRAFT_PREFIX)
+    found = commit_message.LOOSE_HEADER.fullmatch(rest)
+    if not found:
+        return "<title>"
+    at = found.start("summary") - len(": ")
+    return shlex.quote(f"{title[: len(title) - len(rest)]}{rest[:at]}!{rest[at:]}")
+
+
+def message_gates(
+    session: provider.Session,
+    ws: layout.Workspace,
+    pull: provider.Details,
+    primary: Path,
+    item: str,
+) -> list[str]:
+    """Why the squash commit of pull, its title with ` (#<n>)` and its description
+    without Needs attention, fails the commit-message check,
+    or its title lacks the `!` of a breaking commit; each names the edit.
+    None for an unmanaged repo, whose titles are its own."""
+    if harness.unmanaged(primary):
+        return []
+    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
+    message = f"{header}\n\n{body.with_section(pull.body, body.NEEDS_ATTENTION, [])}"
+    errors = commit_message.check(message)
+    lines = commit_message.message_lines(message)
+    described = commit_message.breaking_change(lines)[1] + commit_message.task_trailers(lines)
+    edit = f"run `gh pr edit {pull.number} -R {pull.repo} --title"
+    title = f"{edit} <title>`"
+    out = []
+    if titled := [error for error in errors if error not in described]:
+        out.append(f"the squash commit's title `{header}`: {', '.join(titled)}: {title}")
+    if described := [error for error in errors if error in described]:
+        out.append(
+            f"the squash commit's message: {', '.join(described)}: "
+            f"run `epc pr body {item} --file <sections>`"
+        )
+    # A header that fails the strict form holds its `!` all the same.
+    held = commit_message.LOOSE_HEADER.fullmatch(header)
+    if not (held and held["breaking"]) and (found := breaking_commits(session, ws, pull, primary)):
+        out.append(
+            f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
+        )
+    return out
+
+
 def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
     """Whether checked is head or a commit holding its files; False where git lacks checked."""
     if not checked:
@@ -1322,7 +1409,9 @@ def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
 def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Path) -> list[str]:
     """The unmet gates of epc pr ready on pull, each naming its fix.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate); check.pr passed on the head's files;
+    marked blocks as the kit holds them (block_gate);
+    the PR's title and description as a commit message (message_gates);
+    check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed."""
     root = layout.find_workspace(Path(cwd))
@@ -1334,7 +1423,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(ws, primary, pull)
+    held = block_gate(ws, primary, pull) + message_gates(session, ws, pull, primary, item)
     checked = branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_ref(primary, f"{pull.sha}^{{commit}}")

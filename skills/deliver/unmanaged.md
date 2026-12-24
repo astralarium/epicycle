@@ -1,7 +1,7 @@
 # Unmanaged repos
 
 An unmanaged repo's default branch holds no `epicycle.json`.
-Its PR template's content goes under Delivers and Verification.
+Its PR template's content goes under Delivers.
 
 ## The conventions note
 

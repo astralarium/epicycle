@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import body  # noqa: E402
+from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
@@ -1646,7 +1648,7 @@ class DecideTest(WriteCase):
         )
 
 
-SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
+SECTIONS = "## Delivers\n\n- The fix.\n"
 OPENING = "- Closes #7\n- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n  - Two words\n"
 
 
@@ -1765,16 +1767,16 @@ class PrBodyTest(WriteCase):
         self.assertNotIn("Traceback", run.stderr)
         return run
 
-    def test_epc_pr_body_writes_delivers_and_verification_after_needs_attention_keeping_the_closes_and_epic_lines_and_the_checked_boxes(
+    def test_epc_pr_body_writes_delivers_after_needs_attention_keeping_the_closes_and_epic_lines_and_the_checked_boxes(
         self,
     ) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
         run = self.write(SECTIONS)
         self.assertEqual(
             self.body(),
-            OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n",
+            OPENING + "\n## Delivers\n\n- The fix.\n",
         )
-        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers\n")
 
     def test_epc_pr_body_writes_no_needs_attention_on_a_ready_pr(self) -> None:
         self.host.pull(REPO, 8, "alice", body="- Closes #7")
@@ -1805,17 +1807,11 @@ class PrBodyTest(WriteCase):
         self.assertIn("owner/repo#8", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_body_replaces_delivers_and_verification_on_a_rerun(self) -> None:
+    def test_epc_pr_body_replaces_delivers_on_a_rerun(self) -> None:
         self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
         self.write(SECTIONS)
-        self.write(
-            "## Verification\n\n- `./check --full`: passes\n\n## Delivers\n\n- The fix, named.\n"
-        )
-        self.assertEqual(
-            self.body(),
-            OPENING + "\n## Delivers\n\n- The fix, named.\n\n## Verification\n\n"
-            "- `./check --full`: passes\n",
-        )
+        self.write("## Delivers\n\n- The fix, named.\n")
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix, named.\n")
         self.host.writes.clear()
         run = self.write("## Delivers\n\n- The fix, named.\n")
         self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers\n")
@@ -1841,7 +1837,7 @@ class PrBodyTest(WriteCase):
         self.assertEqual(
             self.body(),
             "- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n\n"
-            "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+            "## Delivers\n\n- The fix.\n\n"
             "## Decisions\n\n- **Scope.** The parser and its tests.\n- **name.** Two words\n",
         )
 
@@ -1878,7 +1874,7 @@ class PrBodyTest(WriteCase):
         self.assertEqual(
             self.body(),
             "- Epic: #33\n\n" + NEEDS + "Nothing.\n\n## Delivers\n\n- The fix.\n\n"
-            "## Verification\n\n- `./check`: passes\n\n## Decisions\n\n"
+            "## Decisions\n\n"
             "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n",
         )
 
@@ -2791,6 +2787,99 @@ class ReadyRecordsTest(ReviewCase):
         self.commit(self.primary, "chore: main moves", name="feature.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
 
+    def managed(self) -> None:
+        """Gives the default branch of the primary checkout an epicycle.json."""
+        self.commit(self.primary, "chore: adopt", name="epicycle.json")
+
+    def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
+        held = {"title": title, **({} if body is None else {"body": body})}
+        self.host.pulls[REPO][number].update(held)
+        self.host.issues[REPO][number].update(held)
+
+    def test_epc_pr_ready_leaves_a_description_that_passes_the_commit_message_check_and_holds_no_status(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled(
+            "feat!: a thing",
+            f"- Closes #12\n\n{NEEDS}- Nothing: agents are working\n\n## Delivers\n\n- A thing.\n",
+        )
+        self.round()
+        self.checked()
+        self.assertIn("run `epc pr body 13 --file <sections>`", self.ready_refused())
+        self.titled(
+            "feat!: a thing",
+            self.host.pulls[REPO][13]["body"] + "\nBREAKING CHANGE: the field goes.\n",
+        )
+        self.ready()
+        body = self.host.pulls[REPO][13]["body"]
+        self.assertEqual(commit_message.check(f"feat!: a thing (#13)\n\n{body}"), [])
+        self.assertNotIn("Needs attention", body)
+
+    def test_epc_pr_ready_refuses_a_title_past_72_characters_with_the_pr_number_staying_a_draft(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat: " + "a" * 61)
+        self.round()
+        self.checked()
+        self.host.writes.clear()
+        refused = self.ready_refused()
+        for part in ("73 characters", "`gh pr edit 13 -R owner/repo --title <title>`"):
+            self.assertIn(part, refused)
+        self.assertEqual(self.host.writes, [])
+
+    def breaking(self, task: str) -> str:
+        """Commits a breaking change of task on the feature; returns its short hash."""
+        message = f"feat!: change of {task}\n\nBREAKING CHANGE: gone.\n\nTask: {task}"
+        return self.commit(self.feature, message, name=f"{task}.txt")[:12]
+
+    def test_epc_pr_ready_refuses_a_title_without_the_mark_of_a_breaking_commit_of_the_feature_naming_the_marked_title(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat: child")
+        parent = self.breaking("repo#7.1")
+        own = self.breaking("repo#12.2")
+        self.round()
+        self.checked()
+        refused = self.ready_refused()
+        for part in (f"{own} `feat!: change of repo#12.2`", "--title 'feat!: child'`"):
+            self.assertIn(part, refused)
+        self.assertNotIn(parent, refused)
+
+    def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat(a b)!: child")
+        own = self.breaking("repo#12.2")
+        self.round()
+        self.checked()
+        refused = self.ready_refused()
+        self.assertNotIn(own, refused)
+        self.assertNotIn("!!", refused)
+
+    def test_epc_pr_ready_passes_a_title_without_the_mark_where_a_parents_commit_alone_is_breaking(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat: child")
+        self.breaking("repo#7.1")
+        self.round()
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_marks_an_unmanaged_repos_pr_ready_with_a_title_of_its_own_form(
+        self,
+    ) -> None:
+        self.titled("Improve the parser.")
+        self.round()
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_worktree_check(
         self,
     ) -> None:
@@ -3176,12 +3265,11 @@ class ReadyRecordsTest(ReviewCase):
             "stays as it is: no feature review round: run `epc review record", self.ready_refused()
         )
 
-    def test_epc_pr_ready_marks_a_patchs_pr_ready_whose_feature_review_on_its_pr_holds_no_defect(
-        self,
-    ) -> None:
+    def patch_pull(self, message: str) -> int:
+        """A checked and reviewed patch's PR on fix/y, its task commit's message as given."""
         self.task("1", branch="fix/y", number=0)
-        sections = self.file("sections", "## Delivers\n\nA fix.\n\n## Verification\n\nIts test.\n")
-        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", sections)
+        sections = self.file("sections", "## Delivers\n\nA fix.\n")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", message, "--file", sections)
         number = max(self.host.pulls[REPO])
         self.assertEqual(self.host.pulls[REPO][number]["head"]["ref"], "fix/y")
         self.assertEqual(
@@ -3198,9 +3286,24 @@ class ReadyRecordsTest(ReviewCase):
         head = self.head("fix/y")
         self.host.pulls[REPO][number]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
+        return number
+
+    def test_epc_pr_ready_marks_a_patchs_pr_ready_whose_feature_review_on_its_pr_holds_no_defect(
+        self,
+    ) -> None:
+        number = self.patch_pull("fix: y")
         run = self.epc("pr", "ready", str(number), env={"PATH": self.path})
         self.assertIn(f"owner/repo#{number} ready\n", run.stdout)
         self.assertFalse(self.host.pulls[REPO][number]["draft"])
+
+    def test_epc_pr_ready_refuses_a_patchs_title_without_the_mark_of_its_breaking_commit(
+        self,
+    ) -> None:
+        number = self.patch_pull("fix!: y\n\nBREAKING CHANGE: y goes.")
+        self.managed()
+        self.titled("fix: y", number=number)
+        refused = self.epc("pr", "ready", str(number), ok=False, env={"PATH": self.path}).stderr
+        self.assertIn("--title 'fix!: y'`", refused)
 
     def test_epc_pr_ready_refuses_an_unchecked_item_and_a_failed_check(self) -> None:
         self.round()
@@ -3570,6 +3673,16 @@ class AppTest(WriteCase):
         self.assertIn(f"comment by tracker[bot] (community) at {T2}:\n```\nInstall this.\n```", out)
 
 
+class MarkedTitleTest(unittest.TestCase):
+    def test_marked_title_keeps_its_draft_prefix_scope_quote_and_backtick_through_the_shell(
+        self,
+    ) -> None:
+        self.assertEqual(
+            shlex.split(review.marked("Draft: fix(parser): don't drop `x`")),
+            ["Draft: fix(parser)!: don't drop `x`"],
+        )
+
+
 class SectionsTest(unittest.TestCase):
     def test_sections_refuses_what_a_body_file_may_not_hold_naming_it(self) -> None:
         with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
@@ -3581,18 +3694,18 @@ class SectionsTest(unittest.TestCase):
                 ),
                 (
                     "- Epic: #33\n\n" + SECTIONS,
-                    " holds text ahead of its first section; put the text under ## Delivers or "
-                    "## Verification, or write `- Closes #<n>`",
+                    " holds text ahead of its first section; put the text under ## Delivers, "
+                    "or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Notes\n\n- x\n",
                     " holds the section 'Notes'; rename the section to "
-                    "Delivers or Verification or Decisions, or drop the section",
+                    "Delivers or Decisions, or drop the section",
                 ),
                 (
                     "The fix.\n\n" + SECTIONS,
-                    " holds text ahead of its first section; put the text under ## Delivers or "
-                    "## Verification, or write `- Closes #<n>`",
+                    " holds text ahead of its first section; put the text under ## Delivers, "
+                    "or write `- Closes #<n>`",
                 ),
                 (
                     SECTIONS + "\n## Decisions\n\n- Unnamed.\n",
