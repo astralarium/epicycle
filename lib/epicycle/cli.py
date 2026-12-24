@@ -225,13 +225,13 @@ BODY = """Write the PR's sections: Decisions by name as decide does, keeping the
 `- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
-A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
-A task's record moves to a further comment where it would pass the host's limit.
-Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task.
+A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
+Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
+and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
 --round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
 A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
---check records a task's round of a tool's check on its head, holding no finding;
+--check records a task's round of a tool's check on --commit, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.
 A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
 and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
@@ -812,6 +812,14 @@ def parser() -> Root:
             type=lambda path, size=size: (size, path),
             help=f"a file with the {size}-size reviewer's output",
         )
+    command.argument(
+        "--commit",
+        dest="commits",
+        action="append",
+        default=[],
+        metavar="<sha>",
+        help="the commit the reviewers read",
+    )
     command.argument(
         "--file",
         dest="files",
