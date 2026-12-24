@@ -378,10 +378,6 @@ def load(root: str | Path) -> Config:
     return Config(read_object(root))
 
 
-def loads(text: str) -> Config:
-    return Config(as_object(parse(text)))
-
-
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
 
 

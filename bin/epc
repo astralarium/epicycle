@@ -98,6 +98,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass
 
 import argparse  # noqa: E402
 
+from epicycle import convert  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import listing  # noqa: E402
 from epicycle import sync  # noqa: E402
@@ -202,7 +203,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.command == "clone":
             return workspace.clone(args.urls, args.dir, fork=args.fork)
         if args.command == "convert":
-            return workspace.convert(args.paths, args.dir, args.dry_run, args.worktrees)
+            return convert.convert(args.paths, args.dir, args.dry_run, args.worktrees)
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":

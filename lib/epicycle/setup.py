@@ -25,6 +25,7 @@ from typing import Any
 from . import agent
 from . import body
 from . import config
+from . import convert
 from . import environment
 from . import fields
 from . import harness
@@ -42,7 +43,7 @@ from .git import read_git
 from .git import task_branch
 
 if TYPE_CHECKING:
-    from .workspace import Plan
+    from .convert import Plan
 
 KIT = Path(__file__).resolve().parents[2]
 FEATURE = "chore/epicycle"
@@ -62,7 +63,7 @@ TAKES = {
     FILES: ("dir", "move", "url", "adopt"),
     CHECKOUTS: ("dir", "move", "url", "adopt"),
     CLONE: ("url", "adopt"),
-    BARE: ("url", "adopt"),
+    BARE: (),
     LINKED: (),
     WORKSPACE: ("move", "url", "adopt"),
 }
@@ -678,27 +679,25 @@ def target_dir(folder: Path, answers: Answers) -> str | None:
 
 def examine(folder: Path, answers: Answers) -> State:
     top = layout.checkout_root(folder)
-    common = workspace.bare_common(top, folder)
-    if top is not None and common is None and not workspace.is_primary(top):
+    bare = convert.bare_refusal(top, folder) is not None
+    if top is not None and not bare and not convert.is_primary(top):
         primary = linked_primary(top)
         if primary is not None:
             return State(LINKED, folder, primary=primary)
-    if common is not None or top is not None:
-        return State(
-            BARE if common is not None else CLONE, folder, plan=in_place_plan(folder), top=top
-        )
+    if bare or top is not None:
+        return State(BARE if bare else CLONE, folder, plan=in_place_plan(folder), top=top)
     names = entries(folder)
     if not names:
         return State(EMPTY, folder)
-    held = workspace.held_checkouts(folder)
-    bares = bare_folders(folder)
+    held = convert.held_checkouts(folder)
+    bares = convert.bare_in_folder(folder)
     if not held and not bares:
         return State(
             FILES,
             folder,
             others=[name for name in names if not name.startswith(".") and name not in OWN],
         )
-    kept = checkout_folders(folder, held + bares)
+    kept = checkout_folders(folder, held)
     others = [
         name for name in names if not name.startswith(".") and name not in kept and name not in OWN
     ]
@@ -708,31 +707,14 @@ def examine(folder: Path, answers: Answers) -> State:
     paths = [os.path.relpath(found, folder) for found in held]
     command = shlex.join(["epc", "convert", "--worktrees", *paths, "--dir", target])
     specs = [workspace.spec(path, url=False) for path in paths]
-    plan = workspace.Plan(*workspace.joined(specs, target, folder), worktrees=True, rerun=command)
-    plan.refusals = list(
-        {
-            str(refusal): refusal for refusal in [*workspace.bare_in_folder(folder), *plan.refusals]
-        }.values()
-    )
+    plan = convert.Plan(*convert.joined(specs, target, folder), worktrees=True, rerun=command)
+    plan.refusals = list({str(refusal): refusal for refusal in [*bares, *plan.refusals]}.values())
     return State(CHECKOUTS, folder, plan=plan, convert=command, others=others)
 
 
-def bare_folders(folder: Path) -> list[Path]:
-    primary = folder / layout.PRIMARY
-    held = layout.subfolders(folder, dot=False)
-    held += [] if workspace.is_primary(primary) else layout.subfolders(primary, dot=False)
-    return [
-        sub
-        for sub in held
-        if workspace.bare_common(sub if (sub / ".git").exists() else None, sub) is not None
-    ]
-
-
 def in_place_plan(folder: Path) -> Plan:
-    root, moves, refused = workspace.in_place(folder)
-    return workspace.Plan(
-        root, None, moves, refused, worktrees=True, rerun="epc convert --worktrees"
-    )
+    root, moves, refused = convert.in_place(folder)
+    return convert.Plan(root, None, moves, refused, worktrees=True, rerun="epc convert --worktrees")
 
 
 def runs_here(held: layout.Workspace) -> bool:
@@ -945,7 +927,7 @@ def unoriginal(state: State) -> list[Path]:
         assert state.top
         held = [state.top]
     elif state.kind == CHECKOUTS:
-        held = workspace.held_checkouts(state.folder)
+        held = convert.held_checkouts(state.folder)
     else:
         held = []
     return [path for path in held if read_git("remote", "get-url", "origin", cwd=path) is None]
@@ -977,11 +959,11 @@ def workspace_root(state: State, answers: Answers) -> Path | None:
     return state.plan.root if state.plan is not None else None
 
 
-def refusals(state: State) -> list[workspace.Refusal]:
+def refusals(state: State) -> list[convert.Refusal]:
     return list(state.plan.refusals) if state.plan is not None else []
 
 
-def refusal_lines(found: list[workspace.Refusal]) -> list[str]:
+def refusal_lines(found: list[convert.Refusal]) -> list[str]:
     return [
         f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)" for refusal in found
     ]

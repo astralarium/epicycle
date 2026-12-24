@@ -737,24 +737,23 @@ class SetupTest(FolderTest):
                 self.assertNotIn("Questions:", out)
                 self.assertNotIn(PLAN_CLOSING, out)
 
-    def test_epc_setup_prints_the_convert_refusal_of_a_bare_repo_in_a_folder_with_its_fix_and_whose_fix_it_is(
+    def test_epc_setup_prints_the_convert_refusal_of_a_folder_holding_a_worktree_of_a_bare_repo(
         self,
     ) -> None:
-        dotted = self.folder("dotted", **{".env": "x\n"})
-        mixed = self.folder("mixed")
-        self.checkout(mixed / "app")
-        for folder in (dotted, mixed):
-            bare = folder / "core.git"
-            run("git", "clone", "-q", "--bare", self.remote("core"), bare, cwd=self.dir)
-            for mode, answers in (([], None), (["--plan"], {})):
-                with self.subTest(folder=folder.name, mode=mode):
-                    out = self.setup(*mode, cwd=folder, answers=answers)
-                    self.assertIn(
-                        f"refused: {bare} is a bare repo; run `epc convert --worktrees {bare}` "
-                        "(the agent's fix)\n",
-                        out,
-                    )
-                    self.assertNotIn(PLAN_CLOSING, out)
+        folder = self.folder("hidden")
+        bare = folder / ".bare"
+        run("git", "clone", "-q", "--bare", self.remote("core"), bare, cwd=self.dir)
+        git("worktree", "add", "-q", "-b", "feat/x", folder / "main", cwd=bare)
+        before = snapshot(self.outside)
+        for mode, answers in (([], None), (["--plan"], {})):
+            with self.subTest(mode=mode):
+                out = self.setup(*mode, cwd=folder, answers=answers)
+                self.assertIn(
+                    f"refused: the repo of {folder / 'main'}, {bare}, is bare, which convert takes",
+                    out,
+                )
+                self.assertNotIn(PLAN_CLOSING, out)
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_and_epc_setup_plan_leave_every_file_and_ref_unchanged(self) -> None:
         self.host.repo("alice/app")
@@ -1428,15 +1427,16 @@ class ApplyTest(FolderTest):
             git("branch", "--show-current", cwd=app / "feat/beside" / "app"), "feat/beside"
         )
 
-    def test_epc_setup_apply_converts_a_bare_repo_in_place_into_a_primary_checkout(self) -> None:
+    def test_epc_setup_apply_in_a_bare_repo_prints_the_convert_refusal_and_changes_nothing(
+        self,
+    ) -> None:
         bare = self.outside / "core.git"
         run("git", "clone", "-q", "--bare", self.remote("core"), bare, cwd=self.dir)
+        before = snapshot(self.outside)
         out = self.apply({}, bare)
-        self.assertWorkspace(bare, "core")
-        self.assertEqual(self.resume(out), f"Next, open a new agent session in {bare} and run:")
-        primary = bare / "main" / "core"
-        self.assertEqual(git("rev-parse", "--is-bare-repository", cwd=primary), "false")
-        self.assertTrue((primary / "README.md").is_file())
+        self.assertIn(f"refused: {bare} is a bare repo, which convert takes none of", out)
+        self.assertEqual(self.ran(out), [])
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_apply_without_json_on_stdin_refuses_naming_epc_setup_plan(self) -> None:
         app = self.checkout(self.outside / "app")
