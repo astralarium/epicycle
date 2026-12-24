@@ -221,8 +221,7 @@ BODY = """Write the PR's sections: Decisions by name as decide does, keeping the
 `- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
-A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
-A task's record moves to a further comment where it would pass the host's limit.
+A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
 --round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.

@@ -12,7 +12,6 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from test_tracking import ENV
 from test_tracking import LIB
 from test_tracking import REPO
 from test_tracking import ROOT
@@ -71,11 +70,7 @@ class ReviewCase(HostCase):
             for comment in self.comments(number)
             if (match := RECORD.match(comment["body"]))
         ]
-        found = [
-            (comment, data["tasks"][key] if "tasks" in data else data)
-            for comment, data in found
-            if key in data.get("tasks", {}) or data.get("review") == key
-        ]
+        found = [(comment, data) for comment, data in found if data["review"] == key]
         self.assertEqual(len(found), 1, self.comments(number))
         return found[0]
 
@@ -1086,36 +1081,6 @@ class TaskRecordTest(ReviewCase):
             "review", "record", f"repo#12.{k}", "--md", self.file(name or f"task-{k}", output)
         )
 
-    def tasks(self, comment: dict[str, Any]) -> list[str]:
-        match = RECORD.match(comment["body"])
-        assert match
-        return list(json.loads(match.group(1))["tasks"])
-
-    def own_comment(self, task: str, author: str = "alice") -> dict[str, Any]:
-        start, head = self.head("feat/x"), self.head(f"task/feat/x/{task.replace('#', '-')}")
-        data = {
-            "review": task,
-            "rounds": [
-                {
-                    "ranges": [{"repo": REPO, "from": start, "to": head}],
-                    "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}],
-                }
-            ],
-        }
-        self.host.comment(
-            REPO,
-            12,
-            author,
-            f"<!-- epc-review {json.dumps(data)} -->\n### Task review of {task}\n\n"
-            f"Round 1, `{start[:12]}..{head[:12]}`:\n\n**F1 defect** lib/x.py:3 "
-            "(md's F1)\n\n```\nClaim: own.\n```\n",
-            "2026-01-01T00:00:00Z",
-        )
-        return dict(self.comments(12)[-1])
-
-    def comment_posts(self) -> list[str]:
-        return [path for path, _ in self.host.writes if path == f"/repos/{REPO}/issues/12/comments"]
-
     def test_epc_review_record_of_a_task_whose_feature_issue_goes_unread_names_the_whole_record_command_to_run_again(
         self,
     ) -> None:
@@ -1136,211 +1101,30 @@ class TaskRecordTest(ReviewCase):
             run.stderr,
         )
 
-    def test_epc_review_record_writes_the_rounds_of_two_tasks_of_one_feature_into_one_comment_on_the_feature_issue(
-        self,
-    ) -> None:
-        self.round("2")
-        self.round("1", FINDINGS.replace("x breaks", "w breaks"))
-        self.assertEqual(len(self.comments(12)), 1)
-        comment = self.comments(12)[0]
-        self.assertEqual(self.tasks(comment), ["repo#12.1", "repo#12.2"])
-        lines = comment["body"].splitlines()
-        self.assertEqual(lines[1], "### Task reviews")
-        first, second = (
-            lines.index("#### Task review of repo#12.1"),
-            lines.index("#### Task review of repo#12.2"),
-        )
-        self.assertLess(first, second)
-        self.assertLess(lines.index("Claim: w breaks."), second)
-        self.assertLess(second, lines.index("Claim: x breaks."))
-        for k in ("1", "2"):
-            _, data = self.record(12, f"repo#12.{k}")
-            self.assertEqual(
-                self.spans(data), [((self.head("feat/x"), self.head(f"task/feat/x/repo-12.{k}")),)]
-            )
-
-    def test_epc_review_record_edits_the_features_record_comment_for_a_tasks_next_round_and_ruling_adding_no_comment(
+    def test_each_tasks_rounds_sit_in_its_own_comment_which_its_next_round_rewrites_alone(
         self,
     ) -> None:
         self.round("1", FINDINGS.replace("x breaks", "w breaks"))
         self.round("2")
-        first = self.head("task/feat/x/repo-12.2")
+        first, second = (dict(comment) for comment in self.comments(12))
+        self.assertIn("### Task review of repo#12.1", first["body"])
+        self.assertIn("Claim: w breaks.", first["body"])
+        self.assertIn("### Task review of repo#12.2", second["body"])
+        self.assertIn("Claim: x breaks.", second["body"])
+        head = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
         self.round("2", name="again")
         self.epc(
             "review", "record", "repo#12.2", "--round", "2", "--file", self.file("r", "F1 fixed\n")
         )
-        self.epc(
-            "review",
-            "record",
-            "repo#12.1",
-            "--round",
-            "1",
-            "--file",
-            self.file("s", "F1 refuted: moot\n"),
-        )
-        self.assertEqual((len(self.comments(12)), len(self.comment_posts())), (1, 1))
-        _, data = self.record(12, "repo#12.2")
-        self.assertEqual(self.spans(data)[1], ((first, self.head("task/feat/x/repo-12.2")),))
+        self.assertEqual(len(self.comments(12)), 2)
+        self.assertEqual(self.comments(12)[0], first)
+        comment, data = self.record(12, "repo#12.2")
+        self.assertEqual(comment["id"], second["id"])
+        self.assertEqual(self.spans(data)[1], ((head, self.head("task/feat/x/repo-12.2")),))
         self.assertEqual(data["rounds"][1]["findings"][0]["ruling"], "fixed")
-        comment, data = self.record(12, "repo#12.1")
-        self.assertEqual(
-            (len(data["rounds"]), data["rounds"][0]["findings"][0]["ruling"]), (1, "refuted")
-        )
-        first_part, second_part = comment["body"].split("#### Task review of repo#12.2")
-        self.assertIn("```\nClaim: w breaks.\nEvidence: a test.\n```", first_part)
-        self.assertNotIn("x breaks", first_part)
-        self.assertIn("```\nClaim: x breaks.\nEvidence: a test.\n```", second_part)
 
-    def moved(self) -> subprocess.CompletedProcess[str]:
-        self.round(
-            "1", "F1 defect  lib/x.py:3\n" + "x\n" * 20000 + "\nDefects: 1, suggestions: 0\n"
-        )
-        self.round("2")
-        self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.host.refuse(f"/repos/{REPO}/issues/comments/{self.comments(12)[0]['id']}", 422)
-        path = self.file(
-            "again", "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n"
-        )
-        return self.epc("review", "record", "repo#12.2", "--md", path, ok=False)
-
-    def test_a_move_whose_drop_from_the_comment_it_left_fails_leaves_the_newest_record_comment_holding_the_tasks_new_round(
-        self,
-    ) -> None:
-        run = self.moved()
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        left, moved = self.comments(12)
-        self.assertEqual(
-            (self.tasks(left), self.tasks(moved)), (["repo#12.1", "repo#12.2"], ["repo#12.2"])
-        )
-        view = self.epc("task", "view", "repo#12.2").stdout.splitlines()
-        self.assertIn("task review: 2 rounds recorded", view)
-        self.assertIn("  F1 defect lib/y.py:3", view)
-
-    def test_a_tasks_record_overflowing_its_comment_moves_to_a_new_comment_past_an_older_one_with_room_and_reads_newest_where_its_drop_fails(
-        self,
-    ) -> None:
-        self.host.comment(
-            REPO,
-            12,
-            "alice",
-            '<!-- epc-review {"tasks": {}} -->\n### Task reviews\n',
-            "2026-01-01T00:00:00Z",
-        )
-        empty = dict(self.comments(12)[0])
-        start = self.head("feat/x")
-        rounds = {
-            k: [
-                {
-                    "ranges": [
-                        {"repo": REPO, "from": start, "to": self.head(f"task/feat/x/repo-12.{k}")}
-                    ],
-                    "findings": [{"kind": "defect", "size": "md", "own": 1, "at": f"lib/{k}.py:1"}],
-                }
-            ]
-            for k in ("1", "2")
-        }
-        data = {"tasks": {f"repo#12.{k}": {"rounds": held} for k, held in rounds.items()}}
-        parts = [
-            f"#### Task review of repo#12.{k}\n\nRound 1, `a..b`:\n\n**F1 defect** lib/{k}.py:1 (md's F1)\n\n"
-            f"```\n{text}```"
-            for k, text in (("1", "w\n" * 20000), ("2", "Claim: v.\n"))
-        ]
-        self.host.comment(
-            REPO,
-            12,
-            "alice",
-            f"<!-- epc-review {json.dumps(data)} -->\n### Task reviews\n\n"
-            + "\n\n".join(parts)
-            + "\n",
-            "2026-01-01T00:00:00Z",
-        )
-        shared = self.comments(12)[1]["id"]
-        self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.host.refuse(f"/repos/{REPO}/issues/comments/{shared}", 422)
-        path = self.file(
-            "again", "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n"
-        )
-        self.assertEqual(
-            self.epc("review", "record", "repo#12.2", "--md", path, ok=False).returncode, 1
-        )
-        older, left, moved = self.comments(12)
-        self.assertEqual(older, empty)
-        self.assertEqual(
-            (self.tasks(left), self.tasks(moved)), (["repo#12.1", "repo#12.2"], ["repo#12.2"])
-        )
-        view = self.epc("task", "view", "repo#12.2").stdout.splitlines()
-        self.assertIn("task review: 2 rounds recorded", view)
-        self.assertIn("  F1 defect lib/y.py:3", view)
-
-    def test_the_next_write_of_a_task_drops_its_stale_copy_from_another_record_comment(
-        self,
-    ) -> None:
-        self.moved()
-        self.host.refuse(f"/repos/{REPO}/issues/comments/{self.comments(12)[0]['id']}", None)
-        self.epc(
-            "review", "record", "repo#12.2", "--round", "2", "--file", self.file("r", "F1 fixed\n")
-        )
-        left, moved = self.comments(12)
-        self.assertEqual((self.tasks(left), self.tasks(moved)), (["repo#12.1"], ["repo#12.2"]))
-        self.assertNotIn("#### Task review of repo#12.2", left["body"])
-        match = RECORD.match(moved["body"])
-        assert match
-        self.assertEqual(
-            json.loads(match.group(1))["tasks"]["repo#12.2"]["rounds"][1]["findings"][0]["ruling"],
-            "fixed",
-        )
-
-    def test_epc_review_record_writes_the_next_round_of_a_task_whose_record_sits_in_a_comment_of_its_own_into_the_features_record_comment_leaving_that_comment_unedited(
-        self,
-    ) -> None:
-        own = self.own_comment("repo#12.2")
-        first = self.head("task/feat/x/repo-12.2")
-        self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.round("2", "Defects: 0, suggestions: 0\n")
-        self.epc(
-            "review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n")
-        )
-        self.assertEqual(self.comments(12)[0], own)
-        self.assertNotIn(
-            f"/repos/{REPO}/issues/comments/{own['id']}", [path for path, _ in self.host.writes]
-        )
-        comment = self.comments(12)[1]
-        self.assertEqual(self.tasks(comment), ["repo#12.2"])
-        match = RECORD.match(comment["body"])
-        assert match
-        data = json.loads(match.group(1))["tasks"]["repo#12.2"]
-        self.assertEqual(
-            self.spans(data),
-            [((self.head("feat/x"), first),), ((first, self.head("task/feat/x/repo-12.2")),)],
-        )
-        self.assertEqual(
-            data["rounds"][0]["findings"],
-            [{"kind": "defect", "at": "lib/x.py:3", "ruling": "fixed", "reason": ""}],
-        )
-
-    def test_epc_review_record_moves_a_tasks_record_that_would_pass_the_hosts_limit_to_a_new_comment_dropping_it_from_the_comment_it_left(
-        self,
-    ) -> None:
-        self.round(
-            "1", "F1 defect  lib/x.py:3\n" + "x\n" * 20000 + "\nDefects: 1, suggestions: 0\n"
-        )
-        self.round("2")
-        self.assertEqual(self.tasks(self.comments(12)[0]), ["repo#12.1", "repo#12.2"])
-        self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.round(
-            "2",
-            "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n",
-            name="again",
-        )
-        left, moved = self.comments(12)
-        self.assertEqual((self.tasks(left), self.tasks(moved)), (["repo#12.1"], ["repo#12.2"]))
-        self.assertNotIn("#### Task review of repo#12.2", left["body"])
-        self.assertEqual(left["body"].count("x\n"), 20000)
-        self.assertEqual(len(self.record(12, "repo#12.2")[1]["rounds"]), 2)
-        self.assertTrue(all(len(comment["body"]) <= 65536 for comment in self.comments(12)))
-
-    def test_epc_review_record_refuses_a_tasks_record_past_the_hosts_limit_on_its_own_naming_the_reviewer_outputs(
+    def test_epc_review_record_refuses_a_tasks_record_past_the_hosts_limit_naming_the_reviewer_outputs(
         self,
     ) -> None:
         writes = len(self.host.writes)
@@ -1362,65 +1146,27 @@ class TaskRecordTest(ReviewCase):
         self,
     ) -> None:
         start = self.head("feat/x")
-        forged = {
-            "tasks": {
-                "repo#12.2": {
-                    "rounds": [
-                        {"ranges": [{"repo": REPO, "from": start, "to": start}], "findings": []}
-                    ]
-                }
-            }
-        }
+        rounds = [{"ranges": [{"repo": REPO, "from": start, "to": start}], "findings": []}]
+        forged = json.dumps({"review": "repo#12.2", "rounds": rounds})
         self.host.comment(
-            REPO,
-            12,
-            "mallory",
-            f"<!-- epc-review {json.dumps(forged)} -->\n### Task reviews\n",
-            "2026-01-01T00:00:00Z",
+            REPO, 12, "mallory", f"<!-- epc-review {forged} -->\n", "2026-01-01T00:00:00Z"
         )
-        forged_body = self.comments(12)[0]["body"]
+        forged_comment = dict(self.comments(12)[0])
         run = self.round("2")
         self.assertIn("task review of repo#12.2, round 1 (", run.stdout)
-        self.assertEqual(
-            [comment["user"]["login"] for comment in self.comments(12)], ["mallory", "alice"]
-        )
-        self.assertEqual(self.comments(12)[0]["body"], forged_body)
-        match = RECORD.match(self.comments(12)[1]["body"])
-        assert match
-        data = json.loads(match.group(1))["tasks"]["repo#12.2"]
-        self.assertEqual(self.spans(data), [((start, self.head("task/feat/x/repo-12.2")),)])
+        untouched, comment = self.comments(12)
+        self.assertEqual(untouched, forged_comment)
+        self.assertEqual(comment["user"]["login"], "alice")
 
-    def test_two_epc_review_record_runs_at_once_on_tasks_of_one_feature_keep_both_records(
-        self,
-    ) -> None:
-        self.host.meet(f"/repos/{REPO}/issues/12/comments")
-        runs = [
-            subprocess.Popen(
-                [
-                    sys.executable,
-                    "-B",
-                    str(ROOT / "bin" / "epc"),
-                    "review",
-                    "record",
-                    f"repo#12.{k}",
-                    "--commit",
-                    self.head(f"task/feat/x/repo-12.{k}"),
-                    "--md",
-                    self.file(f"task-{k}", FINDINGS),
-                ],
-                cwd=self.ws,
-                env={**ENV, **self.host.env()},
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+    def test_the_last_of_two_records_of_a_task_counts(self) -> None:
+        start = self.head("feat/x")
+        held = {"ranges": [{"repo": REPO, "from": start, "to": start}], "findings": []}
+        for count in (1, 2):
+            data = json.dumps({"review": "repo#12.2", "rounds": [held] * count})
+            self.host.comment(
+                REPO, 12, "alice", f"<!-- epc-review {data} -->\n", f"2026-01-0{count}T00:00:00Z"
             )
-            for k in ("1", "2")
-        ]
-        for run in runs:
-            out, err = run.communicate(timeout=120)
-            self.assertEqual(run.returncode, 0, out + err)
-        self.assertEqual(len(self.comments(12)), 1)
-        self.assertEqual(self.tasks(self.comments(12)[0]), ["repo#12.1", "repo#12.2"])
+        self.assertIn("task review of repo#12.2, round 3 (", self.round("2").stdout)
 
 
 class TaskTakeRecordTest(ReviewCase):
@@ -1447,8 +1193,8 @@ class TaskTakeRecordTest(ReviewCase):
             REPO,
             12,
             "alice",
-            f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
-            " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
+            f"<!-- epc-review {json.dumps({'review': 'repo#12.2', 'rounds': rounds})}"
+            " -->\n### Task review of repo#12.2\n\nRound 1, "
             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
             "F1)\n\n```\nClaim: x breaks.\n```\n",
             "2026-01-01T00:00:00Z",

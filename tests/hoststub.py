@@ -10,8 +10,6 @@ import json
 import os
 import re
 import shutil
-import socket
-import socketserver
 import subprocess
 import sys
 import tempfile
@@ -112,15 +110,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
-        meeting = self.server.meetings.get(path)
-        if meeting:
-            meeting[1] -= 1
-            if not meeting[1]:
-                del self.server.meetings[path]
-            try:
-                meeting[0].wait()
-            except threading.BrokenBarrierError:
-                pass
         if self.server.unserved.get(path):
             self.server.unserved[path] -= 1
             self.answer(404, {"message": "Not Found"})
@@ -262,12 +251,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class Server(socketserver.ThreadingMixIn, HTTPServer):
+class Server(HTTPServer):
     # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
     request_queue_size = 64
-    daemon_threads = True
-    # Whether each request runs in a thread of its own; else they run one at a time.
-    threaded = False
     stub: HostStub
     answers: dict[str, Any]
     requests: list[str]
@@ -286,16 +272,6 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
     # path -> [status, answer, GETs still served, headers]
     denied: dict[str, list[Any]]
     unserved: dict[str, int]
-    # path -> [barrier, GETs still to hold]
-    meetings: dict[str, list[Any]]
-
-    def process_request(
-        self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
-    ) -> None:
-        if self.threaded:
-            super().process_request(request, client_address)
-        else:
-            HTTPServer.process_request(self, request, client_address)
 
 
 class HostStub:
@@ -316,7 +292,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
-        self.server.unserved, self.server.meetings = {}, {}
+        self.server.unserved = {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
         self.answers, self.requests, self.writes = (
@@ -1679,12 +1655,6 @@ sys.exit(answer["status"])
     def between(self, path: str, action: Callable[[], object]) -> None:
         # action runs before the next PATCH of path applies.
         self.server.between.setdefault(path, []).append(action)
-
-    def meet(self, path: str, count: int = 2, timeout: float = 5) -> None:
-        """Holds each of the next count GETs of path until all have come, or for timeout seconds;
-        serves each request in a thread of its own from then on."""
-        self.server.threaded = True
-        self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
 
     def after_read(self, path: str, action: Callable[[], object]) -> None:
         self.server.after.setdefault(path, []).append(action)

@@ -3011,33 +3011,7 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_a_comment_of_its_own(
-        self,
-    ) -> None:
-        self.round()
-        start = self.head("feat/x")
-        self.finish_task("2")
-        data = {
-            "review": "repo#12.2",
-            "rounds": [
-                {
-                    "ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
-                    "findings": [],
-                }
-            ],
-        }
-        self.host.comment(
-            REPO,
-            12,
-            "alice",
-            f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n",
-            T1,
-        )
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_passes_a_finished_task_whose_review_passed_in_the_features_record_comment(
+    def test_epc_pr_ready_passes_each_finished_task_past_the_feature_review_whose_own_review_passed(
         self,
     ) -> None:
         self.round()
@@ -3051,13 +3025,6 @@ class ReadyRecordsTest(ReviewCase):
             "1",
             "--file",
             self.file("rulings", "F1 refuted: moot\n"),
-        )
-        self.assertEqual(len(self.comments(12)), 1)
-        match = review.RECORD.match(self.comments(12)[0]["body"])
-        assert match
-        self.assertEqual(
-            list(json.loads(match.group(1))["tasks"]),
-            ["repo#12.2", "repo#12.3"],
         )
         self.checked()
         self.ready()
