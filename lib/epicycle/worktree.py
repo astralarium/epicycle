@@ -2781,14 +2781,19 @@ def check_draft(pulls: list[provider.Details], rerun: str, cwd: str | Path | Non
 
 
 class Unread(Failure):
-    """The host, an origin or a base went unread; a rerun may succeed."""
+    """The host, an origin or a base went unread; a rerun may succeed.
+    error: the host's, None for an origin."""
+
+    def __init__(self, message: str, error: provider.HostError | None = None) -> None:
+        super().__init__(message)
+        self.error = error
 
 
 class BaseUnread(Unread):
     """The host went unread where the base of a feature was read."""
 
-    def __init__(self, message: str, feature: str, why: str) -> None:
-        super().__init__(message)
+    def __init__(self, message: str, feature: str, why: str, error: provider.HostError) -> None:
+        super().__init__(message, error)
         self.feature, self.why = feature, why
 
 
@@ -2818,6 +2823,7 @@ def merge_base_of(
                 "to merge the held base, or name another",
                 feature,
                 one_line(error),
+                error,
             ) from None
     return base_of(primary, repo, base) if base else default_base(primary, repo)
 

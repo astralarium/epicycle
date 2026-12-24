@@ -624,13 +624,15 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     Returns the failures."""
     from . import steps
 
+    failed = []
     reading = steps.Reading(ws, "epc sync")
     reading.sessions[session.host.name] = session
     for feature in reading.folders():
         try:
             reading.load(feature)
         except steps.Unread as error:
-            return [str(error)]
+            failed.append(str(error))
+            continue
         except (Failure, items.Failure):
             # check_features names the feature's fault.
             continue
@@ -653,13 +655,15 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
             f"epc: set the base {pull.base} of {pull.reference} again, "
             "for GitHub to read the commits merged since"
         )
-    return []
+    return list(dict.fromkeys(failed))
 
 
 def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     and sets each stale PR base again.
-    `epc:` lines report the work done."""
+    `epc:` lines report the work done.
+    A refused token or a rate limit stops the token's further requests and is one failure,
+    a limit one for each end."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -670,11 +674,19 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
-        failed += epic.sync_host(session, repos, sys.stdout)
-        failed += tracking.check_features(ws, session, repos, features)
-        failed += set_stale_bases(ws, session)
+        assert session.tokens is not None
+        refusals = session.tokens.refusals = {}
+        found = epic.sync_host(session, repos, sys.stdout)
+        found += tracking.check_features(ws, session, repos, features)
+        found += set_stale_bases(ws, session)
         sys.stdout.flush()
-        failed += items.check_assignees(session, repos)
+        found += items.check_assignees(session, repos, sys.stdout)
+        # The steps' failures that a refusal caused give way to its line,
+        # one for each limit's end, which tokens can share.
+        texts = [str(refusal) for refusal in refusals.values()]
+        said = {error.note if error.limited else str(error): error for error in refusals.values()}
+        failed += [line for line in found if not any(text in line for text in texts)]
+        failed += [f"{error}; run `epc sync` again" for error in said.values()]
     return failed
 
 

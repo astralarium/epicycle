@@ -88,7 +88,8 @@ class Autopilot:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.unpassed = []
-        self.mark = self.complaint = self.child = self.pending = None
+        self.wait = 0.0
+        self.mark = self.child = self.pending = None
         self.running = False
         self.first, self.noted, self.stale, self.stopping, self.polled = (
             True,
@@ -149,21 +150,24 @@ class Autopilot:
 
     def plan(self) -> list[steps.Step] | None:
         """The due steps; None where the host or origin went unread, noted once,
-        or where a refusal no retry clears went out as a line that ends the run."""
+        or where a refused token, a 403 without a limit or a refusal of the workspace
+        went out as a line that ends the run."""
         self.mark = self.fingerprint()
         self.unpassed = []
         try:
             found = steps.due(self.ws, self.unpassed)
         except Failure as error:
-            if not isinstance(error, worktree.Unread):
+            host = error.error if isinstance(error, worktree.Unread) else None
+            ends = host is not None and host.status in (401, 403) and not host.limited
+            if ends or not isinstance(error, worktree.Unread):
                 self.report([f"epc autopilot: {error}"])
                 return None
             self.stale = True
-            if str(error) != self.complaint:
-                print(f"epc autopilot: retrying after {error}", file=self.err)
-            self.complaint = str(error)
+            self.wait = host.wait if host else 0.0
+            # The autopilot reads again by itself.
+            self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
             return None
-        self.stale, self.complaint = False, None
+        self.stale, self.wait = False, 0.0
         return found
 
     def prune(self, found: list[steps.Step]) -> None:
@@ -290,7 +294,7 @@ class Autopilot:
         self.settle()
         self.first = False
         while not self.noted:
-            self.waiter.pause()
+            self.waiter.pause(self.wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
             if lines or self.watch.changed or self.stale or self.moved() or self.rechecked():
@@ -308,7 +312,8 @@ def main(
     epc: list[str] | None = None,
     built: Callable[[Autopilot], object] | None = None,
 ) -> int:
-    """The exit status: 0 once the orchestrator has something to do, 1 where the host refuses.
+    """The exit status: 0 once the orchestrator has something to do,
+    1 where the host refuses the watch.
     epc: the command prefix of each step; built receives the Autopilot."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:

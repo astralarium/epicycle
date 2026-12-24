@@ -383,8 +383,10 @@ class RefusalTest(AgentCase):
     def test_agent_token_names_the_hosts_answer_where_a_mint_fails(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
-        self.host.refuse(MINT.format(100), 403)
-        self.assertIn("403 refused", self.refused(REPO))
+        for status, said in ((403, "403 refused"), (401, "check the app's ID and key")):
+            with self.subTest(status=status):
+                self.host.refuse(MINT.format(100), status)
+                self.assertIn(said, self.refused(REPO))
         self.assertFalse(self.cache.exists())
 
     def test_agent_token_refuses_a_user_config_holding_no_valid_json_naming_its_fix(
@@ -415,7 +417,10 @@ class RefusalTest(AgentCase):
         self.host.app(installed=[REPO])
         path = f"/repos/{REPO}/installation"
         for status, said in (
-            (401, "the host refused the app's JWT: 401 Bad credentials"),
+            (
+                401,
+                "401 Bad credentials: GitHub refused the app's token; check the app's ID and key",
+            ),
             (503, f"the host gave no installation for {REPO}: 503 unavailable"),
         ):
             with self.subTest(status=status):

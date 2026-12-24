@@ -157,10 +157,10 @@ class Issues:
             self.listed[repo] = self.session.open_issues(repo)
         return self.listed[repo]
 
-    def features(self) -> list[provider.Details]:
+    def features(self, repos: list[str] | None = None) -> list[provider.Details]:
         return [
             issue
-            for repo in self.repos
+            for repo in (self.repos if repos is None else repos)
             for issue in self.opened(repo)
             if title_branch(issue.title) is not None
             and self.session.trusted(issue.repo, issue.author)
@@ -1167,11 +1167,14 @@ def check_open(issues: Issues) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
     unchecked item; refuses two open issues for one branch in one repo.
     Returns the failures."""
-    try:
-        found = issues.features()
-    except provider.HostError as error:
-        return [f"the open feature issues went unread: {error}; run `epc sync` again"]
-    failed, titled = [], {}
+    found, failed, titled = [], [], {}
+    for repo in issues.repos:
+        try:
+            found += issues.features([repo])
+        except provider.HostError as error:
+            failed.append(
+                f"the open feature issues of {repo} went unread: {error}; run `epc sync` again"
+            )
     for issue in found:
         titled.setdefault((issue.repo, title_branch(issue.title)), []).append(issue)
     for (repo, branch), held in titled.items():

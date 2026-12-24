@@ -747,8 +747,8 @@ def targets_of(
 
 
 class Waiter:
-    """Reads through one Watch, waiting out a host failure and reading again;
-    a refused token raises."""
+    """Reads through one Watch, waiting out a host failure and reading again,
+    after INTERVAL or the longer wait the host names; a refused token raises."""
 
     def __init__(
         self,
@@ -760,26 +760,30 @@ class Waiter:
         # open sets both before any read.
         self.session: provider.Session | None = None
         self.watch: Watch | None = None
+        self.said: set[str] = set()
 
-    def pause(self) -> None:
-        self.sleep(INTERVAL)
+    def pause(self, wait: float = 0) -> None:
+        self.sleep(max(INTERVAL, wait))
+
+    def retrying(self, line: object, error: provider.HostError | None) -> None:
+        """Prints a failure to be retried once: a limit once for each end, else once for each
+        error, or line without one."""
+        key = str(line if error is None else error.note if error.limited else error)
+        if key not in self.said:
+            self.said.add(key)
+            print(f"{self.label}: retrying after {line}", file=self.err)
 
     def attempt(self, action: Callable[..., T], *args: object) -> T:
-        noted = False
         while True:
             try:
                 return action(*args)
             except provider.HostError as error:
                 if error.status == 200 or (
-                    error.status is not None
-                    and self.session is not None
-                    and self.session.host.refused(error.status, error.headers)
+                    self.session is not None and self.session.host.refused(error)
                 ):
                     raise
-                if not noted:
-                    print(f"{self.label}: retrying after {error}", file=self.err)
-                    noted = True
-                self.pause()
+                self.retrying(error, error)
+                self.pause(error.wait)
 
     def open(
         self, prs: Sequence[str], repo_option: str | None, since: str | None, cwd: str | Path
@@ -796,9 +800,7 @@ class Waiter:
             try:
                 self.attempt(watch.snapshot, target)
             except provider.HostError as error:
-                if prs or (
-                    error.status in (401, 403) and session.host.refused(error.status, error.headers)
-                ):
+                if prs or error.status in (401, 403):
                     raise
                 print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue

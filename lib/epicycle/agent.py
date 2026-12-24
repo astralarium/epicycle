@@ -43,6 +43,8 @@ ISSUED_BACK = 60
 # Seconds the JWT lives from its issue time; the host takes at most ten minutes ahead of its clock.
 JWT_LIFE = 600
 RENEW = 300
+# The key of the app's JWT in Tokens.refusals.
+JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
@@ -322,20 +324,17 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
 
 
 def answer(error: provider.HostError) -> str:
+    """The host's own message with its status and the error's note."""
     try:
         message = json.loads(error.detail).get("message")
     except (ValueError, AttributeError):
         message = None
-    return f"{error.status} {message}" if error.status and message else str(error)
+    if not error.status or not message:
+        return str(error)
+    return f"{error.status} {message}" + (f": {error.note}" if error.note else "")
 
 
 def failed(error: provider.HostError, what: str) -> Failure:
-    if error.status == 401:
-        return Failure(
-            f"the host refused the app's JWT: {answer(error)}; check the app's ID and key",
-            401,
-            error.headers,
-        )
     return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
 
 
@@ -345,7 +344,7 @@ def missing(app: App) -> Missing:
 
 
 def app_session(app: App) -> provider.Session:
-    return provider.Session(provider.PROVIDERS[0], jwt(app))
+    return provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True)
 
 
 def app_entry(app: App, session: provider.Session | None = None) -> dict[str, Any]:
@@ -477,7 +476,7 @@ def author(cwd: str | Path, token: str | None = None) -> list[str]:
 def bot_author(app: App, token: str | None = None) -> list[str]:
     """[name, email] of the agents' bot as a commit's author, with token where given."""
     login = f"{app_entry(app)['slug']}[bot]"
-    session = provider.Session(provider.PROVIDERS[0], token)
+    session = provider.Session(provider.PROVIDERS[0], token, of_app=True)
     try:
         number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get(
             "id"
@@ -510,7 +509,7 @@ def installation_token(app: App, repo: str, renew: bool = False) -> tuple[str, s
 
 
 def host_error(error: Failure) -> provider.HostError:
-    return provider.HostError(str(error), error.status, headers=error.headers)
+    return provider.HostError(str(error), error.status, str(error), error.headers)
 
 
 class Tokens:
@@ -520,7 +519,9 @@ class Tokens:
     and a read of a repo the installation leaves out;
     a write there is refused, naming the install page.
     Without the app: the user's token, each write refused in an agent session.
-    Each refusal and failure raises provider.HostError."""
+    Each refusal and failure raises provider.HostError.
+    refusals: {token, or JWT for the app's: its refused token or rate limit};
+    None records none, and a dict stops each further request of a token it holds."""
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
         self.host = host
@@ -528,6 +529,7 @@ class Tokens:
         self.held = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
+        self.refusals: dict[str | None, provider.HostError] | None = None
         try:
             self.app = find_app(*workspace_agent(cwd or os.getcwd()))
             check_key(self.app)
@@ -566,7 +568,20 @@ class Tokens:
         REFUSED.append(message)
         return provider.HostError(message, 403)
 
+    def refuse(self, token: str | None, error: provider.HostError) -> None:
+        if self.refusals is not None and (error.status == 401 or error.limited):
+            self.refusals[token] = error
+
+    def check(self, token: str) -> None:
+        if self.refusals and token in self.refusals:
+            raise self.refusals[token]
+
     def token(self, repo: str | None, write: bool) -> str:
+        token = self.resolve(repo, write)
+        self.check(token)
+        return token
+
+    def resolve(self, repo: str | None, write: bool) -> str:
         if self.app is None:
             if write and environment.agent_session():
                 raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
@@ -584,13 +599,15 @@ class Tokens:
 
     def mint(self, repo: str, renew: bool = False) -> tuple[str, float] | NotInstalled:
         assert self.app is not None
+        if renew or not cached(self.app, repo, time.time()):
+            self.check(JWT)
         try:
             token, expires_at = installation_token(self.app, repo, renew)
             self.held[repo.lower()] = token, expiry(expires_at)
         except NotInstalled as error:
             self.held[repo.lower()] = error
         except Failure as error:
-            raise host_error(error) from None
+            raise self.app_refusal(error) from None
         return self.held[repo.lower()]
 
     def renew(self, repo: str | None) -> bool:
@@ -607,11 +624,18 @@ class Tokens:
 
     def identity(self) -> tuple[str, str | None] | None:
         if self.app is not None and self.names is None:
+            self.check(JWT)
             try:
                 self.names = identity(self.app)
             except Failure as error:
-                raise host_error(error) from None
+                raise self.app_refusal(error) from None
         return self.names
+
+    def app_refusal(self, error: Failure) -> provider.HostError:
+        """The HostError of a failed call with the app's JWT."""
+        refusal = host_error(error)
+        self.refuse(JWT, refusal)
+        return refusal
 
     def bot(self) -> str:
         names = self.identity()
@@ -674,7 +698,7 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> tuple[list[str]
     if problems:
         return problems, []
     try:
-        session = provider.Session(provider.PROVIDERS[0], jwt(app))
+        session = app_session(app)
     except Failure as error:
         return [str(error)], []
     try:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import io
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -55,8 +56,14 @@ class Run:
     stderr and the object."""
 
     def __init__(
-        self, status: int | None, out: str, err: str, pilot: autopilot.Autopilot | None
+        self,
+        status: int | None,
+        out: str,
+        err: str,
+        pilot: autopilot.Autopilot | None,
+        waits: list[float],
     ) -> None:
+        self.waits = waits
         self.status, self.lines, self.err, self.pilot = status, out.splitlines(), err, pilot
 
     def ran(self) -> list[str]:
@@ -151,7 +158,7 @@ class PilotCase(StepsCase):
                     status = None
         finally:
             os.chdir(held)
-        return Run(status, out.getvalue(), err.getvalue(), made[0] if made else None)
+        return Run(status, out.getvalue(), err.getvalue(), made[0] if made else None, waits)
 
     def contains(self, branch: str, sha: str, repo: str = "repo") -> bool:
         run = subprocess.run(
@@ -527,6 +534,70 @@ class StateTest(PilotCase):
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
 
+    def test_epc_autopilot_waits_out_a_limit_its_plan_meets_and_ends_on_a_403_without_one(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        pulls = f"/repos/{REPO}/pulls"
+
+        def denied(headers: dict[str, str]) -> None:
+            self.advance(fetch=False)
+            self.host.deny(pulls, headers=headers)
+
+        run = self.pilot(
+            lambda: denied({"Retry-After": "120"}), lambda: self.host.deny(pulls, None)
+        )
+        self.assertEqual((run.status, run.waits[:2]), (None, [30, 120]), run.err)
+        run = self.pilot(lambda: denied({}))
+        self.assertEqual((run.status, run.waits), (0, [30]), run.err)
+
+    def test_epc_autopilot_says_a_limit_once_for_its_plan_and_its_poll_naming_no_rerun(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        reset = datetime.datetime.strptime(at(20), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(reset))}
+        # The plan alone reads the milestones; the poll reads the issues.
+        paths = [f"/repos/{REPO}/milestones", f"/repos/{REPO}/issues"]
+
+        def planned() -> None:
+            self.advance(fetch=False)
+            self.host.deny(paths[0], headers=headers)
+
+        def polled() -> None:
+            self.host.deny(paths[0], None)
+            self.host.deny(paths[1], headers=headers)
+
+        run = self.pilot(planned, polled, lambda: self.host.deny(paths[1], None))
+        self.assertGreater(run.waits[1], 30, run.err)
+        self.assertGreater(run.waits[2], 30, run.err)
+        self.assertEqual(run.err.count("retrying after"), 1, run.err)
+        self.assertNotIn("epc next", run.err)
+
+    def test_epc_autopilot_prints_its_steps_lines_and_since_where_its_plan_meets_a_refused_token(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.advance(fetch=False)
+        path = f"/repos/{REPO}/pulls"
+        self.host.server.posts["/stub/deny"] = lambda data: (200, self.host.deny(path, 401) or {})
+        lines = [
+            "owner/repo#33 closed: every feature of it merged",
+            "feat/x: differs; run `epc worktree add feat/x`",
+        ]
+        printed = "".join(f"echo '{line}'\n" for line in lines)
+        deny = (
+            "import urllib.request as r; "
+            "r.build_opener(r.ProxyHandler({})).open("
+            f"{self.host.url + '/stub/deny'!r}, b'{{}}')"
+        )
+        epc = self.stub_epc(f"{printed}{shlex.join([sys.executable, '-c', deny])}")
+        run = self.pilot(epc=epc)
+        self.assertEqual((run.status, run.waits), (0, []), run.err)
+        self.assertLessEqual(set(lines), set(run.lines))
+        self.assertTrue(any("gh auth login" in line or "app's ID" in line for line in run.lines))
+        self.assertTrue(run.lines[-1].startswith("since "), run.lines)
+
     def test_epc_autopilot_ends_its_run_on_a_refusal_that_says_went_unread_but_is_no_unread(
         self,
     ) -> None:
@@ -676,6 +747,27 @@ class StateTest(PilotCase):
         )
         self.assertEqual(run.returncode, 1)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+
+
+class TwoRepoTest(PilotCase):
+    repos = ("repo", "lib")
+
+    def test_epc_autopilot_retries_a_plan_read_answered_404_and_watches_the_other_repos(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.make("feat/y", 14, pull=15, repo="lib")
+        for listed in ("issues", "pulls", "milestones"):
+            self.host.deny(f"/repos/owner/lib/{listed}", 404)
+
+        def assign() -> None:
+            self.host.edit(REPO, 13, assignees=["alice"])
+            self.host.event(REPO, 13, "assigned", actor="alice", assignee="alice")
+
+        run = self.pilot(lambda: None, assign)
+        self.assertEqual(run.status, 0, run.err)
+        self.assertIn("owner/repo#13 pr draft: assignees alice", run.lines)
+        self.assertEqual(run.err.count("retrying after"), 1, run.err)
 
 
 class WaitingTest(PilotCase):
