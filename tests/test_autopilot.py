@@ -6,6 +6,7 @@ import datetime
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -603,9 +604,12 @@ class StateTest(PilotCase):
             "feat/x: differs; run `epc worktree add feat/x`",
         ]
         printed = "".join(f"echo '{line}'\n" for line in lines)
-        epc = self.stub_epc(
-            f"{printed}curl -s --noproxy '*' -d '{{}}' {self.host.url}/stub/deny >&2"
+        deny = (
+            "import urllib.request as r; "
+            "r.build_opener(r.ProxyHandler({})).open("
+            f"{self.host.url + '/stub/deny'!r}, b'{{}}')"
         )
+        epc = self.stub_epc(f"{printed}{shlex.join([sys.executable, '-c', deny])}")
         run = self.pilot(epc=epc)
         self.assertEqual((run.status, run.waits), (0, []), run.err)
         self.assertLessEqual(set(lines), set(run.lines))
