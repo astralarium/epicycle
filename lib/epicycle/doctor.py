@@ -345,8 +345,9 @@ def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[st
 
 
 def entry_doubles(workspace: layout.Workspace, repo: str, primary: Path) -> list[str]:
-    """The repo's own epicycle.json is read on its default branch,
-    the HEAD of its primary checkout."""
+    """A notice for each group of the repo's entry in the workspace
+    that the repo's own epicycle.json sets too.
+    Reads that file at the primary checkout's HEAD, so an unmerged change does not count."""
     run = git("show", f"HEAD:{CONFIG}", cwd=primary, check=False)
     if run.returncode != 0:
         return []

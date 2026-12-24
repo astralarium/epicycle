@@ -1879,8 +1879,8 @@ def working(repos: list[Repo], names: Collection[str]) -> list[Repo]:
 
 
 def unbuilt(repo: Repo, answers: Answers) -> bool:
-    """Whether setup's steps remain for repo: before its install's commit,
-    or an adopt object its task branch lacks."""
+    """Whether setup still has to build repo's adoption: the install is not committed yet,
+    or the user gave adopt settings and the check step is not done."""
     if repo.stage in (None, BRANCH):
         return True
     return repo.stage == TASK and bool(answers.adopting(repo.name)) and not checked(repo)
@@ -1907,8 +1907,9 @@ def remote_branch(repo: Repo) -> bool:
 
 
 def owned(repo: Repo, pull: provider.Details) -> bool:
-    """Whether pull belongs to repo's adoption: its head commit is on the local feature branch,
-    else, where none is, on origin's; --end deletes both refs."""
+    """Whether pull comes from this adoption: its head commit is on the local feature branch,
+    or on origin's if there is no local one.
+    `--end` deletes both refs, so that the ended adoption's PR no longer counts."""
     assert repo.primary is not None
     if not (repo.local and pull.sha):
         return False
@@ -2025,8 +2026,8 @@ def settled(state: State, repos: list[Repo]) -> bool:
 
 
 def ended_body(text: str, name: str) -> str:
-    """text, an adoption issue's body, the line of each task whose id names name struck as ENDED,
-    a cancelled task's aside."""
+    """text, an adoption issue's body, with the task lines of the repo name marked as ENDED.
+    The line of a cancelled task stays as it is."""
     lines, newline = body.lines_of(text)
     for task, (index, line) in tracking.task_lines(lines).items():
         if tracking.of_repo(task, name) and line.rank != fields.CANCELLED:
