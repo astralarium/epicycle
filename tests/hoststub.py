@@ -1583,6 +1583,7 @@ sys.exit(answer["status"])
         answer.update(fields)
         self.answers[f"/orgs/{org}"] = {k: v for k, v in answer.items() if v is not None}
         self.answers[f"/orgs/{org}/teams"] = []
+        self.server.posts[f"/orgs/{org}/teams"] = lambda data: self.create_team(org, data)
 
     def member(self, org: str, login: str, role: str = "member") -> None:
         """role: member or admin, an owner. A PUT of the membership sets its role."""
@@ -1598,22 +1599,58 @@ sys.exit(answer["status"])
         members: Sequence[str] = ("carol",),
         role: str | None = "write",
     ) -> None:
-        """The team numbered number of repo's organization, with role on repo (None: none).
-        A PUT of its role on repo sets it, and a DELETE of a member's membership removes them."""
+        """The team numbered number of repo's organization, with role on repo (None: none)."""
         org = repo.split("/")[0]
-        self.answers[f"/orgs/{org}/teams"].append({"id": number, "slug": slug, "name": slug})
+        self.add_team(org, number, slug, slug, members)
+        self.team_repo(repo, slug, role)
+
+    def add_team(self, org: str, number: int, slug: str, name: str, members: Sequence[str]) -> Json:
+        """A DELETE of a member's membership removes them; a PUT of one adds the login."""
+        team = {"id": number, "slug": slug, "name": name}
+        self.answers[f"/orgs/{org}/teams"].append(team)
         held = f"/orgs/{org}/teams/{slug}/members"
-        self.answers[held] = [user(login) for login in members]
+        self.answers[held] = []
         for login in members:
-            membership = f"/orgs/{org}/teams/{slug}/memberships/{login}"
-            self.answers[membership] = {"role": "member", "state": "active"}
-            self.server.deletes[membership] = partial(self.leave_team, held, login, membership)
-        path = f"/orgs/{org}/teams/{slug}/repos/{repo}"
+            self.join_team(org, slug, login)
+        return team
+
+    def join_team(self, org: str, slug: str, login: str) -> Reply:
+        held = f"/orgs/{org}/teams/{slug}/members"
+        membership = f"/orgs/{org}/teams/{slug}/memberships/{login}"
+        self.answers[held].append(user(login))
+        self.answers[membership] = {"role": "member", "state": "active"}
+        self.server.deletes[membership] = partial(self.leave_team, held, login, membership)
+        return 200, self.answers[membership]
+
+    def team_repo(self, repo: str, slug: str, role: str | None) -> None:
+        """The role of the team on repo, which a PUT sets."""
+        path = f"/orgs/{repo.split('/')[0]}/teams/{slug}/repos/{repo}"
         self.server.media[path] = REPOSITORY_TYPE
         self.server.puts[path] = lambda data: self.team_role(repo, path, pushed(data))
         self.answers.pop(path, None)
         if role is not None:
             self.team_role(repo, path, role)
+
+    def create_team(self, org: str, data: Json) -> Reply:
+        """POST /orgs/<org>/teams: the team holds the login, has no role on any repo,
+        and takes each member of org."""
+        teams = self.answers[f"/orgs/{org}/teams"]
+        slug = data["name"].lower().replace(" ", "-")
+        if any(team["slug"] == slug for team in teams):
+            return 422, {"message": "Validation Failed"}
+        number = 1 + max((team["id"] for team in teams), default=0)
+        team = self.add_team(org, number, slug, data["name"], [self.login])
+        for path in list(self.answers):
+            found = re.fullmatch(rf"/repos/({org}/[^/]+)", path)
+            if found:
+                self.team_repo(found[1], slug, None)
+            member = re.fullmatch(rf"/orgs/{org}/memberships/(.+)", path)
+            if member:
+                membership = f"/orgs/{org}/teams/{slug}/memberships/{member[1]}"
+                self.server.puts[membership] = lambda data, login=member[1]: self.join_team(
+                    org, slug, login
+                )
+        return 201, team
 
     def team_role(self, repo: str, path: str, role: str) -> Reply:
         """Sets the role the team repository path answers."""

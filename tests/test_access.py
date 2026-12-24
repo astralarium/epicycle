@@ -378,6 +378,112 @@ class SettleTest(AccessCase):
         self.assertEqual(self.host.writes, [])
 
 
+class TeamRulesetTest(AccessCase):
+    def test_a_teams_entry_is_added_beside_everything_the_ruleset_holds(self) -> None:
+        github = provider.GitHub()
+
+        def entry(team: int, patterns: list[str], approvals: int) -> dict[str, Any]:
+            reviewer = {"id": team, "type": "Team"}
+            return {
+                "file_patterns": patterns,
+                "minimum_approvals": approvals,
+                "reviewer": reviewer,
+            }
+
+        others = [entry(9, ["docs/*"], 2), entry(1, ["src/*"], 1)]
+        bypass = [{"actor_type": "OrganizationAdmin"}, github.ADMIN_ROLE]
+        existing = github.ruleset(
+            github.AGENT_RULESET,
+            [
+                {"type": "deletion"},
+                {
+                    "type": "pull_request",
+                    "parameters": {
+                        "require_code_owner_review": True,
+                        "required_reviewers": others,
+                    },
+                },
+            ],
+            bypass,
+        )
+        merged = github.merged_ruleset(existing, github.approval_ruleset(1))
+        self.assertEqual(merged["bypass_actors"], bypass)
+        self.assertEqual([rule["type"] for rule in merged["rules"]], ["deletion", "pull_request"])
+        parameters = merged["rules"][1]["parameters"]
+        self.assertTrue(parameters["require_code_owner_review"])
+        self.assertEqual(parameters["required_reviewers"], [*others, entry(1, ["*"], 1)])
+        existing["rules"][1]["parameters"]["required_reviewers"] = [entry(1, ["*"], 0)]
+        merged = github.merged_ruleset(existing, github.approval_ruleset(1))
+        self.assertEqual(
+            merged["rules"][1]["parameters"]["required_reviewers"], [entry(1, ["*"], 1)]
+        )
+
+    def test_the_ruleset_is_not_written_once_the_team_or_the_bypass_list_no_longer_fits(
+        self,
+    ) -> None:
+        team = provider.Team(1, "captains", "captains")
+        github = provider.GitHub()
+        other_role = {"actor_type": "RepositoryRole", "actor_id": 4}
+        rulesets = f"/repos/{REPO}/rulesets"
+        self.host.answers[rulesets] = []
+
+        sound = github.approval_ruleset(1)
+        sound["rules"][0]["parameters"]["required_reviewers"] = []
+        parameters = sound["rules"][0]["parameters"]
+        extra = dict(parameters, require_extra_approval_for_unattributed_changes=True)
+        elsewhere = {"ref_name": {"include": ["refs/heads/release"], "exclude": []}}
+
+        def held(**fields: object) -> None:
+            self.host.answers[rulesets] = [{"id": 3, "name": github.AGENT_RULESET}]
+            answer = {**sound, "id": 3, **fields}
+            self.host.answers[f"{rulesets}/3"] = {
+                key: value for key, value in answer.items() if value is not None
+            }
+
+        for name, change, words in (
+            (
+                "an agent joined",
+                lambda: self.host.team(REPO, 1, "captains", members=("carol", AGENT)),
+                "it changed since it was read",
+            ),
+            (
+                "no person left",
+                lambda: self.host.team(REPO, 1, "captains", members=()),
+                "it changed since it was read",
+            ),
+            (
+                "role lowered",
+                lambda: self.host.team(REPO, 1, "captains", role="read"),
+                "it changed since it was read",
+            ),
+            ("another bypass", lambda: held(bypass_actors=[other_role]), "more than admins"),
+            ("bypass list left out", lambda: held(bypass_actors=None), "bypass list is unread"),
+            ("disabled", lambda: held(enforcement="disabled"), "enable the ruleset"),
+            ("another branch", lambda: held(conditions=elsewhere), "add the default branch"),
+            (
+                "other approval settings",
+                lambda: held(rules=[{"type": "pull_request", "parameters": extra}]),
+                "change its approval settings",
+            ),
+        ):
+            with self.subTest(name):
+                self.host.team(REPO, 1, "captains")
+                held()
+                session = provider.Session(github, "token")
+                entry = github.approval_change(REPO, "main", ORG, team, [AGENT])
+                change()
+                step = session.settle(entry) or ""
+                self.assertIn(words, step)
+                self.assertNotIn("reading it again failed", step)
+                self.assertEqual(self.host.writes, [])
+        self.host.team(REPO, 1, "captains")
+        held()
+        self.host.server.puts[f"{rulesets}/3"] = lambda data: (200, data)
+        entry = github.approval_change(REPO, "main", ORG, team, [AGENT])
+        self.assertIsNone(provider.Session(github, "token").settle(entry))
+        self.assertEqual([path for path, _ in self.host.writes], [f"{rulesets}/3"])
+
+
 class AccountsFieldTest(unittest.TestCase):
     def test_accounts_that_is_no_list_of_logins_is_refused_with_its_form(self) -> None:
         for value, refused in (
@@ -785,6 +891,209 @@ class DoctorFixAccessTest(DoctorCase):
         output = self.fix("--yes").stdout
         self.assertEqual(self.written(), [])
         self.assertIn("your own login is unread", output)
+
+
+class DoctorFixTeamTest(DoctorCase):
+    """An organization's repo without a team's approval, the account AGENT on it."""
+
+    TEAMS = f"/orgs/{ORG}/teams"
+    TEAM = f"{TEAMS}/release-captains"
+    RULESET = f"/repos/{REPO}/rulesets/0"
+
+    def unruled(
+        self, members: tuple[str, ...] = ("carol",), role: str = "read", **fields: object
+    ) -> None:
+        self.organization(**fields)
+        rules = f"/repos/{REPO}/rules/branches/main"
+        self.host.answers[rules] = [r for r in self.host.answers[rules] if r["ruleset_id"] != 7]
+        del self.host.answers[f"/repos/{REPO}/rulesets/7"]
+        self.host.answers[self.TEAMS] = []
+        self.host.team(REPO, 1, "release-captains", members=members, role=role)
+        self.host.member(ORG, "carol")
+        self.edit_config(self.primary, accounts=[AGENT])
+
+    def fix(self, *answers: str) -> str:
+        command = [str(EPC), "doctor", "--fix"]
+        env = dict(self.env, NO_COLOR="1")
+        typed = [f"{answer}\n" for answer in answers]
+        code, shown, errors = on_terminal(command, self.ws, env, typed)
+        self.assertEqual((code, errors), (0, ""), shown)
+        return shown
+
+    def paths(self) -> list[str]:
+        """The paths of the host's writes since the last call."""
+        paths = [path for path, _ in self.host.writes]
+        del self.host.writes[:]
+        return paths
+
+    def asked(self) -> set[int]:
+        """The teams whose approval the repo's rules ask."""
+        rules = self.host.answers[f"/repos/{REPO}/rules/branches/main"]
+        return {team for _, team in provider.GitHub().team_entries(rules)}
+
+    def steps(self, shown: str) -> list[str]:
+        return [line for line in shown.splitlines() if "require one approval of it" in line]
+
+    def test_epc_doctor_fix_makes_a_new_team_and_leaves_nothing_to_report(self) -> None:
+        self.app()
+        self.host.settings(
+            REPO, reported=["test"], limits=None, actions_approve=True, allow_merge_commit=True
+        )
+        self.unruled(
+            default_repository_permission="admin",
+            members_can_create_private_repositories=True,
+        )
+        self.host.member(ORG, AGENT, "admin")
+        self.host.permission(REPO, AGENT, "admin")
+        shown = self.fix("Reviewers", "carol", "y", "y", "y", "y", "y")
+        self.assertIn("teams of owner: release-captains", shown)
+        self.assertIn("You, alice, would be one", shown)
+        self.assertEqual(
+            self.host.writes[:2],
+            [
+                (self.TEAMS, {"name": "Reviewers", "privacy": "closed"}),
+                (f"{self.TEAMS}/reviewers/memberships/carol", {"role": "member"}),
+            ],
+        )
+        self.assertEqual(
+            self.paths()[-2:],
+            [f"{self.TEAMS}/reviewers/repos/{REPO}", f"/repos/{REPO}/rulesets/2"],
+        )
+        self.assertEqual(self.asked(), {2})
+        self.assertEqual(self.found(), [])
+
+    def test_epc_doctor_fix_uses_the_team_of_the_name_given_and_leaves_maintain(self) -> None:
+        self.unruled(role="maintain")
+        shown = self.fix("Release-Captains", "y")
+        self.assertIn("You, alice, are not in the team release-captains", shown)
+        self.assertEqual(self.paths(), [self.RULESET])
+        self.assertEqual(self.asked(), {1})
+        self.assertEqual(self.found(), [])
+
+    def test_epc_doctor_fix_refuses_an_existing_team_without_a_person(self) -> None:
+        for members in ((), (AGENT,)):
+            with self.subTest(members=members):
+                self.unruled(members=members)
+                shown = self.fix("release-captains")
+                self.assertIn("holds no person", shown)
+                self.assertEqual(len(self.steps(shown)), 1, shown)
+                self.assertEqual(self.paths(), [])
+
+    def test_epc_doctor_fix_leaves_the_ruleset_and_gives_one_step_where_the_team_cannot_approve(
+        self,
+    ) -> None:
+        role = f"{self.TEAM}/repos/{REPO}"
+        removal = f"{self.TEAM}/memberships/{AGENT}"
+        for name, members, answers, written in (
+            ("no to removing the agent", ("carol", AGENT), ("release-captains", "n"), []),
+            ("refused role", ("carol",), ("release-captains", "y"), [role]),
+        ):
+            with self.subTest(name):
+                self.unruled(members=members)
+                self.host.refuse(role, 403)
+                shown = self.fix(*answers)
+                self.assertEqual(len(self.steps(shown)), 1, shown)
+                self.assertNotIn(removal, [path for path, _ in self.host.writes])
+                self.assertEqual(self.paths(), written)
+
+    def test_epc_doctor_fix_makes_no_team_with_an_agent_account_or_a_login_outside(
+        self,
+    ) -> None:
+        self.unruled()
+        self.host.answers[f"/orgs/{ORG}/memberships/dan"] = {"role": "member", "state": "pending"}
+        for member, words in (
+            (AGENT, "is an agent account"),
+            ("mallory", "is no member of owner"),
+            ("dan", "is no member of owner"),
+        ):
+            with self.subTest(member):
+                shown = self.fix("reviewers", f"carol {member}")
+                self.assertIn(f"{member} {words}", shown)
+                self.assertEqual(len(self.steps(shown)), 1, shown)
+                self.assertEqual(self.paths(), [])
+        self.host.login = "Octo-Agent"
+        self.assertIn("it would hold you", self.fix("reviewers"))
+        self.assertEqual(self.paths(), [])
+
+    def leave(self, login: str) -> None:
+        self.host.answers.pop(f"/orgs/{ORG}/memberships/{login}", None)
+
+    def test_epc_doctor_fix_makes_no_team_once_a_member_left_since_the_answer(self) -> None:
+        self.unruled()
+        self.host.after_read(f"/orgs/{ORG}/memberships/carol", lambda: self.leave("carol"))
+        shown = self.fix("reviewers", "carol", "y")
+        self.assertIn("carol is no member of owner", shown)
+        self.assertNotIn("applied:", shown)
+        self.assertEqual(self.paths(), [])
+
+    def test_epc_doctor_fix_invites_no_member_who_left_once_the_team_is_made(self) -> None:
+        self.unruled()
+
+        def make(data: dict[str, Any]) -> tuple[int, object]:
+            self.leave("carol")
+            return self.host.create_team(ORG, data)
+
+        self.host.server.posts[self.TEAMS] = make
+        shown = self.fix("reviewers", "carol", "y", "n")
+        self.assertIn("not made, as carol is no member of owner", shown)
+        self.assertEqual(self.paths(), [self.TEAMS])
+
+    def test_epc_doctor_fix_prints_a_refused_team_or_member_as_a_step(self) -> None:
+        member = f"{self.TEAMS}/reviewers/memberships/carol"
+        for name, path, words, made in (
+            ("team", self.TEAMS, "make the new team reviewers: you, carol", False),
+            ("member", member, "add carol to the team reviewers", True),
+        ):
+            with self.subTest(name):
+                self.unruled()
+                self.host.refuse(path, 403)
+                shown = self.fix("reviewers", "carol", "y", "n")
+                [step] = [line for line in shown.splitlines() if words in line]
+                self.assertIn("the change was refused: 403", step)
+                self.assertEqual("applied: owner: make the team" in shown, made, shown)
+                self.paths()
+                self.host.refuse(path, None)
+
+    def test_epc_doctor_fix_names_a_ruleset_that_did_not_take_the_team_as_a_step(self) -> None:
+        self.unruled(role="write")
+        answer = self.host.answers[self.RULESET]
+        self.host.server.puts[self.RULESET] = lambda data: (200, answer)
+        shown = self.fix("release-captains", "y")
+        [step] = self.steps(shown)
+        self.assertIn("the host did not take the change", step)
+        self.assertNotIn("applied:", shown)
+
+    def test_epc_doctor_fix_takes_another_spelling_of_a_team_as_that_team(self) -> None:
+        self.unruled(role="write")
+        shown = self.fix("Release  Captains", "y")
+        self.assertIn("is the team release-captains of owner", shown)
+        self.assertEqual(self.paths(), [self.RULESET])
+
+    def test_epc_doctor_fix_makes_no_team_on_an_empty_name_or_a_no(self) -> None:
+        self.unruled()
+        for name, answers in (("skipped", ("",)), ("no", ("reviewers", "", "n"))):
+            with self.subTest(name):
+                shown = self.fix(*answers)
+                self.assertEqual(len(self.steps(shown)), 1, shown)
+                self.assertEqual(self.paths(), [])
+
+    def test_epc_doctor_fix_without_a_terminal_or_with_yes_asks_no_team(self) -> None:
+        self.unruled()
+        for args in (("--yes",), ()):
+            with self.subTest(args=args):
+                run = subprocess.run(
+                    [str(EPC), "doctor", "--fix", *args],
+                    cwd=self.ws,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    input="release-captains\ny\n",
+                    timeout=60,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn("(empty", run.stdout)
+                self.assertEqual(len(self.steps(run.stdout)), 1, run.stdout)
+                self.assertEqual(self.paths(), [])
 
 
 if __name__ == "__main__":

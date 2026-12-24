@@ -77,6 +77,7 @@ the host settings of adopted repos and forks, an origin that is no fork of its u
 and a check lock that refuses.
 Without --fix, doctor writes nothing in the workspace or on the host.
 --fix runs `git worktree repair`, writes the harness and deletes unused version folders,
+asks which team approves where an organization's repos ask none, making a new one once agreed,
 asks each change of an organization and its required team's members, one question each,
 applies the repos' settings and roles after one question, then reports.
 --yes applies the repos' changes unasked and changes no organization.

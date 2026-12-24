@@ -152,6 +152,13 @@ class Checks:
 
 
 @dataclass(frozen=True)
+class Team:
+    number: int
+    slug: str
+    name: str
+
+
+@dataclass(frozen=True)
 class TeamFault:
     """A fault of a required team's members, the same for each repo asking its approval."""
 
@@ -169,6 +176,7 @@ class Settings:
     changes: tuple[Change, ...] = ()  # each Change bringing a differing setting to the kit's
     faults: tuple[TeamFault, ...] = ()  # printed by GitHub.team_lines, once for all repos
     steps: tuple[str, ...] = ()  # what epc doctor --fix leaves the user for an unread setting
+    unruled: str = ""  # the default branch, where it needs a team's approval and asks none
 
 
 @dataclass(frozen=True)
@@ -197,6 +205,10 @@ class Change:
     # Reads anew whether what the question named still holds; None where no account or team's
     # state decides the change.
     unchanged: Callable[[Session], bool] | None = None
+    # Reads anew and gives the request, where request is None until then.
+    build: Callable[[Session], tuple[str, str, dict[str, Any]]] | None = None
+    team: int = 0  # the number of the team whose approval the written ruleset has to ask
+    needs: Change | None = None  # the change it is left unmade without
 
 
 @dataclass(frozen=True)
@@ -209,6 +221,10 @@ class Absent(Unread):
     """A 404; detail: the answer's body."""
 
     detail: str = ""
+
+
+class Unfit(Exception):
+    """Why a change is not made, its state read."""
 
 
 def listed(runs: Iterable[Check]) -> str:
@@ -699,13 +715,63 @@ class GitHub:
                 held["parameters"] = dict(parameters, required_status_checks=checks)
             elif rule["type"] == "pull_request" and wanted["name"] == self.AGENT_RULESET:
                 held["parameters"] = self.approved(held.get("parameters") or {})
+                asked = rule["parameters"].get("required_reviewers")
+                if asked:
+                    held["parameters"]["required_reviewers"] = self.reviewers(
+                        held["parameters"].get("required_reviewers") or (), asked
+                    )
         merged["rules"] = rules
-        kept = self.unbypassed(existing) or self.admins_alone(existing)
+        kept = (
+            self.unbypassed(existing)
+            or self.admins_alone(existing)
+            # A write adding a team's entry drops no admin's bypass.
+            or any("required_reviewers" in rule.get("parameters", {}) for rule in wanted["rules"])
+            and self.only_admins(existing)
+        )
         if wanted["name"] == self.BRANCH_RULESET or (
             wanted["name"] == self.AGENT_RULESET and not kept
         ):
             merged["bypass_actors"] = list(wanted["bypass_actors"])
         return merged
+
+    def reviewers(
+        self, held: Iterable[dict[str, Any]], asked: Iterable[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """held's required_reviewers entries, with each entry of asked, which covers every file:
+        an entry of held for the same team and every file takes one approval or more."""
+        entries = [dict(entry) for entry in held]
+        for wanted in asked:
+            for entry in entries:
+                if all(entry.get(key) == wanted[key] for key in ("reviewer", "file_patterns")):
+                    count = max(entry.get("minimum_approvals") or 0, wanted["minimum_approvals"])
+                    entry["minimum_approvals"] = count
+                    break
+            else:
+                entries.append(dict(wanted))
+        return entries
+
+    def approval_ruleset(self, team: int) -> dict[str, Any]:
+        """The agent limits' ruleset asking also one approval of team for every file."""
+        entry = {
+            "file_patterns": ["*"],
+            "minimum_approvals": 1,
+            "reviewer": {"id": team, "type": "Team"},
+        }
+        parameters = dict(self.PULL_REQUEST, **self.APPROVAL, required_reviewers=[entry])
+        return self.ruleset(
+            self.AGENT_RULESET,
+            [{"type": "pull_request", "parameters": parameters}],
+            [self.ADMIN_ROLE],
+        )
+
+    def asks_team(self, ruleset: object, team: int) -> bool:
+        """Whether a ruleset answer asks team's approval of every file."""
+        rules = ruleset.get("rules") if isinstance(ruleset, dict) else None
+        if self.rule_types(rules) is None:
+            return False
+        assert isinstance(rules, list)
+        entries = self.team_entries([dict(rule, ruleset_id=0) for rule in rules])
+        return (0, team) in entries
 
     def repo_fields(
         self,
@@ -1155,6 +1221,9 @@ class GitHub:
     def team_repo_url(self, org: str, slug: str, repo: str) -> str:
         return f"{self.organization_url(org)}/teams/{slug}/repos/{repo}"
 
+    def new_team_url(self, org: str) -> str:
+        return f"{self.organization_url(org)}/teams"
+
     def team_membership_url(self, org: str, slug: str, login: str) -> str:
         return f"{self.organization_url(org)}/teams/{slug}/memberships/{login}"
 
@@ -1255,6 +1324,41 @@ class GitHub:
         return (
             f"require one approval of a team for every file on {repo}'s {branch} by a ruleset "
             f"that only admins bypass, at https://github.com/{repo}/settings/rules"
+        )
+
+    def team_slug(self, name: str) -> str:
+        """The slug GitHub gives a team of the name."""
+        return re.sub(r"[^a-z0-9_]+", "-", name.lower()).strip("-")
+
+    def team_step(self, repo: str, branch: str, org: str, team: str = "") -> str:
+        """The whole of a required team's setup, as one step."""
+        named = f"the team {team}, of persons only," if team else "a team of persons only"
+        return (
+            f"give {named} the role Write on {repo} at {self.access_page(repo)} and require one "
+            f"approval of it for every file on {repo}'s {branch} by a ruleset that only admins "
+            f"bypass, at https://github.com/{repo}/settings/rules; {org}'s teams are at "
+            f"https://github.com/orgs/{org}/teams"
+        )
+
+    def approval_change(
+        self, repo: str, branch: str, org: str, team: Team, accounts: Sequence[str]
+    ) -> Change:
+        """Asks team's approval of every file by the agent limits' ruleset."""
+        return Change(
+            f"{repo}'s {branch}: require one approval of the team {team.name} for every file, "
+            f"by the ruleset {self.AGENT_RULESET}",
+            {},
+            {},
+            setting=f"{repo}'s {branch} required team",
+            now="none",
+            new=team.name,
+            reach=f"every PR into {repo}'s {branch}, but its admins",
+            step=self.team_step(repo, branch, org, team.name),
+            unchanged=partial(
+                Session.team_sound, repo=repo, org=org, slug=team.slug, accounts=tuple(accounts)
+            ),
+            build=partial(Session.approval_request, repo=repo, team=team.number),
+            team=team.number,
         )
 
     def team_changes(self, faults: Iterable[TeamFault]) -> list[Change]:
@@ -2213,7 +2317,7 @@ class Session:
                 "it takes one: move it to an organization, or take a listed account's access away in "
                 f"Settings > Collaborators, {page}, and remove it from accounts"
             )
-        writes, faults = app is not None, ()
+        writes, faults, unruled = app is not None, (), ""
         for account in accounts:
             if organization and self.membership(org, account) == "owner":
                 writes = True
@@ -2245,9 +2349,11 @@ class Session:
             steps += found.steps
             differs += found.differs
             unread += found.unread
-            faults = found.faults
+            faults, unruled = found.faults, found.unruled
             changes[:0] = found.changes  # the team's role before the accounts'
-        return Settings(tuple(differs), tuple(unread), tuple(changes), faults, tuple(steps))
+        return Settings(
+            tuple(differs), tuple(unread), tuple(changes), faults, tuple(steps), unruled
+        )
 
     def team_approval(
         self, repo: str, branch: object, org: str, accounts: Sequence[str]
@@ -2289,7 +2395,8 @@ class Session:
             changes += found.changes
             unread += found.unread
             steps += found.steps
-        if not judged and not unread:
+        unruled = "" if judged or unread else branch
+        if unruled:
             differs.append(
                 f"{repo}'s {branch} asks no team's approval of every file; require one approval of a "
                 "team for the pattern * by a ruleset that only admins bypass, "
@@ -2301,6 +2408,7 @@ class Session:
             tuple(changes),
             tuple(faults),
             tuple(steps),
+            unruled,
         )
 
     def team_problems(
@@ -2378,6 +2486,79 @@ class Session:
         if lower is not None and not held_agents:
             changes.append(self.host.team_role_change(repo, org, slug, title, lower, agents))
         return Settings(tuple(lines), tuple(unread), tuple(changes), tuple(faults), tuple(steps))
+
+    def team_setup(
+        self, repo: str, branch: str, org: str, team: Team, accounts: Sequence[str]
+    ) -> Settings:
+        """The changes making team the one whose approval repo's branch asks:
+        its role up to Write, then the ruleset.
+        A team that cannot approve for a person gives the whole of it as one step."""
+        step = self.host.team_step(repo, branch, org, team.name)
+        found = self.team_problems(repo, branch, org, team.number, accounts, "")
+        if found.faults or found.unread or found.differs and not found.changes:
+            return Settings((), (), steps=(step,))
+        entry = self.host.approval_change(repo, branch, org, team, accounts)
+        roles = [replace(change, step=step) for change in found.changes]
+        if roles:
+            entry = replace(entry, needs=roles[0])
+        return Settings((), (), (*roles, entry))
+
+    def org_teams(self, org: str) -> list[Team] | Unread:
+        url = self.host.teams_url(org)
+        found = self.listed(url)
+        if isinstance(found, Unread):
+            return found
+        teams = []
+        for entry in found:
+            number, slug = entry.get("id"), entry.get("slug")
+            if not isinstance(number, int) or not isinstance(slug, str):
+                return Unread(f"{url}: malformed answer")
+            teams.append(Team(number, slug, entry.get("name") or slug))
+        return teams
+
+    def team_logins(self, org: str, slug: str) -> list[str] | Unread:
+        found = self.listed(self.host.team_members_url(org, slug))
+        return found if isinstance(found, Unread) else [login(member) for member in found]
+
+    def active_member(self, org: str, account: str) -> bool:
+        """Whether account is a member of org now; an invitation not yet taken is none."""
+        return self.current(self.host.membership_url(org, account)).get("state") == "active"
+
+    def make_team(
+        self, org: str, name: str, members: Sequence[str]
+    ) -> tuple[Team | None, list[str]]:
+        """Makes the team, visible to the organization's members, with the token's login,
+        which GitHub makes its maintainer, and members, read anew.
+        Returns (the team, or None where none is made; a step per part not made)."""
+        url = self.host.new_team_url(org)
+        step = (
+            f"at https://github.com/orgs/{org}/new-team make the new team {name}: "
+            f"{', '.join(['you', *members])}; every member of {org} can see it"
+        )
+        try:
+            gone = [member for member in members if not self.active_member(org, member)]
+            if gone:
+                return None, [f"{step}; not made, as {', '.join(gone)} is no member of {org}"]
+            data = self.get(url, "POST", {"name": name, "privacy": "closed"})[0]
+        except HostError as error:
+            return None, [f"{step}; the change was refused: {error}"]
+        number = data.get("id") if isinstance(data, dict) else None
+        slug = data.get("slug") if isinstance(data, dict) else None
+        if not isinstance(number, int) or not isinstance(slug, str):
+            return None, [f"{step}; the team is unread after the change: malformed answer"]
+        steps = []
+        for member in members:
+            step = f"add {member} to the team {name} at {self.host.team_page(org, slug)}"
+            try:
+                # A PUT of a login outside the organization invites it.
+                if not self.active_member(org, member):
+                    steps.append(f"{step}; not made, as {member} is no member of {org}")
+                    continue
+                url = self.host.team_membership_url(org, slug, member)
+                self.get(url, "PUT", {"role": "member"})
+            except HostError as error:
+                steps.append(f"{step}; the change was refused: {error}")
+        return Team(number, slug, name), steps
 
     def organization_access(self, org: str, accounts: Sequence[str]) -> Settings:
         """Reads only: the organization's settings that reach the accounts that are members."""
@@ -2614,6 +2795,50 @@ class Session:
         members = self.pages(self.host.team_members_url(org, slug))
         return now == role and not any(login(member).lower() in agents for member in members)
 
+    def team_sound(self, repo: str, org: str, slug: str, accounts: Sequence[str]) -> bool:
+        """Whether the team has Write on repo, holds a person and none of accounts."""
+        members = [login(member) for member in self.pages(self.host.team_members_url(org, slug))]
+        agents = {account.lower() for account in accounts}
+        if not members or any(member.lower() in agents for member in members):
+            return False
+        url = self.host.team_repo_url(org, slug, repo)
+        return self.host.team_writes(self.current(url, self.host.REPOSITORY_TYPE)) is True
+
+    def approval_request(self, repo: str, team: int) -> tuple[str, str, dict[str, Any]]:
+        """The request giving the agent limits' ruleset, read anew, team's entry.
+        Raises Unfit where the write would do more than add the entry, or the approval
+        would not count: the rest of the ruleset is the user's.
+        A change of the ruleset the user agreed to is made before this read."""
+        wanted = self.host.approval_ruleset(team)
+        listed = self.pages(self.host.rulesets_list_url(repo))
+        held = next(
+            (
+                entry
+                for entry in listed
+                if self.host.own_ruleset(entry) and entry.get("name") == wanted["name"]
+            ),
+            None,
+        )
+        if held is None:
+            return "POST", self.host.rulesets_url(repo), wanted
+        url = self.host.ruleset_url(repo, held["id"])
+        existing = self.current(url)
+        name = f"the ruleset {wanted['name']}"
+        only = self.host.only_admins(existing)
+        if only is None:
+            raise Unfit(f"{name}'s bypass list is unread")
+        if not only:
+            raise Unfit(f"{name} lets more than admins bypass it")
+        needed = self.host.ruleset_fixes(existing)
+        rules = existing.get("rules") or ()
+        if any(
+            rule.get("type") == "pull_request" and not self.host.approves(rule) for rule in rules
+        ):
+            needed.append("change its approval settings")
+        if needed:
+            raise Unfit(f"{name} first needs you to {' and '.join(needed)}")
+        return "PUT", url, self.host.merged_ruleset(existing, wanted)
+
     def left(self, change: Change) -> str | None:
         """Why --fix leaves a change that lowers or removes an account:
         the account is the token's own login, or that login is unread."""
@@ -2633,15 +2858,17 @@ class Session:
         """Makes a change that holds a step, by its request.
         Returns None, or the step where the state changed since the question,
         the host refuses or does not take the change, or a lowered role stays."""
-        assert change.request and change.step
-        method, url, data = change.request
-        if change.unchanged:
-            try:
-                same = change.unchanged(self)
-            except HostError as error:
-                return f"{change.step}; not made, as reading it again failed: {error}"
-            if not same:
+        assert (change.request or change.build) and change.step
+        try:
+            if change.unchanged and not change.unchanged(self):
                 return f"{change.step}; not made, as it changed since it was read"
+            request = change.build(self) if change.build else change.request
+        except Unfit as error:
+            return f"{change.step}; not made, as {error}"
+        except HostError as error:
+            return f"{change.step}; not made, as reading it again failed: {error}"
+        assert request
+        method, url, data = request
         try:
             answer = self.get(url, method, data)[0]
         except HostError as error:
@@ -2650,6 +2877,8 @@ class Session:
             isinstance(answer, dict)
             and all(answer.get(field) == value for field, value in (data or {}).items())
         ):
+            return f"{change.step}; the host did not take the change"
+        if change.team and not self.host.asks_team(answer, change.team):
             return f"{change.step}; the host did not take the change"
         if not change.lowers:
             return None

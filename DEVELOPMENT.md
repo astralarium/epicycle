@@ -300,12 +300,21 @@ Its default branch mirrors upstream and takes no merges: upstream holds the sett
 `epc doctor --fix` repairs the worktrees git records, writes the harness
 and deletes the unused version folders, as `epc sync` does, then changes the host:
 
-- First each organization change, after a question of its own:
+- First, where an organization's repos ask no team's approval, which team approves:
+  one of the organization's teams, or a new name, an empty answer skipping it.
+  A new team holds you and the members you name, is visible to the organization's members
+  and is made once you agree.
+- Then each organization change, after a question of its own:
   a listed account out of the required team, the base permission to Write,
   members creating no repos, and a listed account from owner to member.
 - Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
   the first table's settings, the required team's role up to Write,
   and a listed account's role down from Admin or Maintain to Write.
+  Where you named a team, its approval of every file joins `agent limits`,
+  once the team has Write, holds a person and no agent account.
+  Where a repo still needs a team, the team, its role and its approval are one step for you.
+  An `agent limits` that is off, misses the default branch, asks other approval settings
+  or lets more than admins bypass it stays as it is, with that step.
   It creates or updates the repo's rulesets `default branch rules`,
   `required checks` and `agent limits`, and turns the Actions approvals off.
 
