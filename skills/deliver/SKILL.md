@@ -54,6 +54,7 @@ and the steps it prints.
 The plan skill plans, and sizes each piece of work.
 If the next feature is an outline, first have its tasks written, as the plan skill's Outlines says.
 
+If `epc next` names a failed check of a default branch, repair that first.
 Finish what is closest to a merge first: a PR's checks, reviews and fixes come before a new task.
 Then start tasks of the next few features, in the epic's order.
 Start a task of a later feature only if no earlier draft changes the same files

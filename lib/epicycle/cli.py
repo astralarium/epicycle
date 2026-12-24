@@ -140,8 +140,10 @@ A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
-`<issue, PR or branch>: <what holds>; run `<command>``, in the order of epc sync, epc epic refresh,
-epc pr draft, epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
+`<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
+a failed check of a default branch, which names no command and whose repair comes first,
+epc epic refresh, epc pr draft, the waiting PR's epc pr ready, view or draft,
+epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
 It prints nothing where no step is due, and writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
@@ -157,6 +159,7 @@ Polls as epc watch does and plans again after each step and each change on the h
 Print `ran <command>: <what held>` for each step it ran,
 the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
+It plans again too once a pending check of a default branch finishes.
 Exit 0 once one prints past the first pass, with `since <time>` last.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -174,12 +177,15 @@ An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge while its checks run,
-its issue In review, after #<base PR> where its base has an open PR,
-and request the user's review where another opened it.
+its issue In review, and request the user's review where another opened it.
+A draft holding another open PR's commits, or whose base is its branch, stays a draft:
+Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
-a conflict with its base, as the host reports it,
+a recorded base that is stale, which epc sync sets again,
+a conflict with its base,
+for a draft, a conflict in text with a ready PR,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head that epc worktree check passed on none,
@@ -194,7 +200,7 @@ Needs attention ends with `- Nothing: agents are working` and keeps its items,
 the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
-A draft PR passes unchanged;
+A draft PR loses its `Ready once` lines;
 a merged or closed PR, and a PR whose feature another bot owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.

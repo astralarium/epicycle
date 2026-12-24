@@ -1087,7 +1087,8 @@ sys.exit(answer["status"])
             f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []}
         )
         self.answers.setdefault(
-            f"/repos/{repo}/commits/{sha}/status", {"state": "pending", "statuses": []}
+            f"/repos/{repo}/commits/{sha}/status",
+            {"sha": sha, "state": "pending", "statuses": []},
         )
         if workflows is not None:
             self.answers[f"/repos/{repo}/contents/.github/workflows"] = [

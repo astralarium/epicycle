@@ -12,9 +12,12 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import conflicts
 from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
+from epicycle.branches import has_ref
+from epicycle.branches import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,6 +25,9 @@ if TYPE_CHECKING:
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# The Needs attention line of a draft that waits for another PR, which epc autopilot reads.
+WAITS = "- Ready once #{} merges"
+WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
 
 
 class Failure(workspace.Failure):
@@ -308,8 +314,14 @@ def fix_item(details: provider.Details, cwd: str | Path) -> str:
     return details.reference
 
 
-def merge_command(details: provider.Details, cwd: str | Path) -> str:
-    """The `epc worktree merge` of details' head, with --repo in a workspace of several repos."""
+def merge_command(details: provider.Details, cwd: str | Path, base: str | None = None) -> str:
+    """The `epc worktree merge` of details' head, taking base where given."""
+    taken = [base] if base else []
+    return worktree_command("merge", details, cwd, *taken)
+
+
+def worktree_command(verb: str, details: provider.Details, cwd: str | Path, *args: str) -> str:
+    """The `epc worktree <verb>` of details' head, with --repo in a workspace of several repos."""
     from epicycle import tracking
 
     root = layout.find_workspace(Path(cwd))
@@ -322,7 +334,7 @@ def merge_command(details: provider.Details, cwd: str | Path) -> str:
             if tracking.served(ws, name)[1].lower() == details.repo.lower()
         ]
         named = ["--repo", named[0]] if named else []
-    return "`" + shlex.join(["epc", "worktree", "merge", details.head, *named]) + "`"
+    return "`" + shlex.join(["epc", "worktree", verb, details.head, *args, *named]) + "`"
 
 
 def opened(
@@ -746,6 +758,133 @@ def unopened_base(session: provider.Session, pull: provider.Details) -> str:
     return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
 
+def other_pulls(session: provider.Session, pull: provider.Details) -> list[provider.Details]:
+    """The other open PRs of pull's repo by a core author, not from a fork, by number."""
+    return sorted(
+        (
+            found
+            for found in session.open_pulls(pull.repo)
+            if found.number != pull.number and not found.fork and session.trusted_open(found)
+        ),
+        key=lambda found: found.number,
+    )
+
+
+def primary_of(pull: provider.Details, cwd: str | Path) -> Path | None:
+    """The primary checkout of pull's repo; None outside a workspace."""
+    from epicycle import review
+
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return None
+    ws = config.load_workspace(root)
+    return layout.path(ws, review.repo_of(ws, pull.repo))
+
+
+def has_commit(primary: Path, ref: str) -> bool:
+    return has_ref(primary, f"{ref}^{{commit}}")
+
+
+def conflict_gates(
+    session: provider.Session, pull: provider.Details, cwd: str | Path, judged: bool
+) -> list[str]:
+    """A gate for pull's conflict with its base, which the host judged or git finds in text;
+    without one, for a draft, a gate for each ready PR it conflicts with in text,
+    a PR based on its branch aside.
+    A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
+    A commit the primary lacks conflicts with nothing."""
+    primary = primary_of(pull, cwd)
+
+    def paths(ref: str) -> str:
+        if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
+            return ""
+        return ", ".join(conflicts.merge_tree(primary, pull.sha, ref)[1])
+
+    found = paths(f"refs/remotes/origin/{pull.base}")
+    if judged or found:
+        where = f" in {found}" if found else ""
+        return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]
+    if pull.state != "draft":
+        return []
+    return [
+        f"conflicts with {other.reference}, a ready PR, in {found}: "
+        f"run {merge_command(pull, cwd, other.head)}"
+        for other in other_pulls(session, pull)
+        if other.state == "open" and other.base != pull.head and (found := paths(other.sha))
+    ]
+
+
+def holders(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> list[provider.Details]:
+    """The open PRs of pull's repo that pull waits for, by number:
+    the PR of its base branch, and each PR it holds a commit of.
+    A PR's own commits are those on its first-parent chain past the default branch and its base,
+    which leaves out what it merged from another branch.
+    Of two that hold each other, the descendant waits, else the higher number.
+    A fork's PR, one by an author outside the core trust level
+    and one whose head the primary lacks hold nothing back."""
+    from epicycle import worktree
+
+    others = other_pulls(session, pull)
+    primary = primary_of(pull, cwd)
+    if not others or primary is None:
+        return []
+    default = session.default_branch(pull.repo)
+
+    def commits(found: provider.Details, own: bool = False) -> set[str]:
+        if not has_commit(primary, found.sha):
+            return set()
+        args = [found.sha, f"^refs/remotes/origin/{default}"]
+        base = f"refs/remotes/origin/{found.base}"
+        if own and has_ref(primary, base):
+            args = ["--first-parent", *args, f"^{base}"]
+        return set(workspace.git("rev-list", *args, cwd=primary).split())
+
+    def holds(one: provider.Details, other: provider.Details) -> bool:
+        stacked = one.base != default and one.base == other.head
+        return stacked or bool(commits(one) & commits(other, own=True))
+
+    def descends(one: provider.Details, other: provider.Details) -> bool:
+        return one.sha != other.sha and worktree.is_ancestor(primary, other.sha, one.sha)
+
+    def waits_for(other: provider.Details) -> bool:
+        if not holds(pull, other):
+            return False
+        if descends(pull, other):
+            return True
+        if descends(other, pull):
+            return False
+        return pull.number > other.number or not holds(other, pull)
+
+    return [other for other in others if waits_for(other)]
+
+
+def awaited(body_text: str) -> list[int]:
+    """The PR numbers the waiting lines of a PR's Needs attention name."""
+    lines = body.lines_of(body_text)[0]
+    span = body.section(lines, body.NEEDS_ATTENTION)
+    found = lines[span[0] : span[1]] if span else []
+    return [
+        int(line.split("#")[1].split()[0]) for line in found if WAITING.fullmatch(line.rstrip())
+    ]
+
+
+def put_waiting(text: str, numbers: Sequence[int]) -> str:
+    """text with one waiting line for each of numbers closing Needs attention,
+    in place of those it held."""
+    lines, newline = body.lines_of(text)
+    rest = newline.join(line for line in lines if not WAITING.fullmatch(line.rstrip()))
+    return body.put_first(rest, [], [WAITS.format(number) for number in numbers])
+
+
+def put_unwaiting(text: str, line: str) -> str:
+    """body.put_ready without the waiting lines."""
+    lines, newline = body.lines_of(text)
+    rest = newline.join(found for found in lines if not WAITING.fullmatch(found.rstrip()))
+    return body.put_ready(rest, line)
+
+
 def held(
     session: provider.Session, pull: provider.Details, cwd: str | Path
 ) -> tuple[list[str], provider.Checks]:
@@ -755,7 +894,7 @@ def held(
     an open PR for a base branch other than the default;
     no unchecked item in Needs attention;
     no failed check, pending ones passing;
-    no conflict with its base, as the host reports it;
+    no conflict that conflict_gates names;
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
 
@@ -775,9 +914,20 @@ def held(
     failed = [run for run in checks.runs if run.result in provider.FAILED]
     if failed:
         gates.append(f"checks failed: {provider.listed(failed)}")
-    if pull.conflicts or checks.verdict == "conflicting":
-        gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
+    judged = bool(pull.conflicts) or checks.verdict == "conflicting"
+    gates += conflict_gates(session, pull, cwd, judged)
     return gates, checks
+
+
+def has_worktree(pull: provider.Details, cwd: str | Path) -> bool:
+    """Whether the feature worktree of pull's head stands in the workspace holding cwd."""
+    from epicycle import review
+
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return False
+    ws = config.load_workspace(root)
+    return (layout.path(ws, review.repo_of(ws, pull.repo), pull.head) / ".git").exists()
 
 
 def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
@@ -789,12 +939,10 @@ def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
     from epicycle import worktree
 
     root = layout.find_workspace(Path(cwd))
-    if root is None:
+    if root is None or not has_worktree(pull, cwd):
         return []
     ws = config.load_workspace(root)
     repo = review.repo_of(ws, pull.repo)
-    if not (layout.path(ws, repo, pull.head) / ".git").exists():
-        return []
     out = []
     for place in layout.checkouts(ws):
         if place.kind != "task" or place.repo != repo or place.folder != pull.head:
@@ -819,9 +967,13 @@ def ready(
     item: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
 ) -> int:
     """Marks the PR named item ready.
-    Needs: a body passing tracking.owned_body and the gates held names.
+    Fetches origin first.
+    Needs: a body passing tracking.owned_body, a recorded base that is current
+    and the gates held names.
+    A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
+    for each, and nothing else changes.
     Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit ends Needs attention with body.ready_line, naming the base PR;
+    one body edit ends Needs attention with body.ready_line;
     the user is unassigned;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
@@ -844,12 +996,25 @@ def ready(
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
+        again = shlex.join(
+            ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
+        )
+        primary = primary_of(details, cwd)
+        if primary is not None:
+            workspace.git("fetch", "-q", "origin", cwd=primary)
+            if stale_base(primary, details.sha, details.base, details.base_sha):
+                # epc sync sets the base of a PR with a feature worktree only.
+                add = (
+                    ""
+                    if has_worktree(details, cwd)
+                    else f"{worktree_command('add', details, cwd)}, then "
+                )
+                raise Failure(
+                    f"{details.reference} stays as it is: {host.name} records a stale base for "
+                    f"the PR; run {add}`epc sync`, then `{again}`"
+                )
         gates, checks = held(session, details, cwd)
-        base = base_pull(session, details)
         if gates:
-            again = shlex.join(
-                ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
-            )
             raise Failure(
                 f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                 "again once these clear"
@@ -862,6 +1027,16 @@ def ready(
             )
         else:
             print(f"{details.reference} checks passed ({checks.described()})", file=out)
+        if details.state == "draft" and (waits := holders(session, details, cwd)):
+            numbers = [found.number for found in waits]
+            session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            print(
+                f"{details.reference} stays a draft: it holds the commits of "
+                f"{', '.join(found.reference for found in waits)}; "
+                "epc autopilot marks it ready after the merge",
+                file=out,
+            )
+            return 0
         unprefixed = session.ready(repo, number)
         print(
             f"{details.reference} ready"
@@ -869,8 +1044,8 @@ def ready(
             file=out,
         )
         user = session.user
-        line = body.ready_line(base.number if base else None, approves(details, user))
-        if session.edit_body(repo, number, Edit(details.reference, body.put_ready, line)):
+        line = body.ready_line(approve=approves(details, user))
+        if session.edit_body(repo, number, Edit(details.reference, put_unwaiting, line)):
             print(f"{details.reference} needs attention: {body.unmarked(line)}", file=out)
         if user is None:
             print(
@@ -978,7 +1153,8 @@ def draft(
 ) -> int:
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
-    or whose body fails tracking.owned_body; a draft PR passes unchanged.
+    or whose body fails tracking.owned_body.
+    A draft PR loses its waiting lines, else passes unchanged.
     Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
     unassigns the user and removes the user's review request;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
@@ -1007,6 +1183,11 @@ def draft(
         if refusal:
             raise tracking.Owned(refusal)
         if details.state == "draft":
+            if awaited(details.body):
+                edit = Edit(details.reference, put_unwaiting, body.EMPTY_NEEDS)
+                if session.edit_body(repo, number, edit):
+                    shown = body.unmarked(body.EMPTY_NEEDS)
+                    print(f"{details.reference} needs attention: {shown}", file=out)
             print(f"{details.reference} is a draft already", file=out)
             return 0
         feature = feature_of(session, details)

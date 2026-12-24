@@ -149,7 +149,9 @@ class EpicTest(unittest.TestCase):
         primary = self.scratch / "main" / "lib"
         if not primary.exists():
             git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
-            git("remote", "add", "origin", f"https://github.com/{LIB}.git", cwd=primary)
+            origin = self.scratch / "lib.git"
+            git("init", "-q", "--bare", str(origin), cwd=self.scratch)
+            git("remote", "add", "origin", str(origin), cwd=primary)
             git(
                 "-c",
                 "user.name=t",
@@ -301,57 +303,6 @@ class EpicTest(unittest.TestCase):
             ["## Features", "", "1. #12", "   - #40", "", "## Open items", "", "Nothing open."],
         )
         self.assertEqual(self.body().split(MARK)[-1], template.split(MARK)[-1])
-
-    def stacked(self) -> None:
-        self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
-        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body="- Closes #12")
-        self.host.pull(
-            REPO,
-            41,
-            "alice",
-            head="feat/b",
-            base="feat/a",
-            body="- Closes #13\n\n## Needs attention\n\n- Nothing: ready to merge (after #40)",
-        )
-
-    def test_epc_epic_refresh_lists_a_ready_stacked_pr_as_41_ready_after_40_and_a_draft_as_41(
-        self,
-    ) -> None:
-        self.stacked()
-        self.refresh()
-        self.assertEqual(self.open_prs(), ["- #40", "- #41"])
-        self.assertEqual(
-            self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready after #40"]
-        )
-        self.host.edit(REPO, 41, draft=True)
-        self.refresh()
-        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41"])
-
-    def test_the_epics_features_list_names_a_ready_pr_without_a_base_pr_as_the_pr_alone_and_a_ready_pr_whose_base_pr_is_open_as_ready_after_the_base(
-        self,
-    ) -> None:
-        listed = f"{MARK}\n## Features\n\n1. #12\n   - #40 ready\n2. #13\n   - #41\n{MARK}"
-        self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
-        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12")
-        self.host.pull(REPO, 41, "alice", head="feat/b", base="feat/a", body="- Closes #13")
-        self.refresh()
-        self.assertEqual(
-            self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready after #40"]
-        )
-
-    def test_epc_epic_refresh_after_40_merged_lists_the_ready_41_as_41_alone(self) -> None:
-        self.stacked()
-        self.refresh()
-        self.host.edit(REPO, 40, merged=True)
-        self.refresh()
-        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41"])
-        self.host.pulls[REPO][41]["base"]["ref"] = "main"
-        self.refresh()
-        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41"])
-        self.assertEqual(
-            self.host.answers[f"/repos/{REPO}/issues/41"]["body"],
-            "- Closes #13\n\n## Needs attention\n\n- Nothing: ready to merge (after #40)",
-        )
 
     def test_a_closed_pr_whose_body_holds_closes_12_belongs_to_issue_12(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a", state="closed")])
@@ -627,13 +578,13 @@ class EpicTest(unittest.TestCase):
     def patch_pulls(self) -> None:
         self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33")
 
-    def test_a_patch_listed_in_the_branch_form_stays_one_entry_with_its_ordinal_and_a_refreshed_status(
+    def test_a_patch_listed_in_the_branch_form_stays_one_entry_with_its_ordinal(
         self,
     ) -> None:
         listed = f"{MARK}\n## Features\n\n1. #12\n5. `fix/b`\n   - #40\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a")])
         self.host.pull(REPO, 39, "alice", head="fix/a", body="- Epic: #33")
-        self.host.pull(REPO, 40, "alice", head="fix/b", base="fix/a", body="- Epic: #33")
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33")
         self.refresh()
         self.assertEqual(
             self.lists()[:8],
@@ -644,7 +595,7 @@ class EpicTest(unittest.TestCase):
                 "2. `fix/a`",
                 "   - #39",
                 "3. `fix/b`",
-                "   - #40 ready after #39",
+                "   - #40",
                 "",
             ],
         )
