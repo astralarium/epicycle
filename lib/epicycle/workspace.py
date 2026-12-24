@@ -27,6 +27,7 @@ from . import layout
 from .git import Failure
 from .git import git
 from .git import has_ref
+from .git import is_bare
 from .git import read_git
 
 if TYPE_CHECKING:
@@ -542,19 +543,6 @@ def install(
 def write_harness(root: str | Path) -> int:
     harness.write(config.load_workspace(Path(root).resolve()))
     return 0
-
-
-def is_bare(gitdir: str | Path) -> bool:
-    """Whether core.bare is true in the repo of gitdir, read through git,
-    so a config.worktree under extensions.worktreeConfig counts;
-    False where gitdir holds no repo."""
-    run = subprocess.run(
-        ["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    return run.returncode == 0 and run.stdout.strip() == "true"
 
 
 def folder_clash(

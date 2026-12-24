@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -69,19 +70,9 @@ def without(tree: Snapshot, *prefixes: str) -> Snapshot:
     }
 
 
-def unrefreshed(tree: Snapshot, git_dir: str) -> Unstamped:
-    tree = without(tree, f"{git_dir}/index")
-    content, mode, _ = tree[git_dir]
-    return dict(tree, **{git_dir: (content, mode, None)})
-
-
 def unstamped(tree: Snapshot, folder: str) -> Unstamped:
     content, mode, _ = tree[folder]
     return dict(tree, **{folder: (content, mode, None)})
-
-
-def unstamped_files(tree: Snapshot) -> Unstamped:
-    return {path: (content, mode, None) for path, (content, mode, _) in tree.items()}
 
 
 def unstamped_folders(tree: Snapshot) -> Unstamped:
@@ -423,9 +414,7 @@ class ConvertTest(unittest.TestCase):
                 )
                 self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_convert_refuses_a_folder_holding_a_bare_repo_or_its_worktree_leaving_it_as_it_was(
-        self,
-    ) -> None:
+    def test_following_the_refusal_of_a_folder_holding_a_bare_repo_lets_convert_run(self) -> None:
         remote = self.remote()
 
         def bare(path: Path) -> Path:
@@ -433,29 +422,138 @@ class ConvertTest(unittest.TestCase):
             return path
 
         beside = self.outside / "beside"
-        self.worktree(bare(beside / "app.git"), "feat/x", beside / "main")
+        self.worktree(bare(beside / "app.git"), "feat/x", beside / "tree")
         self.checkout(remote, beside / "lib")
         at_main = self.outside / "at-main"
         bare(at_main / "main")
         self.checkout(remote, at_main / "lib")
         hidden = self.outside / "hidden"
-        self.worktree(bare(hidden / ".bare"), "feat/x", hidden / "main")
+        self.worktree(bare(hidden / ".bare"), "feat/x", hidden / "tree")
+        self.checkout(remote, hidden / "lib")
+        linked = self.outside / "linked"
+        self.worktree(self.checkout(remote, linked / "lib"), "feat/x", linked / "main")
+        elsewhere = self.checkout(remote, self.outside / "elsewhere")
+        borrowed = self.outside / "borrowed"
+        self.checkout(remote, borrowed / "lib")
+        self.worktree(elsewhere, "feat/y", borrowed / "main")
         before = snapshot(self.outside)
-        for folder, named in (
-            (
-                beside,
-                (
-                    f"{beside / 'app.git'} is a bare repo",
-                    f"the repo of {beside / 'main'}, {beside / 'app.git'}, is bare",
-                ),
-            ),
-            (at_main, (f"{at_main / 'main'} is a bare repo",)),
-            (hidden, (f"the repo of {hidden / 'main'}, {hidden / '.bare'}, is bare",)),
-        ):
+        # (the folder, the linked worktrees it holds, the bare repos it holds)
+        cases = (
+            (beside, ("tree",), ("app.git",)),
+            (at_main, (), ("main",)),
+            (hidden, ("tree",), ()),
+            (linked, ("main",), ()),
+            (borrowed, ("main",), ()),
+        )
+        printed = {}
+        for folder, trees, bares in cases:
             with self.subTest(folder=folder.name):
-                refused = self.refused(cwd=folder)
-                for found in named:
-                    self.assertIn(f"{found}, which convert takes none of", refused)
+                printed[folder] = refused = self.refused(cwd=folder)
+                for name in (*trees, *bares):
+                    self.assertIn(str(folder / name), refused)
+                self.assertEqual(snapshot(self.outside), before)
+        for folder, trees, bares in cases:
+            with self.subTest("followed", folder=folder.name):
+                moved = []
+                commands = re.findall(r"`(git -C [^`]* worktree move [^`]*)`", printed[folder])
+                self.assertEqual(len(commands), len(trees))
+                for command in commands:
+                    moved.append(self.dir / f"{folder.name}-tree")
+                    new = shlex.quote(str(moved[-1]))
+                    run(*shlex.split(command.replace("<new path>", new)), cwd=self.dir)
+                for name in bares:
+                    new = self.dir / f"{folder.name}-{name}"
+                    os.rename(folder / name, new)
+                    repair = "git -C <new path> worktree repair"
+                    self.assertIn(f"`{repair}`", printed[folder])
+                    run(
+                        *shlex.split(repair.replace("<new path>", shlex.quote(str(new)))),
+                        cwd=self.dir,
+                    )
+                for tree in moved:
+                    git("status", cwd=tree)
+                out = self.convert("--worktrees", cwd=folder).stdout
+                self.assertTrue((folder / "main" / "lib" / ".git").is_dir(), out)
+
+    def test_epc_convert_refuses_a_workspace_folder_or_main_it_cannot_use_in_each_form_moving_nothing(
+        self,
+    ) -> None:
+        remote = self.remote()
+        lib = self.remote(name="lib")
+
+        def bare(path: Path) -> Path:
+            run("git", "clone", "-q", "--bare", remote, path, cwd=self.dir)
+            return path
+
+        elsewhere = self.checkout(remote, self.outside / "elsewhere")
+        ws_git = bare(self.outside / "ws.git")
+        # main: a bare repo, a linked worktree of a repo elsewhere or of the app beside it,
+        # a worktree of a bare repo.
+        mains = {
+            "bare": lambda folder: bare(folder / "main"),
+            "linked": lambda folder: self.worktree(elsewhere, "feat/linked", folder / "main"),
+            "beside": lambda folder: self.worktree(folder / "app", "feat/beside", folder / "main"),
+            "of-bare": lambda folder: self.worktree(ws_git, "feat/of-bare", folder / "main"),
+            "symlinked": lambda folder: (folder / "main").symlink_to(elsewhere / "src"),
+        }
+        cases = []
+        for name, make in mains.items():
+            folder = self.outside / name
+            self.checkout(remote, folder / "app")
+            self.checkout(lib, folder / "lib")
+            make(folder)
+            away = self.checkout(remote, self.outside / f"{name}-away" / "app")
+            main = folder / "main"
+            cases += [
+                (folder, (), main),
+                (folder, ("app", "lib"), main),
+                (self.outside, (str(away), "--dir", str(folder)), main),
+            ]
+        self.checkout(lib, ws_git / "sub" / "lib")
+        app = str(self.outside / "bare-away" / "app")
+        cases += [
+            (self.outside, (app, "--dir", str(ws_git)), ws_git),
+            (self.outside, (app, "--dir", str(ws_git / "new")), ws_git),
+            (ws_git / "sub", (), ws_git),
+        ]
+        before = snapshot(self.outside)
+        for cwd, args, named in cases:
+            with self.subTest(cwd=cwd.name, args=args):
+                self.assertIn(str(named), self.refused(*args, "--worktrees", cwd=cwd))
+                self.assertEqual(snapshot(self.outside), before)
+
+    def test_each_refusal_that_keeps_a_checkout_in_place_leaves_the_folder_as_it_was(self) -> None:
+        remote = self.remote()
+        lib = self.remote(name="lib")
+        ws = self.checkout(lib, self.outside / "ws")
+        self.convert(cwd=ws)
+        app = self.checkout(remote, self.outside / "app")
+        other = self.checkout(remote, self.outside / "two" / "app")
+        named_lib = self.checkout(lib, self.outside / "named" / "lib")
+        (self.outside / "full" / "main" / "app").mkdir(parents=True)
+        (self.outside / "full" / "main" / "app" / "held").write_text("held\n")
+        treed = self.checkout(remote, self.outside / "treed")
+        self.worktree(treed, "feat/x", self.outside / "treed-x")
+        (self.outside / "taken" / "feat/x" / "app").mkdir(parents=True)
+        (self.outside / "taken" / "feat/x" / "app" / "held").write_text("held\n")
+        lying = self.outside / "lying" / "feat/x"
+        self.worktree(treed, "feat/y", lying)
+        cases = (
+            (("app", "--dir", "full"), (self.outside / "full" / "main" / "app",)),
+            (("treed", "--dir", "taken"), (self.outside / "taken" / "feat/x" / "app",)),
+            (("treed", "--dir", "lying"), (lying,)),
+            (("app", "--dir", "ws/new"), (ws / "new", ws)),
+            (("app", "--dir", "two/app/new"), (other / "new", other)),
+            (("named/lib", "--dir", "ws"), (ws, named_lib)),
+            (("ws/main/lib", "--dir", "out"), (ws / "main" / "lib", ws)),
+            (("app", "two/app", "--dir", "out"), (app, other, self.outside / "out/main/app")),
+        )
+        before = snapshot(self.outside)
+        for args, named in cases:
+            with self.subTest(args=args):
+                refused = self.refused(*args, "--worktrees", cwd=self.outside)
+                for value in named:
+                    self.assertIn(str(value), refused)
                 self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_refuses_a_checkout_where_the_name_it_parks_it_at_exists(self) -> None:
@@ -477,21 +575,18 @@ class ConvertTest(unittest.TestCase):
         held = self.checkout(remote, folder / "held")
         git("config", "core.bare", "true", cwd=held)
         before = snapshot(self.outside)
-        bare = f"{clone} is a bare repo"
-        linked = f"the repo of {tree}, {clone}, is bare"
         for args, cwd, named in (
-            ((), clone, bare),
-            (("--worktrees",), tree, linked),
-            (("clone.git", "--dir", "ws"), self.outside, bare),
-            (("tree", "--dir", "ws"), self.outside, linked),
-            ((), folder, f"the repo of {held}, {held / '.git'}, is bare"),
+            ((), clone, (clone,)),
+            (("--worktrees",), tree, (tree, clone)),
+            (("clone.git", "--dir", "ws"), self.outside, (clone,)),
+            (("tree", "--dir", "ws"), self.outside, (tree, clone)),
+            ((), folder, (held, held / ".git")),
         ):
             with self.subTest(args=args, cwd=cwd.name):
-                self.assertEqual(
-                    self.refused(*args, cwd=cwd),
-                    f"epc convert: {named}, which convert takes none of; "
-                    "clone it anew with `epc clone <url>`\n",
-                )
+                refused = self.refused(*args, cwd=cwd)
+                # The folder that holds a bare repo takes the other fix.
+                for value in (*named, *(() if cwd == folder else ("`epc clone <url>`",))):
+                    self.assertIn(str(value), refused)
                 self.assertEqual(snapshot(self.outside), before)
 
     def test_an_interrupted_convert_names_that_it_moved_none(self) -> None:
@@ -504,7 +599,7 @@ class ConvertTest(unittest.TestCase):
             mock.patch.object(convert, "place", side_effect=KeyboardInterrupt),
         ):
             with self.assertRaises(Failure) as raised:
-                plan.run(None)
+                plan.run()
         self.assertEqual(str(raised.exception), "interrupted; moved none")
 
     def test_a_signal_held_to_the_end_of_converts_moves_stops_the_run_naming_the_rerun_and_the_setups_to_run(
@@ -530,7 +625,7 @@ class ConvertTest(unittest.TestCase):
             mock.patch.object(convert, "place", side_effect=signalled),
         ):
             with self.assertRaises(Failure) as raised:
-                plan.run(None)
+                plan.run()
         self.assertEqual(
             str(raised.exception),
             "interrupted after the moves; the config, the setups and the peers stay undone: run "
@@ -1181,9 +1276,7 @@ class ConvertTest(unittest.TestCase):
                 f"the worktree {missing} is missing": True,
             },
         )
-        self.assertEqual(
-            [(type(refusal), refusal.user) for refusal in origin], [(convert.OriginRefusal, True)]
-        )
+        self.assertEqual([refusal.user for refusal in origin], [True])
 
     def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_another_checkout(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
@@ -1687,6 +1780,9 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(self.base_line(main, "feat/b", "feat/a", start_b), out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
         self.assertEqual(snapshot(self.outside), before)
+        git("remote", "set-head", "origin", "-d", cwd=app)
+        out = self.convert("--worktrees", "--dry-run", cwd=app).stdout
+        self.assertIn(self.base_line(main, "feat/a", "main", start_a), out)
 
     def test_epc_convert_worktrees_moves_a_worktree_to_its_branch_folder_under_the_reftable_ref_format(
         self,

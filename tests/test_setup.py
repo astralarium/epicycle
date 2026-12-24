@@ -748,10 +748,39 @@ class SetupTest(FolderTest):
         for mode, answers in (([], None), (["--plan"], {})):
             with self.subTest(mode=mode):
                 out = self.setup(*mode, cwd=folder, answers=answers)
-                self.assertIn(
-                    f"refused: the repo of {folder / 'main'}, {bare}, is bare, which convert takes",
-                    out,
-                )
+                refused = [line for line in out.splitlines() if line.startswith("refused: ")]
+                for value in (bare, f"git -C {bare} worktree move {folder / 'main'} "):
+                    self.assertIn(str(value), "\n".join(refused))
+                self.assertNotIn(PLAN_CLOSING, out)
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_setup_plan_refuses_a_main_that_is_bare_or_linked_and_each_bare_repo_beside_a_dir_answer(
+        self,
+    ) -> None:
+        elsewhere = self.checkout(self.outside / "elsewhere")
+        in_place = self.folder("in-place")
+        self.checkout(in_place / "app")
+        git("worktree", "add", "-q", "-b", "feat/x", in_place / "main", cwd=elsewhere)
+        dest = self.folder("dest")
+        run("git", "clone", "-q", "--bare", self.remote("core"), dest / "main", cwd=self.dir)
+        source = self.folder("source")
+        self.checkout(source / "app")
+        run("git", "clone", "-q", "--bare", self.remote("lib"), source / "lib.git", cwd=self.dir)
+        only = self.folder("only")
+        git("worktree", "add", "-q", "-b", "feat/y", only / "main", cwd=elsewhere)
+        empty = self.folder("empty")
+        before = snapshot(self.outside)
+        for folder, answers, named in (
+            (only, {}, (f"git -C {elsewhere} worktree move {only / 'main'} ",)),
+            (empty, {"dir": "../only"}, (only / "main",)),
+            (in_place, {}, (in_place / "main",)),
+            (source, {"dir": "../dest"}, (dest / "main", source / "lib.git")),
+        ):
+            with self.subTest(folder=folder.name):
+                out = self.plan(answers, cwd=folder)
+                refused = [line for line in out.splitlines() if line.startswith("refused: ")]
+                for value in named:
+                    self.assertIn(str(value), "\n".join(refused))
                 self.assertNotIn(PLAN_CLOSING, out)
         self.assertEqual(snapshot(self.outside), before)
 
@@ -1434,7 +1463,8 @@ class ApplyTest(FolderTest):
         run("git", "clone", "-q", "--bare", self.remote("core"), bare, cwd=self.dir)
         before = snapshot(self.outside)
         out = self.apply({}, bare)
-        self.assertIn(f"refused: {bare} is a bare repo, which convert takes none of", out)
+        self.assertIn(f"refused: {bare} ", out)
+        self.assertIn("`epc clone <url>`", out)
         self.assertEqual(self.ran(out), [])
         self.assertEqual(snapshot(self.outside), before)
 

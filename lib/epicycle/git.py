@@ -22,7 +22,7 @@ def git(*args: str, cwd: str | Path) -> str:
     """git's stdout; a failing git raises Failure with its stderr.
     An interrupt waits for git, which clears a half-made worktree before it ends."""
     run = subprocess.Popen(
-        ["git", *config.bare_args(cwd), *args],
+        ["git", *args],
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -41,7 +41,7 @@ def git(*args: str, cwd: str | Path) -> str:
 
 def read_git(*args: str, cwd: str | Path) -> str | None:
     run = subprocess.run(
-        ["git", *config.bare_args(cwd), *args],
+        ["git", *args],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -94,6 +94,19 @@ def is_ancestor(primary: str | Path, older: str, newer: str) -> bool:
         ).returncode
         == 0
     )
+
+
+def is_bare(gitdir: str | Path) -> bool:
+    """Whether core.bare is true in the repo of gitdir, read through git,
+    so a config.worktree under extensions.worktreeConfig counts;
+    False where gitdir holds no repo."""
+    run = subprocess.run(
+        ["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
+        capture_output=True,
+        text=True,
+        env=config.project_env(),
+    )
+    return run.returncode == 0 and run.stdout.strip() == "true"
 
 
 def has_commit(primary: Path, ref: str) -> bool:

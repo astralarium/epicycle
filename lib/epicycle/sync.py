@@ -370,7 +370,7 @@ def ls_remote(primary: Path, *args: str) -> str:
     args = ("ls-remote", *args)
     try:
         run = subprocess.run(
-            ["git", *config.bare_args(primary), *args],
+            ["git", *args],
             cwd=primary,
             capture_output=True,
             text=True,

@@ -62,19 +62,6 @@ def require_git() -> None:
         raise ConfigError(problem)
 
 
-def bare_args(cwd: str | Path) -> list[str]:
-    """["--git-dir=<cwd>"] where cwd is a bare repo, which git reads
-    under safe.bareRepository=explicit only through --git-dir; [] for any other folder."""
-    folder = Path(cwd)
-    if (
-        (folder / "HEAD").is_file()
-        and (folder / "objects").is_dir()
-        and not (folder / ".git").exists()
-    ):
-        return [f"--git-dir={folder}"]
-    return []
-
-
 def project_env() -> dict[str, str]:
     return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
 

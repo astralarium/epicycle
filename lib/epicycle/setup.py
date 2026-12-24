@@ -39,11 +39,13 @@ from . import worktree
 from .git import Failure as WorkspaceRefusal
 from .git import git
 from .git import has_ref
+from .git import is_ancestor
 from .git import read_git
 from .git import task_branch
 
 if TYPE_CHECKING:
     from .convert import Plan
+    from .convert import Refusal
 
 KIT = Path(__file__).resolve().parents[2]
 FEATURE = "chore/epicycle"
@@ -626,6 +628,7 @@ class State:
     primary  a linked worktree's primary checkout
     others   the folder's other entries, dotfiles and the workspace's own aside
     top      the checkout's top, where folder sits in a checkout
+    unfit    the Refusals of the workspace folder, where the folder holds no checkout
 
     In a workspace, folder is its root, and:
     workspace  its layout.Workspace
@@ -641,6 +644,7 @@ class State:
     primary: Path | None = None
     others: list[str] = field(default_factory=list)
     top: Path | None = None
+    unfit: list[Refusal] = field(default_factory=list)
     workspace: layout.Workspace | None = None
     doctor: int | None = None
     update: str | None = None
@@ -687,8 +691,10 @@ def examine(folder: Path, answers: Answers) -> State:
     if bare or top is not None:
         return State(BARE if bare else CLONE, folder, plan=in_place_plan(folder), top=top)
     names = entries(folder)
+    target = target_dir(folder, answers)
+    unfit = convert.folder_refusals((folder / (target or ".")).resolve())
     if not names:
-        return State(EMPTY, folder)
+        return State(EMPTY, folder, unfit=unfit)
     held = convert.held_checkouts(folder)
     bares = convert.bare_in_folder(folder)
     if not held and not bares:
@@ -696,12 +702,12 @@ def examine(folder: Path, answers: Answers) -> State:
             FILES,
             folder,
             others=[name for name in names if not name.startswith(".") and name not in OWN],
+            unfit=unfit,
         )
     kept = checkout_folders(folder, held)
     others = [
         name for name in names if not name.startswith(".") and name not in kept and name not in OWN
     ]
-    target = target_dir(folder, answers)
     if target is None:
         return State(CHECKOUTS, folder, plan=in_place_plan(folder), others=others)
     paths = [os.path.relpath(found, folder) for found in held]
@@ -960,7 +966,7 @@ def workspace_root(state: State, answers: Answers) -> Path | None:
 
 
 def refusals(state: State) -> list[convert.Refusal]:
-    return list(state.plan.refusals) if state.plan is not None else []
+    return list(state.plan.refusals) if state.plan is not None else state.unfit
 
 
 def refusal_lines(found: list[convert.Refusal]) -> list[str]:
@@ -1909,7 +1915,7 @@ def owned(repo: Repo, pull: provider.Details) -> bool:
     ref = f"refs/heads/{FEATURE}"
     if not has_ref(repo.primary, ref):
         ref = f"refs/remotes/origin/{FEATURE}"
-    return read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary) is not None
+    return is_ancestor(repo.primary, pull.sha, ref)
 
 
 def blocked(state: State, repos: list[Repo]) -> list[Repo]:
