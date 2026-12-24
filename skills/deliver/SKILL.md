@@ -40,7 +40,7 @@ Each session:
 2. Note the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Read the epic's Decisions and open items, your features' task lists and items,
    and `epc worktree list`.
-4. Run the first step `epc next` prints, and repeat until it prints none.
+4. Run the first step `epc next` prints, and repeat until it prints no command.
 5. Run `epc autopilot --since <time>` in the background, and keep it running.
 
 The autopilot exits when it needs you.
@@ -62,7 +62,7 @@ and no check is waiting for its turn.
 Wait only when everything left needs the user.
 
 - Start a feature: `epc worktree add <issue>`, then run the first step `epc next` prints,
-  and repeat until it prints none.
+  and repeat until it prints no command.
 - Start a patch: `epc worktree add <branch>`.
 - Before the first task, the repo's check passes on the base,
   and the preconditions `AGENTS.md` names hold.
