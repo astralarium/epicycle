@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 MARKER = "<!-- epc-lists -->"
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
-ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
+ENTRY = re.compile(r"[0-9]+\.\s+(.*)")
 NESTED = re.compile(r"(\s+)-\s+(.*)")
 HEAD_ITEM = re.compile(
     r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
@@ -35,6 +35,8 @@ HEAD_ITEM = re.compile(
 STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 # Host statuses of a missing item.
 GONE = (404, 410)
+# A Features entry: (in the finished block, issue or PR, head, nested lines, PRs to nest).
+Entry = tuple[bool, "tuple[str, int] | None", str, list[str], "Sequence[tuple[str, int]]"]
 STARTED = ("In progress", "In review", "Done")
 OPEN = ("open", "draft")
 EMPTY_PULLS = "None open."
@@ -379,67 +381,77 @@ class Refresh:
         return True
 
     def features(self, text: str) -> list[str]:
-        """A patch reads as its branch with its PR nested.
-        An entry naming a branch, not an issue, keeps its ordinal and lines."""
-        fixed, listed = [], {}
-        for ordinal, head, lines in entries(text):
+        """The open entries, then the finished ones in a collapsed block.
+        An entry is finished once its feature issue closed or its patch's PR closed or merged.
+        A listed patch keeps its place among the open entries; a new one goes after them.
+        The finished block keeps its order; a newly finished entry goes last.
+        A patch reads as its branch with its PR nested.
+        An entry naming a branch, not an issue, keeps its lines.
+        An entry with no item the host answers for stays in its part."""
+        held: list[Entry] = []
+        listed = set()
+        for filed, head, lines in entries(text):
             match = HEAD_ITEM.match(head)
             ref = match and reference(match.group(1), self.epic.repo)
             if not ref:
                 pull = self.nested_pull(lines)
-                if pull is None:
-                    fixed.append((ordinal, head, lines))
-                    continue
-                listed.setdefault(key(pull), ("", []))
-                if key(pull) in self.claimed:
-                    self.note(pull, "listed under its feature issue")
-                elif self.shown(pull):
-                    fixed.append((ordinal, head, lines))
+                if pull is not None:
+                    listed.add(key(pull))
+                    if key(pull) in self.claimed:
+                        self.note(pull, "listed under its feature issue")
+                        continue
+                    if not self.shown(pull):
+                        continue
+                held.append((filed, pull, head, lines, ()))
             elif key(ref) not in listed:
-                listed[key(ref)] = match.group(2).rstrip(), lines
+                listed.add(key(ref))
+                rest = match.group(2).rstrip()
                 if key(ref) in self.claimed:
                     self.note(ref, "listed under its feature issue")
-                if key(ref) in self.subs or key(ref) in self.claimed:
-                    continue
-                if not self.dropped(ref) and self.shown(ref):
-                    found, rest = self.held_item(ref), match.group(2).rstrip()
+                if key(ref) in self.subs:
+                    if self.shown(ref):
+                        pulls = self.pulls[key(ref)]
+                        held.append((filed, key(ref), self.line(ref, rest), lines, pulls))
+                elif key(ref) not in self.claimed and not self.dropped(ref) and self.shown(ref):
+                    found = self.held_item(ref)
                     if (not rest or STATUS.fullmatch(rest)) and found.head:
-                        fixed.append(
-                            (
-                                ordinal,
-                                f"`{found.head}`",
-                                [f"   - {self.line(ref)}", *lines],
-                            )
-                        )
-                    else:
-                        fixed.append((ordinal, head, lines))
-        queue = [
-            ref
-            for ref in self.subs + [patch for patch in self.patches if patch not in listed]
-            if self.shown(ref)
+                        head, lines = f"`{found.head}`", [f"   - {self.line(ref)}", *lines]
+                    held.append((filed, ref, head, lines, ()))
+        for ref in self.subs:
+            if ref not in listed and self.shown(ref):
+                held.append((False, ref, self.line(ref), [], self.pulls[ref]))
+        opened, finished = [], []
+        for entry in held:
+            done = self.held_item(entry[1]).state not in OPEN if entry[1] else entry[0]
+            (finished if done else opened).append(entry)
+        placed = sorted(
+            (entry for entry in opened if entry[1] in self.subs),
+            key=lambda entry: self.subs.index(entry[1]),
+        )
+        for place, entry in enumerate(opened):
+            if entry[1] not in self.subs:
+                placed.insert(place, entry)
+        for ref in self.patches:
+            if ref not in listed and self.shown(ref):
+                placed.append((False, ref, f"`{self.held_item(ref).head}`", [], [ref]))
+        finished.sort(key=lambda entry: not entry[0])
+        out = self.numbered(placed)
+        if not finished:
+            return out or [body.EMPTY_LIST]
+        return [
+            *(out or [body.EMPTY_AGAIN]),
+            "",
+            f"<details><summary>Finished: {len(finished)}</summary>",
+            "",
+            *self.numbered(finished),
+            "",
+            "</details>",
         ]
-        out, ordinal = [], 0
-        while queue or fixed:
-            ordinal += 1
-            width = len(f"{ordinal}. ")
-            due = next((entry for entry in fixed if entry[0] <= ordinal), None)
-            if due or not queue:
-                entry = due or fixed[0]
-                fixed.remove(entry)
-                out += [f"{ordinal}. {entry[1]}", *self.nested(entry[2], width)]
-            else:
-                ref = queue.pop(0)
-                rest, lines = listed.get(ref, ("", []))
-                if ref in self.patches:
-                    out += [
-                        f"{ordinal}. `{self.held_item(ref).head}`",
-                        *self.nested(lines, width, [ref]),
-                    ]
-                else:
-                    out += [
-                        f"{ordinal}. {self.line(ref, rest)}",
-                        *self.nested(lines, width, self.pulls.get(ref, ())),
-                    ]
+
+    def numbered(self, held: Iterable[Entry]) -> list[str]:
+        out = []
+        for ordinal, (_, _, head, lines, added) in enumerate(held, 1):
+            out += [f"{ordinal}. {head}", *self.nested(lines, len(f"{ordinal}. "), added)]
         return out
 
     def edit(self, text: str) -> str:
@@ -456,7 +468,7 @@ class Refresh:
                 "",
                 "## Features",
                 "",
-                *(features or [body.EMPTY_LIST]),
+                *features,
                 "",
                 "## Open items",
                 "",
@@ -467,18 +479,20 @@ class Refresh:
             raise items.Failure(f"{self.epic.reference}: {error}") from None
 
 
-def entries(text: str) -> list[tuple[int, str, list[str]]]:
-    """Returns (ordinal, head, nested lines) of each Features entry."""
-    out, inside = [], False
+def entries(text: str) -> list[tuple[bool, str, list[str]]]:
+    """Returns (finished, head, nested lines) of each Features entry, open and finished.
+    finished: the entry sits in the collapsed block."""
+    out, inside, finished = [], False, False
     for line in text.replace("\r\n", "\n").split("\n"):
         if body.HEADING.match(line):
-            inside = line.lstrip("#").strip() == "Features"
+            inside, finished = line.lstrip("#").strip() == "Features", False
             continue
         if not inside:
             continue
+        finished = finished or line.startswith("<details>")
         match = ENTRY.fullmatch(line)
         if match:
-            out.append((int(match.group(1)), match.group(2).rstrip(), []))
+            out.append((finished, match.group(1).rstrip(), []))
         elif out and line.strip() and line[:1].isspace():
             out[-1][2].append(line.rstrip())
     return out

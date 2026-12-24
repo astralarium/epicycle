@@ -433,6 +433,29 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(self.spans(data), [((before, head),)])
         self.assertIn("### Epic review", comment["body"])
 
+    def test_epc_review_record_of_an_epic_reads_a_merged_patch_its_features_list_holds_as_finished(
+        self,
+    ) -> None:
+        before = self.head("main")
+        git("checkout", "-q", "-b", "fix/b", cwd=self.primary)
+        sha = self.commit(self.primary, "fix: patch", name="patch.txt")
+        git("checkout", "-q", "main", cwd=self.primary)
+        git("merge", "-q", "--no-ff", "-m", "Merge fix/b", "fix/b", cwd=self.primary)
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        self.host.pull(
+            REPO, 14, "alice", head="fix/b", base="main", merged=True, body="- Epic: #33", sha=sha
+        )
+        self.epic()
+        listed = self.host.answers[f"/repos/{REPO}/issues/33"]
+        listed["body"] += (
+            "\n\n<!-- epc-lists -->\n## Features\n\n1. `fix/b`\n   - #14\n<!-- epc-lists -->"
+        )
+        self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertIn("<summary>Finished: 2</summary>", listed["body"])
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
     def test_epc_review_record_of_an_epic_records_the_whole_range_of_a_stacked_child_merged_through_its_parents_merge(
         self,
     ) -> None:
