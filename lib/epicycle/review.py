@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -16,9 +17,11 @@ from typing import TextIO
 
 from . import body
 from . import check
+from . import commit_message
 from . import config
 from . import epic
 from . import fields
+from . import harness
 from . import items
 from . import layout
 from . import membership
@@ -592,6 +595,54 @@ def epic_merges(session: provider.Session, held: provider.Details) -> list[provi
     return pulls
 
 
+def position(primary: Path, commit: str) -> int:
+    """The length of commit's first-parent chain: the earlier of two merges has the smaller."""
+    return int(git("rev-list", "--count", "--first-parent", commit, cwd=primary))
+
+
+def fetch_head(primary: Path, pull: provider.Details) -> None:
+    """Fetches pull's head where the primary lacks it; a failure leaves it lacking."""
+    if pull.sha and not has_commit(primary, pull.sha):
+        with contextlib.suppress(WorkspaceRefusal):
+            git(
+                "fetch",
+                "-q",
+                "--no-write-fetch-head",
+                "origin",
+                f"pull/{pull.number}/head",
+                cwd=primary,
+            )
+
+
+def landings(
+    ws: layout.Workspace, session: provider.Session, pull: provider.Details, name: str, ref: str
+) -> list[str]:
+    """The commits on the first-parent line of ref, the default branch name, that brought pull:
+    its merge, else those of the PRs whose head holds it, any number of merges away."""
+    primary = layout.path(ws, repo_of(ws, pull.repo))
+    out, chain = [], [pull]
+    for one in chain:
+        commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
+        landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
+        for commit in landed:
+            line, later = (
+                git("rev-list", option, f"{commit}..{ref}", cwd=primary).split()
+                for option in ("--first-parent", "--ancestry-path")
+            )
+            found = [entry for entry in line if entry in later]
+            on_line = not found or rev(primary, f"{found[-1]}^1") == commit
+            out.append(commit if on_line else found[-1])
+        if landed or one.base == name:
+            continue
+        fetch_head(primary, one)
+        for taker in session.head_pulls(pull.repo, one.base, "closed"):
+            if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
+                fetch_head(primary, taker)
+                if any(is_ancestor(primary, commit, taker.sha) for commit in commits):
+                    chain.append(taker)
+    return out
+
+
 def epic_spans(
     ws: layout.Workspace, session: provider.Session, held: provider.Details
 ) -> list[Span]:
@@ -608,31 +659,23 @@ def epic_spans(
         name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
-            present = pull.sha and has_commit(primary, pull.sha)
-            reached = present and is_ancestor(primary, pull.sha, ref)
-            if present and not reached and pull.base != name:
-                raise Failure(
-                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
-                    f"origin/{name}: it merged into {pull.base}; bring {pull.base} into {name} through its "
-                    f"PR, reopened where closed, or a new one: run `gh pr create --draft -R {pull.repo} -B "
-                    f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>`; once "
-                    f"{pull.base} is in origin/{name}, run `epc sync`"
-                )
-            if not reached:
-                raise Failure(
-                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
-                    f"origin/{name}; run `epc sync`"
-                )
-            found = git(
-                "rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary
-            ).split()
+            found = landings(ws, session, pull, name, ref)
+            merges += [(position(primary, commit), commit) for commit in found]
             if found:
-                merges.append(
-                    (
-                        int(git("rev-list", "--count", "--first-parent", found[-1], cwd=primary)),
-                        found[-1],
-                    )
+                continue
+            if pull.base != name and pull.sha and has_commit(primary, pull.sha):
+                raise Failure(
+                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, "
+                    f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
+                    f"{name} through its PR, reopened where closed, or a new one: run `gh pr "
+                    f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
+                    f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
+                    f"origin/{name}, run `epc sync`"
                 )
+            raise Failure(
+                f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
+                f"origin/{name}; run `epc sync`"
+            )
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
@@ -873,8 +916,8 @@ def ending(review: Review, commits: Sequence[str]) -> list[Span]:
         commit = rev(span.primary, held[0])
         if (
             not commit.startswith(held[0])
-            or not worktree.is_ancestor(span.primary, commit, span.head)
-            or worktree.is_ancestor(span.primary, commit, span.start)
+            or not is_ancestor(span.primary, commit, span.head)
+            or is_ancestor(span.primary, commit, span.start)
         ):
             break
         # A base merged since the review moves the start past the commit.
@@ -1006,7 +1049,7 @@ def unchanged(
         for span in review.spans
     ]
     older = any(
-        last and last != span.head and worktree.is_ancestor(span.primary, span.head, last)
+        last and last != span.head and is_ancestor(span.primary, span.head, last)
         for span, last in lasts
     )
     if moved and not older:
@@ -1184,11 +1227,13 @@ def ruling_fix(item: str, number: int) -> str:
     )
 
 
-def clean_merge(primary: Path, commit: str, parents: Sequence[str]) -> bool:
+def clean_merge(
+    primary: Path, commit: str, parents: Sequence[str], env: dict[str, str] | None = None
+) -> bool:
     """Whether the tree of commit is the one git merges parents to, cleanly.
     A git error raises Failure (git.merge_tree)."""
     try:
-        tree, paths = merge_tree(primary, *parents)
+        tree, paths = merge_tree(primary, *parents, env=env)
     except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
     return not paths and tree == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
@@ -1227,7 +1272,7 @@ def finished_task(
         if (
             rounds[-1]["findings"]
             or not read
-            or not has_ref(primary, f"{read}^{{commit}}")
+            or not has_commit(primary, read)
             or clean_merge(primary, commit, [parent, read])
         ):
             return None
@@ -1239,6 +1284,11 @@ def finished_task(
     )
 
 
+def trailer_tasks(trailers: str) -> list[str]:
+    """The tasks among a commit's Task: trailer values, joined by commas."""
+    return [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+
+
 def unreviewed(
     ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
@@ -1246,9 +1296,12 @@ def unreviewed(
     except a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes."""
     try:
-        base = worktree.base_of(primary, pull.repo, pull.base)[1]
+        base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
-        base = None
+        base = []
+    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), pull.sha, *base)
+    with worktree.replacing(primary, squashes) as env:
+        outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
     log = git(
         "log",
         "--reverse",
@@ -1262,11 +1315,11 @@ def unreviewed(
     for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
         commits, _, trailers = entry.partition("\x00")
         commit, *parents = commits.split()
-        named = [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+        named = trailer_tasks(trailers)
         if len(parents) == 2:
-            if base is None or not is_ancestor(primary, parents[1], base):
+            if parents[1] in outside:
                 out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
-            elif not clean_merge(primary, commit, parents):
+            elif not replayed(ws, pull, primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
             why = finished_task(ws, pull, named[0], primary, commit, parents[0])
@@ -1275,6 +1328,19 @@ def unreviewed(
         else:
             out.append(f"{short(commit)} (neither a task commit nor a merge of {pull.base})")
     return out
+
+
+def replayed(
+    ws: layout.Workspace,
+    pull: provider.Details,
+    primary: Path,
+    commit: str,
+    parents: Sequence[str],
+) -> bool:
+    """Whether the merge commit holds what epc worktree merge makes of its parents, cleanly."""
+    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
+    with worktree.replacing(primary, squashes) as env:
+        return clean_merge(primary, commit, parents, env)
 
 
 def feature_rounds(session: provider.Session, pull: provider.Details) -> list[dict[str, Any]]:
@@ -1308,10 +1374,91 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
 
 
+def breaking_commits(
+    session: provider.Session, ws: layout.Workspace, pull: provider.Details, primary: Path
+) -> list[str]:
+    """Each breaking commit of pull's head whose Task: trailer names a task of pull's feature issue,
+    or a patch's task, as its short hash and header.
+    The head's commits past its base are those tracking.task_commits reads."""
+    if not pull.sha or not has_commit(primary, pull.sha):
+        return []
+    repo = repo_of(ws, pull.repo)
+    base = worktree.base_of(primary, pull.repo, pull.base)[1]
+    named: dict[str, list[str]] = {}
+    for task, commit, _ in tracking.task_commits(ws, repo, base, pull.head, pull.sha):
+        named.setdefault(commit, []).append(task)
+    found = []
+    for commit, tasks_named in named.items():
+        message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
+        lines = commit_message.message_lines(message, committed=True)
+        header = lines[0] if lines else ""
+        if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
+            found.append((tasks_named, f"{short(commit)} `{header}`"))
+    if not found:
+        return []
+    feature = items.feature_of(session, pull)
+    own = (repo_of(ws, feature.repo), feature.number) if feature else (repo, 0)
+    return [
+        line
+        for tasks_named, line in found
+        if any((task.partition("#")[0], layout.task_issue(task)) == own for task in tasks_named)
+    ]
+
+
+def marked(title: str) -> str:
+    """title with `!` ahead of its colon, quoted for a shell, a Draft: prefix kept;
+    <title> for a title outside the commit header's form."""
+    rest = title.removeprefix(provider.DRAFT_PREFIX)
+    found = commit_message.LOOSE_HEADER.fullmatch(rest)
+    if not found:
+        return "<title>"
+    at = found.start("summary") - len(": ")
+    return shlex.quote(f"{title[: len(title) - len(rest)]}{rest[:at]}!{rest[at:]}")
+
+
+def message_gates(
+    session: provider.Session,
+    ws: layout.Workspace,
+    pull: provider.Details,
+    primary: Path,
+    item: str,
+) -> list[str]:
+    """Why the squash commit of pull, its title with ` (#<n>)` and its description
+    without Needs attention, fails the commit-message check,
+    or its title lacks the `!` of a breaking commit; each names the edit.
+    None for an unmanaged repo, whose titles are its own."""
+    if harness.unmanaged(primary):
+        return []
+    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
+    message = f"{header}\n\n{body.with_section(pull.body, body.NEEDS_ATTENTION, [])}"
+    errors = commit_message.check(message)
+    lines = commit_message.message_lines(message)
+    described = commit_message.breaking_change(lines)[1] + commit_message.task_trailers(lines)
+    edit = f"run `gh pr edit {pull.number} -R {pull.repo} --title"
+    title = f"{edit} <title>`"
+    out = []
+    if titled := [error for error in errors if error not in described]:
+        out.append(f"the squash commit's title `{header}`: {', '.join(titled)}: {title}")
+    if described := [error for error in errors if error in described]:
+        out.append(
+            f"the squash commit's message: {', '.join(described)}: "
+            f"run `epc pr body {item} --file <sections>`"
+        )
+    # A header that fails the strict form holds its `!` all the same.
+    held = commit_message.LOOSE_HEADER.fullmatch(header)
+    if not (held and held["breaking"]) and (found := breaking_commits(session, ws, pull, primary)):
+        out.append(
+            f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
+        )
+    return out
+
+
 def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Path) -> list[str]:
     """The unmet gates of epc pr ready on pull, each naming its fix.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate); check.pr passed on the head's files;
+    marked blocks as the kit holds them (block_gate);
+    the PR's title and description as a commit message (message_gates);
+    check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed."""
     root = layout.find_workspace(Path(cwd))
@@ -1323,7 +1470,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(ws, primary, pull)
+    held = block_gate(ws, primary, pull) + message_gates(session, ws, pull, primary, item)
     checked = branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_commit(primary, pull.sha)
@@ -1378,6 +1525,11 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             else f"on no head of {pull.head}"
         )
         held.append(f"check.pr passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`")
+    if lacked := worktree.lacked_squashes(ws, repo, pull):
+        held.append(
+            f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, the squash commit "
+            f"of a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
+        )
     rounds = feature_rounds(session, pull)
     if not rounds:
         return held + [

@@ -114,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.unserved[path] -= 1
             self.answer(404, {"message": "Not Found"})
             return
-        denied = self.server.denied.get(path)
+        denied = self.server.denied.get(self.path) or self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
         elif denied:
@@ -383,7 +383,7 @@ class HostStub:
         headers: dict[str, str] | None = None,
     ) -> None:
         """Answers each GET of path past the first after with status, message and headers;
-        None restores normal answers."""
+        None restores normal answers. A path with a query denies that query alone."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
@@ -1195,8 +1195,10 @@ sys.exit(answer["status"])
         answer = self.answers[f"/repos/{repo}"]
         answer.update(
             default_branch=branch,
-            allow_merge_commit=True,
-            allow_squash_merge=False,
+            allow_merge_commit=False,
+            allow_squash_merge=True,
+            squash_merge_commit_title="PR_TITLE",
+            squash_merge_commit_message="PR_BODY",
             allow_rebase_merge=False,
             allow_auto_merge=False,
             delete_branch_on_merge=True,
@@ -1362,9 +1364,12 @@ sys.exit(answer["status"])
 
     def listed_pulls(self, repo: str, params: dict[str, str]) -> list[Json]:
         state = params.get("state", "open")
+        held = sorted(self.pulls.get(repo, {}).items(), reverse=True)
+        if params.get("sort") == "updated":
+            held.sort(key=lambda found: found[1].get("updated_at", ""), reverse=True)
         return [
             entry
-            for _, entry in sorted(self.pulls.get(repo, {}).items(), reverse=True)
+            for _, entry in held
             if state in ("all", entry["state"])
             and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
             and (

@@ -770,7 +770,7 @@ class TwoRepoTest(PilotCase):
         self.assertEqual(run.err.count("retrying after"), 1, run.err)
 
 
-class WaitingTest(PilotCase):
+class WaitingCase(PilotCase):
     def waiting(self, merged: bool = True, number: int = 15) -> tuple[Path, str]:
         """feat/a's ready PR 13 and feat/b's draft PR number, checked and reviewed,
         whose branch merged feat/a's head or, with merged False, started from feat/a's head.
@@ -813,6 +813,8 @@ class WaitingTest(PilotCase):
         git("push", "-q", "origin", "main", cwd=scratch)
         self.host.edit(REPO, 13, merged=True)
 
+
+class WaitingTest(WaitingCase):
     def test_epc_pr_ready_leaves_a_pr_holding_another_prs_commits_a_draft_naming_it_and_autopilot_marks_it_after_that_merge_its_base_set_again_first(
         self,
     ) -> None:
@@ -1043,6 +1045,273 @@ class WaitingTest(PilotCase):
             self.host.pulls[REPO][15]["head"]["sha"] = moved
             self.host.commit(REPO, moved, BEFORE)
             self.assertNotIn(ready, self.commands())
+
+
+class SquashedParentTest(WaitingCase):
+    """WaitingCase's two PRs, feat/a's squash-merged."""
+
+    def squash_first(self, then: str = "") -> None:
+        """Squash-merges feat/a into origin's main as PR 13,
+        then pushes a commit of the shell command then."""
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
+        git("merge", "-q", "--squash", "origin/feat/a", cwd=scratch)
+        git("commit", "-qm", "feat: a (#13)", cwd=scratch)
+        squash = git("rev-parse", "HEAD", cwd=scratch)
+        git("push", "-q", "origin", "origin/feat/a:refs/pull/13/head", cwd=scratch)
+        if then:
+            subprocess.run(then, shell=True, cwd=scratch, check=True)
+            git("add", "-A", cwd=scratch)
+            git("commit", "-qm", "chore: move", cwd=scratch)
+        git("push", "-q", "origin", "main", cwd=scratch)
+        self.host.edit(REPO, 13, "2999-01-01T00:00:00Z", merged=True, merge_commit_sha=squash)
+        # The host closes the issue the squash commit's message closes.
+        self.host.edit(REPO, 12, state="closed")
+
+    def pushed_b(self) -> None:
+        """The host reads the head pushed to feat/b."""
+        head = git("rev-parse", "feat/b", cwd=self.primary)
+        self.host.commit(REPO, head, BEFORE)
+        self.host.push(REPO, 15, head, BOT, T0)
+
+    def checkout_b(self) -> Path:
+        return self.ws / "feat/b" / "repo"
+
+    def lines_of_15(self) -> list[str]:
+        return [line for line in self.next() if "feat/b" in line or "#15" in line]
+
+    def test_epc_autopilot_marks_a_waiting_pr_after_it_took_a_squashed_parent(self) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
+        self.make("feat/c", 16, pull=17)
+        self.host.epic(REPO, 33, (REPO, 16), (REPO, 12), (REPO, 14))
+        self.squash_first()
+        run = self.pilot(self.pushed_b)
+        self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)
+        self.assertIn("epc pr ready 15", run.ran(), run.err)
+        self.assertFalse(self.draft())
+        self.assertEqual(
+            git("diff", "--name-only", "origin/main...feat/b", cwd=self.primary), "b.txt"
+        )
+
+    def test_epc_autopilot_leaves_a_waiting_pr_a_draft_where_taking_its_base_changed_its_files(
+        self,
+    ) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        self.squash_first("echo more >more.txt")
+        run = self.pilot(self.pushed_b)
+        self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)
+        self.assertNotIn("epc pr ready 15", run.ran(), run.err)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_refuses_a_child_lacking_its_parents_squash_commit_and_passes_its_merge(
+        self,
+    ) -> None:
+        self.waiting()
+        # An older PR that also started from the squashed one holds back neither.
+        self.make("feat/d", 18, pull=9)
+        other = self.ws / "feat/d" / "repo"
+        git("reset", "-q", "--hard", "origin/feat/a", cwd=other)
+        self.commit(other, "feat: d", name="d.txt")
+        git("push", "-qf", "origin", "feat/d", cwd=other)
+        head = git("rev-parse", "HEAD", cwd=other)
+        self.host.pulls[REPO][9]["head"]["sha"] = head
+        self.host.commit(REPO, head, BEFORE)
+        self.squash_first("echo later >feat-a.txt")
+        self.epc("sync")
+        squash = self.host.pulls[REPO][13]["merge_commit_sha"]
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn(f"lacks {squash[:12]}", refused.stderr)
+        self.assertIn("`epc worktree merge feat/b`", refused.stderr)
+        self.epc("worktree", "merge", "feat/b")
+        self.epc("worktree", "check", "feat/b")
+        self.pushed_b()
+        self.epc("sync")
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+
+    def reused(self, then: str = "git revert --no-commit HEAD") -> None:
+        """feat/a squash-merged as PR 13, then its new draft PR 19 with a commit more."""
+        checkout, _ = self.make("feat/a", 12, pull=13)
+        self.squash_first(then)
+        self.host.edit(REPO, 12, state="open")
+        self.commit(checkout, "feat: a again", name="again.txt")
+        git("push", "-q", "origin", "feat/a", cwd=checkout)
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        self.host.commit(REPO, head, BEFORE)
+        self.host.pull(REPO, 19, "alice", head="feat/a", draft=True, sha=head, body="- Closes #12")
+        self.host.review_record(REPO, 19, head)
+        self.forwarded()
+
+    def forwarded(self) -> None:
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+
+    def on_reused(self) -> None:
+        """Bases feat/c's PR 17 on feat/a."""
+        tip = git("rev-parse", "origin/feat/a", cwd=self.primary)
+        self.host.pulls[REPO][17]["base"] |= {"ref": "feat/a", "sha": tip}
+
+    def marked(self, branch: str, number: int) -> None:
+        """Takes main into the branch and marks its PR ready."""
+        self.epc("worktree", "merge", branch, "main")
+        self.epc("worktree", "check", branch)
+        head = git("rev-parse", branch, cwd=self.primary)
+        self.host.commit(REPO, head, BEFORE)
+        self.host.push(REPO, number, head, BOT, T0)
+        self.epc("sync")
+        self.epc("pr", "ready", str(number))
+        self.assertFalse(self.draft(number))
+
+    def test_epc_pr_ready_refuses_a_pr_whose_head_or_base_is_a_squash_merged_branch(self) -> None:
+        for name, then in (("squash-merged", ""), ("reverted", "git revert --no-commit HEAD")):
+            with self.subTest(name):
+                self.setUp()
+                self.reused(then)
+                self.make("feat/c", 16, pull=17)
+                self.on_reused()
+                for number, fix in (
+                    (19, "`epc worktree add <branch>`"),
+                    (17, "`gh pr edit 17 -R owner/repo --base main`"),
+                ):
+                    refused = self.epc("pr", "ready", str(number), ok=False)
+                    self.assertEqual(refused.returncode, 1)
+                    self.assertIn("owner/repo#13", refused.stderr)
+                    self.assertIn(fix, refused.stderr)
+                    self.assertTrue(self.draft(number))
+
+    def test_a_squash_merged_branch_is_named_while_the_steps_of_other_features_go_on(self) -> None:
+        self.reused()
+        self.make("feat/c", 16, pull=17)
+        tip = self.advance()
+        lines = self.next()
+        named = [line for line in lines if line.startswith("feat/a: ")]
+        self.assertEqual(len(named), 1, lines)
+        self.assertIn("owner/repo#13", named[0])
+        self.assertIn("epc worktree merge --clean-only feat/c", self.commands(lines))
+        run = self.pilot()
+        self.assertIsNone(run.status, run.lines)
+        self.assertIn(named[0], run.lines)
+        self.assertTrue(self.contains("feat/c", tip))
+
+    def quiet_after_its_command(self, branch: str) -> None:
+        """Runs the one command epc next prints for branch; the next run prints none."""
+
+        def lines() -> list[str]:
+            return [line for line in self.next() if line.startswith(f"{branch}: ")]
+
+        (command,) = self.commands(lines())
+        self.epc(*shlex.split(command)[1:])
+        self.assertEqual(lines(), [])
+
+    def test_a_feature_on_a_squash_merged_base_takes_main_once(self) -> None:
+        for name in ("a PR", "no PR"):
+            with self.subTest(name):
+                self.setUp()
+                self.make("feat/c", 16, pull=17 if name == "a PR" else None)
+                git("config", "branch.feat/c.epicycleBase", "feat/a", cwd=self.primary)
+                self.reused()
+                if name == "a PR":
+                    self.on_reused()
+                self.quiet_after_its_command("feat/c")
+                self.assertEqual(
+                    git("rev-parse", "feat/c^2", cwd=self.primary),
+                    git("rev-parse", "origin/main", cwd=self.primary),
+                )
+
+    def test_epc_next_names_no_merge_of_a_ready_prs_squash_merged_branch(self) -> None:
+        self.reused()
+        self.host.pulls[REPO][19]["draft"] = False
+        git("worktree", "remove", "--force", str(self.ws / "feat/a" / "repo"), cwd=self.primary)
+        self.make("feat/c", 16, pull=17, name="again.txt")
+        self.assertEqual([line for line in self.next() if line.startswith("feat/c: ")], [])
+
+    def test_a_stacked_pr_is_ready_by_the_printed_commands_after_its_parents_squash_merge(
+        self,
+    ) -> None:
+        self.waiting(merged=False)
+        first = self.ws / "feat/a" / "repo"
+        self.host.pulls[REPO][15]["base"]["ref"] = "feat/a"
+        # The child takes a later commit of its parent past its review.
+        self.commit(first, "feat: a more", name="more.txt")
+        git("push", "-q", "origin", "feat/a", cwd=first)
+        self.host.pulls[REPO][13]["draft"] = True
+        self.epc("worktree", "merge", "feat/b")
+        head = git("rev-parse", "feat/a", cwd=self.primary)
+        self.host.pulls[REPO][15]["base"]["sha"] = head
+        self.host.commit(REPO, head, BEFORE)
+        self.host.push(REPO, 13, head, BOT, T0)
+        self.squash_first()
+        self.forwarded()
+        self.pushed_b()
+        refused = self.epc("pr", "ready", "15", ok=False).stderr
+        self.assertIn("run `gh pr edit 15 -R owner/repo --base main`", refused)
+        self.host.pulls[REPO][15]["base"] |= {
+            "ref": "main",
+            "sha": git("rev-parse", "origin/main", cwd=self.primary),
+        }
+        refused = self.epc("pr", "ready", "15", ok=False).stderr
+        self.assertIn("run `epc worktree merge feat/b`", refused)
+        self.assertNotIn("epc review record", refused)
+        self.marked("feat/b", 15)
+
+    def test_the_branch_of_a_reverts_revert_takes_main_and_is_marked_ready(self) -> None:
+        self.make("feat/a", 12, pull=13)
+        self.squash_first("git revert --no-commit HEAD")
+        self.forwarded()
+        checkout, _ = self.make("feat/again", 16, pull=17)
+        git("revert", "--no-edit", "origin/main", cwd=checkout)
+        git("push", "-q", "origin", "feat/again", cwd=checkout)
+        self.host.review_record(REPO, 17, git("rev-parse", "HEAD", cwd=checkout))
+        self.advance()
+        self.marked("feat/again", 17)
+        self.assertTrue((checkout / "feat-a.txt").is_file())
+
+    def test_a_new_branch_named_like_a_merged_one_is_marked_ready(self) -> None:
+        self.make("feat/a", 12, pull=13)
+        self.squash_first()
+        self.epc("sync")
+        git("push", "-q", "origin", ":feat/a", cwd=self.primary)
+        _, head = self.make("feat/a", 18, pull=19, name="new.txt")
+        self.host.review_record(REPO, 19, head)
+        self.advance()
+        self.marked("feat/a", 19)
+
+    def test_a_merge_of_main_made_before_a_parents_squash_merge_asks_for_no_review(self) -> None:
+        self.waiting()
+        self.advance()
+        self.epc("worktree", "merge", "feat/b")
+        self.squash_first()
+        self.marked("feat/b", 15)
+
+    def test_epc_pr_ready_asks_for_a_review_of_a_merge_unlike_the_one_made_again(self) -> None:
+        for name, then, merge in (
+            ("other files", "", ["epc"]),
+            ("a plain merge skipping the squashed parent", "git rm -q feat-a.txt", ["git"]),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.waiting()
+                self.squash_first(then)
+                self.epc("sync")
+                checkout = self.checkout_b()
+                if merge == ["epc"]:
+                    self.epc("worktree", "merge", "feat/b")
+                    (checkout / "extra.txt").write_text("extra\n")
+                    git("add", "-A", cwd=checkout)
+                    git("commit", "-q", "--amend", "--no-edit", cwd=checkout)
+                else:
+                    git("fetch", "-q", "origin", cwd=checkout)
+                    git("merge", "-q", "--no-ff", "--no-edit", "origin/main", cwd=checkout)
+                git("push", "-qf", "origin", "feat/b", cwd=checkout)
+                self.pushed_b()
+                self.epc("sync")
+                head = git("rev-parse", "HEAD", cwd=checkout)
+                refused = self.epc("pr", "ready", "15", ok=False)
+                self.assertIn(f"{head[:12]} (a merge of main unlike", refused.stderr)
 
 
 if __name__ == "__main__":

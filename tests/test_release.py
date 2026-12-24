@@ -146,16 +146,21 @@ class ReleaseTest(unittest.TestCase):
             ],
         )
 
-    def test_the_tag_message_holds_the_breaking_change_footers_since_the_previous_tag(self) -> None:
+    def test_the_tag_message_holds_the_footers_of_squash_and_older_task_commits(self) -> None:
         self.commit("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
         self.released("v0.1.0")
+        git("switch", "-q", "-c", "feat/blocks", cwd=self.repo)
         self.commit(
             "feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
-            "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n"
+            "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nTask: repo#1.1\n"
         )
-        self.commit("fix: a plain fix\n\nBody without a footer.\n")
+        git("switch", "-q", "main", cwd=self.repo)
+        git(
+            "merge", "-q", "--no-ff", "-m", "Merge branch feat/blocks", "feat/blocks", cwd=self.repo
+        )
         head = self.commit(
-            "feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n"
+            "feat!: drop a key (#2)\n\n- Closes #1\n\n## Delivers\n\n- The key is gone.\n\n"
+            "BREAKING CHANGE: remove the Spec key from ## Workflow\n## Decisions\n\n- One key.\n"
         )
         self.released("v0.2.0")
         self.assert_released(
@@ -164,6 +169,27 @@ class ReleaseTest(unittest.TestCase):
             "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
             "- remove the Spec key from ## Workflow",
         )
+
+    def test_a_none_footer_is_no_note_and_still_bumps_as_breaking(self) -> None:
+        self.released("v0.1.0")
+        self.commit("refactor!: tidy\n\nBREAKING CHANGE: none; the blocks update")
+        head = self.commit("refactor!: tidy again\n\nBREAKING CHANGE: None.")
+        self.released("v0.2.0")
+        self.assert_released("v0.2.0", head, "No breaking changes.")
+
+    def test_a_breaking_commit_with_a_missing_or_malformed_footer_gives_its_header(self) -> None:
+        self.released("v0.1.0")
+        messages = [
+            f"feat!: {case}\n\n{paragraph}"
+            for case, paragraph, _, refusal in FOOTER_CASES
+            if refusal
+        ]
+        messages += ["feat!: no footer", "fix: an empty footer\n\nBREAKING CHANGE:"]
+        headers = [message.split("\n")[0] for message in messages]
+        for message in messages:
+            head = self.commit(message)
+        self.released("v0.2.0")
+        self.assert_released("v0.2.0", head, "\n".join(f"- {h}" for h in headers))
 
     def test_the_first_release_is_v0_1_0_and_major_tags_the_next_major(self) -> None:
         first = self.commit("feat!: an early change\n\nBREAKING CHANGE: an early change")
@@ -181,20 +207,13 @@ class ReleaseTest(unittest.TestCase):
         self.released("v0.2.0")
         self.assert_released("v0.2.0", head, "\n".join(f"- {f}" for f in footers))
 
-    def test_the_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self) -> None:
-        paragraph, _, refusal = footer_case("a trailer in the footer's paragraph")
-        assert refusal is not None
-        self.released("v0.1.0")
-        self.commit(bang_message(paragraph))
-        self.assert_refused(refusal, ["v0.1.0"])
-
-    def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self) -> None:
+    def test_the_tag_message_keeps_a_footer_line_opening_with_an_issue_number(self) -> None:
         self.released("v0.1.0")
         head = self.commit(
-            "feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n"
+            "feat!: drop a key\n\nBREAKING CHANGE: drop the key of\n#12 in AGENTS.md"
         )
         self.released("v0.2.0")
-        self.assert_released("v0.2.0", head, "- remove the Spec key from ## Workflow in AGENTS.md")
+        self.assert_released("v0.2.0", head, "- drop the key of #12 in AGENTS.md")
 
     def test_the_tag_message_and_bump_leave_out_merge_commits(self) -> None:
         self.released("v0.1.0")

@@ -28,6 +28,7 @@ from epicycle import provider  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
 
@@ -623,6 +624,66 @@ class MergeStepTest(StepsCase):
         self.assertEqual(self.merges(), [])
         git("switch", "-q", "feat/x", cwd=checkout)
         self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+
+
+class SquashedParentStepTest(StepsCase):
+    def squashed(self) -> Path:
+        """feat/x's draft PR 13, holding the parent PR 11 that main squash-merged
+        and then changed the line of. Returns feat/x's worktree."""
+        self.host.git_remote("owner/repo", self.origin())
+        checkout, _ = self.make("feat/x", 12, pull=13, name="lines.txt")
+        parent = git("rev-parse", "HEAD", cwd=checkout)
+        self.commit(checkout, "feat: child", name="child.txt")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        self.host.pulls["owner/repo"][13]["head"]["sha"] = head
+        self.host.commit("owner/repo", head, "2026-01-01T00:00:00Z")
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
+        git("merge", "-q", "--squash", parent, cwd=scratch)
+        git("commit", "-qm", "feat: parent (#11)", cwd=scratch)
+        squash = git("rev-parse", "HEAD", cwd=scratch)
+        (scratch / "lines.txt").write_text("later\n")
+        git("commit", "-qam", "chore: move", cwd=scratch)
+        git("push", "-q", "origin", "main", cwd=scratch)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        self.host.pull(
+            "owner/repo",
+            11,
+            "alice",
+            head="feat/parent",
+            merged=True,
+            sha=parent,
+            merge_commit=squash,
+        )
+        self.host.stamp("owner/repo", 11, "2999-01-01T00:00:00Z")
+        return checkout
+
+    def test_epc_next_names_the_merge_epc_worktree_merge_makes_past_a_squashed_parent(self) -> None:
+        checkout = self.squashed()
+        with self.subTest("GitHub's recorded base, older than the squash, is stale"):
+            self.assertIn("epc sync", self.commands())
+        with self.subTest("a plain merge would conflict in the line main changed after"):
+            self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        with self.subTest("the child changed it too"):
+            self.commit(checkout, "feat: child", name="lines.txt")
+            (line,) = [line for line in self.next() if line.startswith("feat/x: ")]
+            self.assertEqual(self.commands([line]), ["epc worktree merge feat/x"])
+            self.assertIn("lines.txt", line)
+
+    def test_steps_due_raises_unread_where_a_squashed_parents_head_goes_unfetched(self) -> None:
+        self.squashed()
+        self.host.pulls["owner/repo"][11]["head"]["sha"] = "ab" * 20
+        env = epc_env({**ENV, **self.host.env(), **self.next_env()})
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaisesRegex(steps.Unread, "origin of repo went unread.*epc next"):
+                steps.due(config.load_workspace(self.ws))
+            # Each caller of the read gets the same failure, in one line.
+            with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
+                worktree.counted_squashes(
+                    config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
+                )
 
 
 class PlanHoldsTest(StepsCase):

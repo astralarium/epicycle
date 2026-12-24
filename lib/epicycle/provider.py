@@ -42,6 +42,10 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
+# (A list of merged PRs' first URL, the branch's commit) -> (its entries read, the next page's
+# URL or None): each page is read once a command until a fetch moves the branch,
+# a plan of epc next starting afresh.
+MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
@@ -156,7 +160,8 @@ class Settings:
 @dataclass(frozen=True)
 class Change:
     line: str  # the change as epc doctor --fix prints it
-    fields: dict[str, bool]  # the repo fields it sets by a PATCH of the repo; empty for the others
+    # The repo fields it sets by a PATCH of the repo; empty for the others.
+    fields: dict[str, bool | str]
     ruleset: dict[
         str, Any
     ]  # the ruleset it creates, or merges into the existing one; empty for the others
@@ -389,19 +394,35 @@ class GitHub:
             "is a fork with issues off; turn on Issues in Settings > General > Features",
         ),
     )
+    SQUASH_DEFAULT = (
+        "set the default squash merge message to Pull request title and description in "
+        + PULL_REQUESTS
+    )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
         (
             "allow_merge_commit",
-            True,
+            False,
             "merge commits",
-            f"refuses merge commits; allow them in {PULL_REQUESTS}",
+            f"allows merge commits; turn them off in {PULL_REQUESTS}",
         ),
         (
             "allow_squash_merge",
-            False,
+            True,
             "squash merging",
-            f"allows squash merging; turn it off in {PULL_REQUESTS}",
+            f"refuses squash merging; allow it in {PULL_REQUESTS}",
+        ),
+        (
+            "squash_merge_commit_title",
+            "PR_TITLE",
+            "squash commit title",
+            f"takes a squash commit's title from elsewhere than the PR's title; {SQUASH_DEFAULT}",
+        ),
+        (
+            "squash_merge_commit_message",
+            "PR_BODY",
+            "squash commit message",
+            f"takes a squash commit's message from elsewhere than the PR's description; {SQUASH_DEFAULT}",
         ),
         (
             "allow_rebase_merge",
@@ -623,19 +644,28 @@ class GitHub:
         return merged
 
     def repo_fields(
-        self, repo: str, data: dict[str, Any], expected: tuple[tuple[str, bool, str, str], ...]
+        self,
+        repo: str,
+        data: dict[str, Any],
+        expected: tuple[tuple[str, bool | str, str, str], ...],
     ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
         for setting, value, name, line in expected:
-            if not isinstance(data.get(setting), bool):
+            if not isinstance(data.get(setting), type(value)):
                 unread.append((name, self.ADMIN_READ))
-            elif data[setting] is not value:
+            elif data[setting] != value:
                 differs.append(f"{repo} {line}")
-                changes.append(
-                    Change(f"{repo}: turn {name} {'on' if value else 'off'}", {setting: value}, {})
-                )
+                fields = {setting: value}
+                if setting == "squash_merge_commit_message":
+                    # The host takes a squash commit's message only along with its title.
+                    fields["squash_merge_commit_title"] = "PR_TITLE"
+                if isinstance(value, bool):
+                    change = f"turn {name} {'on' if value else 'off'}"
+                else:
+                    change = f"set the {name} to {value}"
+                changes.append(Change(f"{repo}: {change}", fields, {}))
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
@@ -2257,6 +2287,20 @@ class Session:
             (pull for pull in found if not pull.fork and pull.head == branch),
             key=lambda pull: pull.number,
         )
+
+    def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
+        """The merged PRs into branch, fetched at the commit tip,
+        updated at since or later (MERGED)."""
+        first = self.host.merged_pulls_url(repo, branch)
+        entries, url = MERGED.get((first, tip), ([], first))
+        # The newest updated come first.
+        while url and (not entries or entries[-1].get("updated_at", "") >= since):
+            data, url = self.get(url, repo=repo)
+            entries = entries + data
+            MERGED[first, tip] = entries, url
+        recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
+        found = (self.host.pull_details(repo, entry) for entry in recent)
+        return [pull for pull in found if pull.state == "merged"]
 
     def open_pulls(self, repo: str) -> list[Details]:
         return [

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import functools
+import itertools
 import json
 import os
 import re
@@ -15,6 +17,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable
 from collections.abc import Collection
+from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -22,6 +25,7 @@ from pathlib import Path
 from types import FrameType
 from types import FunctionType
 from typing import Any
+from typing import NamedTuple
 from typing import TypeVar
 
 from . import agent
@@ -48,6 +52,7 @@ from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
 from .git import same_files
+from .git import stale_base
 from .git import steps_clean
 from .git import task_branch
 from .layout import TASK
@@ -1199,11 +1204,26 @@ def removal(
                 f"task {task} of {repo} is unfinished: its HEAD sits outside {holders}; "
                 f"{task_fixes(task, feature)}"
             )
-        pull = closed_pull(ws, repo, branch) if closed else None
-        if pull is None:
-            raise Failure(f"{branch} of {repo} holds commits outside {holders}; merge them first")
-        check_past(primary, target, branch, revs, pull)
-        return Removal(repo, primary, target, branch, closed=pull)
+        try:
+            squashes = counted_squashes(ws, repo, *revs, *refs)
+            why = finished(ws, repo, branch, revs[-1])
+        except (provider.HostError, Failure) as error:
+            # epc sync alone holds a base to origin's.
+            rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
+            raise Failure(
+                f"{branch} of {repo} holds commits outside {holders}, the merged PRs unread: "
+                f"{one_line(error)}; run `{rerun}` again"
+            ) from None
+        with replacing(primary, squashes) as env:
+            unmerged = git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env)
+        if unmerged:
+            pull = closed_pull(ws, repo, branch) if closed else None
+            if pull is None:
+                raise Failure(
+                    why or f"{branch} of {repo} holds commits outside {holders}; merge them first"
+                )
+            check_past(primary, target, branch, revs, pull)
+            return Removal(repo, primary, target, branch, closed=pull)
     if task is not None and not squashed and has_ref(primary, f"refs/heads/{branch}"):
         check_squashed(primary, repo, feature, task, branch)
     return Removal(repo, primary, target, branch)
@@ -1601,7 +1621,8 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
             f"task folders of {task} sit on the branches {', '.join(found)}; run "
             f"`git -C {shlex.quote(str(layout.path(ws, repo)))} worktree remove <folder>` on each stale one"
         )
-    commit = task_commit(ws, repo, found[0], task)
+    rerun = f"epc worktree remove {shlex.quote(task)}"
+    commit = task_commit(ws, repo, found[0], task, rerun)
     remove_folders(ws, found, task)
     if commit is None:
         replan(ws, repo, found[0], task)
@@ -2402,9 +2423,10 @@ def unpushed(primary: Path, feature: str) -> bool:
     )
 
 
-def task_commit(ws: layout.Workspace, repo: str, feature: str, task: str) -> str | None:
+def task_commit(ws: layout.Workspace, repo: str, feature: str, task: str, rerun: str) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
-    past the branch it merges into and its base (holding_refs), holding the trailer Task: <task>.
+    past the branch it merges into and its base (holding_refs), holding the trailer Task: <task>,
+    a squash-merged PR's commits left out; unread merged PRs refuse, naming rerun.
     Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
     (same_change): this workspace's task commit whose local move failed.
     None where none is found or the repo lacks the branch."""
@@ -2412,11 +2434,17 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: str) -> str
     if not has_ref(primary, f"refs/heads/{feature}"):
         return None
     refs = holding_refs(primary, repo, feature, None)[0]
-    found = [
-        commit
-        for named, commit, _ in tracking.task_commits(primary, refs, feature)
-        if named == task
-    ]
+
+    def held(remote: str | None = None) -> list[str]:
+        try:
+            commits = tracking.task_commits(ws, repo, refs, feature, remote, task)
+        except provider.HostError as error:
+            raise Failure(
+                f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
+            ) from None
+        return [commit for _, commit, _ in commits]
+
+    found = held()
     if found:
         return found[-1]
     branch, remote = task_branch(feature, task), f"refs/remotes/origin/{feature}"
@@ -2426,11 +2454,7 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: str) -> str
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     if not has_ref(primary, remote):
         return None
-    found = [
-        commit
-        for named, commit, _ in tracking.task_commits(primary, refs, feature, remote)
-        if named == task and same_change(primary, feature, branch, commit)
-    ]
+    found = [commit for commit in held(remote) if same_change(primary, feature, branch, commit)]
     return found[-1] if found else None
 
 
@@ -2553,7 +2577,7 @@ def finish_steps(
     branch = task_branch(feature, task)
     check_stayed(primary, checkout, branch, went(checkout, rerun))
     # The finish ahead removes the task folder after its turn.
-    if task_commit(ws, repo, feature, task):
+    if task_commit(ws, repo, feature, task, rerun):
         raise Failure(went(checkout, rerun))
     check_worktrees(ws, repo, feature, checkout)
     check_draft(open_pulls(ws, repo, feature), rerun)
@@ -2830,6 +2854,167 @@ def merge_base_of(
     return base_of(primary, repo, base) if base else default_base(primary, repo)
 
 
+# git reads replacement refs under here only where replacing names a folder of it.
+SQUASHED = "refs/epicycle/squashed/"
+REPLACINGS = itertools.count()
+DAY = 86400
+
+
+def squash_parent(primary: Path, squash: str, held: Sequence[str]) -> str | None:
+    """The parent of the commit squash, where it has one and a ref of held holds it."""
+    if not has_commit(primary, squash):
+        return None
+    parents = git("rev-list", "--parents", "-n", "1", squash, cwd=primary).split()[1:]
+    if len(parents) == 1 and any(is_ancestor(primary, squash, ref) for ref in held):
+        return parents[0]
+    return None
+
+
+class Squash(NamedTuple):
+    """A squash-merged PR, as counted_squashes finds it."""
+
+    commit: str
+    parents: list[str]  # to read the commit with: its own, then the PR's head
+    shared: set[str]  # the commits past the default branch that the PR's head and the sides hold
+    pull: provider.Details
+
+
+def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squash]:
+    """Each PR squash-merged into origin's default branch that a merge of sides must know:
+    a side holds the squash commit, and the PR's head shares a commit with sides.
+    Fetches such a head the primary lacks, raising Unread where that fails.
+    A side naming no commit is left out.
+    None without an origin that a provider serves,
+    or where the primary never fetched the default branch. Raises HostError and Failure."""
+    primary = layout.path(ws, repo)
+    host, own = tracking.served(ws, repo)
+    held = [side for side in sides if has_commit(primary, side)]
+    if host is None or not held or not has_origin(primary):
+        return []
+    session = provider.session_of(host)
+    default = default_branch("origin", cwd=primary) or session.default_branch(own)
+    ref = f"refs/remotes/origin/{default}"
+    if not has_ref(primary, ref):
+        return []
+    log = git("log", "--no-show-signature", "--format=%H %ct", *held, "--not", ref, cwd=primary)
+    outside = dict(line.split() for line in log.splitlines())
+    if not outside:
+        return []
+    # A day's margin for the clock that dated the commit.
+    oldest = min(map(int, outside.values())) - DAY
+    since = datetime.datetime.fromtimestamp(oldest, datetime.timezone.utc)
+    tip = git("rev-parse", ref, cwd=primary)
+    found = []
+    for pull in session.merged_pulls(own, default, tip, since.strftime(provider.STAMP)):
+        squash = pull.merge_commit_sha
+        parent = squash != pull.sha and squash_parent(primary, squash, held)
+        if parent:
+            found.append((pull, parent))
+    missing = [f"pull/{pull.number}/head" for pull, _ in found if not has_commit(primary, pull.sha)]
+    if missing:
+        try:
+            git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
+        except Failure as error:
+            raise Unread(f"origin of {repo} went unread: {one_line(error)}") from None
+    squashes = []
+    for pull, parent in found:
+        shared = outside.keys() & git("rev-list", pull.sha, "--not", ref, cwd=primary).split()
+        if shared:
+            squashes.append(Squash(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
+    return squashes
+
+
+NEW_BRANCH = (
+    "bring reverted work back with the Revert button of the PR that reverted it, "
+    "and put other work on a new branch: run `epc worktree add <branch>`"
+)
+
+
+def finished(
+    ws: layout.Workspace, repo: str, branch: str, tip: str, fix: str = NEW_BRANCH
+) -> str | None:
+    """Why branch takes no merge and goes into none, with fix: its PR was squash-merged,
+    and tip, its head, holds commits of that PR past the default branch.
+    None for a branch that goes on. Raises HostError and Failure."""
+    default = default_branch("origin", cwd=layout.path(ws, repo))
+    for squash in counted_squashes(ws, repo, tip, f"refs/remotes/origin/{default}"):
+        pull = squash.pull
+        if pull.head == branch and not pull.fork:
+            return f"{branch} holds the commits of {pull.reference}, its squash-merged PR; {fix}"
+    return None
+
+
+def lasting_base(ws: layout.Workspace, repo: str, name: str, ref: str) -> tuple[str, str]:
+    """The base (its branch name, its ref), a finished one giving way to the default branch."""
+    gone = finished(ws, repo, name, ref)
+    return default_base(layout.path(ws, repo), repo) if gone else (name, ref)
+
+
+@contextlib.contextmanager
+def replacing(primary: Path, squashes: list[Squash]) -> Generator[dict[str, str]]:
+    """The variables under which git reads each of squashes (counted_squashes) as a merge commit,
+    for the span of the block; none for no squashes.
+    The replacement refs sit in a folder of this process, gone with the block;
+    the next block drops those a killed process left."""
+    if not squashes:
+        yield {}
+        return
+    for name in replacement_refs(primary, SQUASHED):
+        pid = int(name.removeprefix(SQUASHED).split("-")[0])
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            git("update-ref", "-d", name, cwd=primary)
+        except PermissionError:
+            pass
+    folder = f"{SQUASHED}{os.getpid()}-{next(REPLACINGS)}/"
+    env = {"GIT_REPLACE_REF_BASE": folder}
+    try:
+        for squash in squashes:
+            args = ["--graft", squash.commit, *squash.parents]
+            shown("replace", "-f", *args, cwd=primary, echo=False, env=env)
+        first = squashes[0].commit
+        if len(git("rev-list", "--parents", "-n", "1", first, cwd=primary, env=env).split()) != 3:
+            raise Failure(
+                f"git reads no replacement in {primary}; unset GIT_NO_REPLACE_OBJECTS and "
+                "core.useReplaceRefs"
+            )
+        yield env
+    finally:
+        for name in replacement_refs(primary, folder):
+            git("update-ref", "-d", name, cwd=primary)
+
+
+def replacement_refs(primary: Path, folder: str) -> list[str]:
+    return git("for-each-ref", "--format=%(refname)", folder, cwd=primary).splitlines()
+
+
+def stale(ws: layout.Workspace, repo: str, pull: provider.Details) -> bool:
+    """Whether the base the host records for pull is stale (git.stale_base),
+    a squash-merged PR's commits counting as merged. Raises HostError and Failure."""
+    primary = layout.path(ws, repo)
+    sides = (pull.sha, f"refs/remotes/origin/{pull.base}", pull.base_sha)
+    with replacing(primary, counted_squashes(ws, repo, *sides)) as env:
+        return stale_base(primary, pull.sha, pull.base, pull.base_sha, env=env)
+
+
+def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> list[str]:
+    """The squash commits the base of pull holds and its head lacks,
+    each of a PR whose commits the head holds. None where the primary lacks the head or base.
+    Raises HostError and Failure."""
+    primary, base = layout.path(ws, repo), f"refs/remotes/origin/{pull.base}"
+    if not (has_commit(primary, pull.sha) and has_ref(primary, base)):
+        return []
+    return [
+        squash
+        for squash, _, shared, _ in counted_squashes(ws, repo, pull.sha, base)
+        if is_ancestor(primary, squash, base)
+        and not is_ancestor(primary, squash, pull.sha)
+        # A shared commit the head holds.
+        and shared - set(git("rev-list", *shared, "--not", pull.sha, cwd=primary).split())
+    ]
+
+
 def merge_message(base: str, feature: str) -> str:
     return f"Merge branch '{base}' into {feature}"
 
@@ -3013,9 +3198,26 @@ def merge_base_steps(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, ref = merge_base_of(ws, repo, primary, feature, base, pulls)
-    if is_ancestor(primary, ref, f"refs/heads/{feature}"):
-        head = f"refs/heads/{feature}"
+    name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
+    head = f"refs/heads/{feature}"
+    try:
+        if not base:
+            name, named = lasting_base(ws, repo, name, named)
+        # One commit from here on: another epc's fetch may move the ref.
+        ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
+        default = default_branch("origin", cwd=primary)
+        way_on = f"run `{shlex.join(['epc', 'worktree', 'merge', feature, str(default), '--repo', repo])}`"
+        if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
+            way_on = f"{feature} holds {default} already, so it needs no merge"
+        refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
+        squashes = counted_squashes(ws, repo, head, ref)
+    except (provider.HostError, Failure) as error:
+        raise Failure(
+            f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
+        ) from None
+    if refused:
+        raise Failure(refused)
+    if is_ancestor(primary, ref, head):
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3
         if (
             not merged
@@ -3028,48 +3230,47 @@ def merge_base_steps(
         if failed:
             raise Failure("; ".join(failed))
         return None
-    if clean_only:
-        paths = steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
-        if paths:
-            named = ["--repo", repo] if len(ws.repos) > 1 else []
-            raise Failure(
-                f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
-                f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`"
-            )
+    with replacing(primary, squashes) as env:
+        if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
+            raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
+        paths = steps_clean(primary, head, merge_steps(ref), env) if clean_only else []
+    if paths:
+        named = ["--repo", repo] if len(ws.repos) > 1 else []
+        raise Failure(
+            f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
+            f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`"
+        )
     check_feature_worktree(ws, repo, feature)
     failed = add_task(ws, repo, feature, MERGE_TASK)
     checkout = layout.path(ws, repo, feature, MERGE_TASK)
     if failed:
         raise Failure("; ".join(failed))
     git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
-    git(
-        "config",
-        f"branch.{branch}.{BASE_COMMIT_KEY}",
-        git("rev-parse", ref, cwd=primary),
-        cwd=primary,
-    )
+    git("config", f"branch.{branch}.{BASE_COMMIT_KEY}", ref, cwd=primary)
     then = (
         f"commit it in {checkout}, then run `epc worktree merge --continue {shlex.quote(feature)}`"
     )
     message = merge_message(name, feature)
     try:
         steps = merge_steps(ref)
-        for number, (theirs, strategy) in enumerate(steps, 1):
-            strategy_args = ["-s", strategy] if strategy else []
-            last = number == len(steps)
-            shown(
-                *CONFLICT_STYLE,
-                "merge",
-                "-q",
-                "--no-ff",
-                *(["--no-commit"] if last else []),
-                *strategy_args,
-                "-m",
-                message,
-                theirs,
-                cwd=checkout,
-                echo=True,
-            )
+        with replacing(primary, squashes) as env:
+            for number, (theirs, strategy) in enumerate(steps, 1):
+                strategy_args = ["-s", strategy] if strategy else []
+                last = number == len(steps)
+                shown(
+                    *CONFLICT_STYLE,
+                    "merge",
+                    "-q",
+                    "--no-ff",
+                    *(["--no-commit"] if last else []),
+                    *strategy_args,
+                    "-m",
+                    message,
+                    theirs,
+                    cwd=checkout,
+                    echo=True,
+                    env=env,
+                )
     except Failure:
         unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
         if not unmerged:
@@ -3118,16 +3319,12 @@ def continue_command(feature: str) -> str:
     return f"epc worktree merge --continue {shlex.quote(feature)}"
 
 
-def merge_redo(checkout: Path, base: str, feature: str, ref: str) -> str:
-    redo = [
-        ["reset", "-q", "--hard", feature],
-        [*CONFLICT_STYLE, "merge", "--no-ff", "-m", merge_message(base, feature), ref],
-    ]
-    return (
-        "run `"
-        + " && ".join(shlex.join(["git", "-C", str(checkout), *args]) for args in redo)
-        + f"`, then `{continue_command(feature)}`"
-    )
+def merge_redo(ws: layout.Workspace, repo: str, feature: str, base: str) -> str:
+    """The fix that drops the merge and makes it again; a merge made by hand knows no squash."""
+    named = ["--repo", repo] if len(ws.repos) > 1 else []
+    abort = shlex.join(["epc", "worktree", "merge", "--abort", feature])
+    redo = shlex.join(["epc", "worktree", "merge", feature, base, *named])
+    return f"run `{abort}`, then `{redo}`"
 
 
 def check_continue(ws: layout.Workspace, repo: str, feature: str) -> str:
@@ -3210,7 +3407,7 @@ def commit_merge(
     if len(parents) != 2 or parents[0] != feature_head or not is_ancestor(primary, parents[1], ref):
         raise Failure(
             f"{branch} holds no merge of {base} on the head of {feature}; "
-            + merge_redo(checkout, base, feature, ref)
+            + merge_redo(ws, repo, feature, base)
         )
     if len(commits) > 1:
         assert merged is not None
@@ -3235,18 +3432,15 @@ def commit_merge(
         f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
     )
     # The merge sits on the head a rewrite replaces, so it is dropped and made again.
-    abort = shlex.join(["epc", "worktree", "merge", "--abort", feature])
-    named = ["--repo", repo] if len(ws.repos) > 1 else []
-    redo = shlex.join(["epc", "worktree", "merge", feature, base, *named])
     check_private(
         ws,
         primary,
         commit,
         fix,
         f"then run `{continue_command(feature)}`",
-        f"then run `{abort}`, then `{redo}`",
+        f"then {merge_redo(ws, repo, feature, base)}",
     )
-    commit = authored(checkout, feature, branch, commit, writer)
+    commit = authored(checkout, branch, commit, writer, merge_redo(ws, repo, feature, base))
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
@@ -3258,7 +3452,7 @@ def commit_merge(
             follow_origin(ws, repo, primary, feature, feature_at, continue_command(feature))
             raise Failure(
                 f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "
-                + merge_redo(checkout, base, feature, ref)
+                + merge_redo(ws, repo, feature, base)
             )
         if error:
             raise Failure(
@@ -3307,12 +3501,12 @@ def push_merged(
     return push(ws, repo, feature, f"run `{rerun}`", writer)
 
 
-def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Writer) -> str:
+def authored(checkout: Path, branch: str, commit: str, writer: Writer, redo: str) -> str:
     """The commit of branch, the merge into feature checked out at checkout, with writer as author.
     That is commit where commit has that author or writer names none.
     Else a copy made by git commit-tree, keeping tree, parents, message and encoding,
     signed where commit.gpgSign holds, with branch moved to the copy.
-    Refuses a merge holding a mergetag header, which the copy drops."""
+    Refuses a merge holding a mergetag header, which the copy drops, naming redo as the fix."""
     held = git("log", "-1", "--format=%an%x00%ae", commit, cwd=checkout).split("\0")
     if not writer.author or held == writer.author:
         return commit
@@ -3321,9 +3515,7 @@ def authored(checkout: Path, feature: str, branch: str, commit: str, writer: Wri
     parents = git("rev-list", "--parents", "-n", "1", commit, cwd=checkout).split()[1:]
     if b"mergetag" in fields:
         raise Failure(
-            f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; run "
-            f"`git -C {shlex.quote(str(checkout))} reset -q --hard {parents[0][:12]} && git -C {shlex.quote(str(checkout))} {shlex.join(CONFLICT_STYLE)} merge --no-ff "
-            f"{parents[1][:12]}`, then `epc worktree merge --continue {shlex.quote(feature)}`"
+            f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; {redo}"
         )
     env = dict(config.project_env(), **writer.author_env())
     signing = (

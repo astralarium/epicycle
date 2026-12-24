@@ -324,7 +324,8 @@ def patch_squashed(issues: Issues, ws: layout.Workspace, repo: str, branch: str)
         return False
     try:
         base = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
-        return any(task == patch_task(repo) for task, _, _ in task_commits(primary, base, branch))
+        found = task_commits(ws, repo, base, branch)
+        return any(task == patch_task(repo) for task, _, _ in found)
     except (provider.HostError, Failure):
         return False
 
@@ -1060,33 +1061,56 @@ def ahead(primary: Path, base: str, ref: str) -> bool:
 
 
 def task_commits(
-    primary: Path, base: str | list[str], branch: str, head: str | None = None
+    ws: layout.Workspace,
+    repo: str,
+    base: str | list[str],
+    branch: str,
+    head: str | None = None,
+    task: str | None = None,
 ) -> list[tuple[str, str, str]]:
-    """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first.
+    """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first,
+    task's alone where given.
     Follows first parents only: the commits of a merged branch belong to another feature.
+    A squash-merged PR's commits count as base's. Raises HostError and Failure.
     base: a ref, or a list of refs whose commits stay out."""
+    from . import worktree
+
+    primary = layout.path(ws, repo)
+    tip = head or f"refs/heads/{branch}"
     bases = [base] if isinstance(base, str) else base
-    log = git(
-        "log",
-        "--reverse",
-        "--first-parent",
-        "--no-show-signature",
-        "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
-        head or f"refs/heads/{branch}",
-        "--not",
-        *bases,
-        cwd=primary,
-    )
-    out = []
-    for entry in log.split("\x02"):
-        commit, _, rest = entry.strip("\n").partition("\x00")
-        tasks, _, subject = rest.partition("\x00")
-        out += [
-            (task.strip(), commit, summary(subject))
-            for task in tasks.split(",")
-            if TASK.fullmatch(task.strip())
-        ]
-    return out
+
+    def read(env: dict[str, str]) -> list[tuple[str, str, str]]:
+        log = git(
+            "log",
+            "--reverse",
+            "--first-parent",
+            "--no-show-signature",
+            "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+            tip,
+            "--not",
+            *bases,
+            cwd=primary,
+            env=env,
+        )
+        out = []
+        for entry in log.split("\x02"):
+            commit, _, rest = entry.strip("\n").partition("\x00")
+            tasks, _, subject = rest.partition("\x00")
+            out += [
+                (found.strip(), commit, summary(subject))
+                for found in tasks.split(",")
+                if TASK.fullmatch(found.strip()) and task in (None, found.strip())
+            ]
+        return out
+
+    found = read({})
+    # Read where they could take a commit out: patches share their task's name, other tasks do not.
+    shared = found and (task is None or is_patch(task))
+    squashes = worktree.counted_squashes(ws, repo, tip, *bases) if shared else []
+    if not squashes:
+        return found
+    with worktree.replacing(primary, squashes) as env:
+        return read(env)
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> str:
@@ -1342,7 +1366,7 @@ def check_feature(
         ref = base_ref(primary, repo, base)
         squashed = [
             (task, commit)
-            for task, commit, _ in (task_commits(primary, ref, branch) if local else [])
+            for task, commit, _ in (task_commits(ws, repo, ref, branch) if local else [])
             if of_repo(task, repo)
         ]
     except (provider.HostError, Failure) as error:
@@ -1387,7 +1411,7 @@ def check_patch_branch(
         ref = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
         held = set(tasks) | {
             task
-            for task, _, _ in (task_commits(primary, ref, branch) if local else [])
+            for task, _, _ in (task_commits(ws, repo, ref, branch) if local else [])
             if of_repo(task, repo)
         }
         if not held and not (local and ahead(primary, ref, f"refs/heads/{branch}")):
@@ -1469,7 +1493,7 @@ def missing_pull(
             return [], None
         tasks = [
             task
-            for task, _, _ in task_commits(primary, base, branch, head=ref)
+            for task, _, _ in task_commits(ws, repo, base, branch, head=ref)
             if of_repo(task, repo)
         ]
     except (provider.HostError, Failure) as error:

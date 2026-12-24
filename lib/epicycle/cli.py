@@ -91,6 +91,9 @@ The merge takes origin's branch, commits and pushes as finish does, then removes
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so --continue works after the base's branch goes.
 A held base whose feature merged gives way to that feature's base.
+So does a base that holds the commits of its own squash-merged PR, to the default branch.
+A branch holding the commits of its own squash-merged PR refuses, as <branch> or as <base>:
+new work takes a new branch, and reverted work the Revert button of the PR that reverted it.
 A rerun pushes a finished merge that origin lacks.
 --clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
@@ -187,11 +190,16 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 A ready PR has no Needs attention: ready removes the section with all text in it.
 Ready refuses
+in a repo holding epicycle.json, a title with ` (#<n>)` and description
+that fail the commit-message check,
+there, a title without `!` where a commit of the feature is breaking,
+a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
+a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head holding files that check.pr passed on in no finish, resolved merge or epc worktree check,

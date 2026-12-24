@@ -80,6 +80,8 @@ A draft takes another PR's commits in two cases:
 - That PR is ready and the two conflict.
 
 Take a base's new commits only when a task needs them: `epc worktree merge <branch>`.
+PRs merge by squash, and only that command merges a base past a squash-merged PR:
+use neither `git merge` nor the host's Update branch button.
 Resolve a conflict `epc next` names at once, in the merge's task worktree,
 and run the tests it touches.
 
@@ -175,7 +177,11 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc worktree check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
-6. Write the PR's sections: `epc pr body <pr> --file <sections>`.
+6. Write the PR's title, `gh pr edit <n> -R <owner>/<repo> --title <title>`,
+   and its sections, `epc pr body <pr> --file <sections>`.
+   The PR's commit is the title, with ` (#<n>)` added, and the description:
+   write the title as a commit header.
+   A breaking change takes `!` in the title and a `BREAKING CHANGE:` footer at the end of Delivers.
 7. Run `epc pr ready <pr>`.
    It does not wait for the host's checks.
 

@@ -659,13 +659,14 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     for feature in reading.folders():
         try:
             reading.load(feature)
+            stale = feature.base_stale("epc sync")
         except steps.Unread as error:
             failed.append(str(error))
             continue
         except (Failure, items.Failure):
             # check_features names the feature's fault.
             continue
-        if not feature.base_stale():
+        if not stale:
             continue
         pull = feature.opened_pull
         try:

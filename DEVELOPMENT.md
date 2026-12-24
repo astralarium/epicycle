@@ -255,7 +255,8 @@ and one naming the settings its token cannot read; the lines leave its result un
 
 | Setting | Why |
 | -- | -- |
-| Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
+| Squash merging only: merge commits and rebase merging off | each PR is one commit on the default branch |
+| The default squash merge message: Pull request title and description | the squash commit holds the text `epc pr ready` checks |
 | Auto-merge off | the user merges each PR |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
@@ -398,7 +399,9 @@ tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
 and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
 and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
 The commits since the previous tag pick the bump;
-the tag message holds their `BREAKING CHANGE:` footers.
+the tag message holds their `BREAKING CHANGE:` footers,
+and the title of a breaking commit without a readable one.
+A footer opening with `none` is left out.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 A run failing after its tag is pushed resumes with "Re-run failed jobs".

@@ -899,7 +899,8 @@ def finish(
             )
         if held is not None:
             blocked(task, held[1].status)
-    commit = worktree.task_commit(ws, repo, branch, task)
+    rerun = tracking.finish_command(task, branch)
+    commit = worktree.task_commit(ws, repo, branch, task, rerun)
     if unread is not None:
         then = (
             f"the finish of {task} on {branch} goes on"

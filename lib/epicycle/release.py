@@ -20,6 +20,8 @@ TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 FIRST_VERSION = (0, 1, 0)
 FIRST = "First release"
 NO_BREAKING = "No breaking changes."
+HEADING = re.compile(r"#{1,6}(\s|$)")
+NONE = re.compile(r"none\b", re.IGNORECASE)
 MAJOR, MINOR, PATCH = range(3)  # the index of the version part a bump raises
 
 
@@ -36,19 +38,26 @@ def git(*args: str) -> str:
 
 def changes(revisions: str) -> tuple[str, int]:
     """(tag message, bump) of the non-merge commits in revisions.
-    A footer commit-msg refuses is a Refusal."""
+    A footer ends at a heading too, and one opening with `none` is no note.
+    A breaking commit whose footer is missing or malformed gives its header as the note."""
     seen, bump = [], PATCH
     log = git("log", "--no-merges", "--reverse", "--format=%H%x00%B%x00", revisions).split("\0")
-    for commit, message in zip(log[0::2], log[1::2]):
+    for message in log[1::2]:
         lines = commit_message.message_lines(message, committed=True)
         header = lines[0] if lines else ""
-        footers, problems = commit_message.breaking_change(lines)
-        if problems:
-            raise Refusal(f"{commit.strip()[:12]} `{header}`: " + "; ".join(problems))
-        seen += [f for f in footers if f not in seen]
+        footers, problems = commit_message.breaking_change(
+            ["" if HEADING.match(line) else line for line in lines]
+        )
+        breaking = commit_message.marks_breaking(header) or any(
+            map(commit_message.FOOTER.match, lines[1:])
+        )
         parsed = commit_message.HEADER.fullmatch(header)
-        if footers or commit_message.marks_breaking(header):
+        if breaking:
             bump = MAJOR
+            notes = [header]
+            if footers and not problems:
+                notes = [f for f in footers if not NONE.match(f)]
+            seen += [note for note in notes if note not in seen]
         elif parsed and parsed["type"] == "feat":
             bump = min(bump, MINOR)
     return ("\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING), bump

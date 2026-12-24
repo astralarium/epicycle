@@ -53,7 +53,7 @@ class HostedCase(unittest.TestCase):
         self.path = self.host.cli(stubs)
 
     def pull(self, repo: str, primary: Path, head: str, sha: str) -> None:
-        self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True)
+        self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True, title="chore: a change")
         git("config", f"branch.{head}.epc-checked", sha, cwd=primary)
         data = {
             "review": "feature",
@@ -351,7 +351,9 @@ class PlainRepoTest(HostedCase):
         self.ready("owner/kit", self.ws, ENV, ok=True)
         git("switch", "-q", "-c", "feat/y", cwd=main)
         sha = self.write(main, {"blocks/rule.md": "Rule text, changed again.\n"})
-        self.host.pull("owner/kit", 9, "alice", head="feat/y", sha=sha, draft=True)
+        self.host.pull(
+            "owner/kit", 9, "alice", head="feat/y", sha=sha, draft=True, title="chore: a change"
+        )
         git("config", "branch.feat/y.epc-checked", sha, cwd=main)
         result = run(
             sys.executable,
