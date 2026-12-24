@@ -94,7 +94,9 @@ A rerun pushes a finished merge that origin lacks.
 --clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
 WORKTREE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
-recording its head."""
+recording its head.
+Where the repo's own epicycle.json names that check, a head holding the files of a pass,
+from this command, a finish or epc worktree merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
@@ -189,7 +191,7 @@ a conflict with its base,
 for a draft, a conflict in text with a ready PR,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
-a head holding files that no epc worktree check passed on,
+a head holding files that check.pr passed on in no finish, resolved merge or epc worktree check,
 a head commit with a marked block that differs from the pinned kit's,
 fetched where the workspace lacks it,
 no feature review, or a last round with a defect not ruled
