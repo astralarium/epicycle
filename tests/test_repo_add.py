@@ -33,6 +33,7 @@ from test_epicycle import run
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 UPSTREAM = "https://github.com/up/lib.git"
 FORK = "https://github.com/alice/lib.git"
@@ -393,7 +394,7 @@ class ForkTest(RepoAddCase):
             mock.patch.dict(os.environ, self.env, clear=True),
             mock.patch.object(workspace, "FORK_WAIT", 0),
             contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(workspace.Failure) as caught,
+            self.assertRaises(Failure) as caught,
         ):
             workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
         self.assertEqual(
@@ -643,7 +644,7 @@ class ForkTest(RepoAddCase):
             mock.patch.dict(os.environ, self.env, clear=True),
             mock.patch.object(workspace, "FORK_WAIT", 0),
             contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(workspace.Failure),
+            self.assertRaises(Failure),
         ):
             workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
         self.host.served("alice/lib")

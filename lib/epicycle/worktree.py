@@ -32,7 +32,6 @@ from . import agent
 from . import body
 from . import commit_message
 from . import config
-from . import conflicts
 from . import environment
 from . import fields
 from . import hooks
@@ -43,17 +42,19 @@ from . import lock
 from . import provider
 from . import tracking
 from . import workspace
-from .branches import default_base
-from .branches import has_ref
-from .branches import task_branch
 from .check import check_env
 from .config import BASE_KEY
+from .git import Failure
+from .git import branch_config
+from .git import default_base
+from .git import git
+from .git import has_ref
+from .git import steps_clean
+from .git import task_branch
 from .layout import TASK
 from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
-from .workspace import Failure
-from .workspace import git
 
 BASE_COMMIT_KEY = "epicycleBaseCommit"
 # Branch config key of a feature: the commit a new branch was created at;
@@ -247,18 +248,6 @@ def is_ancestor(primary: str | Path, older: str, newer: str) -> bool:
         ).returncode
         == 0
     )
-
-
-def branch_config(primary: str | Path, branch: str, key: str) -> str | None:
-    """None where unset."""
-    run = subprocess.run(
-        ["git", "config", "--get", f"branch.{branch}.{key}"],
-        cwd=primary,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    return run.stdout.strip() if run.returncode == 0 else None
 
 
 def held_configs(ws: layout.Workspace, branch: str, key: str) -> Iterator[tuple[Path, str]]:
@@ -3101,7 +3090,7 @@ def merge_message(base: str, feature: str) -> str:
 
 def merge_steps(ref: str) -> list[tuple[str, str | None]]:
     """The merges epc worktree merge makes,
-    in order: (commit, strategy) pairs for conflicts.steps_clean."""
+    in order: (commit, strategy) pairs for git.steps_clean."""
     return [(ref, None)]
 
 
@@ -3294,7 +3283,7 @@ def merge_base_steps(
             raise Failure("; ".join(failed))
         return None
     if clean_only:
-        paths = conflicts.steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
+        paths = steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
         if paths:
             named = ["--repo", repo] if len(ws.repos) > 1 else []
             raise Failure(

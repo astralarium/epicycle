@@ -21,12 +21,12 @@ from . import membership
 from . import provider
 from . import tracking
 from . import worktree
-from .branches import default_base
-from .branches import has_ref
-from .branches import task_branch
+from .git import Failure
+from .git import default_base
+from .git import git
+from .git import has_ref
+from .git import task_branch
 from .items import Edit
-from .workspace import Failure
-from .workspace import git
 from .worktree import chosen_repos
 from .worktree import item_of
 from .worktree import item_repo

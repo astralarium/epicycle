@@ -29,6 +29,10 @@ from . import harness
 from . import hooks
 from . import launcher
 from . import layout
+from .git import Failure
+from .git import branch_config
+from .git import git
+from .git import read_git
 
 if TYPE_CHECKING:
     from . import provider
@@ -41,31 +45,6 @@ CONFIG = layout.CONFIG
 FORK_WAIT = 300
 FORK_PAUSE = 0.25
 FORK_PAUSE_MAX = 5
-
-
-class Failure(Exception):
-    """The message is the user-facing reason; the command exits 1."""
-
-
-def git(*args: str, cwd: str | Path) -> str:
-    """git's stdout; a failing git raises Failure with its stderr.
-    An interrupt waits for git, which clears a half-made worktree before it ends."""
-    run = subprocess.Popen(
-        ["git", *config.bare_args(cwd), *args],
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=config.project_env(),
-    )
-    try:
-        out, err = run.communicate()
-    except KeyboardInterrupt:
-        run.communicate()
-        raise
-    if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {err.strip()}")
-    return out.strip()
 
 
 def repo_name(url: str) -> str:
@@ -1368,17 +1347,6 @@ def within(path: str | Path, folders: Iterable[str | Path]) -> bool:
     return any(same_path(held, folder) for held in (path, *path.parents) for folder in folders)
 
 
-def read_git(*args: str, cwd: str | Path) -> str | None:
-    run = subprocess.run(
-        ["git", *config.bare_args(cwd), *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    return run.stdout.strip() if run.returncode == 0 else None
-
-
 def default_branch(checkout: str | Path) -> str | None:
     head = read_git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", cwd=checkout)
     if head and head.startswith("origin/"):
@@ -1430,7 +1398,7 @@ def base_lines(worktrees: list[Worktree], linked: list[Worktree]) -> list[str]:
     for tree in worktrees:
         assert tree.branch is not None
         key = f"branch.{tree.branch}.{worktree.BASE_KEY}"
-        if read_git("config", "--get", key, cwd=tree.home) is not None:
+        if branch_config(tree.home, tree.branch, worktree.BASE_KEY) is not None:
             continue
         others = [
             other.branch

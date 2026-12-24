@@ -23,7 +23,7 @@ from epicycle import items
 from epicycle import layout
 from epicycle import provider
 from epicycle import tracking
-from epicycle import workspace
+from epicycle.git import Failure as GitFailure
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -496,7 +496,7 @@ class Watch:
             for feature in issues.features():
                 try:
                     named = tracking.base_named(issues, feature)
-                except workspace.Failure:
+                except GitFailure:
                     continue
                 except provider.HostError as error:
                     if error.status not in epic.GONE:

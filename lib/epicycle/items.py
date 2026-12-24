@@ -12,12 +12,13 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
-from epicycle import conflicts
 from epicycle import layout
 from epicycle import provider
-from epicycle import workspace
-from epicycle.branches import has_ref
-from epicycle.branches import stale_base
+from epicycle.git import Failure as GitFailure
+from epicycle.git import git
+from epicycle.git import has_ref
+from epicycle.git import merge_tree
+from epicycle.git import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,7 +31,7 @@ WAITS = "- Ready once #{} merges"
 WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
 
 
-class Failure(workspace.Failure):
+class Failure(GitFailure):
     """A refusal or host failure; the command exits 1."""
 
 
@@ -389,7 +390,7 @@ def decision_holder(session: provider.Session, details: provider.Details) -> pro
             or tracking.Issues(session, [details.repo]).feature(details.head, details.repo)
             or details
         )
-    except tracking.Failure as error:
+    except GitFailure as error:
         raise Failure(str(error)) from None
 
 
@@ -798,7 +799,7 @@ def conflict_gates(
     def paths(ref: str) -> str:
         if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
             return ""
-        return ", ".join(conflicts.merge_tree(primary, pull.sha, ref)[1])
+        return ", ".join(merge_tree(primary, pull.sha, ref)[1])
 
     found = paths(f"refs/remotes/origin/{pull.base}")
     if judged or found:
@@ -839,7 +840,7 @@ def holders(
         base = f"refs/remotes/origin/{found.base}"
         if own and has_ref(primary, base):
             args = ["--first-parent", *args, f"^{base}"]
-        return set(workspace.git("rev-list", *args, cwd=primary).split())
+        return set(git("rev-list", *args, cwd=primary).split())
 
     def holds(one: provider.Details, other: provider.Details) -> bool:
         stacked = one.base != default and one.base == other.head
@@ -1001,7 +1002,7 @@ def ready(
         )
         primary = primary_of(details, cwd)
         if primary is not None:
-            workspace.git("fetch", "-q", "origin", cwd=primary)
+            git("fetch", "-q", "origin", cwd=primary)
             if stale_base(primary, details.sha, details.base, details.base_sha):
                 # epc sync sets the base of a PR with a feature worktree only.
                 add = (
@@ -1110,7 +1111,7 @@ def in_review(session: provider.Session, pull: provider.Details) -> None:
         found = feature_of(session, pull)
         if found is not None:
             session.advance(found, "In review")
-    except (provider.HostError, workspace.Failure):
+    except (provider.HostError, GitFailure):
         pass
 
 

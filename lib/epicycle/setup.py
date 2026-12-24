@@ -35,6 +35,11 @@ from . import provider
 from . import tracking
 from . import workspace
 from . import worktree
+from .git import Failure as GitFailure
+from .git import git
+from .git import has_ref
+from .git import read_git
+from .git import task_branch
 
 if TYPE_CHECKING:
     from .workspace import Plan
@@ -572,7 +577,7 @@ class Repo:
 
     @property
     def task_branch(self) -> str | None:
-        return worktree.task_branch(FEATURE, self.task) if self.task else None
+        return task_branch(FEATURE, self.task) if self.task else None
 
     @property
     def task_worktree(self) -> Path:
@@ -746,7 +751,7 @@ def called(label: str, command: Callable[[], int]) -> int:
     its errors printed as the command's own process prints them."""
     try:
         return command()
-    except (config.ConfigError, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
+    except (config.ConfigError, GitFailure, launcher.Failure, layout.LayoutError) as error:
         for line in filter(None, str(error).splitlines()):
             print(f"epc {label}: {line}", file=sys.stderr)
     except Exception:
@@ -897,7 +902,7 @@ def workspace_repo(state: State, name: str, url: str | None, host: Host) -> Repo
         repo.stage = {"merged": MERGED, "closed": CLOSED}.get(repo.pull.state, OPEN)
     elif local and holds(repo, f"refs/heads/{FEATURE}"):
         repo.stage = SQUASHED
-    elif repo.task and local and worktree.has_ref(primary, f"refs/heads/{repo.task_branch}"):
+    elif repo.task and local and has_ref(primary, f"refs/heads/{repo.task_branch}"):
         repo.stage = TASK if holds(repo, f"refs/heads/{repo.task_branch}") else BRANCH
     return repo
 
@@ -943,9 +948,7 @@ def unoriginal(state: State) -> list[Path]:
         held = workspace.held_checkouts(state.folder)
     else:
         held = []
-    return [
-        path for path in held if workspace.read_git("remote", "get-url", "origin", cwd=path) is None
-    ]
+    return [path for path in held if read_git("remote", "get-url", "origin", cwd=path) is None]
 
 
 def url_repos(held: Collection[str], answers: Answers, host: Host) -> list[Repo]:
@@ -1537,7 +1540,7 @@ def end_command(name: str) -> str:
 def clone_arg(name: str, url: str) -> str:
     try:
         same = workspace.repo_name(url) == name
-    except workspace.Failure:
+    except GitFailure:
         same = False
     return url if same else f"{name}={url}"
 
@@ -1759,14 +1762,12 @@ def open_adoption(repos: list[Repo], session: provider.Session) -> None:
 
 def holds(repo: Repo, ref: str) -> bool:
     assert repo.primary is not None
-    return (
-        workspace.read_git("cat-file", "-e", f"{ref}:{layout.CONFIG}", cwd=repo.primary) is not None
-    )
+    return read_git("cat-file", "-e", f"{ref}:{layout.CONFIG}", cwd=repo.primary) is not None
 
 
 def config_at(repo: Repo, ref: str) -> dict[str, Any]:
     assert repo.primary is not None
-    text = workspace.read_git("show", f"{ref}:{layout.CONFIG}", cwd=repo.primary)
+    text = read_git("show", f"{ref}:{layout.CONFIG}", cwd=repo.primary)
     try:
         data = json.loads(text) if text else {}
     except ValueError:
@@ -1793,7 +1794,7 @@ def checked(repo: Repo) -> bool:
     branch = f"refs/heads/{repo.task_branch}"
     if "check" in config_at(repo, branch):
         return True
-    commits = workspace.read_git(
+    commits = read_git(
         "rev-list", f"refs/heads/{FEATURE}..{branch}", "--", layout.CONFIG, cwd=repo.primary
     )
     return len((commits or "").split()) > 1
@@ -1837,19 +1838,19 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
             if setup
             else 0
         )
-    except workspace.Failure:
-        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+    except GitFailure:
+        git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise
     if code:
-        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(SETUP_FAILED.format(name=repo.name, command=setup, code=code))
     if config.Config(adopt).check_feature and run_step(
         [*epc_argv(), "check"], path, rerun, "epc check", refuse=False
     ):
-        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(CHECK_FAILED.format(name=repo.name, path=path, again=AGAIN))
     if commit(path, CHECKED, rerun, layout.CONFIG, refuse=False):
-        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
         raise Stopped(HOOK_FAILED.format(name=repo.name, path=path, again=AGAIN))
 
 
@@ -1906,7 +1907,7 @@ def remote_branch(repo: Repo) -> bool:
         repo.remote = bool(
             repo.local
             and repo.primary
-            and workspace.read_git(
+            and read_git(
                 "ls-remote",
                 "--heads",
                 "origin",
@@ -1924,12 +1925,9 @@ def owned(repo: Repo, pull: provider.Details) -> bool:
     if not (repo.local and pull.sha):
         return False
     ref = f"refs/heads/{FEATURE}"
-    if not worktree.has_ref(repo.primary, ref):
+    if not has_ref(repo.primary, ref):
         ref = f"refs/remotes/origin/{FEATURE}"
-    return (
-        workspace.read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary)
-        is not None
-    )
+    return read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary) is not None
 
 
 def blocked(state: State, repos: list[Repo]) -> list[Repo]:
@@ -2077,7 +2075,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     rerun = end_command(name)
     try:
         folders = worktree.ending(state.workspace, name, FEATURE, rerun) if repo.local else []
-    except worktree.Failure as error:
+    except GitFailure as error:
         raise Failure(str(error)) from None
     pull = repo.pull
     if pull is not None and pull.state in ("open", "draft"):
@@ -2104,11 +2102,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     failed = worktree.end(state.workspace, name, FEATURE, folders, rerun) if repo.local else []
     if failed:
         raise Failure("; ".join(failed))
-    if (
-        repo.local
-        and repo.primary
-        and worktree.has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}")
-    ):
+    if repo.local and repo.primary and has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
         run_step(
             ["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"],
             repo.primary,

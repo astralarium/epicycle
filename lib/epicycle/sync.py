@@ -22,8 +22,11 @@ from . import provider
 from . import tracking
 from . import workspace
 from . import worktree
-from .workspace import Failure
-from .workspace import git
+from .git import Failure
+from .git import branch_config
+from .git import default_base
+from .git import git
+from .git import has_ref
 
 ORIGIN_TIMEOUT = 60
 
@@ -209,15 +212,15 @@ def sync_fork(
 
 
 def unstarted(primary: Path, repo: str, branch: str) -> str | None:
-    start = worktree.branch_config(primary, branch, worktree.START_KEY)
+    start = branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
     if (
-        worktree.has_ref(primary, f"refs/heads/{branch}")
+        has_ref(primary, f"refs/heads/{branch}")
         and git("rev-parse", f"refs/heads/{branch}", cwd=primary) == start
     ):
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
-    if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
+    if worktree.has_origin(primary) and branch_config(primary, branch, "remote") is None:
         return (
             f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; run `git push -u origin "
             f"{branch}`, or run `epc worktree remove {branch}`"
@@ -396,13 +399,13 @@ def fetch_reasons(
     the bases of the repo's local features and heads that holds a commit the primary lacks."""
     wanted = {hooks.default_branch("origin", cwd=primary)}
     for branch in branches:
-        wanted.add(worktree.branch_config(primary, branch, worktree.BASE_KEY))
+        wanted.add(branch_config(primary, branch, worktree.BASE_KEY))
     wanted |= {branch for named, branch in heads if named == repo}
     tips = origin_tips(primary, sorted(name for name in wanted if name))
     return [
         f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
         for branch, commit in tips.items()
-        if not worktree.has_ref(primary, f"{commit}^{{commit}}")
+        if not has_ref(primary, f"{commit}^{{commit}}")
     ]
 
 
@@ -452,9 +455,7 @@ def work(
     held = [folder for folder, why in found.folders.items() if why is None]
     for repo, primary in primaries.items():
         if fetching and worktree.has_origin(primary):
-            branches = [
-                branch for branch in held if worktree.has_ref(primary, f"refs/heads/{branch}")
-            ]
+            branches = [branch for branch in held if has_ref(primary, f"refs/heads/{branch}")]
             try:
                 reasons = fetch_reasons(ws, repo, primary, branches, heads)
             except Failure as error:
@@ -490,7 +491,7 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
             print(f"epc: kept the peer {place.root} where it is: {error}")
             continue
         try:
-            default, ref = worktree.default_base(primary, place.repo)
+            default, ref = default_base(primary, place.repo)
             if git("rev-parse", "HEAD", cwd=place.root) != git("rev-parse", ref, cwd=primary):
                 git("switch", "-q", "--detach", ref, cwd=place.root)
                 print(f"epc: moved the peer {place.root} to origin/{default}")

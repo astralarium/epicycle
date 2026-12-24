@@ -10,10 +10,12 @@ from pathlib import Path
 from . import layout
 from . import sync
 from . import worktree
+from .git import Failure
+from .git import branch_config
+from .git import git
+from .git import task_branch
 from .layout import TASK
 from .layout import folder_task
-from .workspace import Failure
-from .workspace import git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
 FIELD, ENTRY = "\x00", "\x02"
@@ -23,7 +25,7 @@ TROUBLE = "checkouts in trouble"
 def base_ref(primary: Path, repo: str, branch: str) -> tuple[str, str]:
     """Returns (name, ref) of the feature's base: its epicycleBase,
     else, where that is unset or names no branch, the branch the feature merges into."""
-    base = worktree.branch_config(primary, branch, worktree.BASE_KEY)
+    base = branch_config(primary, branch, worktree.BASE_KEY)
     if base is not None:
         with contextlib.suppress(Failure):
             return worktree.base_of(primary, repo, base)
@@ -154,7 +156,7 @@ def folder_rows(
         assert place.root is not None and place.repo is not None and place.task is not None
         path = os.path.relpath(place.root, rel)
         entry = entry_of(listed.get(place.repo, ()), place.root)
-        named = worktree.task_branch(branch, place.task) if branch is not None else None
+        named = task_branch(branch, place.task) if branch is not None else None
         if place.kind == "peer":
             rows.append(Row(path, ["peer"]))
         elif entry is None:
