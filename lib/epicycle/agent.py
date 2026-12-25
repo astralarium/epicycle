@@ -51,10 +51,14 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
 READS = "or run `gh auth login` for host reads"
-GH_LOCAL = {"version", "help", "completion"}
+GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
+AUTH_REFUSAL = (
+    "gh auth reads the app's token alone here; "
+    "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
+)
 API_VALUES = {
     "-X",
     "--method",
@@ -1088,32 +1092,57 @@ def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> str:
 
 
 def local(args: list[str]) -> bool:
-    """False for an extension's exec, which runs the extension.
+    """Whether `gh <args>` acts on no repo: a group of GH_LOCAL, or a request for help.
     A help option right after another option is that option's value."""
     words = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
-    if words[:1] and words[0] in guard.GH_LOCAL and words[1:2] == ["exec"]:
-        return False
     helps = guard.gh_help(args)
     head = args[: args.index("--")] if "--" in args else args
     helped = any(
         word in helps and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head)
     )
-    return not words or words[0] in guard.GH_LOCAL | GH_LOCAL or helped
+    return not words or words[0] in GH_LOCAL or helped
+
+
+def token_auth(args: list[str]) -> list[str] | None:
+    """The form of `gh <args>`, a gh auth command, that reads GH_TOKEN's login alone;
+    None where gh has none."""
+    if args[:2] == ["auth", "git-credential"]:
+        return args
+    if args[:2] == ["auth", "token"]:
+        stored = any(word.startswith(("-u", "--user", "--secure-storage")) for word in args)
+        return None if stored else args
+    if args[:2] == ["auth", "status"]:
+        # Last, so that it wins over an --active=false.
+        end = args.index("--") if "--" in args else len(args)
+        return [*args[:end], "--active", *args[end:]]
+    return None
 
 
 def gh(args: list[str], shim: str | Path) -> int:
     """Runs the next gh on PATH past the shim's folder with GH_TOKEN from shim_token;
-    a local command runs unchanged.
+    a local command gets NO_TOKEN, and without an app runs unchanged.
     Where the token fails or the app is missing,
     a write prints the refusal and exits 1 without running gh;
-    where the token fails, a read prints the refusal and gives gh NO_TOKEN."""
+    where the token fails, a read prints the refusal and gives gh NO_TOKEN.
+    With an app, gh auth runs only as token_auth gives it."""
     folder = Path(shim).resolve().parent
     env = environment.copy()
+    root, here = folder.parent.parent, local(args)
+    words = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
+    if words[:1] == ["auth"] and not here and has_app(root):
+        allowed = token_auth(args)
+        if allowed is None:
+            print(f"epc gh shim: {AUTH_REFUSAL}", file=sys.stderr)
+            return 1
+        args = allowed
     try:
-        if not local(args):
-            env["GH_TOKEN"] = shim_token(args, os.getcwd(), folder.parent.parent)
+        if here:
+            find_app(*workspace_config(root))
+            env["GH_TOKEN"] = NO_TOKEN
+        else:
+            env["GH_TOKEN"] = shim_token(args, os.getcwd(), root)
     except (config.ConfigError, layout.LayoutError) as error:
-        write = guard.gh_write(args)
+        write = None if here else guard.gh_write(args)
         if write or not isinstance(error, NoApp):
             print(f"epc gh shim: {error}", file=sys.stderr)
         if write:

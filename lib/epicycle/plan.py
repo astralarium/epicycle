@@ -923,7 +923,9 @@ def moved(
         try:
             held, held_loose = body.held_decisions(text)
         except ValueError as error:
-            raise items.Failure(str(error)) from None
+            raise items.Failure(
+                f"{issue.reference}: {error}, then run `{shlex.join(rerun)}` again"
+            ) from None
         for line in loose:
             if line not in held_loose:
                 raise items.Failure(
@@ -937,9 +939,7 @@ def moved(
                     text = body.put_decision(text, name, decision, collapse=True)
                 except ValueError as error:
                     raise items.Failure(
-                        f"{issue.reference}: {error}; run "
-                        f"`epc issue decide {item} {shlex.quote(name)} --file <file> --topic <topic>`, "
-                        f"then `{shlex.join(rerun)}`"
+                        f"{issue.reference}: {error}, then run `{shlex.join(rerun)}` again"
                     ) from None
             elif body.decision_lines(name, held[name]) != body.decision_lines(name, decision):
                 raise items.Failure(
