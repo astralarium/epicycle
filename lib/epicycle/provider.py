@@ -3293,7 +3293,9 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the user and the token's login are core."""
+        only the user and the token's login are core.
+        With tokens, in a repo the workspace does not list,
+        only the user and the agents' bot are core, and the host is not asked."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -3310,11 +3312,14 @@ class Session:
 
     def judged(self, repo: str, author: str) -> bool:
         name = author.lower()
+        listed = self.tokens is None or self.tokens.lists(repo)
         if name.endswith("[bot]"):
             if name == self.own_login() or (
                 self.app() and self.tokens is not None and name == self.tokens.bot().lower()
             ):
                 return True
+            if not listed:
+                return False
             owner = self.app_owner(author[: -len("[bot]")], repo)
             return (
                 owner is not None
@@ -3323,7 +3328,7 @@ class Session:
             )
         url = self.host.permission_url(repo, author)
         try:
-            data = self.get(url)[0]
+            data = self.get(url)[0] if listed else {}
         except HostError as error:
             if error.status != 404 and not self.unpushed(repo, error):
                 raise

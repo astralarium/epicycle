@@ -455,7 +455,7 @@ def main(
 ) -> int:
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         repos = workspace_repos(layout.find_workspace(Path(cwd)), host)
         done = refresh(session, repo, number, repos, out)
     except provider.HostError as error:

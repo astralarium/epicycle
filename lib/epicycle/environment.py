@@ -48,6 +48,7 @@ APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
 GH_TOKEN = Variable(
     "GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`"
 )
+GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
 XDG_CONFIG_HOME = Variable(
     "XDG_CONFIG_HOME", "the config base, with the user's agent.json; default: ~/.config"
@@ -110,6 +111,7 @@ VARIABLES = (
     APP,
     APP_KEY,
     GH_TOKEN,
+    GH_REPO,
     XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
     TURN,
