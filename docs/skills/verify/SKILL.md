@@ -60,20 +60,21 @@ Run from the checkout root; `epicycle.json` names the first two.
   and `check.pr`, which `epc task finish` and `epc worktree merge --continue` run in the check turn,
   and `epc worktree check` where no such pass holds the head's files:
   the verification,
-  the lint (`tests/lint`),
-  the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`)
-  and the distribution into fixture consumers (`tests/test-distribution`).
+  the lint (`tests/lint`)
+  and the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`).
   Run it alone through `epc check`, in the background: it takes several minutes.
 - `./check --full`, which CI runs on each PR:
-  `./check` with the package tests in `tests/test_bootstrap.py`,
-  which build the PyPI package offline and install it into fresh virtual environments.
+  `./check` with `KIT_PACKAGE_TESTS` set,
+  which adds the package tests in `tests/test_bootstrap.py` to the script tests;
+  they build the PyPI package offline and install it into fresh virtual environments.
   They need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`.
   Run it through `PATH="<build venv>/bin:$PATH" epc lock -- ./check --full`
   (the build venv: `DEVELOPMENT.md`, Tests), in the background.
 - `tests/lint [--fix] [<path>...]` runs only the lint:
   ruff, ty, mdformat, ShellCheck and actionlint
   (the tools: `DEVELOPMENT.md`, Setup).
-- `tests/run-tests [module | module.Class]...` runs only the named script tests.
+- `tests/run-tests [module | module.Class | module.Class.test]...`
+  runs only the named script tests.
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.
   The usable cores are the CPU affinity, which ignores a cgroup CPU quota:
   in a container with a quota, set `KIT_TEST_JOBS` to the quota's cores.
@@ -91,7 +92,8 @@ and `epc pr ready` a PR head's.
 
 ## Quick runs
 
-The test modules the change touches, through `tests/run-tests <module>...` at `KIT_TEST_JOBS=4`,
+The tests the change touches,
+through `tests/run-tests <module | module.Class | module.Class.test>...` at `KIT_TEST_JOBS=4`,
 and `tests/lint <path>...` on the files changed.
 
 ## Check per change kind
@@ -99,7 +101,7 @@ and `tests/lint <path>...` on the files changed.
 | Change | Check |
 | -- | -- |
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/workflows/` | `./check --full` |
 
 A commit runs `./check --changed`, which runs no test:
 run the tests the change touches before it (Quick runs).
@@ -129,7 +131,3 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
   The script tests print a line per module;
   a failing job prints its output and the command rerunning it.
   A unittest failure names the test, whose name states the behaviour.
-  `tests/test-distribution` prints a `FAIL` line per failed check.
-- A test run alone through `python3 -m unittest` that leaves a temporary directory
-  behind (`epicycle-*` in `$TMPDIR`) failed before its cleanup; delete it.
-  `tests/run-tests` removes its temporary root at exit.

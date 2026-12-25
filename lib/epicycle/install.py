@@ -33,7 +33,6 @@ from .launcher import short
 KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-CONVERT = launcher.CONVERT
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
 PIN_COMMIT = kit_config.COMMIT.name
@@ -50,7 +49,8 @@ def git(
 ) -> subprocess.CompletedProcess[bytes]:
     run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=KIT_ENV)
     if check and run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        said = f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}"
+        raise Failure(layout.bare_text(said))
     return run
 
 
@@ -84,7 +84,7 @@ def requested_version(version: str | None) -> str | None:
 
 def newest_release(releases: Releases, listed: list[str]) -> str:
     if not listed:
-        raise Failure(f"{releases.remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
+        raise Failure(f"{releases.shown} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
     return max(listed, key=release_order)
 
 
@@ -186,7 +186,7 @@ def checkout_place(directory: Path) -> layout.Place:
             "then run `epc doctor`"
         )
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     found = layout.checkout_root(directory, top=place.workspace.root.resolve())
     if found is not None and place.kind is None:
         raise Failure(
@@ -272,7 +272,7 @@ def install_checkout(
         since, last = release_order(pinned[0]), release_order(version)
         if since > last:
             raise Failure(
-                f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}"
+                f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.shown}"
             )
         after = sorted((v for v in listed if since < release_order(v) <= last), key=release_order)
         notes = releases.notes(after) if after else None

@@ -927,12 +927,13 @@ def unchecked(text: str) -> list[str]:
     return [held.rstrip() for _, checked, held in found if not checked]
 
 
-def drop_needs(text: str, number: str) -> str:
-    """text without Needs attention; raises ValueError where it holds an unchecked item."""
+def drop_needs(text: str, again: str) -> str:
+    """text without Needs attention; raises ValueError where it holds an unchecked item,
+    naming again, the command to run once each is checked."""
     if found := unchecked(text):
         raise ValueError(
             f"keeps {body.NEEDS_ATTENTION}, unchecked: {'; '.join(found)}; "
-            f"run `epc pr draft {number}`"
+            f"run `{again}` again once each is checked"
         )
     return body.with_section(text, body.NEEDS_ATTENTION, [])
 
@@ -1028,12 +1029,14 @@ def ready(
     and the gates held names.
     A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
     for each, and nothing else changes.
-    Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit drops Needs attention, as drop_needs does;
+    Then one body edit drops Needs attention, as drop_needs does;
     the user is unassigned;
+    a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
+    the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
     host, repo, number = resolve(item, repo_option, cwd)
+    again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
     try:
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
@@ -1052,9 +1055,6 @@ def ready(
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        again = shlex.join(
-            ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
-        )
         held_in = placed(details, cwd)
         if held_in is not None:
             from epicycle import worktree
@@ -1101,13 +1101,7 @@ def ready(
                 file=out,
             )
             return 0
-        unprefixed = session.ready(repo, number)
-        print(
-            f"{details.reference} ready"
-            + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
-            file=out,
-        )
-        drop = Edit(details.reference, drop_needs, fix_item(details, cwd))
+        drop = Edit(details.reference, drop_needs, again)
         if session.edit_body(repo, number, drop):
             print(f"{details.reference} removed {body.NEEDS_ATTENTION}", file=out)
         user = session.user
@@ -1115,14 +1109,27 @@ def ready(
             print(
                 f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
             )
-        elif assigned(details, user):
-            session.unassign(repo, number, user)
-            print(f"{details.reference} unassigned {user}", file=out)
+        try:
+            if user is not None and assigned(details, user):
+                session.unassign(repo, number, user)
+                print(f"{details.reference} unassigned {user}", file=out)
+            # The user merges on the mark alone, so it follows each write that can refuse.
+            unprefixed = session.ready(repo, number, details.sha)
+        except provider.HostError:
+            # epc next names the rerun of a waiting PR by these lines.
+            if numbers := awaited(details.body):
+                session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            raise
+        print(
+            f"{details.reference} ready"
+            + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
+            file=out,
+        )
         in_review(session, details)
         if user is not None:
             request_review(session, details, user, cwd, out)
     except provider.HostError as error:
-        raise Failure(str(error)) from None
+        raise Failure(f"{error}; run `{again}` again") from None
     return 0
 
 

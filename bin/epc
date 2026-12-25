@@ -72,7 +72,7 @@ def hook(arguments: list[str]) -> int:
         from epicycle import launcher
 
         if launcher.hook_place(Path.cwd()) is None:
-            raise Failure(launcher.CONVERT)
+            raise Failure(launcher.OUTSIDE)
     root = checkout_root()
     if not (root / CONFIG).is_file():
         return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
@@ -305,7 +305,6 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                     args.files,
                     args.branch,
                     args.round,
-                    check_file=args.check,
                     commits=args.commits,
                 )
             return review.view(args.item)

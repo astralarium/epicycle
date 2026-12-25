@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,7 @@ from epicycle import hooks  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import listing  # noqa: E402
+from epicycle import lock  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import sync  # noqa: E402
@@ -559,6 +561,146 @@ exec "$real" "$@"
         self.rerun(self.ADD, ws)
         self.assert_done(self.ADD, ws, folder)
 
+    FINISH = ("task", "finish", "app#1.1", "feat/x", "-m", "feat: work")
+
+    def kill_at(self, at: str, ws: Path, command: tuple[str, ...], first: str = "") -> None:
+        """Kills command at the git matching at, once first, a shell command, ran."""
+        # The processes of epc from git's parent up: one left would put the worktree back.
+        # Reads /proc where it exists, else ps.
+        kill = r"""; p=$$; all=
+while [ "$p" -gt 1 ]; do
+  if [ -e /proc/self/stat ]; then
+    p=$(sed 's/.*) [^ ]* \([0-9]*\).*/\1/' "/proc/$p/stat"); ran=$(tr '\0' ' ' <"/proc/$p/cmdline")
+  else
+    p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
+  fi
+  all="$p $all"
+  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
+done; exit 1"""
+        stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
+        assert stopped is not None
+        self.assertEqual(stopped.returncode, -signal.SIGKILL, stopped.stderr)
+
+    def finish_killed(self, at: str, ws: Path, checkout: Path, first: str = "") -> None:
+        """Kills the finish of app#1.1 as kill_at does, then runs it again."""
+        self.kill_at(at, ws, self.FINISH, first)
+        self.epc(*self.FINISH, cwd=ws)
+        primary = ws / "main" / "app"
+        log = git("log", "--format=%B", "feat/x", cwd=primary)
+        self.assertEqual(log.count("Task: #1.1"), 1, log)
+        self.assertEqual(self.head("origin/feat/x", primary), self.head("feat/x", primary))
+        self.assertFalse(checkout.parent.exists())
+        self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
+
+    def test_epc_task_finish_run_again_after_a_kill_at_any_step_finishes(self) -> None:
+        for at in (
+            "reset -q --soft",
+            "push",
+            "merge -q --ff-only",
+            "worktree remove",
+            "update-ref -d",
+        ):
+            with self.subTest(at):
+                self.setUp()
+                ws, _, checkout = self.task()
+                self.finish_killed(at, ws, checkout)
+        with self.subTest("once its branch is deleted"):
+            self.setUp()
+            ws, _, checkout = self.task()
+            self.finish_killed("update-ref -d", ws, checkout, first='"$real" "$@"')
+
+    def test_a_killed_finish_finishes_where_feature_and_task_changed_one_file(self) -> None:
+        ws, feature, checkout = self.task()
+        for at, text in ((feature, "# app\n\nfeature\n"), (checkout, "task\n\n# app\n")):
+            (at / "README.md").write_text(text)
+            git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: edit", cwd=at)
+        self.finish_killed("commit -q -m", ws, checkout)
+        self.assertEqual((feature / "README.md").read_text(), "task\n\n# app\n\nfeature\n")
+
+    def test_a_whitespace_change_staged_after_a_kill_stays_through_the_finish_run_again(
+        self,
+    ) -> None:
+        ws, _, checkout = self.task()
+        code = checkout / "code.py"
+        code.write_text("if a:\n    b()\nc()\n")
+        self.commit(checkout, "more.txt")
+        self.kill_at("commit -q -m", ws, self.FINISH)
+        code.write_text("if a:\n    b()\n    c()\n")
+        git("add", "code.py", cwd=checkout)
+        said = self.refused(*self.FINISH[2:], cwd=ws, command="task", action="finish")
+        self.assertIn("code.py", said)
+        self.assertEqual(code.read_text(), "if a:\n    b()\n    c()\n")
+
+    def test_epc_worktree_remove_run_again_after_a_kill_ahead_of_the_branch_deletes_it(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        remove = ("worktree", "remove", "app#1.1")
+        self.kill_at("update-ref -d", ws, remove)
+        self.assertEqual(self.branches(ws), ["feat/x", "main", "task/feat/x/app-1.1"])
+        self.epc(*remove, cwd=ws)
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        self.assertFalse((ws / ".tasks").exists())
+
+    def test_work_put_on_the_branch_a_killed_finish_left_alone_stays_until_another_holds_it(
+        self,
+    ) -> None:
+        ws, _, _ = self.task()
+        primary, branch = ws / "main" / "app", "task/feat/x/app-1.1"
+        self.kill_at("update-ref -d", ws, self.FINISH)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
+        other = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
+        run("git", "worktree", "add", "-q", self.dir / "late", branch, cwd=primary, env=self.env)
+        self.commit(self.dir / "late", "late.txt")
+        late = self.head("HEAD", self.dir / "late")
+        git("worktree", "remove", self.dir / "late", cwd=primary)
+        said = self.refused(*self.FINISH[2:], cwd=ws, command="task", action="finish")
+        self.assertIn(f"`git merge {late[:12]}`", said)
+        self.assertEqual(self.head(branch, primary), late)
+        git("-c", "core.hooksPath=/dev/null", "merge", "-q", late[:12], cwd=other)
+        self.epc(*self.FINISH, cwd=ws)
+        self.assertNotIn(branch, self.branches(ws))
+        self.assertTrue((other / "late.txt").exists())
+
+    def test_a_finish_killed_once_the_worktrees_git_file_is_gone_names_the_folder_to_delete(
+        self,
+    ) -> None:
+        ws, _, checkout = self.task()
+        dotgit = shlex.quote(str(checkout / ".git"))
+        self.kill_at("worktree remove", ws, self.FINISH, first=f"rm {dotgit}")
+        for command in (self.FINISH, ("worktree", "remove", "app#1.1")):
+            with self.subTest(command=command[1]):
+                said = self.refused(*command[2:], cwd=ws, command=command[0], action=command[1])
+                self.assertIn(f"{checkout} holds no .git", said)
+        shutil.rmtree(checkout)
+        self.epc(*self.FINISH, cwd=ws)
+        self.assertFalse(checkout.parent.exists())
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root deletes from a folder without write permission")
+    def test_a_task_folder_git_cannot_delete_is_named_until_it_is_gone_then_its_branch_goes(
+        self,
+    ) -> None:
+        ws, _, checkout = self.task()
+        finish = ("app#1.1", "feat/x", "-m", "feat: work")
+        dotgit, kept = (checkout / ".git").read_text(), checkout / "build.log"
+        kept.mkdir()
+        (kept / "out.txt").write_text("out\n")
+        kept.chmod(0o555)
+        try:
+            for _ in range(2):
+                said = self.refused(*finish, cwd=ws, command="task", action="finish")
+                self.assertIn(str(checkout), said)
+                # git deletes the entries in no set order: .git may be left.
+                (checkout / ".git").write_text(dotgit)
+        finally:
+            kept.chmod(0o755)
+        shutil.rmtree(checkout)
+        self.epc("task", "finish", *finish, cwd=ws)
+        self.assertFalse(checkout.parent.exists())
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+
 
 class UnfinishedTest(unittest.TestCase):
     def test_unfinished_takes_a_stopped_runs_worktree_and_refuses_a_live_or_half_made_one(
@@ -591,6 +733,22 @@ class UnfinishedTest(unittest.TestCase):
                 self.assertIn(said, str(caught.exception))
         (admin / "locked").write_text(layout.PEER_LOCK)
         self.assertFalse(worktree.unfinished(folder, target))
+
+
+class FinishingTest(unittest.TestCase):
+    def test_a_file_system_without_locks_is_named_by_the_folder_on_it(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        refused = lock.Refusal("cannot lock")
+        with (
+            mock.patch.object(worktree.layout, "path", return_value=folder),
+            mock.patch.object(worktree, "live_record", return_value=folder),
+            mock.patch.object(lock, "try_lock", side_effect=refused),
+            self.assertRaises(Failure) as caught,
+            worktree.finishing(layout.Workspace(folder, {}), "app", "feat/x", "app#1.1", "rerun"),
+        ):
+            pass
+        self.assertIn(str(folder), str(caught.exception))
+        self.assertNotIn("EPICYCLE_CACHE", str(caught.exception))
 
 
 class WorktreeAddTest(WorktreeTestCase):
@@ -1152,10 +1310,10 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertNotIn("warning", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-1.1")
 
-    def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside),
-            "epc worktree add: runs inside a workspace; run `epc convert`\n",
+            "epc worktree add: runs inside a workspace; run `epc setup`\n",
         )
 
     def test_epc_worktree_add_on_a_feature_whose_epicycle_json_holds_a_check_gives_no_warning(
@@ -2237,11 +2395,231 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["main"])
         self.assertEqual(sorted(p.name for p in ws.iterdir() if p.name.startswith("feat-")), [])
 
-    def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside, action="remove"),
-            "epc worktree remove: runs inside a workspace; run `epc convert`\n",
+            "epc worktree remove: runs inside a workspace; run `epc setup`\n",
         )
+
+
+class WorktreeSubmoduleTest(WorktreeTestCase):
+    """app checks the submodule vendor out in its setup."""
+
+    ALLOW = ("-c", "protocol.file.allow=always")
+    UPDATE = f"git {' '.join(ALLOW)} submodule --quiet update --init"
+    LATE = "git commit -q --allow-empty -m 'feat: late'"
+
+    def prepared(
+        self,
+        *others: str,
+        rewritten: bool = False,
+        nested: bool = False,
+        shallow: bool = False,
+    ) -> None:
+        """rewritten: no branch of vendor's remote holds the commit app pins.
+        nested: vendor holds the submodule inner, which the setup leaves out."""
+        app = self.remote("app", setup=self.UPDATE + " --depth 1" * shallow)
+        lib, source = self.remote("vendor", own_config=False), self.dir / "app-source"
+        if nested:
+            inner, vendor = self.remote("inner", own_config=False), self.dir / "vendor-source"
+            git(*self.ALLOW, "submodule", "--quiet", "add", inner, "inner", cwd=vendor)
+            git("commit", "-qm", "feat: add inner", cwd=vendor)
+            git("push", "-q", lib, "main", cwd=vendor)
+        git(*self.ALLOW, "submodule", "--quiet", "add", f"file://{lib}", "vendor", cwd=source)
+        git("commit", "-qm", "feat: add vendor", cwd=source)
+        git("push", "-q", app, "main", cwd=source)
+        if rewritten:
+            vendor = self.dir / "vendor-source"
+            git("commit", "-q", "--amend", "-m", "chore: rewritten", cwd=vendor)
+            git("push", "-q", "-f", lib, "main", cwd=vendor)
+            git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=lib)
+        self.epc("clone", app, "--dir", "ws", cwd=self.outside)
+        for name in others:
+            self.epc("repo", "add", self.remote(name), cwd=self.ws)
+
+    def started(self, task: str = "app-1.1", feature: str = "feat/x") -> Path:
+        if not (self.ws / feature).exists():
+            self.epc("worktree", "add", feature, "--repo", "app", cwd=self.ws)
+        self.epc("task", "start", task.replace("-", "#"), feature, cwd=self.ws)
+        checkout = self.ws / ".tasks" / feature / task / "app"
+        self.assertTrue((checkout / "vendor" / "README.md").exists())
+        self.commit(checkout, f"{task}.txt")
+        return checkout
+
+    def finish(self, checkout: Path, ok: bool = True) -> str:
+        task = checkout.parent.name.replace("-", "#")
+        result = self.epc(
+            *("task", "finish", task, "feat/x", "-m", "feat: work"), cwd=self.ws, check=False
+        )
+        self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
+        return result.stderr
+
+    def branch_alone(self, submodule: Path) -> None:
+        git("switch", "-q", "-c", "wip", cwd=submodule)
+        git("commit", "-q", "--allow-empty", "-m", "feat: only here", cwd=submodule)
+        git("switch", "-q", "--detach", "HEAD~", cwd=submodule)
+
+    def assert_removed(self, checkout: Path) -> None:
+        self.assertFalse(checkout.parent.exists())
+        self.assertEqual(git("branch", "--list", "task/*", cwd=self.ws / "main" / "app"), "")
+
+    def test_a_worktree_goes_with_the_submodules_its_setup_checked_out(self) -> None:
+        self.prepared()
+        checkout = self.started()
+        self.finish(checkout)
+        self.assert_removed(checkout)
+        with self.subTest("the submodule's folder emptied by hand"):
+            checkout = self.started("app-1.2")
+            shutil.rmtree(checkout / "vendor")
+            (checkout / "vendor").mkdir()
+            self.finish(checkout)
+            self.assert_removed(checkout)
+        with self.subTest("a feature"):
+            self.epc("worktree", "add", "feat/y", cwd=self.ws)
+            self.epc("worktree", "remove", "feat/y", cwd=self.ws)
+            self.assertFalse((self.ws / "feat/y").exists())
+
+    def test_a_finish_passes_where_no_branch_of_the_submodules_remote_holds_its_commit(
+        self,
+    ) -> None:
+        self.prepared(rewritten=True)
+        checkout = self.started()
+        self.finish(checkout)
+        self.assert_removed(checkout)
+
+    def test_work_only_a_submodule_holds_keeps_its_task_worktree_until_it_is_gone(self) -> None:
+        self.prepared()
+        with self.subTest("a commit on a branch"):
+            checkout = self.started()
+            vendor = checkout / "vendor"
+            self.branch_alone(vendor)
+            self.assertIn("vendor", self.finish(checkout, ok=False))
+            self.assertEqual(git("log", "-1", "--format=%s", "wip", cwd=vendor), "feat: only here")
+            git("branch", "-qD", "wip", cwd=vendor)
+            self.finish(checkout)
+            self.assert_removed(checkout)
+        with self.subTest("an untracked file its config hides"):
+            checkout = self.started("app-1.2")
+            vendor = checkout / "vendor"
+            git("config", "status.showUntrackedFiles", "no", cwd=vendor)
+            (vendor / "mine.txt").write_text("mine\n")
+            self.assertIn("vendor", self.finish(checkout, ok=False))
+            self.assertEqual((vendor / "mine.txt").read_text(), "mine\n")
+            (vendor / "mine.txt").unlink()
+            self.finish(checkout)
+            self.assert_removed(checkout)
+        with self.subTest("a clone with a .git of its own"):
+            checkout = self.started("app-1.3")
+            own = checkout / "own"
+            git("clone", "-q", self.dir / "vendor.git", own, cwd=checkout)
+            self.commit(checkout, "beside.txt")
+            self.branch_alone(own)
+            self.assertIn(str(own / ".git"), self.finish(checkout, ok=False))
+            git("branch", "-qD", "wip", cwd=own)
+            self.finish(checkout)
+            self.assert_removed(checkout)
+
+    def test_work_only_a_nested_submodule_holds_keeps_its_task_worktree(self) -> None:
+        self.prepared(nested=True)
+        with self.subTest("a branch of a clone"):
+            checkout = self.started()
+            inner = checkout / "vendor" / "inner"
+            git("clone", "-q", self.dir / "inner.git", inner, cwd=checkout)
+            self.branch_alone(inner)
+            self.assertIn(str(inner / ".git"), self.finish(checkout, ok=False))
+            self.assertEqual(git("log", "-1", "--format=%s", "wip", cwd=inner), "feat: only here")
+            git("branch", "-qD", "wip", cwd=inner)
+            self.finish(checkout)
+            self.assert_removed(checkout)
+        with self.subTest("a file the user's config hides"):
+            checkout = self.started("app-1.2")
+            run(*self.UPDATE.split(), cwd=checkout / "vendor")
+            mine = checkout / "vendor" / "inner" / "mine.txt"
+            mine.write_text("mine\n")
+            config = self.dir / "gitconfig"
+            config.write_text("[diff]\n\tignoreSubmodules = dirty\n")
+            self.env = dict(self.env, GIT_CONFIG_GLOBAL=str(config))
+            self.assertIn("vendor", self.finish(checkout, ok=False))
+            self.assertEqual(mine.read_text(), "mine\n")
+
+    def test_a_submodule_the_feature_moved_meanwhile_is_brought_up_by_the_command_named(
+        self,
+    ) -> None:
+        self.prepared()
+        first, second = self.started(), self.started("app-1.2")
+        feature = self.ws / "feat/x" / "app"
+        pin = self.push_commit("vendor")
+        git(*self.ALLOW, "fetch", "-q", "origin", cwd=first / "vendor")
+        git("switch", "-q", "--detach", pin, cwd=first / "vendor")
+        with self.subTest("a move the task made and left uncommitted"):
+            (named, _) = re.findall("`(git -C [^`]*)`", self.finish(first, ok=False))
+            run(*shlex.split(named), cwd=self.dir)
+            git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: move it", cwd=first)
+        self.finish(first)
+        self.assertEqual(git("rev-parse", "HEAD:vendor", cwd=feature), pin)
+        for folder in (feature, second):
+            with self.subTest(str(folder)):
+                said = self.finish(second, ok=False)
+                (named,) = re.findall(r"run `(git -C [^`]* submodule update vendor)`", said)
+                self.assertIn(str(folder), named)
+                run(*shlex.split(named), cwd=self.dir, env=dict(ENV, GIT_ALLOW_PROTOCOL="file"))
+                self.assertEqual(self.head("HEAD", folder / "vendor"), pin)
+        self.finish(second)
+        self.assert_removed(second)
+
+    def test_a_shallow_submodule_at_a_commit_fetched_by_its_name_goes_with_its_worktree(
+        self,
+    ) -> None:
+        self.prepared(shallow=True)
+        checkout = self.started()
+        pin = self.push_commit("vendor")
+        self.advance("vendor", "main")
+        vendor = checkout / "vendor"
+        git(*self.ALLOW, "fetch", "-q", "--depth", "1", "origin", pin, cwd=vendor)
+        git("switch", "-q", "--detach", pin, cwd=vendor)
+        self.commit(checkout, "beside.txt")
+        self.finish(checkout)
+        self.assert_removed(checkout)
+
+    def test_epc_task_cancel_keeps_a_submodules_commit_and_drops_its_uncommitted_file(self) -> None:
+        self.prepared()
+        checkout = self.started("app-0.1")
+        self.branch_alone(checkout / "vendor")
+        (checkout / "vendor" / "mine.txt").write_text("mine\n")
+        cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
+        result = self.epc(*cancel, cwd=self.ws, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("vendor", result.stderr)
+        self.assertTrue((checkout / "vendor" / "mine.txt").exists())
+        git("branch", "-qD", "wip", cwd=checkout / "vendor")
+        self.epc(*cancel, cwd=self.ws)
+        self.assert_removed(checkout)
+
+    def test_a_commit_a_submodule_gets_during_the_teardown_keeps_the_worktree(self) -> None:
+        self.prepared()
+        checkout = self.started()
+        late = f"cd vendor; git switch -q -c wip; {self.LATE}; git switch -q --detach HEAD~"
+        self.env = dict(self.env, KIT_TEST_TEARDOWN=late)
+        self.assertIn("vendor", self.finish(checkout, ok=False))
+        self.assertEqual(
+            git("log", "-1", "--format=%s", "wip", cwd=checkout / "vendor"), "feat: late"
+        )
+
+    def test_the_record_of_a_deleted_peer_stays_while_its_submodule_holds_a_commit_alone(
+        self,
+    ) -> None:
+        self.prepared("lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=self.ws)
+        peer = self.ws / "feat/x" / "app"
+        self.branch_alone(peer / "vendor")
+        kept = self.admin_of(peer) / "modules" / "vendor"
+        shutil.rmtree(peer)
+        result = self.epc("sync", cwd=self.ws, check=False)
+        self.assertIn(str(kept), result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        git(f"--git-dir={kept}", f"--work-tree={kept}", "branch", "-qD", "wip", cwd=self.ws)
+        self.epc("sync", cwd=self.ws)
+        self.assertTrue((peer / "vendor" / "README.md").exists())
 
 
 class WorktreeRemoveClosedPullTest(HostCase):
@@ -2967,7 +3345,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 stderr = self.finish(task, "feat/x", "-m", "feat: land the work", ok=False).stderr
                 self.assertEqual(self.head(branch, checkout), moved)
                 self.assertEqual(self.finish(task, "feat/x", ok=False).stderr, stderr)
-                *starts, merge, last, show = self.commands(stderr, branch="feat/y", k="2")
+                *starts, show, merge, last = self.commands(stderr, branch="feat/y", k="2")
                 for command in starts:
                     self.epc(*shlex.split(command)[1:], cwd=ws)
                 patch = task == "app#0.1"
@@ -3008,7 +3386,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         git("switch", "-q", "task/feat/x/app-1.1", cwd=checkout)
         for command in (("merge", "-q", "feat/x"), ("cherry-pick", late)):
             git("-c", "core.hooksPath=/dev/null", *command, cwd=checkout)
-        start, merge, last, _ = self.commands(self.finish(*rerun[2:], ok=False).stderr, k="2")
+        start, _, merge, last = self.commands(self.finish(*rerun[2:], ok=False).stderr, k="2")
         self.epc(*shlex.split(start)[1:], cwd=ws)
         run("sh", "-c", merge, cwd=ws / ".tasks/feat/x/app-1.2/app", env=self.env)
         self.finish("app#1.2", "feat/x", "-m", "feat: land the late work")
@@ -3046,6 +3424,81 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             self.assertEqual(self.head("task/feat/x/app-1.1", checkout), tip)
             self.assertTrue((checkout / "work.txt").exists())
 
+    def stopped_at_teardown(self, task: str = "app#1.1", readme: str = "") -> tuple[Path, Path]:
+        """(workspace, checkout) once the finish of task landed its commit and kept its worktree,
+        on its branch.
+        readme: what the task writes to README.md, where given."""
+        ws, _, checkout = self.task(task)
+        if readme:
+            (checkout / "README.md").write_text(readme)
+            self.late(checkout)
+        self.env["KIT_TEST_TEARDOWN"] = "exit 1"
+        self.finish(task, "feat/x", "-m", "feat: land the work", ok=False)
+        del self.env["KIT_TEST_TEARDOWN"]
+        git("switch", "-q", f"task/feat/x/{checkout.parent.name}", cwd=checkout)
+        return ws, checkout
+
+    def late(self, checkout: Path) -> str:
+        git("add", "-A", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fix: late", cwd=checkout)
+        return self.head("HEAD", checkout)
+
+    def test_late_work_that_only_moves_or_indents_a_line_is_named_without_a_record(self) -> None:
+        for name, before, after in (
+            ("a dedent", "if a:\n    b()\n    c()\n", "if a:\n    b()\nc()\n"),
+            ("a moved line", "added\n# app\n", "# app\nadded\n"),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                ws, checkout = self.stopped_at_teardown(readme=before)
+                record = f"branch.task/feat/x/app-1.1.{worktree.BUILT_KEY}"
+                git("config", "--unset", record, cwd=checkout)
+                (checkout / "README.md").write_text(after)
+                late = self.late(checkout)
+                for stderr in (
+                    self.finish("app#1.1", "feat/x", ok=False).stderr,
+                    self.refused("app#1.1", cwd=ws, action="remove"),
+                ):
+                    self.assertIn(f"git merge {late[:12]}", stderr)
+                self.assertEqual(self.head("task/feat/x/app-1.1", checkout), late)
+                git("reset", "-q", "--hard", "HEAD~", cwd=checkout)
+                self.finish("app#1.1", "feat/x")
+                self.assertFalse(checkout.parent.exists())
+
+    def test_late_work_a_merge_driver_would_leave_out_is_named(self) -> None:
+        ws, checkout = self.stopped_at_teardown()
+        feature = ws / "feat/x" / "app"
+        info = ws / "main" / "app" / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("README.md merge=union\n")
+        (feature / "README.md").write_text("# changed\n")
+        self.late(feature)
+        (checkout / "README.md").write_text("")
+        late = self.late(checkout)
+        self.assertIn(f"git merge {late[:12]}", self.finish("app#1.1", "feat/x", ok=False).stderr)
+        self.assertEqual(self.head("task/feat/x/app-1.1", checkout), late)
+
+    def test_a_late_undo_on_a_patchs_branch_stays_through_epc_worktree_remove(self) -> None:
+        ws, checkout = self.stopped_at_teardown("app#0.1")
+        (checkout / "work.txt").unlink()
+        late = self.late(checkout)
+        git("checkout", "-q", "--detach", "feat/x", cwd=checkout)
+        for args in (("app#0.1", "feat/x"), ("app#0.1",)):
+            stderr = self.refused(*args, cwd=ws, action="remove")
+            self.assertIn(f"git merge {late[:12]}", stderr)
+        self.assertEqual(self.head("task/feat/x/app-0.1", checkout), late)
+
+    def test_epc_sync_keeps_a_late_undo_on_the_task_branch_of_a_merged_feature(self) -> None:
+        ws, checkout = self.stopped_at_teardown()
+        clone = self.scratch()
+        git("merge", "-q", "--no-ff", "--no-edit", "origin/feat/x", cwd=clone)
+        git("push", "-q", "origin", "main", cwd=clone)
+        (checkout / "work.txt").unlink()
+        late = self.late(checkout)
+        git("checkout", "-q", "--detach", "feat/x", cwd=checkout)
+        self.assertIn(f"git merge {late[:12]}", self.epc("sync", cwd=ws).stdout)
+        self.assertEqual(self.head("task/feat/x/app-1.1", checkout), late)
+
     def test_an_undo_made_during_the_removal_stays_beside_an_open_task(self) -> None:
         for undone in ("work.txt", "other.txt"):
             with self.subTest(undone):
@@ -3077,6 +3530,25 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.epc(*shlex.split(self.commands(stderr)[-1])[1:], cwd=ws)
         self.assertTrue((feature / "work.txt").exists())
         self.assertFalse(checkout.exists())
+
+    def test_a_rerun_knows_the_pushed_commit_whose_files_the_commit_hook_changed(self) -> None:
+        ws, feature, checkout = self.task()
+        strip = (
+            "sed 's/ *$//' code.py >code.tmp && mv code.tmp code.py && "
+            'GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add code.py'
+        )
+        self.checking(checkout, {"commit": strip, "feature": "true"})
+        (checkout / "code.py").write_text("x = 1   \n")
+        (checkout / "local.log").write_text("task\n")
+        git("add", "-f", "code.py", "local.log", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add code", cwd=checkout)
+        (feature / "local.log").write_text("mine\n")
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        (feature / "local.log").unlink()
+        self.epc(*shlex.split(self.commands(stderr)[-1])[1:], cwd=ws)
+        self.assertEqual((feature / "code.py").read_text(), "x = 1\n")
+        self.assertFalse(checkout.parent.exists())
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
     def test_a_fast_forward_keeps_an_ignored_file_of_the_feature_worktree(self) -> None:
         ws, feature, checkout = self.task()
@@ -6145,6 +6617,20 @@ class SyncTest(WorktreeTestCase):
             out,
         )
 
+    def test_epc_sync_keeps_a_remote_whose_url_differs_in_its_user_part_and_prints_nothing_of_it(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, bare = ws / "main" / "app", "https://example.invalid/mirror.git"
+        held = "https://alice:s3cret@example.invalid/mirror.git"
+        git("remote", "add", "mirror", held, cwd=primary)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["mirror"] = bare
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        result = self.sync()
+        self.assertNotIn("mirror", result.stdout + result.stderr)
+        self.assertEqual(git("config", "remote.mirror.url", cwd=primary), held)
+
     def gh_resolved(self, primary: Path) -> list[str]:
         return run(
             "git",
@@ -6457,6 +6943,20 @@ class SyncTest(WorktreeTestCase):
         self.assertFalse((ws / "feat/x" / "lib").exists())
         self.assertTrue(feature.is_dir())
 
+    def test_epc_sync_keeps_a_task_branch_with_work_whose_worktree_was_removed_by_hand(
+        self,
+    ) -> None:
+        self.workspace("app")
+        self.merged_feature()
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=self.ws)
+        checkout = self.ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        self.commit(checkout)
+        primary = self.ws / "main" / "app"
+        git("worktree", "remove", "-f", "-f", checkout, cwd=primary)
+        self.assertTrue(checkout.parent.exists())
+        self.assertIn("task app#1.1 of app is unfinished", self.sync().stdout)
+        self.assertIn("task/feat/x/app-1.1", self.branches(self.ws))
+
     def test_epc_sync_keeps_a_merged_feature_whose_branch_has_no_start_commit(self) -> None:
         ws = self.workspace("app")
         feature = self.merged_feature()
@@ -6674,6 +7174,19 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.10.0'}", out)
         self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
 
+    def test_a_version_folder_whose_deletion_fails_halfway_holds_no_bin_epc(self) -> None:
+        ws = self.workspace("app")
+        unused = ws / ".epicycle" / "v0.10.0"
+        shutil.copytree(ws / ".epicycle" / "v0.9.0", unused)
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(shutil, "rmtree", side_effect=PermissionError("denied")),
+        ):
+            (failed,) = sync.delete_unused_versions(layout.read_workspace(ws))
+        self.assertIn(str(unused), failed)
+        self.assertTrue((unused / "lib").is_dir())
+        self.assertFalse((unused / "bin" / "epc").exists())
+
     def test_epc_sync_waits_for_the_workspaces_holder_and_keeps_the_pin_folder_and_repo_it_left(
         self,
     ) -> None:
@@ -6735,6 +7248,14 @@ class SyncTest(WorktreeTestCase):
             self.log.read_text().splitlines(),
             [f"teardown {feature}", f"prune {self.ws / 'main' / 'app'} app"],
         )
+
+    def test_epc_sync_prints_the_output_of_a_repos_prune_on_stderr(self) -> None:
+        line = "docs/site: run `x`"
+        app = self.remote("app", prune=f"echo '{line}'")
+        self.epc("clone", app, "--dir", "ws", cwd=self.outside)
+        result = self.sync()
+        self.assertNotIn(line, result.stdout)
+        self.assertIn(line, result.stderr.splitlines())
 
     def moved(self) -> Path:
         ws = self.workspace("app", "lib")
