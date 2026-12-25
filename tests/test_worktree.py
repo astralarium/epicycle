@@ -500,6 +500,27 @@ exec "$real" "$@"
                 self.assertEqual((target / "README.md").read_text(), "changed\n")
                 self.assertTrue((target / "untracked.txt").exists())
 
+    def test_epc_sync_adds_no_peer_to_a_folder_whose_first_worktree_is_still_in_its_setup(
+        self,
+    ) -> None:
+        ws, folder = self.prepared(self.ADD)
+        said = self.dir / "said"
+        sync = shlex.join(
+            ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
+            + [sys.executable, "-B", str(EPC), "sync"]
+        )
+        then = (
+            f"(cd {ws} && {sync}) >{said} 2>&1; echo $? >>{said}; "
+            f"[ ! -e {folder}/lib ] || echo filled >>{said}"
+        )
+        added = self.stop(self.ADD, ws, then=then, at="setup app")
+        assert added is not None
+        self.assertEqual(added.returncode, 0, added.stderr)
+        *lines, status = said.read_text().splitlines()
+        self.assertEqual(status, "0", lines)
+        self.assertRegex(lines[-1], rf"{folder} as it is: process \d+ is adding {folder}/app$")
+        self.assert_done(self.ADD, ws, folder)
+
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
         cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
         abort = ("worktree", "merge", "--abort", "feat/x")

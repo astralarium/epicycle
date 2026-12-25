@@ -54,6 +54,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import plain_commit
+from .git import run_git
 from .git import same_files
 from .git import stale_base
 from .git import steps_clean
@@ -212,7 +213,7 @@ class Plan:
     target   the worktree's path
     branch   the branch it checks out; None for a peer
     start    the revision a new branch, or a peer, starts at; None to take the existing branch
-    track    the new branch tracks its start, origin's branch of the same name
+    track    the new branch starts at origin's branch of the same name, which its config tracks
     config   branch config key -> value to write
     held     the target is a clean peer the worktree takes over, or an unfinished worktree
     source   a peer's start, or a new branch's start off its base, as printed
@@ -498,7 +499,12 @@ def feature_plan(
             branch,
             start=remote,
             track=True,
-            config={BASE_KEY: found[0], START_KEY: start},
+            config={
+                BASE_KEY: found[0],
+                START_KEY: start,
+                "remote": "origin",
+                "merge": f"refs/heads/{branch}",
+            },
         )
     check_feature_name(branch)
     start_ref, source = found[1], None
@@ -560,17 +566,29 @@ def relock(target: Path, reason: str) -> None:
     os.replace(admin / "locked.new", admin / "locked")
 
 
+def adding(target: Path) -> str | None:
+    """Names the live process, other than this one, that is still adding the worktree at target;
+    None for no such process."""
+    admin = layout.gitdir_of(target)
+    reason = layout.lock_reason(admin) if admin is not None else ""
+    if not reason.startswith(layout.UNFINISHED):
+        return None
+    pid = int(reason.rpartition(" ")[2])
+    if pid == os.getpid() or not lock.alive(pid):
+        return None
+    return f"process {pid} is adding {target}"
+
+
 def unfinished(primary: Path, target: Path) -> bool:
     """Whether target is a worktree a stopped run left for the next one to finish.
     Refuses one whose run is alive, and one whose files git has not all written:
     the index comes last."""
+    busy = adding(target)
+    if busy is not None:
+        raise Failure(f"{busy}; once it ends, run the command again")
     admin = layout.gitdir_of(target)
-    reason = layout.lock_reason(admin) if admin is not None else ""
-    if admin is None or not reason.startswith(layout.UNFINISHED):
+    if admin is None or not layout.lock_reason(admin).startswith(layout.UNFINISHED):
         return False
-    pid = int(reason.rpartition(" ")[2])
-    if pid != os.getpid() and lock.alive(pid):
-        raise Failure(f"process {pid} is adding {target}; once it ends, run the command again")
     if not (admin / "index").exists():
         raise Failure(
             f"{target} lacks files git has yet to write; once no git runs there, run "
@@ -583,17 +601,19 @@ def unfinished(primary: Path, target: Path) -> bool:
 def create(plan: Plan) -> None:
     """Adds plan's worktree, or takes the peer or unfinished worktree at its target,
     locked as unfinished.
-    The branch's config comes first: a rerun takes an existing branch as it is."""
+    The branch's config comes first: a rerun takes an existing branch as it is.
+    It holds what --track would write inside git's longer command,
+    which leaves the branch half made where another process holds the config's lock."""
     for key, value in plan.config.items():
         git("config", f"branch.{plan.branch}.{key}", value, cwd=plan.primary)
     reason = f"{layout.UNFINISHED} {os.getpid()}"
     branch = []
     if plan.branch is not None and plan.start is not None:
-        branch = ["--track" if plan.track else "--no-track", plan.branch, plan.start]
+        branch = [plan.branch, plan.start]
     if plan.held:
         relock(plan.target, reason)
         if plan.branch is not None and is_peer(plan.target):
-            made = [*branch[:1], "-c", *branch[1:]] if branch else [plan.branch]
+            made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
         return
     add = ["worktree", "add", "-q", "--lock", "--reason", reason]
@@ -601,8 +621,8 @@ def create(plan: Plan) -> None:
         assert plan.start
         git(*add, "--detach", str(plan.target), plan.start, cwd=plan.primary)
     elif branch:
-        track, name, start = branch
-        git(*add, track, "-b", name, str(plan.target), start, cwd=plan.primary)
+        name, start = branch
+        git(*add, "--no-track", "-b", name, str(plan.target), start, cwd=plan.primary)
     else:
         git(*add, str(plan.target), plan.branch, cwd=plan.primary)
 
@@ -977,18 +997,26 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
     A failing setup keeps its peer.
     A place where git records a gone worktree stays empty.
     skip: branch folders left as they are, task folders included.
+    A branch folder where another process is adding a worktree is left too, reported.
     Returns the failures."""
-    folders = {}
+    folders, busy = {}, {}
     for found in layout.checkouts(ws):
         if found.folder is None or found.folder in skip:
             continue
+        line = adding(found.root) if found.root is not None else None
+        if line is not None:
+            busy.setdefault(found.folder, line)
         if found.kind in ("feature", "task") and folders.get((found.folder, found.task)) is None:
             assert found.repo is not None
             folders[(found.folder, found.task)] = has_branch(
                 layout.path(ws, found.repo), found.folder
             )
+    for folder, line in busy.items():
+        print(f"epc: kept {ws.root / folder} as it is: {line}")
     failed = []
     for (folder, task), held in sorted(folders.items(), key=lambda item: item[0][1] is not None):
+        if folder in busy:
+            continue
         if not held:
             print(f"epc: kept {ws.root / folder} as it is: the repo holds no local branch {folder}")
             continue
@@ -1338,14 +1366,7 @@ def shown(*args: str, cwd: str | Path, echo: bool, env: dict[str, str] | None = 
     if echo:
         print(command)
         sys.stdout.flush()
-    run = subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        env=dict(config.project_env(), **(env or {})),
-    )
+    run = run_git(args, cwd, env, errors="replace")
     if run.returncode != 0:
         raise Failure(f"{command}: {run.stderr.strip() or run.stdout.strip()}")
     return run.stdout.strip()
