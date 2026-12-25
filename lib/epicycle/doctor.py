@@ -52,6 +52,7 @@ from .install import release_pin
 from .install import runs_installer
 from .launcher import short
 from .workspace import gh_default_problem
+from .workspace import pin_note
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -203,16 +204,14 @@ def pin_problems(releases: Releases, config: dict[str, Any], where: str) -> list
     )
 
 
-def placed_folder(
-    workspace: layout.Workspace, version: str, where: str
-) -> tuple[Path | None, list[str]]:
-    """Returns (folder or None, problems); the problem of a missing folder names `epc install`."""
+def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | None, list[str]]:
+    """Returns (folder or None, problems)."""
     folder = launcher.version_tree(workspace.root, version)
     if folder is not None:
         return folder, []
     return None, [
         f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
-        f"run `epc install` {where}"
+        "run `epc sync`"
     ]
 
 
@@ -223,7 +222,7 @@ def pinned_blocks(
     problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
     if problems:
         return None, problems
-    folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+    folder, problems = placed_folder(workspace, config["version"])
     if folder is None:
         return None, problems
     try:
@@ -329,7 +328,7 @@ def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]
         problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
         if problems:
             return problems
-        folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+        folder, problems = placed_folder(workspace, config["version"])
         if folder is None:
             return problems
         if not runs_installer(folder):
@@ -367,7 +366,7 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
         )
         if found:
             return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
-    folder, found = placed_folder(workspace, version, "at the workspace root")
+    folder, found = placed_folder(workspace, version)
     return problems + found, folder
 
 
@@ -857,7 +856,6 @@ def workspace_doctor(
             ]
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
-    released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
     sessions = {}
     app_problems, app_notices, app = app_lines(workspace)
     access, organizations = access_checks(workspace, app, sessions, {})
@@ -895,10 +893,9 @@ def workspace_doctor(
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
             except launcher.Failure as error:
                 problems.append(f"{rel}: {error}")
-            pinned = launcher.read_pin(primary)[0]
-            if released and pinned and pinned != workspace.version:
-                pins = f"{rel}: pins {pinned}, and the workspace {workspace.version}"
-                notices.append((style.NOTE, pins))
+            note = pin_note(workspace, repo)
+            if note:
+                notices.append((style.NOTE, f"{rel}: {note[1]}"))
         if managed:
             problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
         problems += moved_worktrees(workspace, repo, rel)

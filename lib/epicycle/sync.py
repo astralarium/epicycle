@@ -619,6 +619,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
     failed += workspace.write_shims(ws)
+    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
     return failed
@@ -631,6 +632,10 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
     for repo, primary in primaries.items():
         if not config.managed(ws, repo):
             continue
+        version = launcher.read_pin(primary)[0]
+        if ws.version != layout.MAIN and launcher.release_key(version):
+            if not (Path(ws.root) / layout.VERSIONS / str(version)).is_dir():
+                continue  # place_versions named the release that it could not fetch
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
         try:
@@ -858,7 +863,12 @@ def sync(cwd: str | Path | None = None) -> int:
         if steps:
             print(f"epc: {steps}")
     failed += workspace.write_shims(ws)
+    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
+    for repo in primaries:
+        note = workspace.pin_note(ws, repo) if config.managed(ws, repo) else None
+        if note and note[0]:
+            print(f"epc: {layout.PRIMARY}/{repo}: {note[1]}")
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders

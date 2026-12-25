@@ -26,6 +26,7 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
+from . import notes
 from .git import Failure
 from .git import git
 from .git import has_ref
@@ -276,9 +277,45 @@ def write_shims(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
+def place_versions(
+    workspace: layout.Workspace, releases: launcher.Releases | None = None
+) -> list[str]:
+    """Fetches each missing release that the workspace or a managed repo's present primary pins;
+    returns the failures.
+    A workspace pinned to main runs none of them."""
+    if workspace.version == layout.MAIN:
+        return []
+    managed = (repo for repo in workspace.repos if config.managed(workspace, repo))
+    primaries = [layout.path(workspace, repo) for repo in managed]
+    pins = [(workspace.version, workspace.commit)]
+    pins += [launcher.read_pin(primary) for primary in primaries if (primary / ".git").exists()]
+    failed = []
+    for version, commit in dict.fromkeys(pins):
+        if launcher.release_key(version):
+            try:
+                launcher.workspace_release(workspace, version, commit, releases)
+            except (launcher.Failure, OSError) as error:
+                failed.append(f"cannot fetch {version}: {error}")
+    return failed
+
+
+def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
+    """(whether the primary checkout of repo pins a newer release than the workspace,
+    both pins with the update that joins them); None unless they are two releases."""
+    pinned = launcher.read_pin(layout.path(workspace, repo))[0]
+    repos, own = launcher.release_key(pinned), launcher.release_key(workspace.version)
+    if repos is None or own is None or repos == own:
+        return None
+    ahead = repos > own
+    where = workspace.root if ahead else f"a task worktree of {repo}"
+    return ahead, (
+        f"pins {pinned}, and the workspace {workspace.version}; run `epc update` in {where}"
+    )
+
+
 def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
     """Completes the workspace at root around its primary checkouts:
-    places the version folder its config pins,
+    places the version folders its config and the primaries pin,
     writes the shims of each managed repo's present primary and the harness,
     then runs each present primary's setup and makes origin gh's default repo;
     a failing setup raises Failure once every setup has run.
@@ -291,7 +328,8 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
         for repo in workspace.repos
         if (layout.path(workspace, repo) / ".git").exists()
     }
-    failed = write_shims(workspace)
+    failed = place_versions(workspace, releases)
+    failed += write_shims(workspace)
     harness.write(workspace.root)
     for repo, primary in primaries.items():
         try:
@@ -653,28 +691,29 @@ def install(
     else:
         version, commit = releases.newest()
     tree = launcher.workspace_release(workspace, version, commit, releases)
-    if (before, workspace.commit) == (version, commit):
-        print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
-    else:
-        with harness.alone(root):
-            text, data = config.read(root)
-            if not given:
-                command = "update" if update else "install"
-                refuse_moved("the workspace", before, data.get("version"), version, command)
-            # Until the pin is written, another command may delete the folder: place it again.
-            tree = launcher.workspace_release(workspace, version, commit, releases)
-            layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
-        print(
-            f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
-            "each repo keeps its own pin"
-        )
-    if launcher.same_kit(tree, harness.KIT):
-        return write_harness(root)
-    # Each version writes the harness by its own rules.
-    command = tree / launcher.COMMAND
-    env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
-    sys.stdout.flush()
-    return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
+    with notes.shown(releases, before, version if update else None):
+        if (before, workspace.commit) == (version, commit):
+            print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
+        else:
+            with harness.alone(root):
+                text, data = config.read(root)
+                if not given:
+                    command = "update" if update else "install"
+                    refuse_moved("the workspace", before, data.get("version"), version, command)
+                # Until the pin is written, another command may delete the folder: place it again.
+                tree = launcher.workspace_release(workspace, version, commit, releases)
+                layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
+            print(
+                f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
+                "each repo keeps its own pin"
+            )
+        if launcher.same_kit(tree, harness.KIT):
+            return write_harness(root)
+        # Each version writes the harness by its own rules.
+        command = tree / launcher.COMMAND
+        env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
+        sys.stdout.flush()
+        return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
 
 
 def refuse_moved(

@@ -17,9 +17,11 @@ from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import merge_update
 from test_epicycle import run
 from test_epicycle import serve
 from test_epicycle import served
+from test_epicycle import update_worktree
 from test_epicycle import workspace
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -368,6 +370,7 @@ class SelfConsumptionTest(unittest.TestCase):
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(consumer, "chore: start")
         self.assert_ok(self.epc("install", "v0.1.0", cwd=consumer))
+        commit(consumer, "chore: take epicycle")
         self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
         return consumer
 
@@ -396,10 +399,12 @@ class SelfConsumptionTest(unittest.TestCase):
             'f"epc: updated {before}',
             'f"epc: updated by the v0.2.0 installer {before}',
         )
-        result = self.installed_epc(consumer, "update", "v0.2.0")
+        updated = update_worktree(consumer)
+        result = self.installed_epc(updated, "update", "v0.2.0")
         self.assert_ok(result)
         self.assertIn("epc: updated by the v0.2.0 installer v0.1.0", result.stdout)
-        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
+        self.assertEqual(result.stdout.count("- the installer of v0.2.0\n"), 1)
+        self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
 
     def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(
@@ -419,6 +424,7 @@ class SelfConsumptionTest(unittest.TestCase):
             result.stdout.index("epc: the workspace moved from v0.1.0 to v0.2.0"),
             result.stdout.index("epc: the harness by the v0.2.0 installer"),
         )
+        self.assertTrue(result.stdout.endswith("- the installer of v0.2.0\n"), result.stdout)
         self.assertEqual(
             json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.2.0"
         )
@@ -437,6 +443,7 @@ class SelfConsumptionTest(unittest.TestCase):
             '    problems += [] if "extra" in config else ["extra is required"]\n'
             '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n',
         )
+        consumer = update_worktree(consumer)
         refused = self.installed_epc(consumer, "update", "v0.2.0")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("epicycle.json: extra is required", refused.stderr)
@@ -458,11 +465,13 @@ class SelfConsumptionTest(unittest.TestCase):
             '    problems += [] if "extra" in config else ["extra is required"]\n'
             '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n',
         )
-        config = json.loads((consumer / "epicycle.json").read_text())
-        (consumer / "epicycle.json").write_text(
+        updated = update_worktree(consumer)
+        config = json.loads((updated / "epicycle.json").read_text())
+        (updated / "epicycle.json").write_text(
             json.dumps(dict(config, extra=True), indent=2) + "\n"
         )
-        self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
+        self.assert_ok(self.installed_epc(updated, "update", "v0.2.0"))
+        merge_update(consumer)
         self.assertEqual(
             json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.1.0"
         )
