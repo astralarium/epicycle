@@ -13,6 +13,7 @@ from typing import Any
 from . import check as kit_check
 from . import config as kit_config
 from . import environment
+from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
@@ -226,8 +227,6 @@ def install_checkout(
     root = place.root
     assert root
     text, config = checkout_config(place)
-    if not isinstance(config, dict):
-        raise Failure(f"{CONFIG}: must be a JSON object")
     if place.workspace.version == layout.MAIN:
         if requested:
             raise Failure(
@@ -277,11 +276,22 @@ def install_checkout(
             )
         after = sorted((v for v in listed if since < release_order(v) <= last), key=release_order)
         notes = releases.notes(after) if after else None
+
+    def read_again() -> tuple[str | None, dict[str, Any]]:
+        """checkout_config now; refuses a pin that another command moved."""
+        text, config = checkout_config(place)
+        if not requested or pinned == [version, commit]:
+            held = release_pin(config.get("version"), None)[0]
+            command = "update" if update else "install"
+            workspace.refuse_moved(str(root), pinned[0], held, version, command)
+        return text, config
+
     # The notes name the edits an update needs, so a refused update prints them too.
     try:
         folder = launcher.workspace_release(place.workspace, version, commit, releases)
         if environment.INSTALLER.read() != "1" and not runs_installer(folder):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
+            read_again()
             command = folder / INSTALLER
             env = {**environment.copy(), HANDED_OFF: "1"}
             if in_setup:
@@ -290,8 +300,15 @@ def install_checkout(
             return subprocess.run(
                 [str(command), "update" if update else "install", version], cwd=root, env=env
             ).returncode
-        texts = kit_check.kit_blocks(folder)
-        return lay_out(root, update, text, config, version, commit, texts, in_setup)
+        # A checkout that keeps its pin writes none, so it goes on where nothing locks.
+        keeps = pinned == [version, commit]
+        alone = harness.alone_where_possible if keeps else harness.alone
+        with alone(place.workspace.root):
+            text, config = read_again()
+            # Until the pin is written, another command may delete the folder: place it again.
+            folder = launcher.workspace_release(place.workspace, version, commit, releases)
+            texts = kit_check.kit_blocks(folder)
+            return lay_out(root, update, text, config, version, commit, texts, in_setup)
     finally:
         if notes and pinned[0]:
             print_notes(pinned[0], notes)
@@ -303,7 +320,10 @@ def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
     holding the check and checkout of the workspace's entry."""
     assert place.root
     if (place.root / CONFIG).is_file():
-        return kit_config.read(place.root)
+        text, config = kit_config.read(place.root)
+        if not isinstance(config, dict):
+            raise Failure(f"{CONFIG}: must be a JSON object")
+        return text, config
     if place.kind != "task":
         raise Failure(
             f"{place.repo} holds no {CONFIG}; run `epc task start <task>`, then `epc install` in the task "
@@ -382,20 +402,17 @@ def lay_out(
         )
     kit_hooks.write_shims(root)
     for path, lines in edits.items():
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write("".join(lines))
+        layout.write_whole(path, "".join(lines))
     before = config.get("version")
     if text is None:
         pin = {"version": version, "commit": commit} if version else {}
-        (root / CONFIG).write_text(
-            json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        layout.write_whole(
+            root / CONFIG, json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n"
         )
         print(f"epc: created {CONFIG}")
-    elif version is not None:
+    elif version is not None and (before, config.get("commit")) != (version, commit):
         assert commit is not None
-        (root / CONFIG).write_text(
-            kit_config.pinned_text(text, config, version, commit), encoding="utf-8"
-        )
+        layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, version, commit))
     if version is None:
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
     else:

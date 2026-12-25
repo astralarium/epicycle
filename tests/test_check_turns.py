@@ -910,7 +910,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertTrue(line.startswith("epc task finish: "), line)
         self.assertEqual(self.head("HEAD~", feature), head)
         # The refused finish builds nothing.
-        self.assertEqual(sum(out.count("switch -q --detach") for _, out in results), 1, results)
+        self.assertEqual(sum(out.count(" reset -q --soft ") for _, out in results), 1, results)
         finished = self.head("HEAD", feature)
         git("worktree", "unlock", str(checkout), cwd=feature)
         self.finish("plain#1.1")
@@ -946,7 +946,9 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertIn("the commit message fails its check", stderr)
         self.assertNotIn(WAITING, stderr)
 
-    def test_a_finish_whose_pr_turns_ready_while_it_waits_is_refused_in_the_turn(self) -> None:
+    def test_a_finish_whose_pr_turns_ready_or_closes_while_it_waits_is_refused_in_the_turn(
+        self,
+    ) -> None:
         feature, checkout = self.plain(check=self.probe())
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
@@ -970,6 +972,78 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertIn("run `epc pr draft 7`", err.read_text())
         self.kept(feature, checkout, "plain#1.1", head)
         self.assertEqual(records(self.record), [])
+        host.pull("example/plain", 7, "alice", head="feat/x", draft=True)
+        release = self.hold()
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        host.pull("example/plain", 7, "alice", head="feat/x", state="closed")
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn("example/plain#7", err.read_text())
+        self.kept(feature, checkout, "plain#1.1", head)
+        self.assertEqual(records(self.record), [])
+
+    def test_a_feature_whose_pr_leaves_draft_during_the_check_takes_no_push(self) -> None:
+        check, started, release = self.blocking()
+        feature, checkout = self.plain(check=check)
+        bare = self.dir / "plain.git"
+        self.commit(feature, "first.txt")
+        self.publish(feature)
+        head = self.head("HEAD", feature)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/plain")
+        host.permission("example/plain", "alice", "write")
+        body = "## Tasks\n\n- [ ] `#1.1` First: Planned"
+        host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+
+        def pull(**state: Any) -> None:
+            host.pull(
+                "example/plain", 7, "alice", head="feat/x", sha=head, body="- Closes #1", **state
+            )
+
+        def merge() -> None:
+            """The user's merge commit on the host, which deletes the branch."""
+            clone = self.scratch("plain")
+            message = ("-m", "Merge feat/x")
+            git("merge", "-q", "--no-ff", *message, "origin/feat/x", cwd=clone)
+            git("push", "-q", "origin", "HEAD:main", ":feat/x", cwd=clone)
+            pull(merged=True)
+
+        for name, change, said in (
+            ("ready", lambda: pull(draft=False), "run `epc pr draft 7`"),
+            ("closed", lambda: pull(state="closed"), "example/plain#7"),
+            ("merged", merge, "epc worktree add <branch>"),
+        ):
+            with self.subTest(name):
+                for path in (started, release, self.dir / "first"):
+                    if path.exists():
+                        path.rmdir() if path.is_dir() else path.unlink()
+                pull(draft=True)
+                process, out, err = self.start(
+                    self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+                    cwd=self.ws,
+                )
+                self.until(started.exists, "the check")
+                change()
+                before = git("for-each-ref", cwd=bare)
+                release.touch()
+                status = process.wait(timeout=TIMEOUT)
+                self.assertEqual(status, 1, out.read_text() + err.read_text())
+                self.assertIn(said, err.read_text())
+                self.assertEqual(git("for-each-ref", cwd=bare), before)
+                self.kept(feature, checkout, "plain#1.1", head)
+        with self.subTest("a rerun after the merge"):
+            result = self.finish("plain#1.1", ok=False)
+            self.assertIn("example/plain#7", result.stderr)
+            self.assertNotIn("running the check", result.stdout)
+            self.assertEqual(git("branch", "--list", cwd=bare), "* main")
 
     def test_a_task_worktree_removed_while_its_finish_waits_is_refused_in_one_line(
         self,
@@ -1061,6 +1135,27 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         release.touch()
         self.assertEqual(next_request.wait(timeout=TIMEOUT), 0, next_err.read_text())
         self.assertEqual(next_out.read_text(), "ended\n")
+
+    def test_after_a_kill_of_a_finish_a_commit_of_what_it_left_passes_its_rerun(self) -> None:
+        check, started, _ = self.blocking()
+        feature, checkout = self.plain(check=check)
+        self.commit(checkout, "more.txt")
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+            cwd=self.ws,
+            env=dict(self.env, TMPDIR=str(self.dir)),
+            group=True,
+        )
+        self.until(started.exists, "the check")
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=TIMEOUT)
+        self.assertIn(f"{checkout} holds uncommitted", self.finish("plain#1.1", ok=False).stderr)
+        git("commit", "-qm", "feat: what the finish left", cwd=checkout)
+        self.finish("plain#1.1")
+        self.assertEqual(
+            git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature).splitlines(),
+            ["more.txt", "work.txt"],
+        )
 
     def test_epc_task_finish_whose_check_commit_fails_leaves_both_branches_as_they_were(
         self,

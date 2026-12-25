@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
@@ -668,6 +670,51 @@ class LayoutTest(unittest.TestCase):
                 write_workspace(
                     self.ws, dict(FIXTURE, repos={"app": FIXTURE["repos"]["app"], "lib": entry})
                 )
+
+
+class WriteWholeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-layout.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.path = self.dir / "file"
+
+    def mode(self) -> int:
+        return self.path.stat().st_mode & 0o777
+
+    def test_a_write_that_fails_leaves_the_former_file_whole_and_no_other_beside_it(self) -> None:
+        self.path.write_text("former\n")
+        failing = mock.Mock(side_effect=OSError)
+        read_only = mock.patch.object(os, "access", return_value=False)
+        for step, broken, text in (
+            ("a file the user may not write", read_only, "new\n"),
+            ("the text", contextlib.nullcontext(), "half\n\ud800"),
+            ("the mode", mock.patch.object(os, "chmod", failing), "new\n"),
+            ("the replacement", mock.patch.object(os, "replace", failing), "new\n"),
+        ):
+            with self.subTest(step):
+                with broken, self.assertRaises((OSError, UnicodeEncodeError, layout.LayoutError)):
+                    layout.write_whole(self.path, text)
+                self.assertEqual(self.path.read_text(), "former\n")
+                self.assertEqual(os.listdir(self.dir), ["file"])
+
+    def test_a_file_keeps_its_mode_or_takes_the_one_given_and_a_new_file_the_umasks(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o027))
+        layout.write_whole(self.path, "new\n")
+        self.assertEqual(self.mode(), 0o640)
+        self.path.chmod(0o755)
+        layout.write_whole(self.path, "second\n")
+        self.assertEqual((self.mode(), self.path.read_text()), (0o755, "second\n"))
+        layout.write_whole(self.path, "third\n", 0o600)
+        self.assertEqual(self.mode(), 0o600)
+
+    def test_a_link_stays_and_its_target_holds_the_text(self) -> None:
+        (self.dir / "folder").mkdir()
+        target = self.dir / "folder" / "target"
+        self.path.symlink_to("folder/target")
+        for text in ("new\n", "second\n"):
+            layout.write_whole(self.path, text)
+            self.assertEqual(os.readlink(self.path), "folder/target")
+            self.assertEqual(target.read_text(), text)
 
 
 if __name__ == "__main__":

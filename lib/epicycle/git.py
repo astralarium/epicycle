@@ -209,6 +209,22 @@ def merge_tree(
     return tree, list(dict.fromkeys(name for name in names if name)) if run.returncode else []
 
 
+def plain_commit(primary: str | Path, tree: str, *parents: str) -> str:
+    """A commit object for a merge to read, by epc, on no ref."""
+    return git(
+        "-c",
+        "user.name=epc",
+        "-c",
+        "user.email=epc@localhost",
+        "commit-tree",
+        tree,
+        *(arg for parent in parents for arg in ("-p", parent)),
+        "-m",
+        "merge",
+        cwd=primary,
+    )
+
+
 def steps_clean(
     primary: str | Path,
     head: str,
@@ -229,19 +245,5 @@ def steps_clean(
                 return paths
         if at == len(steps) - 1:
             break
-        current = git(
-            "-c",
-            "user.name=epc",
-            "-c",
-            "user.email=epc@localhost",
-            "commit-tree",
-            tree,
-            "-p",
-            current,
-            "-p",
-            theirs,
-            "-m",
-            "merge",
-            cwd=primary,
-        )
+        current = plain_commit(primary, tree, current, theirs)
     return []

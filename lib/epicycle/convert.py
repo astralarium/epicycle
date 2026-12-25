@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import config
+from . import harness
 from . import hooks
 from . import launcher
 from . import layout
@@ -37,6 +38,7 @@ from .workspace import finish
 from .workspace import folder_clash
 from .workspace import is_relative_path
 from .workspace import local_pin
+from .workspace import merged_config
 from .workspace import repo_name
 from .workspace import resolved_pin
 from .workspace import same_path
@@ -1647,6 +1649,21 @@ class Plan:
                 if stage is not None:
                     shutil.rmtree(stage, ignore_errors=True)
 
+    @contextlib.contextmanager
+    def listing(self, root: Path) -> Generator[None]:
+        """Holds the workspace from before a checkout moves until the config lists it,
+        and refuses first where the config cannot."""
+        if self.workspace is not None and not self.remotes:
+            yield
+            return
+        alone = harness.alone_where_possible if self.workspace is None else harness.alone
+        with alone(root):
+            if self.workspace is not None:
+                merged_config(root, self.remotes)
+            elif layout.workspace_repos(root) is not None:
+                raise Failure(f"another command made the workspace {root}; run `epc convert` again")
+            yield
+
     def run(self) -> int:
         root = self.root
         assert root
@@ -1654,28 +1671,31 @@ class Plan:
             resolved_pin(self.pinned, None) if self.workspace is None else (None, None)
         )
         self.placed = False
-        try:
-            self.move(root, version, commit)
-        except KeyboardInterrupt:
-            if not self.placed:
-                raise Failure("interrupted; moved none") from None
-            moved = ", ".join(str(tree.target) for tree in self.strays)
-            by_hand = f"; run the setup of each worktree it moved by hand: {moved}" if moved else ""
-            raise Failure(
-                f"interrupted after the moves; the config, the setups and the peers stay undone: run "
-                f"`epc convert {shlex.quote(str(root))}`, then `epc sync`, which fills the peers{by_hand}"
-            ) from None
-        remove_emptied(root, self.strays, [move.target for move in self.moves])
-        if self.workspace is None:
-            if write_config(root, self.remotes, version, commit):
-                print(f"epc: wrote {root / CONFIG}")
-        elif self.remotes:
-            add_to_config(root, self.remotes)
-            print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
+        with self.listing(root):
+            try:
+                self.move(root, version, commit)
+            except KeyboardInterrupt:
+                if not self.placed:
+                    raise Failure("interrupted; moved none") from None
+                moved = ", ".join(str(tree.target) for tree in self.strays)
+                by_hand = (
+                    f"; run the setup of each worktree it moved by hand: {moved}" if moved else ""
+                )
+                raise Failure(
+                    f"interrupted after the moves; the config, the setups and the peers stay undone: run "
+                    f"`epc convert {shlex.quote(str(root))}`, then `epc sync`, which fills the peers{by_hand}"
+                ) from None
+            remove_emptied(root, self.strays, [move.target for move in self.moves])
+            if self.workspace is None:
+                if write_config(root, self.remotes, version, commit):
+                    print(f"epc: wrote {root / CONFIG}")
+            elif self.remotes:
+                add_to_config(root, self.remotes)
+                print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
         problems = []
         try:
             finish(root, None)
-        except Failure as error:
+        except (Failure, config.ConfigError, layout.LayoutError) as error:
             problems.append(str(error))
         workspace = config.load_workspace(root)
         for tree in self.strays:

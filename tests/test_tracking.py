@@ -33,12 +33,15 @@ from hoststub import Reply  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import worktree  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
@@ -1447,6 +1450,60 @@ class FeaturePullTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
         self.finish_task()
         self.assertEqual(self.made()["number"], 19)
+
+    def test_the_pr_that_merged_a_feature_names_its_issue_and_a_patchs_has_the_branchs_head(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        head = git("rev-parse", "HEAD", cwd=self.ws / "feat/x" / "repo")
+        ws = config.load_workspace(self.ws)
+
+        def refused(name: str) -> bool:
+            with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
+                try:
+                    worktree.check_at_work(ws, "repo", "feat/x", layout.Task(name), [], "epc")
+                except Failure as error:
+                    self.assertIn(f"{REPO}#10", str(error))
+                    return True
+            return False
+
+        for body, sha, name, merged in (
+            ("- Closes #18", None, "repo#18.1", True),
+            ("- Closes #5", None, "repo#18.1", False),
+            ("", head, "repo#0.1", True),
+            ("", None, "repo#0.1", False),
+        ):
+            with self.subTest(body=body, sha=sha, task=name):
+                self.host.pull(REPO, 10, "alice", head="feat/x", body=body, merged=True, sha=sha)
+                self.assertEqual(refused(name), merged)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #18", merged=True)
+        self.host.pull(REPO, 11, "alice", head="feat/x", draft=True)
+        self.assertFalse(refused("repo#18.1"))
+
+    def test_a_finish_whose_prs_go_unread_warns_once_and_pushes(self) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        path = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
+        self.host.deny(path, 503, "unavailable")
+        run = self.finish_task()
+        self.assertEqual(run.stdout.count("going on without its state"), 1, run.stdout)
+        remote = self.ws / ".remotes" / "repo.git"
+        self.assertNotEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
+    def test_a_finished_tasks_unpushed_commit_stays_off_origin_once_the_features_pr_merged(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.1")
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #18", merged=True)
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owner/repo#10", run.stderr)
+        remote = self.ws / ".remotes" / "repo.git"
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
 
     def test_epc_worktree_add_without_base_takes_the_base_of_the_feature_issues_base_line(
         self,

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from . import check
@@ -22,7 +24,9 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Container
+    from collections.abc import Generator
     from collections.abc import Iterator
+    from contextlib import AbstractContextManager
     from typing import Any
     from typing import TypeVar
 
@@ -475,11 +479,10 @@ class Harness:
             self.stale.append(f"{self.rel(path)} {state}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if not same:
-                with open(path, "w", encoding="utf-8", newline="") as f:
-                    f.write(text)
-            if executable:
+            if same:
                 path.chmod(0o755)
+            else:
+                layout.write_whole(path, text, 0o755 if executable else None)
         self.changed.append(self.rel(path))
 
     def target(self, link: Path) -> tuple[str, ...] | None:
@@ -845,15 +848,33 @@ def kit_tree(workspace: layout.Workspace) -> Path:
         raise Failure(str(error)) from None
 
 
-def write(workspace: layout.Workspace) -> Harness:
-    """Writes the harness at the workspace root.
+def alone(root: str | Path) -> AbstractContextManager[None]:
+    """Keeps the machine's other commands off the config, the harness and the version folders
+    of the workspace at root until the block ends."""
+    return lock.alone("workspace", str(Path(root).resolve()))
+
+
+@contextlib.contextmanager
+def alone_where_possible(root: str | Path) -> Generator[None]:
+    """As alone, but where the cache folder takes no lock, the block runs without one,
+    and a line says why: the harness is what allows a sandbox to write that folder."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(alone(root))
+        except lock.Refusal as refusal:
+            print(f"epc: goes on without the workspace's lock: {refusal}", file=sys.stderr)
+        yield
+
+
+def write(root: str | Path) -> Harness:
+    """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported.
     """
-    workspace = layout.Workspace(
-        Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
-    )
-    done = Harness(workspace, kit_tree(workspace)).write()
+    root = Path(root).resolve()
+    with alone_where_possible(root):
+        workspace = config.load_workspace(root)
+        done = Harness(workspace, kit_tree(workspace)).write()
     for note in done.notes:
         print(f"epc: {note}")
     folders = (*LINKS, CODEX_AGENTS)

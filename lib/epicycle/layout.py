@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import stat
 from pathlib import Path
 
 from . import environment
@@ -107,6 +108,40 @@ class Workspace:
         commit: str | None = None,
     ) -> None:
         self.root, self.repos, self.version, self.commit = Path(root), repos, version, commit
+
+
+def refuse_read_only(path: Path) -> None:
+    if path.exists() and not os.access(path, os.W_OK):
+        raise LayoutError(
+            f"cannot write {path}, a read-only file; run `chmod u+w {shlex.quote(str(path))}`"
+        )
+
+
+def write_whole(path: str | Path, text: str, mode: int | None = None) -> None:
+    """Replaces the file at path, so a reader meets the former text or all of the new one.
+    A link stays, and its target is replaced.
+    mode None keeps the file's mode and gives a new file the umask's.
+    A failure leaves the former file, and a file the user may not write is refused."""
+    import tempfile
+
+    path = Path(os.path.realpath(path))
+    refuse_read_only(path)
+    if mode is None:
+        try:
+            mode = stat.S_IMODE(path.stat().st_mode)
+        except FileNotFoundError:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def read_config(folder: str | Path) -> dict[str, Any] | None:
