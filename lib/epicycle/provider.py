@@ -47,6 +47,8 @@ DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
+# The variables that give gh a github.com token in place of its stored login.
+TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -103,6 +105,7 @@ class Milestone:
     number: int
     title: str
     description: str
+    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -328,6 +331,24 @@ def unverified(reference: str, why: object) -> None:
         flush=True,
     )
     UNSETTLED.append(reference)
+
+
+def scopes(header: str) -> list[str]:
+    return [scope.strip() for scope in header.split(",") if scope.strip()]
+
+
+def includes(held: Sequence[str], scope: str) -> bool:
+    """Whether the scopes held give scope, by itself or by a scope that includes it."""
+    level, _, area = scope.partition(":")
+    # "repo:status" is part of "repo", and "read:org" of "write:org" and "admin:org".
+    wider = {scope, level}
+    if level in ("read", "write"):
+        wider |= {area, f"admin:{area}"}
+    if level == "read":
+        wider.add(f"write:{area}")
+    if scope in ("public_repo", "repo_deployment", "security_events"):
+        wider.add("repo")
+    return not wider.isdisjoint(held)
 
 
 class GitHub:
@@ -828,10 +849,9 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        return (
-            f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
-            "&sort=updated&direction=desc&per_page=100"
-        )
+        """The closed PRs into branch, or into any branch where it is empty."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -1529,23 +1549,45 @@ class GitHub:
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
 
+    def scope_fix(self, error: HostError) -> str | None:
+        """The command that adds a scope the refused request lacks, else None:
+        also where the token is not gh's stored login, which alone the command changes."""
+        held = error.headers.get("X-OAuth-Scopes")
+        accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
+        if error.status not in (403, 404) or error.limited or not held or not accepted:
+            return None
+        if any(includes(scopes(held), scope) for scope in accepted) or not self.stored_login():
+            return None
+        return (
+            f"run `gh auth refresh -h github.com -s {accepted[0]}`, "
+            "then run `epc doctor --fix` again"
+        )
+
+    def gh_env(self) -> dict[str, str]:
+        """The environment the user's token is read in; an agent session's names no token."""
+        env = cli_env()
+        if environment.agent_session():
+            for name in (*TOKEN_VARIABLES, "GH_ENTERPRISE_TOKEN"):
+                env.pop(name, None)
+        return env
+
+    def stored_login(self) -> bool:
+        """Whether token() gives gh's stored login."""
+        env = self.gh_env()
+        return not any(env.get(name) for name in TOKEN_VARIABLES)
+
     def token(self) -> str | None:
         """The user's token, or None.
         An agent session reads `gh auth token` with GH_TOKEN,
         GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        session = environment.agent_session()
-        if environment.GH_TOKEN.read() and not session:
+        if environment.GH_TOKEN.read() and not environment.agent_session():
             return environment.GH_TOKEN.read()
-        env = cli_env()
-        if session:
-            for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
-                env.pop(name, None)
         try:
             run = subprocess.run(
                 ["gh", "auth", "token"],
                 capture_output=True,
                 text=True,
-                env=env,
+                env=self.gh_env(),
                 stdin=subprocess.DEVNULL,
                 timeout=TIMEOUT,
             )
@@ -1643,12 +1685,12 @@ class GitHub:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
     def milestone(self, data: dict[str, Any]) -> Milestone:
-        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
-
-    def public(self, data: dict[str, Any]) -> bool:
-        return (
-            data.get("visibility") or ("private" if data.get("private") else "public")
-        ) == "public"
+        return Milestone(
+            data["number"],
+            data.get("title") or "",
+            data.get("description") or "",
+            data.get("state") == "closed",
+        )
 
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
@@ -2724,7 +2766,8 @@ class Session:
     def send(self, changes: Sequence[Change]) -> dict[Change, str]:
         """Makes the requests of changes, neighbouring PATCHes of one URL as one,
         since the host refuses some repo fields alone.
-        Returns the host's reason per refused change."""
+        Returns the host's reason per refused change,
+        or the command that adds the scope it lacks."""
         requests, refused = [], {}
         for change in changes:
             method, url, data = change.request
@@ -2737,7 +2780,8 @@ class Session:
             try:
                 self.get(url, method, data)
             except HostError as error:
-                refused.update(dict.fromkeys(made, str(error)))
+                reason = self.host.scope_fix(error) or str(error)
+                refused.update(dict.fromkeys(made, reason))
         return refused
 
     def read(
@@ -3174,14 +3218,16 @@ class Session:
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
+        updated at since or later (MERGED).
+        An empty branch takes those into any branch; an empty tip reads the host anew."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            MERGED[first, tip] = entries, url
+            if tip:
+                MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
@@ -3194,9 +3240,6 @@ class Session:
 
     def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
-
-    def public(self, repo: str) -> bool:
-        return self.host.public(self.repo(repo))
 
     def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))

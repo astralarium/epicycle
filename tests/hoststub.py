@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
     server.between[path] runs once before the next PATCH of path.
     server.denied[path] answers each GET past its first ones.
     server.unserved[path] answers its first GETs 404.
-    server.refused[path] answers each write its status.
+    server.refused[path] answers each write its status and headers.
     server.status_refused answers each PATCH of a status 422."""
 
     server: Server  # ty: ignore[incompatible-mutable-override]
@@ -236,11 +236,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
                     action()
-            answered = (
-                (self.server.refused[path], {"message": "refused"})
-                if path in self.server.refused
-                else handler(path, data)
-            )
+            if path in self.server.refused:
+                status, stub.reply_headers = self.server.refused[path]
+                answered = status, {"message": "refused"}
+            else:
+                answered = handler(path, data)
         finally:
             stub.acting = None
         if answered is None:
@@ -290,7 +290,7 @@ class Server(HTTPServer):
     puts: dict[str, Callable[[Json], Reply]]
     deletes: dict[str, Callable[[Json], Reply]]
     patch: Callable[[str, Json], None]
-    refused: dict[str, int]
+    refused: dict[str, tuple[int, dict[str, str]]]
     status_refused: set[str]
     # path -> [status, answer, GETs still served, headers]
     denied: dict[str, list[Any]]
@@ -391,13 +391,15 @@ class HostStub:
     def cut(self, cut: bool = True) -> None:
         self.server.cut = cut
 
-    def refuse(self, path: str, status: int | None = 500) -> None:
-        """Answers each PATCH, POST, PUT and DELETE of path with status.
+    def refuse(
+        self, path: str, status: int | None = 500, headers: dict[str, str] | None = None
+    ) -> None:
+        """Answers each PATCH, POST, PUT and DELETE of path with status and headers.
         None restores normal answers."""
         if status is None:
             self.server.refused.pop(path, None)
         else:
-            self.server.refused[path] = status
+            self.server.refused[path] = status, headers or {}
 
     def deny(
         self,
@@ -1525,7 +1527,6 @@ sys.exit(answer["status"])
     def repo(
         self,
         repo: str,
-        private: bool = False,
         default: str = "main",
         fork: bool = False,
         push: bool = True,
@@ -1540,9 +1541,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}"] = {
             "full_name": repo,
             "owner": {**user(repo.split("/")[0]), "type": "User"},
-            "private": private,
             "default_branch": default,
-            "visibility": "private" if private else "public",
             "fork": fork or parent is not None,
             "permissions": {"admin": False, "maintain": False, "push": push, "pull": True},
             **({"parent": {"full_name": parent}} if parent else {}),
