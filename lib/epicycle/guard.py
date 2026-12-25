@@ -423,6 +423,8 @@ GH_WRITES = {
     "merge",
     "update-branch",
     "delete",
+    "delete-asset",
+    "revert",
     "rerun",
     "cancel",
     "lock",
@@ -905,12 +907,12 @@ def sets_hooks_path(args: list[str]) -> bool:
 
 def gh_help(args: list[str]) -> set[str]:
     """The options asking `gh <args>` for help: HELP,
-    but only --help for gh repo edit and gh repo create (or new), whose -h is --homepage."""
+    but only --help for gh repo edit and gh repo create (or new), whose -h is --homepage,
+    and for gh auth, whose -h is --hostname."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
-    return (
-        {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
-    )
+    homepage = words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"])
+    return {"--help"} if homepage or words[:1] == ["auth"] else HELP
 
 
 def api_fields(found: list[tuple[str, str]]) -> list[tuple[str, str]]:

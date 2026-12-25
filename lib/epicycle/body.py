@@ -11,7 +11,6 @@ from . import fields
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import Any
 
 # A section's opening line: a # or ## heading, or a collapsed section's.
 HEADING = re.compile(rf"#{{1,2}}\s|(?:{fields.COLLAPSED.pattern})\Z")
@@ -147,7 +146,7 @@ def block_ends(lines: list[str], span: tuple[int, int]) -> tuple[int, int]:
                 continue
             if line.startswith("<details"):
                 depth += "</details>" not in line
-            elif GROUP_END.fullmatch(line):
+            elif DETAILS_END.fullmatch(line):
                 depth -= 1
                 if not depth:
                     return index, index + 1
@@ -423,8 +422,7 @@ def check_need(text: str, name: str) -> tuple[str, bool, int]:
 
 
 DECISIONS = fields.DECISIONS
-TOPIC = re.compile(r"<details>\s*<summary>\s*<b>(.*?)</b>\s*</summary>\s*")
-GROUP_END = re.compile(r"</details>\s*")
+DETAILS_END = re.compile(r"</details>\s*")
 DECISION = re.compile(r"[-*+]\s+(.*)")
 # An ordered list entry, which no Decision opens.
 ORDERED = re.compile(r"\d+[.)]\s+.*")
@@ -453,11 +451,8 @@ def decision_lines(name: str, text: str) -> list[str]:
     return out
 
 
-def decisions(
-    lines: list[str], span: tuple[int, int]
-) -> tuple[list[list[Any]], list[tuple[str | None, int, int]]]:
-    """(groups, Decisions) of the Decisions section at span.
-    A group is [topic, index of its opening line, index of its </details> line].
+def decisions(lines: list[str], span: tuple[int, int]) -> list[tuple[str | None, int, int]]:
+    """The Decisions of the Decisions section at span.
     A Decision is (name or None, index of its bullet, index past its last nonblank line).
     Raises ValueError, naming the line, for an ordered list entry
     and for unindented text right after a Decision."""
@@ -469,22 +464,16 @@ def decisions(
             index in free and line.strip() and not line[:1].isspace() and not line.startswith("|")
         )
 
-    groups, found, group = [], [], None
+    found = []
     index = span[0] + 1
     while index < span[1]:
         line = lines[index]
-        opened, closed = TOPIC.fullmatch(line), GROUP_END.fullmatch(line)
         bullet = DECISION.fullmatch(line.rstrip()) if index in free else None
         if index in free and ORDERED.fullmatch(line.rstrip()):
             raise ValueError(
                 f"the Decisions hold the numbered line {line.strip()!r}; make it a - bullet"
             )
-        if index in free and opened:
-            group = [opened.group(1).strip(), index, span[1]]
-            groups.append(group)
-        elif index in free and closed and group:
-            group[2], group = index, None
-        elif bullet:
+        if bullet:
             stop = index + 1
             while stop < span[1] and not bound(stop):
                 stop += 1
@@ -497,8 +486,7 @@ def decisions(
                 lines[stop - 1].strip()
                 and after.strip()
                 and not DECISION.fullmatch(after.rstrip())
-                and not TOPIC.fullmatch(after)
-                and not GROUP_END.fullmatch(after)
+                and not DETAILS_END.fullmatch(after)
             ):
                 raise ValueError(
                     f"the Decisions hold the line {after.strip()!r} right after a Decision; indent the line two "
@@ -507,18 +495,14 @@ def decisions(
             index = stop
             continue
         index += 1
-    return groups, found
+    return found
 
 
-def put_decision(
-    text: str, name: str, held: str, topic: str | None = None, collapse: bool = False
-) -> str:
+def put_decision(text: str, name: str, held: str, collapse: bool = False) -> str:
     """text with the Decision name holding held, as decision_lines gives.
-    It replaces the Decision of name, else goes last, or last in the topic group topic names
-    where the Decisions hold groups.
+    It replaces the Decision of name, else goes last.
     A missing section opens collapsed where collapse, else as a heading.
-    Raises ValueError as check_closed does,
-    and, naming the groups, for a new name when topic names no group."""
+    Raises ValueError as check_closed does."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     if ending:
@@ -528,8 +512,6 @@ def put_decision(
     for part in (lines_of(held)[0], new):
         check_closed(part, f"the Decision {name}")
     span = section(lines, DECISIONS)
-    if span is None and topic is not None:
-        raise ValueError("the Decisions hold no topic group; drop --topic")
     if span is None:
         heads = [index for index in unfenced(lines) if fields.heading_task(lines[index])]
         cut = heads[0] if heads else len(lines)
@@ -540,22 +522,10 @@ def put_decision(
             + ending
         )
     span = span[0], block_ends(lines, span)[0]
-    groups, found = decisions(lines, span)
+    found = decisions(lines, span)
     at = next(((start, stop) for held_name, start, stop in found if held_name == name), None)
     if at is None:
-        topics = ", ".join(topic for topic, _, _ in groups)
-        if groups and topic is None:
-            raise ValueError(f"the Decisions hold the topic groups {topics}; pass --topic <topic>")
-        if topic is not None and not groups:
-            raise ValueError("the Decisions hold no topic group; drop --topic")
-        if groups:
-            assert topic is not None
-            group = next((group for group in groups if group[0] == topic.strip()), None)
-            if group is None:
-                raise ValueError(f"no topic group is named {topic}; the groups: {topics}")
-            inside = [stop for _, start, stop in found if group[1] < start < group[2]]
-            at = (inside[-1], inside[-1]) if inside else (group[1] + 1, group[1] + 1)
-        elif found:
+        if found:
             at = (found[-1][2], found[-1][2])
         else:
             free = set(unfenced(lines))
@@ -613,7 +583,7 @@ def held_decisions(text: str) -> tuple[dict[str, str], list[str]]:
     if span is None:
         return {}, []
     span = span[0], block_ends(lines, span)[0]
-    found = decisions(lines, span)[1]
+    found = decisions(lines, span)
     named_text, unnamed, covered = {}, [], set()
     for name, start, stop in found:
         covered.update(range(start, stop))
@@ -632,7 +602,5 @@ def held_decisions(text: str) -> tuple[dict[str, str], list[str]]:
         if index not in covered
         and lines[index].strip()
         and not EMPTY.fullmatch(lines[index].strip())
-        and not TOPIC.fullmatch(lines[index])
-        and not GROUP_END.fullmatch(lines[index])
     ]
     return named_text, unnamed

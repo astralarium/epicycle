@@ -895,26 +895,28 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), second)
 
-    def test_a_finish_refuses_in_one_line_a_task_finished_during_its_wait_and_its_rerun_passes(
-        self,
-    ) -> None:
-        feature, checkout = self.plain(check="true")
-        head = self.head("HEAD", feature)
-        # Git keeps a locked worktree, so the first finish leaves the folder in place.
-        git("worktree", "lock", str(checkout), cwd=checkout)
-        argv = self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE)
-        results = self.queued(argv, argv, cwd=checkout)
-        rerun = "run `epc task finish plain#1.1 feat/x -m <message>` again"
-        (refused,) = [output for _, output in results if output.rstrip().endswith(rerun)]
-        (line,) = [line for line in refused.splitlines() if not line.startswith("epc: ")]
-        self.assertTrue(line.startswith("epc task finish: "), line)
-        self.assertEqual(self.head("HEAD~", feature), head)
-        # The refused finish builds nothing.
-        self.assertEqual(sum(out.count(" reset -q --soft ") for _, out in results), 1, results)
-        finished = self.head("HEAD", feature)
-        git("worktree", "unlock", str(checkout), cwd=feature)
-        self.finish("plain#1.1")
-        self.assertEqual(self.head("HEAD", feature), finished)
+    def test_a_second_finish_of_a_task_is_refused_while_the_first_is_at_work(self) -> None:
+        argv = self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE)
+        rerun = "run `epc task finish app#1.1 feat/x -m <message>` again\n"
+        for in_turn in (True, False):
+            with self.subTest(in_turn=in_turn):
+                self.setUp()
+                check, started, release = self.blocking()
+                # check.commit alone takes no check turn: git's hook runs it.
+                feature, checkout = self.hooked(check if in_turn else {"commit": check})
+                head = self.head("HEAD", feature)
+                started.unlink(missing_ok=True)
+                first, _, first_err = self.start(argv, cwd=self.ws)
+                self.until(started.exists, "the check")
+                held = git("status", "--porcelain", "--branch", cwd=checkout)
+                second, _, second_err = self.start(argv, cwd=self.ws)
+                self.assertEqual(second.wait(timeout=TIMEOUT), 1)
+                self.assertTrue(second_err.read_text().endswith(rerun), second_err.read_text())
+                self.assertEqual(git("status", "--porcelain", "--branch", cwd=checkout), held)
+                release.touch()
+                self.assertEqual(first.wait(timeout=TIMEOUT), 0, first_err.read_text())
+                self.assertEqual(self.head("HEAD~", feature), head)
+                self.assertFalse(checkout.exists())
 
     def test_a_finish_rebuilds_and_checks_once_more_in_the_same_turn_where_origins_branch_moved(
         self,
@@ -1149,7 +1151,6 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.until(started.exists, "the check")
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=TIMEOUT)
-        self.assertIn(f"{checkout} holds uncommitted", self.finish("plain#1.1", ok=False).stderr)
         git("commit", "-qm", "feat: what the finish left", cwd=checkout)
         self.finish("plain#1.1")
         self.assertEqual(

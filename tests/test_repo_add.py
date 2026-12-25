@@ -213,6 +213,22 @@ class RepoAddTest(RepoAddCase):
         )
         self.assertIn(f"cloned {url} into", self.epc("repo", "add", ssh, cwd=ws).stdout)
 
+    def test_epc_repo_add_lists_an_https_url_without_its_user_part(self) -> None:
+        ws, bare = self.workspace("app"), "https://example.invalid/lib.git"
+        self.env = dict(
+            self.env,
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{self.remote('lib')}.insteadOf",
+            GIT_CONFIG_VALUE_0=bare,
+        )
+        result = self.epc("repo", "add", "https://alice:s3cret@example.invalid/lib.git", cwd=ws)
+        self.assertIn(f"epc: cloned {bare} into {ws / 'main' / 'lib'}", result.stdout)
+        self.assertIn("dropped the credentials in the URL of lib", result.stderr)
+        self.assertEqual(git("config", "remote.origin.url", cwd=ws / "main" / "lib"), bare)
+        said = result.stdout + result.stderr + (ws / "epicycle.json").read_text()
+        self.assertNotIn("s3cret", said)
+        self.assertNotIn("alice", said)
+
     def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
         lib, docs = self.remote("lib"), self.remote("docs", pinned=False)

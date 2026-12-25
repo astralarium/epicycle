@@ -596,7 +596,7 @@ class DoctorTest(KitTest):
         )
         self.epc(task, "doctor")
 
-    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         plain = self.dir / "plain"
         plain.mkdir()
         kit = self.dir / "kit"
@@ -609,7 +609,7 @@ class DoctorTest(KitTest):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual(
                     (result.stdout, result.stderr),
-                    ("", "epc doctor: failed: runs inside a workspace; run `epc convert`\n"),
+                    ("", "epc doctor: failed: runs inside a workspace; run `epc setup`\n"),
                 )
 
 
