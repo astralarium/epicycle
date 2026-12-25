@@ -526,7 +526,7 @@ class EpicycleTest(KitTest):
             )
         with self.subTest("changes the blocks and the pin alone"):
             self.assertEqual(
-                git("status", "--porcelain", cwd=path), "M AGENTS.md\n M epicycle.json"
+                git("status", "--porcelain", cwd=updated), "M AGENTS.md\n M epicycle.json"
             )
         with self.subTest("leaves a checkout doctor passes"):
             merge_update(path)
