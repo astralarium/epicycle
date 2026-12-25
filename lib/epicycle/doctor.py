@@ -51,6 +51,7 @@ from .install import release_pin
 from .install import runs_installer
 from .launcher import short
 from .workspace import gh_default_problem
+from .workspace import pin_note
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -153,10 +154,6 @@ def pin_problems(releases: Releases, config: dict[str, Any]) -> list[str]:
     version, commit = config.get("version"), config["commit"]
     if not isinstance(version, str) or not version:
         return []
-    if not RELEASE.fullmatch(version):
-        return [
-            f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run `epc update <version>`"
-        ]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:
@@ -168,27 +165,30 @@ def pin_problems(releases: Releases, config: dict[str, Any]) -> list[str]:
     )
 
 
-def placed_folder(
-    workspace: layout.Workspace, version: str, where: str
-) -> tuple[Path | None, list[str]]:
-    """Returns (folder or None, problems); the problem of a missing folder names `epc install`."""
+def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | None, list[str]]:
+    """Returns (folder or None, problems)."""
     folder = launcher.version_tree(workspace.root, version)
     if folder is not None:
         return folder, []
     return None, [
         f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
-        f"run `epc install` {where}"
+        "run `epc sync`"
     ]
 
 
 def pinned_blocks(
-    workspace: layout.Workspace, config: dict[str, Any]
+    workspace: layout.Workspace, config: dict[str, Any], repo: str
 ) -> tuple[dict[str, str] | None, list[str]]:
-    """(the blocks of the version folder the checkout pins, the problems reading them)."""
+    """(the blocks of the version folder that repo's checkout pins, the problems reading them)."""
+    if not RELEASE.fullmatch(config["version"]):
+        return None, [
+            f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
+            f"run `epc update <version>` in a task worktree of {repo}"
+        ]
     problems = pin_problems(Releases(), config)
     if problems:
         return None, problems
-    folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+    folder, problems = placed_folder(workspace, config["version"])
     if folder is None:
         return None, problems
     try:
@@ -222,7 +222,7 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
     elif config is not None and pins_commit(config) and release_pin(config.get("version"), None)[0]:
-        texts, found = pinned_blocks(workspace, config)
+        texts, found = pinned_blocks(workspace, config, root.name)
         problems += found
         at = f"kit commit {short(config['commit'])}"
     elif config is not None:
@@ -296,7 +296,7 @@ def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]
         problems = pin_problems(Releases(), config)
         if problems:
             return problems
-        folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+        folder, problems = placed_folder(workspace, config["version"])
         if folder is None:
             return problems
         if not runs_installer(folder):
@@ -332,7 +332,7 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
         found = pin_problems(Releases(), {"version": version, "commit": commit})
         if found:
             return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
-    folder, found = placed_folder(workspace, version, "at the workspace root")
+    folder, found = placed_folder(workspace, version)
     return problems + found, folder
 
 
@@ -822,7 +822,6 @@ def workspace_doctor(
             ]
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
-    released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
     sessions = {}
     app_problems, app_notices, app = app_lines(workspace)
     access, organizations = access_checks(workspace, app, sessions, {})
@@ -860,10 +859,9 @@ def workspace_doctor(
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
             except launcher.Failure as error:
                 problems.append(f"{rel}: {error}")
-            pinned = launcher.read_pin(primary)[0]
-            if released and pinned and pinned != workspace.version:
-                pins = f"{rel}: pins {pinned}, and the workspace {workspace.version}"
-                notices.append((style.NOTE, pins))
+            note = pin_note(workspace, repo)
+            if note:
+                notices.append((style.NOTE, f"{rel}: {note[1]}"))
         if managed:
             problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
         problems += moved_worktrees(workspace, repo, rel)

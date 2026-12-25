@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +15,7 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
+from . import notes
 from . import sync
 from . import workspace
 from .check import AGENTS_IMPORT
@@ -67,16 +66,6 @@ class Releases(launcher.Releases):
         self.listed = self.tags("refs/tags/v*")
         return list(self.listed)
 
-    def notes(self, versions: list[str]) -> list[tuple[str, str | None]]:
-        scratch = Path(tempfile.mkdtemp(prefix="epicycle-notes."))
-        try:
-            git("init", "-q", "--bare", str(scratch))
-            refs = [f"refs/tags/{v}:refs/tags/{v}" for v in versions]
-            git("-C", str(scratch), "fetch", "-q", "--depth=1", "--no-tags", self.remote, *refs)
-            return tag_messages(scratch, versions)
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-
 
 def requested_version(version: str | None) -> str | None:
     return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
@@ -86,26 +75,6 @@ def newest_release(releases: Releases, listed: list[str]) -> str:
     if not listed:
         raise Failure(f"{releases.remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
     return max(listed, key=release_order)
-
-
-def tag_messages(repository: str | Path, versions: list[str]) -> list[tuple[str, str | None]]:
-    """[(version, message)] per tag; message is None for a lightweight tag."""
-    run = git(
-        "-C",
-        str(repository),
-        "for-each-ref",
-        "--format=%(refname:strip=2)%00%(objecttype)%00%(contents)%00%(contents:signature)%00",
-        *[f"refs/tags/{v}" for v in versions],
-    )
-    fields = run.stdout.decode(errors="replace").split("\0")
-    found = {}
-    for name, kind, contents, signature in zip(
-        fields[0::4], fields[1::4], fields[2::4], fields[3::4]
-    ):
-        found[name.strip()] = (
-            contents[: len(contents) - len(signature)].strip() if kind == "tag" else None
-        )
-    return [(v, found.get(v)) for v in versions]
 
 
 def pin_field_problems(config: dict[str, Any], pinned: bool) -> list[str]:
@@ -248,7 +217,7 @@ def install_checkout(
     if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0] or ""):
         raise Failure(
             f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
-            "run `epc update <version>`"
+            f"run `epc update <version>` in a task worktree of {place.repo}"
         )
     listed = releases.listed_releases() if newest else []
     version = requested or (
@@ -264,18 +233,21 @@ def install_checkout(
     commit = releases.listed.get(version) or releases.resolve(version)
     if from_pin and pinned[1] and pinned[1] != commit:
         raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
-    notes = None  # [(release, its notes)] since the pin, for update to the newest release
     if newest and update:
         if pinned == [version, commit]:
             print(f"epc: already on the newest release {version} ({short(commit)})")
             update = False  # go on as epc install at this pin
-        since, last = release_order(pinned[0]), release_order(version)
-        if since > last:
+        if release_order(pinned[0]) > release_order(version):
             raise Failure(
                 f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}"
             )
-        after = sorted((v for v in listed if since < release_order(v) <= last), key=release_order)
-        notes = releases.notes(after) if after else None
+    moves = any(held not in (None, new) for held, new in zip(pinned, (version, commit)))
+    if place.kind == "primary" and moves:
+        command = " ".join(filter(None, ["epc", "update" if update else "install", requested]))
+        raise Failure(
+            f"{root} is a primary checkout, which only fast-forwards; run `{command}` in a task "
+            f"worktree of {place.repo}"
+        )
 
     def read_again() -> tuple[str | None, dict[str, Any]]:
         """checkout_config now; refuses a pin that another command moved."""
@@ -286,9 +258,10 @@ def install_checkout(
             workspace.refuse_moved(str(root), pinned[0], held, version, command)
         return text, config
 
-    # The notes name the edits an update needs, so a refused update prints them too.
-    try:
-        folder = launcher.workspace_release(place.workspace, version, commit, releases)
+    folder = launcher.workspace_release(place.workspace, version, commit, releases)
+    # A handed-off epc leaves the notes to the one that called it.
+    reads = update and environment.INSTALLER.read() != "1"
+    with notes.shown(releases, pinned[0], version if reads else None):
         if environment.INSTALLER.read() != "1" and not runs_installer(folder):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
             read_again()
@@ -309,9 +282,6 @@ def install_checkout(
             folder = launcher.workspace_release(place.workspace, version, commit, releases)
             texts = kit_check.kit_blocks(folder)
             return lay_out(root, update, text, config, version, commit, texts, in_setup)
-    finally:
-        if notes and pinned[0]:
-            print_notes(pinned[0], notes)
 
 
 def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
@@ -433,12 +403,3 @@ def lay_out(
     if config.get("check") is None and not in_setup:
         kit_config.warn_no_check("epc", root.name, True)
     return 0
-
-
-def print_notes(pin: str, notes: list[tuple[str, str | None]]) -> None:
-    """notes is [(release, its notes)]."""
-    print(f"epc: release notes since {pin}; make the edits they name:")
-    for version, message in notes:
-        print(f"{version}:")
-        for line in (message or "(a lightweight tag: no notes)").splitlines():
-            print(f"  {line}" if line else "")

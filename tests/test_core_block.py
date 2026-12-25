@@ -22,6 +22,7 @@ from test_epicycle import git
 from test_epicycle import run
 from test_epicycle import serve
 from test_epicycle import served
+from test_epicycle import update_worktree
 from test_epicycle import without_blocks
 from test_epicycle import workspace
 
@@ -333,6 +334,7 @@ class CoreBlockTest(unittest.TestCase):
             f.write("\n<!-- epicycle:prose -->\n<!-- epicycle:prose -->\n")
         commit(path, "chore: take epicycle")
 
+        path = update_worktree(path)
         result = self.epc(path, "update", ok=False, env=env)
         self.assertIn("AGENTS.md: kit v0.2.0 has no block prose\n", result.stderr)
         self.assertEqual(

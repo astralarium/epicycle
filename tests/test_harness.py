@@ -23,6 +23,7 @@ from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_epicycle import update_worktree
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -389,6 +390,7 @@ class HarnessTest(unittest.TestCase):
         repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
         out = self.epc("update", cwd=ws).stdout
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
+        self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
         config = json.loads((ws / "epicycle.json").read_text())
         self.assertEqual((config["version"], config["commit"]), ("v0.10.0", COMMITS["v0.10.0"]))
         self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
@@ -852,7 +854,7 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace()
         folder = ws / ".epicycle" / "v0.10.0"
-        for where in (ws, ws / "main" / "app"):
+        for where in (ws, update_worktree(ws / "main" / "app")):
 
             def pin(where: Path = where) -> str:
                 return json.loads((where / "epicycle.json").read_text())["version"]
@@ -874,7 +876,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_update_refuses_where_another_command_moved_the_pin_meanwhile(self) -> None:
         ws = self.workspace()
-        for where in (ws, ws / "main" / "app"):
+        for where in (ws, update_worktree(ws / "main" / "app")):
             path = where / "epicycle.json"
             moved = dict(json.loads(path.read_text()), version="v0.11.0", commit="1" * 40)
             with self.subTest(where=where.name):
@@ -888,6 +890,7 @@ class HarnessTest(unittest.TestCase):
                 )
                 self.assertEqual(refused.returncode, 1, refused.stdout)
                 self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
+                self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
                 self.assertEqual(json.loads(path.read_text()), moved)
             path.write_text(json.dumps(dict(moved, version="v0.9.0", commit=COMMITS["v0.9.0"])))
 
@@ -924,7 +927,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_install_in_a_checkout_pins_beside_a_change_made_while_it_waited(self) -> None:
         ws = self.workspace()
-        app = ws / "main" / "app"
+        app = update_worktree(ws / "main" / "app")
         path = app / "epicycle.json"
         changed = dict(json.loads(path.read_text()), check="make check")
         installed = overtaken(
@@ -963,7 +966,7 @@ class HarnessTest(unittest.TestCase):
         for where, *args in (
             (ws, "repo", "add", lib),
             (ws, "install", "v0.10.0"),
-            (ws / "main" / "app", "install", "v0.10.0"),
+            (update_worktree(ws / "main" / "app"), "install", "v0.10.0"),
             (ws, "sync"),
         ):
             before = (where / "epicycle.json").read_text()
