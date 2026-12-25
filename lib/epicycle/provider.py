@@ -2971,9 +2971,13 @@ class Session:
             return True
         return False
 
-    def ready(self, repo: str, number: int) -> bool:
-        """Whether the title lost the prefix."""
+    def ready(self, repo: str, number: int, sha: str | None) -> bool:
+        """Marks the PR ready, refusing a head other than sha.
+        Returns whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
+        head = data["head"]["sha"]
+        if head != sha:
+            raise HostError(f"the head of {repo}#{number} moved to {head[:12]}")
         if data.get("draft"):
             self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):

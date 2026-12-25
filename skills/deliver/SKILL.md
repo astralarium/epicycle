@@ -93,14 +93,14 @@ and run the tests it touches.
 3. **Review.** Brief a fresh reviewer, the range in shas.
    Record its output: `epc review record <task> --commit <sha> --md <output>`.
    `<sha>` is the end of the range in the brief.
-   If the task's Verified by is `check: <command>`, run the command instead of a review
-   and record it: `epc review record <task> --commit <sha> --check <file>`.
-   If it is `user`, also raise an item that says what to test.
+   If the task's Verified by is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
    Record a ruling for each defect and each suggestion you take:
    `epc review record <task> --round <n> --file <rulings>`.
+   Rule after the last commit of the fix.
 5. **Finish.** Run `epc task finish <task> -m <message>`.
-   After a review without findings, a further commit takes another round first.
+   A commit past the one the reviewer read takes a ruling that names the change,
+   `fixed`, `confirmed` or `documented`, or another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
 A fix brief lists a round's findings as a numbered list, its numbers the findings'.

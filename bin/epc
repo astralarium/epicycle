@@ -306,7 +306,6 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                     args.files,
                     args.branch,
                     args.round,
-                    check_file=args.check,
                     commits=args.commits,
                 )
             return review.view(args.item)
