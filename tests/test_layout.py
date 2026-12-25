@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
@@ -20,6 +22,7 @@ FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
+from epicycle import git as kit_git  # noqa: E402
 from epicycle import layout  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
@@ -668,6 +671,164 @@ class LayoutTest(unittest.TestCase):
                 write_workspace(
                     self.ws, dict(FIXTURE, repos={"app": FIXTURE["repos"]["app"], "lib": entry})
                 )
+
+
+class WriteWholeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-layout.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.path = self.dir / "file"
+
+    def mode(self) -> int:
+        return self.path.stat().st_mode & 0o777
+
+    def test_a_write_that_fails_leaves_the_former_file_whole_and_no_other_beside_it(self) -> None:
+        self.path.write_text("former\n")
+        failing = mock.Mock(side_effect=OSError)
+        read_only = mock.patch.object(os, "access", return_value=False)
+        for step, broken, text in (
+            ("a file the user may not write", read_only, "new\n"),
+            ("the text", contextlib.nullcontext(), "half\n\ud800"),
+            ("the mode", mock.patch.object(os, "chmod", failing), "new\n"),
+            ("the replacement", mock.patch.object(os, "replace", failing), "new\n"),
+        ):
+            with self.subTest(step):
+                with broken, self.assertRaises((OSError, UnicodeEncodeError, layout.LayoutError)):
+                    layout.write_whole(self.path, text)
+                self.assertEqual(self.path.read_text(), "former\n")
+                self.assertEqual(os.listdir(self.dir), ["file"])
+
+    def test_a_file_keeps_its_mode_or_takes_the_one_given_and_a_new_file_the_umasks(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o027))
+        layout.write_whole(self.path, "new\n")
+        self.assertEqual(self.mode(), 0o640)
+        self.path.chmod(0o755)
+        layout.write_whole(self.path, "second\n")
+        self.assertEqual((self.mode(), self.path.read_text()), (0o755, "second\n"))
+        layout.write_whole(self.path, "third\n", 0o600)
+        self.assertEqual(self.mode(), 0o600)
+
+    def test_a_link_stays_and_its_target_holds_the_text(self) -> None:
+        (self.dir / "folder").mkdir()
+        target = self.dir / "folder" / "target"
+        self.path.symlink_to("folder/target")
+        for text in ("new\n", "second\n"):
+            layout.write_whole(self.path, text)
+            self.assertEqual(os.readlink(self.path), "folder/target")
+            self.assertEqual(target.read_text(), text)
+
+
+class GitLockTest(unittest.TestCase):
+    """git.git beside another process that holds one of git's locks."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-layout.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        git("init", "-q", "-b", "main", cwd=self.dir)
+        self.commit("start")
+        # A language git translates its messages to, where the machine holds it.
+        env = mock.patch.dict(os.environ, dict(ENV, LC_ALL="de_DE.UTF-8"), clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def commit(self, text: str) -> None:
+        (self.dir / "yarn.lock").write_text(f"{text}\n")
+        git("add", "-A", cwd=self.dir)
+        git("commit", "-q", "-m", text, cwd=self.dir)
+
+    def test_a_command_waits_for_a_lock_another_process_holds_and_fails_with_gits_message_where_it_stays(
+        self,
+    ) -> None:
+        for name, command in (
+            ("config", ("config", "core.name", "value")),
+            ("index", ("reset", "-q", "--hard")),
+            ("refs/heads/feat", ("update-ref", "refs/heads/feat", "HEAD")),
+        ):
+            held = self.dir / ".git" / f"{name}.lock"
+            with self.subTest(name):
+                held.touch()
+                with mock.patch("time.sleep") as sleep:
+                    with self.assertRaisesRegex(kit_git.Failure, f"lock.*{name}|{name}.*lock"):
+                        kit_git.git(*command, cwd=self.dir)
+                self.assertEqual(
+                    [call.args[0] for call in sleep.call_args_list], [*kit_git.LOCK_WAITS]
+                )
+                with mock.patch("time.sleep", side_effect=lambda _: held.unlink()) as sleep:
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_called_once()
+
+    def hook(self, name: str, lock: Path) -> None:
+        """A hook that fails with git's message for a held lock."""
+        path = self.dir / ".git" / "hooks" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\necho \"Unable to create '{lock}': File exists\" >&2\nexit 1\n")
+        path.chmod(0o755)
+
+    def test_a_failure_that_names_no_held_lock_runs_once(self) -> None:
+        git("switch", "-q", "-c", "other", cwd=self.dir)
+        self.commit("theirs")
+        git("switch", "-q", "main", cwd=self.dir)
+        self.commit("ours")
+        for command in (
+            ("merge", "-q", "other"),
+            ("fetch", "-q", str(self.dir / "gone.lock"), "main"),
+            ("update-ref", "refs/heads/main", "other", "other"),
+            ("branch", "main/sub"),
+        ):
+            with self.subTest(command[0]), mock.patch("time.sleep") as sleep:
+                with self.assertRaises(kit_git.Failure):
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_not_called()
+
+    def test_a_failing_hook_that_prints_a_lock_runs_once(self) -> None:
+        git("switch", "-q", "-c", "other", cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "theirs", cwd=self.dir)
+        git("switch", "-q", "main", cwd=self.dir)
+        remote = self.dir / "remote"
+        git("init", "-q", "--bare", str(remote), cwd=self.dir)
+        own = self.dir / ".git" / "index.lock"
+        for name, lock, command in (
+            ("pre-commit", own, ("commit", "-q", "--allow-empty", "-m", "ours")),
+            ("pre-push", own, ("push", "-q", str(remote), "main")),
+            ("pre-merge-commit", remote / "index.lock", ("merge", "-q", "--no-ff", "other")),
+        ):
+            self.hook(name, lock)
+            with self.subTest(name), mock.patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(kit_git.Failure, str(lock)):
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_not_called()
+
+    def test_a_fetch_runs_again_where_another_moved_its_ref(self) -> None:
+        tools = self.dir / "tools"
+        tools.mkdir()
+        stub = tools / "git"
+        moved = "error: cannot lock ref 'refs/remotes/origin/main': is at 1 but expected 2"
+        stub.write_text(
+            f"#!/bin/sh\n[ ! -e {tools}/moved ] || exit 0\n"
+            f': >{tools}/moved\necho "{moved}" >&2\nexit 1\n'
+        )
+        stub.chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        with mock.patch.dict(os.environ, PATH=path), mock.patch("time.sleep") as sleep:
+            kit_git.git("fetch", "-q", "origin", cwd=self.dir)
+        sleep.assert_called_once()
+
+    def test_a_later_run_refused_for_what_the_first_half_did_still_names_the_lock(self) -> None:
+        held = self.dir / ".git" / "HEAD.lock"
+        held.touch()
+        with mock.patch("time.sleep", side_effect=lambda _: held.unlink()):
+            with self.assertRaises(kit_git.Failure) as caught:
+                kit_git.git("switch", "-q", "-c", "feat", cwd=self.dir)
+        self.assertIn(str(held), str(caught.exception))
+        self.assertIn("'feat' already exists", str(caught.exception))
+
+    def test_git_keeps_the_locale_but_for_the_language_of_its_messages(self) -> None:
+        self.assertEqual(
+            kit_git.english(
+                {"LC_ALL": "de_DE.UTF-8", "LC_CTYPE": "C", "LANG": "C", "PATH": "/bin"}
+            ),
+            {"LANG": "de_DE.UTF-8", "LC_MESSAGES": "C", "PATH": "/bin"},
+        )
 
 
 if __name__ == "__main__":

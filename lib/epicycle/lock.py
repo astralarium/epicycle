@@ -1,9 +1,11 @@
-"""The machine's check turn: one command at a time per user and machine."""
+"""The locks of one user and machine: the check turn, and those of the writers of one item."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
+import hashlib
 import os
 import re
 import shutil
@@ -19,6 +21,7 @@ from . import layout
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Generator
     from types import FrameType
     from typing import Union
 
@@ -28,6 +31,8 @@ MARKER = environment.TURN.name
 FOLDER = "lock"
 CHECK = "check"
 HOLDER = "holder"
+# The kinds alone locks, in the order one process takes them, so no two wait for each other.
+KINDS = ("workspace", "repo", "item")
 REFUSED = 75
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
@@ -35,8 +40,9 @@ WAITING_GONE = (
     "epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
     "{lister} {path}"
 )
-UNWRITABLE = "epc: cannot write {path}: {error}; allow writes to {folder}"
-UNLOCKABLE = "epc: cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
+WAITING_NAME = "epc: waiting for another command to finish with {name}"
+UNWRITABLE = "cannot write {path}: {error}; allow writes to {folder}"
+UNLOCKABLE = "cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
 PASSED = (signal.SIGTERM, signal.SIGHUP)
 ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 HOLDER_PID = re.compile(r"\bpid ([0-9]+)$")
@@ -46,8 +52,12 @@ INHERITED = 10
 FD_FOLDERS = ("/dev/fd", "/proc/self/fd")
 
 
+# kind -> the names this process holds, lowered.
+HELD: dict[str, set[str]] = {kind: set() for kind in KINDS}
+
+
 class Refusal(Exception):
-    """A request that cannot lock; the message is the one line printed on stderr."""
+    """A request that cannot lock."""
 
 
 def lock_paths() -> tuple[Path, Path, Path]:
@@ -59,7 +69,8 @@ def lock_paths() -> tuple[Path, Path, Path]:
 def open_files(folder: Path, paths: tuple[Path, ...], fds: list[int]) -> None:
     """Appends each path's descriptor to fds, so the caller closes them."""
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        lock_paths()[0].mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, exist_ok=True)
         for path in paths:
             fds.append(os.open(path, os.O_RDWR | os.O_CREAT, 0o666))
     except OSError as error:
@@ -79,6 +90,46 @@ def try_lock(fd: int, check: str | Path) -> bool | None:
         if error.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
             return False
         raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
+
+
+def wait_lock(fd: int, path: str | Path) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError as error:
+        raise Refusal(UNLOCKABLE.format(path=path, error=error.strerror or error))
+
+
+def holds_any() -> bool:
+    """Whether this process holds a lock of alone."""
+    return any(HELD.values())
+
+
+@contextlib.contextmanager
+def alone(kind: str, *names: str) -> Generator[None]:
+    """Keeps the machine's other commands off names of kind until the block ends:
+    a workspace's path, a repo's owner/repo, an item's owner/repo#<n>, in any case.
+    Waits without limit, naming what it waits for on stderr.
+    Names the process holds already pass at once, and stay held after the block.
+    A command names all it needs of a kind in one call, and takes the kinds in KINDS' order;
+    an AssertionError refuses another order."""
+    wanted = {name.lower(): name for name in names if name.lower() not in HELD[kind]}
+    assert not wanted or not any(HELD[later] for later in KINDS[KINDS.index(kind) :]), (
+        f"{kind} {', '.join(wanted.values())} asked for while holding {HELD}"
+    )
+    folder, fds = lock_paths()[0] / kind, []
+    paths = {name: folder / hashlib.sha256(name.encode()).hexdigest() for name in sorted(wanted)}
+    try:
+        open_files(folder, tuple(paths.values()), fds)
+        for fd, (name, path) in zip(fds, paths.items()):
+            if not try_lock(fd, path):
+                print(WAITING_NAME.format(name=wanted[name]), file=sys.stderr, flush=True)
+                wait_lock(fd, path)
+        HELD[kind] |= paths.keys()
+        yield
+    finally:
+        HELD[kind] -= paths.keys()
+        for fd in fds:
+            os.close(fd)
 
 
 def read_holder(fd: int) -> list[str]:
@@ -292,10 +343,7 @@ def wait(fd: int, check: str | Path, saved: dict[signal.Signals, Handler]) -> No
     """Waits with each ending signal at its default,
     since a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-    except OSError as error:
-        raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
+    wait_lock(fd, check)
 
 
 def take(command: list[str]) -> int:
@@ -355,7 +403,7 @@ def take(command: list[str]) -> int:
             pass
         return status
     except Refusal as refusal:
-        print(refusal, file=sys.stderr)
+        print(f"epc: {refusal}", file=sys.stderr)
         return REFUSED
     finally:
         for fd in fds:

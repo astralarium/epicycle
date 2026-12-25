@@ -51,6 +51,7 @@ from epicycle import config as kit_config  # noqa: E402
 from epicycle import environment  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import lock  # noqa: E402
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
@@ -180,12 +181,17 @@ def main() -> int:
 
 
 def refused_writes(label: str, status: int) -> int:
-    """status, or 1 with the refusal printed where a command exited 0 past a refused host write."""
+    """status, or 1 where a command exited 0 past a refused host write, printing the refusal,
+    or past an edit that overwrote another writer's or went unchecked."""
+    provider = sys.modules.get("epicycle.provider")
+    unsettled = provider is not None and bool(provider.UNSETTLED)
+    if unsettled:
+        provider.UNSETTLED.clear()
     agent = sys.modules.get("epicycle.agent")
     if status == 0 and agent is not None and agent.REFUSED:
         refuse(label, agent.REFUSED[0])
         return 1
-    return status
+    return status or int(unsettled)
 
 
 def dispatch(args: argparse.Namespace, label: str) -> int:
@@ -342,7 +348,13 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         from epicycle import install
 
         return install.install(Path.cwd(), args.version, update=args.command == "update")
-    except (Failure, WorkspaceRefusal, launcher.Failure, layout.LayoutError) as error:
+    except (
+        Failure,
+        WorkspaceRefusal,
+        launcher.Failure,
+        layout.LayoutError,
+        lock.Refusal,
+    ) as error:
         refuse(label, error)
         return 1
 

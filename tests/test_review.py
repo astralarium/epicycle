@@ -13,11 +13,13 @@ from pathlib import Path
 from typing import Any
 from typing import cast
 
+from test_tracking import ENV
 from test_tracking import LIB
 from test_tracking import REPO
 from test_tracking import ROOT
 from test_tracking import HostCase
 from test_tracking import git
+from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import review  # noqa: E402
@@ -353,6 +355,29 @@ class RecordLimitTest(unittest.TestCase):
 
 
 class ReviewRecordTest(ReviewCase):
+    def test_a_ruling_waits_for_a_round_being_recorded_and_both_stand(self) -> None:
+        self.feature_pull()
+        path = self.file("f", FINDINGS)
+        self.epc("review", "record", "12", "--md", path)
+        comment = self.comments(13)[0]
+        first = comment["body"]
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
+        self.epc("review", "record", "12", "--md", path)
+        second, comment["body"] = comment["body"], first
+        run = overtaken(
+            ("review", "record", "12", "--round", "1", "--file", self.file("r", "1. fixed\n")),
+            {**ENV, **self.host.env()},
+            self.ws,
+            "item",
+            f"{REPO}#13",
+            lambda: comment.update(body=second),
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        rounds = self.record(13, "feature")[1]["rounds"]
+        self.assertEqual(
+            [held["findings"][0].get("ruling") for held in rounds], ["fixed", None], rounds
+        )
+
     def test_a_workspace_naming_the_repo_otherwise_adds_a_round_to_the_task_record(
         self,
     ) -> None:
@@ -1510,6 +1535,27 @@ class TaskRecordTest(ReviewCase):
             run.stderr,
         )
 
+    def test_epc_review_record_whose_items_lock_cannot_be_written_fails_naming_it_and_writes_nothing(
+        self,
+    ) -> None:
+        cache = self.ws / "cache"
+        (cache / "lock").mkdir(parents=True)
+        (cache / "lock" / "item").touch()  # a file, which no user can open files in
+        path = self.file("task-1", FINDINGS)
+        run = self.epc(
+            "review",
+            "record",
+            "repo#12.1",
+            "--md",
+            path,
+            ok=False,
+            env={"EPICYCLE_CACHE": str(cache)},
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"epc review record: cannot write {cache / 'lock' / 'item'}", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(self.comments(12), [])
+
     def test_each_tasks_rounds_sit_in_its_own_comment_which_its_next_round_rewrites_alone(
         self,
     ) -> None:
@@ -1548,16 +1594,6 @@ class TaskRecordTest(ReviewCase):
         untouched, comment = self.comments(12)
         self.assertEqual(untouched, forged_comment)
         self.assertEqual(comment["user"]["login"], "alice")
-
-    def test_the_last_of_two_records_of_a_task_counts(self) -> None:
-        start = self.head("feat/x")
-        held = {"ranges": [{"repo": REPO, "from": start, "to": start}], "findings": []}
-        for count in (1, 2):
-            data = json.dumps({"review": "#12.2", "rounds": [held] * count})
-            self.host.comment(
-                REPO, 12, "alice", f"<!-- epc-review {data} -->\n", f"2026-01-0{count}T00:00:00Z"
-            )
-        self.assertIn("task review of repo#12.2, round 3 (", self.round("2").stdout)
 
 
 class TaskTakeRecordTest(ReviewCase):
@@ -2205,6 +2241,36 @@ class ReadyChecksTest(ReviewCase):
         else:
             self.epc("review", "record", f"repo#12.{k}", "--check", self.file(f"check-{k}", CHECK))
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+
+    def test_two_records_of_one_review_are_refused_naming_both_and_shown_both_by_the_views(
+        self,
+    ) -> None:
+        self.round()
+        self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("t", CLEAN))
+        named = {}
+        for number in (13, 12):
+            twin = self.comments(number)[0]["body"]
+            self.host.comment(REPO, number, "alice", twin, "2026-01-01T00:00:00Z")
+            named[number] = [str(comment["id"]) for comment in self.comments(number)]
+        self.checked()
+        ruling = ("--round", "1", "--file", self.file("r", "1. fixed\n"))
+        refused = {
+            "a feature's record": (13, self.epc("review", "record", "12", *ruling, ok=False)),
+            "a task's record": (12, self.epc("review", "record", "repo#12.2", *ruling, ok=False)),
+            "epc pr ready": (13, self.ready(ok=False)),
+        }
+        for name, (number, run) in refused.items():
+            with self.subTest(name):
+                self.assertEqual(run.returncode, 1, run.stdout)
+                for comment in named[number]:
+                    self.assertRegex(run.stderr, rf"comments [0-9, ]*\b{comment}\b")
+        for number, args in ((13, ("review", "view", "12")), (12, ("task", "view", "repo#12.2"))):
+            with self.subTest(args):
+                out = self.epc(*args).stdout
+                for comment in named[number]:
+                    self.assertIn(f"1 round recorded in comment {comment}\n", out)
+                self.assertEqual(out.count("round 1 ("), 2, out)
 
     def test_epc_pr_ready_refuses_a_commit_made_between_the_feature_review_and_its_record(
         self,

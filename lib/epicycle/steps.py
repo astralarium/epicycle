@@ -24,6 +24,7 @@ from .git import git
 from .git import has_commit
 from .git import is_ancestor
 from .git import steps_clean
+from .git import uncommitted_lines
 
 if TYPE_CHECKING:
     from collections.abc import Container
@@ -417,9 +418,7 @@ def takes_clean(feature: Feature, epics: list[Epic], due: bool = False) -> bool:
     no finish is under way, and it is at its start (no PR, no task branch),
     its draft PR is next to merge, or due, as takes_base judges."""
     root = feature.root
-    if git("branch", "--show-current", cwd=root) != feature.branch or git(
-        "status", "--porcelain", cwd=root
-    ):
+    if git("branch", "--show-current", cwd=root) != feature.branch or uncommitted_lines(root):
         return False
     if any(place.root and worktree.is_detached(place.root) for place in feature.tasks):
         return False

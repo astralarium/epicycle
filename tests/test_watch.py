@@ -349,8 +349,13 @@ class WatchTest(unittest.TestCase):
     ) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-50))
+
+        def ready() -> None:
+            self.host.edit(REPO, 3, draft=False)
+            self.host.event(REPO, 3, "ready_for_review")
+
         self.assertEqual(
-            self.changes(lambda: self.host.edit(REPO, 3, draft=False)),
+            self.changes(ready),
             [
                 "owner/repo#3 pr open: ready",
                 "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
@@ -473,7 +478,7 @@ class WatchTest(unittest.TestCase):
             [
                 "owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
                 ".github/workflows/ci.yml, .github/workflows/release.yml)",
-                f"since {at(8)}",
+                f"since {at(7.75)}",
             ],
         )
 
@@ -642,7 +647,7 @@ class WatchTest(unittest.TestCase):
             [
                 "owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
                 ".github/workflows/ci.yml)",
-                f"since {at(8)}",
+                f"since {at(7.75)}",
             ],
         )
 
@@ -741,7 +746,7 @@ class WatchTest(unittest.TestCase):
             [
                 "owner/repo#3 pr draft: draft",
                 "owner/repo#3 pr draft: assignees alice",
-                f"since {at(1)}",
+                f"since {at(0.75)}",
             ],
         )
         self.assertWaits(since=lines[-1].removeprefix("since "))
@@ -810,7 +815,9 @@ class WatchTest(unittest.TestCase):
         self.host.comment(REPO, 3, "bob", "A question.", at(-30))
         status, lines, err = self.watch(since=at(-60), polls=0)
         self.assertEqual(status, 0, err)
-        self.assertEqual(lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {T0}"])
+        self.assertEqual(
+            lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {at(-0.25)}"]
+        )
 
     def test_epc_watch_since_stays_waiting_on_an_item_that_only_a_body_edit_or_a_community_comment_stamped_in_that_window(
         self,
@@ -826,11 +833,108 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(
             lambda: None, lambda: self.host.comment(REPO, 3, "bob", "One.", self.host.now)
         )
-        self.assertEqual(lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {at(2)}"])
+        self.assertEqual(
+            lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {at(1.75)}"]
+        )
         self.host.comment(REPO, 3, "bob", "Two.", at(2.5))
         self.host.now = at(3)
-        status, lines, err = self.watch(since=at(2), polls=0)
-        self.assertEqual(lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {at(3)}"])
+        status, lines, err = self.watch(since=at(1.75), polls=0)
+        self.assertEqual(
+            lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {at(2.75)}"]
+        )
+
+    def test_epc_watch_reports_once_a_comment_the_host_lists_10_seconds_after_its_date(
+        self,
+    ) -> None:
+        for number in (3, 4):
+            self.host.pull(REPO, number, "alice", draft=True, created=at(-60))
+        late = "owner/repo#3 pr draft: comment by bob (core)"
+
+        def comment(time: str) -> Callable[[], None]:
+            return lambda: self.host.comment(REPO, 3, "bob", "Late.", time)
+
+        # Dated 10 seconds before the first poll, listed after it.
+        status, lines, err = self.watch(lambda: None, comment(at(50 / 60)))
+        self.assertEqual(lines, [late, f"since {at(1.75)}"], err)
+        self.assertWaits(since=at(1.75))
+
+        self.host.now = at(10)
+        status, lines, err = self.watch(
+            lambda: self.host.comment(REPO, 4, "bob", "One.", self.host.now)
+        )
+        self.assertEqual(
+            lines, ["owner/repo#4 pr draft: comment by bob (core)", f"since {at(10.75)}"], err
+        )
+        comment(at(10 + 50 / 60))()
+        self.host.now = at(11)
+        self.assertEqual(self.changes(since=at(10.75)), [late])
+
+    def test_epc_watch_reports_once_across_two_watches_a_verdict_and_failed_prs_turned_ready_in_its_last_15_seconds(
+        self,
+    ) -> None:
+        drafts = {3: False, 4: True, 5: True, 6: True, 7: False, 8: True, 9: True}
+        for number, draft in drafts.items():
+            self.host.pull(REPO, number, "alice", draft=draft, created=at(-60))
+        for number in (3, 7, 9):
+            self.host.check_run(REPO, f"{number:040x}", "build", status="in_progress")
+        for number in (4, 6, 8):
+            self.host.check_run(REPO, f"{number:040x}", "build", conclusion="failure", time=at(-50))
+        dated = at(50 / 60)
+
+        def change() -> None:
+            self.host.check_run(REPO, f"{3:040x}", "build", time=dated)
+            for number in (4, 6):
+                self.host.edit(REPO, number, dated, draft=False)
+                self.host.event(REPO, number, "ready_for_review", dated)
+            self.host.comment(REPO, 5, "bob", "One.", self.host.now)
+            # PR 7's build passes and PR 8 turns ready before the 15 seconds in which
+            # each changes again.
+            self.host.check_run(REPO, f"{7:040x}", "build", time=self.host.now)
+            self.host.edit(REPO, 8, draft=False)
+            self.host.event(REPO, 8, "ready_for_review")
+            for number in (7, 8):
+                self.host.comment(REPO, number, "bob", "Two.", dated)
+            # PR 9's build fails before those 15 seconds, and it turns ready within them.
+            self.host.check_run(
+                REPO, f"{9:040x}", "build", conclusion="failure", time=self.host.now
+            )
+            self.host.edit(REPO, 9, dated, draft=False)
+            self.host.event(REPO, 9, "ready_for_review", dated)
+
+        failed = "checks failed (build failure); run `epc pr draft"
+        passed = "checks passed (build success)"
+        status, lines, err = self.watch(change)
+        assert lines is not None
+        self.assertCountEqual(
+            lines,
+            [
+                "owner/repo#5 pr draft: comment by bob (core)",
+                f"owner/repo#7 pr open: {passed}",
+                "owner/repo#8 pr open: ready",
+                f"owner/repo#8 pr open: {failed} 8`",
+                f"since {at(0.75)}",
+            ],
+            err,
+        )
+        # PR 6 changes again within the 15 seconds before the next watch's first poll.
+        found = self.changes(
+            lambda: self.host.edit(REPO, 6, at(1 + 50 / 60), body="Edited."), since=at(0.75)
+        )
+        self.assertCountEqual(
+            found,
+            [
+                f"owner/repo#3 pr open: {passed}",
+                "owner/repo#4 pr open: ready",
+                f"owner/repo#4 pr open: {failed} 4`",
+                "owner/repo#6 pr open: ready",
+                f"owner/repo#6 pr open: {failed} 6`",
+                "owner/repo#7 pr open: comment by bob (core)",
+                "owner/repo#8 pr open: comment by bob (core)",
+                "owner/repo#9 pr open: ready",
+                f"owner/repo#9 pr open: {failed} 9`",
+            ],
+        )
+        self.assertWaits(since=at(1.75))
 
     def test_epc_watch_since_reports_a_box_under_needs_attention_checked_between_two_watches(
         self,
@@ -841,12 +945,12 @@ class WatchTest(unittest.TestCase):
             lambda: self.host.comment(REPO, 3, "bob", "One.", self.host.now)
         )
         assert lines is not None
-        self.assertEqual(lines[-1], f"since {at(1)}")
+        self.assertEqual(lines[-1], f"since {at(0.75)}")
         self.host.edit(REPO, 3, at(1.5), body=body.replace("[ ]", "[x]"))
         self.host.now = at(2)
-        status, lines, err = self.watch(since=at(1), polls=0)
+        status, lines, err = self.watch(since=at(0.75), polls=0)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(2)}"]
+            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1.75)}"]
         )
 
     def test_epc_watch_reports_a_box_the_user_checked_that_its_since_predates(self) -> None:
@@ -855,7 +959,9 @@ class WatchTest(unittest.TestCase):
         self.host.edit(REPO, 3, at(-1), body=asked)
         self.host.edit(REPO, 3, at(-0.5), body=asked.replace("[ ]", "[x]"), editor="alice")
         status, lines, err = self.watch(since=at(-2), polls=0)
-        self.assertEqual(lines, ["owner/repo#3 pr draft: checked Pick a name", f"since {T0}"])
+        self.assertEqual(
+            lines, ["owner/repo#3 pr draft: checked Pick a name", f"since {at(-0.25)}"]
+        )
 
     def test_epc_watch_reports_a_box_the_user_checked_that_was_added_during_the_watch(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
@@ -896,8 +1002,8 @@ class WatchTest(unittest.TestCase):
             self.host.after_read(f"/repos/{REPO}/issues", draft_after_the_list)
 
         status, lines, err = self.watch(task_line)
-        self.assertEqual(lines, ["owner/repo#3 pr draft: draft", f"since {at(2)}"])
-        self.assertWaits(since=at(2))
+        self.assertEqual(lines, ["owner/repo#3 pr draft: draft", f"since {at(1.75)}"])
+        self.assertWaits(since=at(1.75))
 
     def test_epc_watch_since_reports_once_checks_that_finish_between_its_list_and_its_read_of_them(
         self,
@@ -910,9 +1016,9 @@ class WatchTest(unittest.TestCase):
         )
         status, lines, err = self.watch(prs=[f"{REPO}#3"], since=at(-60))
         self.assertEqual(
-            lines, ["owner/repo#3 pr open: checks passed (build success)", f"since {at(1)}"]
+            lines, ["owner/repo#3 pr open: checks passed (build success)", f"since {at(0.75)}"]
         )
-        self.assertWaits(prs=[f"{REPO}#3"], since=at(1))
+        self.assertWaits(prs=[f"{REPO}#3"], since=at(0.75))
 
     def test_epc_watch_names_a_team_author_and_its_trust_level_on_a_state_change_it_reports(
         self,
@@ -999,9 +1105,11 @@ class WatchTest(unittest.TestCase):
         self.host.issue(REPO, 1, "alice", created=at(-60))
         self.host.comment(REPO, 1, "bob", "A question.", at(-30))
         status, lines, err = self.watch(since=at(-45), polls=0)
-        self.assertEqual(lines, ["owner/repo#1 issue open: comment by bob (core)", f"since {T0}"])
+        self.assertEqual(
+            lines, ["owner/repo#1 issue open: comment by bob (core)", f"since {at(-0.25)}"]
+        )
         self.assertIn("epc watch: skipped owner/gone: 404", err)
-        self.assertWaits(since=T0)
+        self.assertWaits(since=at(-0.25))
 
     def test_epc_watch_exits_1_in_one_line_where_the_host_refuses_its_token_at_the_start(
         self,
@@ -1210,8 +1318,8 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(
             lambda: self.host.after_read(f"/repos/{REPO}/issues", close_between_the_lists)
         )
-        self.assertEqual(lines, ["owner/lib#2 issue closed: closed", f"since {at(2)}"])
-        self.assertWaits(since=at(2))
+        self.assertEqual(lines, ["owner/lib#2 issue closed: closed", f"since {at(1.75)}"])
+        self.assertWaits(since=at(1.75))
 
     def between_the_reads(self, change: Callable[[], object]) -> list[str]:
         self.workspace(repo=REPO, lib=LIB)
@@ -1256,6 +1364,20 @@ class WatchTest(unittest.TestCase):
 
         self.assertEqual(self.between_the_reads(ready), ["owner/lib#2 pr open: ready"])
 
+    def test_epc_watch_reports_a_feature_of_a_later_repo_given_another_owner_between_the_first_repos_read_and_its_own(
+        self,
+    ) -> None:
+        self.host.issue(
+            LIB, 2, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60)
+        )
+        with self.app():
+            self.assertEqual(
+                self.between_the_reads(
+                    lambda: self.host.edit(LIB, 2, at(0.05), body=owned(OTHER_BOT))
+                ),
+                [f"owner/lib#2 issue open: owner {OTHER_BOT}"],
+            )
+
     def test_epc_watch_waits_through_an_assignment_made_in_the_second_of_its_first_read(
         self,
     ) -> None:
@@ -1289,8 +1411,10 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(
             lambda: self.host.after_read(f"/repos/{REPO}/issues", open_between_the_lists)
         )
-        self.assertEqual(lines, ["owner/lib#7 issue open: opened by bob (core)", f"since {at(2)}"])
-        self.assertWaits(since=at(2))
+        self.assertEqual(
+            lines, ["owner/lib#7 issue open: opened by bob (core)", f"since {at(1.75)}"]
+        )
+        self.assertWaits(since=at(1.75))
 
     def test_epc_watch_since_reports_once_across_two_watches_an_item_of_another_repo_opened_between_its_lists(
         self,
@@ -1307,8 +1431,10 @@ class WatchTest(unittest.TestCase):
             lambda: self.host.after_read(f"/repos/{REPO}/issues", open_between_the_lists),
         )
         status, lines, err = self.watch(since=at(-60))
-        self.assertEqual(lines, ["owner/lib#7 issue open: opened by bob (core)", f"since {at(1)}"])
-        self.assertWaits(since=at(1))
+        self.assertEqual(
+            lines, ["owner/lib#7 issue open: opened by bob (core)", f"since {at(0.75)}"]
+        )
+        self.assertWaits(since=at(0.75))
 
     def test_epc_watch_since_pages_a_bodys_edits_back_to_that_time(self) -> None:
         body = "Old.\n\n## Needs attention\n\n- [ ] Try the login page\n"
@@ -1319,7 +1445,7 @@ class WatchTest(unittest.TestCase):
         self.host.edits_page, self.host.now = 1, at(2)
         status, lines, err = self.watch(since=at(1), polls=0)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(2)}"]
+            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1.75)}"]
         )
         self.assertEqual(self.host.graphql_queries, 3)
 
@@ -1330,7 +1456,7 @@ class WatchTest(unittest.TestCase):
         self.host.rate_limited = 1
         status, lines, err = self.watch(since=at(-1), polls=1)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1)}"]
+            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(0.75)}"]
         )
         self.assertEqual(err.count("epc watch: retrying after"), 1)
         self.assertIn("rate limit reached until", err)

@@ -112,7 +112,13 @@ holding `epc install`'s files and the repo's check; the deliver skill takes the 
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
-the launcher's kit releases, the check lock in `lock/` and the agents' tokens in `agent/`.
+the launcher's kit releases, the locks in `lock/` and the agents' tokens in `agent/`.
+`lock/check` and `lock/holder` are the check turn's.
+An empty file in `lock/workspace/`, `lock/repo/` or `lock/item/`,
+named by the SHA-256 of the lowered name,
+is the lock of the commands that write that workspace, repo, issue or PR
+(`alone` in `lib/epicycle/lock.py`).
+These files stay: a deleted one would let two commands in.
 
 An adopted repo holds the items below.
 `epc install` writes a missing `core` block and `CLAUDE.md`,
@@ -148,6 +154,11 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   It records its passes, and where `check.pr` and `check.feature` are one command,
   so do `epc task finish`, for a commit holding the files it checked,
   and `epc worktree merge --continue`.
+
+A pass of `check.feature` or `check.pr` counts for files that stood still:
+`epc task finish`, `epc worktree merge --continue` and `epc worktree check` fail
+where `HEAD`, the index or a file changed during the check.
+So the check leaves no uncommitted file: have git ignore what the check writes.
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.

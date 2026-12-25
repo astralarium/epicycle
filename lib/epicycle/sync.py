@@ -18,6 +18,7 @@ from . import hooks
 from . import items
 from . import launcher
 from . import layout
+from . import lock
 from . import provider
 from . import tracking
 from . import workspace
@@ -33,6 +34,7 @@ from .git import is_ancestor
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
+from .git import uncommitted_lines
 
 ORIGIN_TIMEOUT = 60
 
@@ -76,18 +78,28 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
 
 
 def delete_unused_versions(ws: layout.Workspace) -> list[str]:
-    """Deletes none while a checkout's config fails to read."""
-    unused, unread = unused_versions(ws)
-    if unread:
-        return [f"kept every version folder: {'; '.join(unread)}"]
+    """Deletes none while a checkout's config fails to read or the workspace takes no lock.
+    Reads the pins again, which another command may have moved since ws was read."""
     failed = []
-    for folder in unused:
-        try:
-            shutil.rmtree(folder)
-        except OSError as error:
-            failed.append(f"cannot delete the version folder {folder}: {error}")
-            continue
-        print(f"epc: deleted {folder}, a version folder no checkout and not the workspace pins")
+    unused, unread = unused_versions(ws)
+    if not unused and not unread:
+        return []
+    try:
+        with harness.alone(ws.root):
+            unused, unread = unused_versions(layout.read_workspace(ws.root))
+            if unread:
+                return [f"kept every version folder: {'; '.join(unread)}"]
+            for folder in unused:
+                try:
+                    shutil.rmtree(folder)
+                except OSError as error:
+                    failed.append(f"cannot delete the version folder {folder}: {error}")
+                    continue
+                print(
+                    f"epc: deleted {folder}, a version folder no checkout and not the workspace pins"
+                )
+    except lock.Refusal as refusal:
+        failed.append(f"kept every version folder: {refusal}")
     return failed
 
 
@@ -563,8 +575,8 @@ def write_harness(ws: layout.Workspace) -> list[str]:
         print(f"epc: kept the harness: {error}")
         return []
     try:
-        harness.write(ws)
-    except config.ConfigError as error:
+        harness.write(ws.root)
+    except (config.ConfigError, layout.LayoutError) as error:
         return [f"the harness: {error}"]
     return []
 
@@ -739,7 +751,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
                 continue
             try:
                 ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
-                changed = git("status", "--porcelain", cwd=place)
+                changed = uncommitted_lines(place)
             except Failure as error:
                 failed.append(f"{task} in {place} went unread: {worktree.one_line(error)}")
                 continue

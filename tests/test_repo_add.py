@@ -29,6 +29,7 @@ from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -304,6 +305,68 @@ class RepoAddTest(RepoAddCase):
         self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
+    def test_epc_repo_add_waits_for_the_workspaces_holder_and_lists_its_repo_beside_the_holders(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+
+        def holder() -> None:
+            data = self.config()
+            data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
+            (ws / "epicycle.json").write_text(json.dumps(data))
+
+        added = overtaken(("repo", "add", str(lib)), self.env, ws, "workspace", str(ws), holder)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertEqual(list(self.config()["repos"]), ["app", "web", "lib"])
+        agents = (ws / "AGENTS.md").read_text().splitlines()
+        for repo in ("app", "web", "lib"):
+            self.assertIn(f"@main/{repo}/AGENTS.md", agents)
+
+    def test_epc_repo_add_of_an_origin_listed_while_it_waited_writes_nothing_and_removes_its_clone(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+        path = ws / "epicycle.json"
+        held = self.config()
+        held["repos"]["other"] = {"remotes": {"origin": str(lib)}}
+        refused = overtaken(
+            ("repo", "add", str(lib)),
+            self.env,
+            ws,
+            "workspace",
+            str(ws),
+            lambda: path.write_text(json.dumps(held)),
+        )
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(str(lib), refused.stderr)
+        self.assertEqual(self.config(), held)
+        self.assertEqual(os.listdir(ws / "main"), ["app"])
+
+    def test_epc_clone_and_epc_init_refuse_naming_epc_repo_add_where_another_command_made_the_workspace(
+        self,
+    ) -> None:
+        app = os.path.relpath(self.remote("app"), self.outside)
+        theirs = {"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]}
+        for name, *args in (("one", "init", "one"), ("two", "clone", app, "--dir", "two")):
+            ws = self.outside / name
+            with self.subTest(args[0]):
+                refused = overtaken(
+                    args,
+                    self.env,
+                    self.outside,
+                    "workspace",
+                    str(ws),
+                    lambda ws=ws: (ws / "epicycle.json").write_text(json.dumps(theirs)),
+                )
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn("`epc repo add ", refused.stderr)
+                self.assertEqual(json.loads((ws / "epicycle.json").read_text()), theirs)
+        self.assertIn(str(ws / "main"), refused.stderr)
+        self.assertIn(f"`epc repo add app={self.outside}/{app}` in {ws}", refused.stderr)
+        self.assertTrue((ws / "main" / "app" / ".git").is_dir())
+
 
 class ForkTest(RepoAddCase):
     def setUp(self) -> None:
@@ -548,6 +611,44 @@ class ForkTest(RepoAddCase):
         before = self.contents()
         self.add()
         self.assertEqual(self.contents(), before)
+
+    def test_epc_repo_add_fork_of_a_listed_repo_whose_change_is_refused_leaves_its_checkout_as_it_was(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        primary, path = self.ws / "main" / "lib", self.ws / "epicycle.json"
+        before = git("config", "--local", "--list", cwd=primary)
+        held = self.config()
+        held["repos"]["other"] = {"remotes": {"origin": self.read("alice/lib")}}
+        blocked = self.dir / "cache-file"
+        blocked.write_text("")
+        with self.subTest("an origin listed meanwhile"):
+            refused = overtaken(
+                ("repo", "add", "--fork", UPSTREAM),
+                self.env,
+                self.ws,
+                "workspace",
+                str(self.ws),
+                lambda: path.write_text(json.dumps(held)),
+            )
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            self.assertEqual(self.config(), held)
+            self.assertEqual(git("config", "--local", "--list", cwd=primary), before)
+        del held["repos"]["other"]
+        path.write_text(json.dumps(held))
+        with self.subTest("a cache that takes no lock"):
+            self.env["EPICYCLE_CACHE"] = str(blocked)
+            self.refused("--fork", UPSTREAM, cwd=self.ws)
+            self.assertEqual(self.config(), held)
+            self.assertEqual(git("config", "--local", "--list", cwd=primary), before)
+        self.env["EPICYCLE_CACHE"] = str(self.dir / "cache")
+        path.chmod(0o444)
+        if os.access(path, os.W_OK):  # root writes any file
+            return
+        with self.subTest("a read-only config"):
+            self.refused("--fork", UPSTREAM, cwd=self.ws)
+            self.assertEqual(git("config", "--local", "--list", cwd=primary), before)
 
     def test_epc_repo_add_fork_of_an_upstream_and_its_fork_listed_as_two_repos_names_combining_them(
         self,

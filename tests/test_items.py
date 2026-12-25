@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shlex
@@ -12,6 +15,7 @@ import time
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -30,6 +34,7 @@ from test_review import ReviewCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import commit_message  # noqa: E402
@@ -41,6 +46,9 @@ from epicycle import review  # noqa: E402
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
+# The host's own failures of a GraphQL query: a server error, and errors without a type.
+UNAVAILABLE: Reply = (502, {"message": "Bad Gateway"})
+UNTYPED: Reply = (200, {"data": None, "errors": [{"message": "Something went wrong"}]})
 PUSH_REFUSAL = "Must have push access to view repository collaborators."
 
 
@@ -1268,7 +1276,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(len(self.patches()), 1)
         self.assertNotIn("unchecked", run.stdout)
 
-    def test_a_body_edit_warns_that_another_writers_change_may_be_lost_where_a_newer_edit_follows_its_own_over_another_writers_write(
+    def test_a_body_edit_fails_naming_the_item_and_no_rerun_where_a_newer_edit_follows_its_own_over_another_writers_write(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -1280,16 +1288,14 @@ class BodyCheckTest(WriteCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = followed
-        run = self.ask()
+        run = self.ask(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertEqual(
             self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name\n\nPeer two."
         )
         self.assertEqual(len(self.patches()), 1)
-        self.assertIn(
-            f"epc: {REPO}#7: another writer's change may be lost: it fell between this edit's read and its write, "
-            f"and a newer edit follows; check {REPO}#7\n",
-            run.stdout,
-        )
+        self.assertIn(f"{REPO}#7", run.stderr)
+        self.assertNotIn("run `", run.stderr)
 
     def test_a_body_edit_repairs_another_writers_write_below_a_second_writers_write_of_its_own_body_keeping_both_changes(
         self,
@@ -1326,7 +1332,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(len(self.patches()), 1)
 
-    def test_a_body_edit_whose_own_edit_the_historys_first_page_lacks_keeps_its_write_warns_in_one_line_and_writes_nothing_more(
+    def test_a_body_edit_whose_own_edit_the_historys_first_page_lacks_reads_it_twice_and_fails_writing_nothing_more(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -1336,27 +1342,133 @@ class BodyCheckTest(WriteCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = unrecorded
-        run = self.ask()
+        status, err = self.ask_here()
+        self.assertEqual(status, 1, err)
         self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(len(self.patches()), 1)
-        self.assertIn(
-            f"epc: {REPO}#7: its body's write stands unchecked: the edit history's first page lacks the write\n",
-            run.stdout,
+        self.assertEqual(self.host.graphql_queries, 2)
+        self.assertIn(f"edit history of {REPO}#7", err)
+
+    def test_a_history_listing_the_write_late_is_read_again_and_both_changes_stand(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.failing_history(1, late=True)
+        status, err = self.ask_here()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.body(ISSUE), f"Text.\n\nPeer one.\n\n{NEEDS}- [ ] **name.** Choose the name"
         )
 
-    def test_a_body_edit_whose_history_read_fails_keeps_its_write_and_warns_in_one_line(
+    def failing_history(self, count: int, reply: Reply = UNAVAILABLE, late: bool = False) -> None:
+        """Answers the next count history queries reply, another writer's line going in first;
+        where late, the history without its newest edit."""
+        self.other_writes(ISSUE, lambda held: held + "\n\nPeer one.")
+        answer = self.host.server.posts["/graphql"]
+        left = [count]
+
+        def failing(data: Json) -> Reply:
+            if not left[0]:
+                return answer(data)
+            left[0] -= 1
+            if not late:
+                return reply
+            status, held = answer(data)
+            found: Any = held
+            item = found["data"]["repository"]["issueOrPullRequest"]
+            del item["userContentEdits"]["nodes"][0]
+            return status, held
+
+        self.host.server.posts["/graphql"] = failing
+
+    def ask_here(self) -> tuple[int, str]:
+        """(bin/epc's exit status, its stderr) of ask, in this process with its wait mocked."""
+        loader = SourceFileLoader("epc_bin", str(ROOT / "bin" / "epc"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        epc = importlib.util.module_from_spec(spec)
+        loader.exec_module(epc)
+        env = {
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+        }
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
+        argv = ["epc", "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
+        err, held = io.StringIO(), os.getcwd()
+        os.chdir(self.scratch)
+        try:
+            with (
+                mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(provider.time, "sleep"),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                return epc.main(), err.getvalue()
+        finally:
+            os.chdir(held)
+
+    def test_a_history_read_that_fails_once_is_repeated_and_both_changes_stand(self) -> None:
+        for number, reply in enumerate((UNAVAILABLE, UNTYPED)):
+            with self.subTest(reply=reply):
+                self.host.issue(REPO, 7, "alice", body="Text.")
+                self.host.edits.clear()
+                self.failing_history(1, reply)
+                status, err = self.ask_here()
+                self.assertEqual(status, 0, err)
+                self.assertEqual(
+                    self.body(ISSUE),
+                    f"Text.\n\nPeer one.\n\n{NEEDS}- [ ] **name.** Choose the name",
+                )
+
+    def test_a_history_read_that_fails_twice_fails_the_command_naming_the_edit_history(
         self,
     ) -> None:
+        for reply in (UNAVAILABLE, UNTYPED):
+            with self.subTest(reply=reply):
+                self.host.issue(REPO, 7, "alice", body="Text.")
+                self.host.edits.clear()
+                self.host.server.writes.clear()
+                self.failing_history(2, reply)
+                status, err = self.ask_here()
+                self.assertEqual(status, 1, err)
+                self.assertEqual(len(self.patches()), 1)
+                self.assertIn(f"edit history of {REPO}#7", err)
+                self.assertNotIn("Peer one.", err)
+
+    def test_a_host_refusing_the_history_read_keeps_the_write_and_warns_exiting_0(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.host.refuse("/graphql", 502)
+        self.host.refuse("/graphql", 403)
         run = self.ask()
-        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
-        self.assertEqual(len(self.patches()), 1)
-        warned = [line for line in run.stdout.splitlines() if "unchecked" in line]
-        self.assertEqual(len(warned), 1, run.stdout)
-        self.assertTrue(
-            warned[0].startswith(f"epc: {REPO}#7: its body's write stands unchecked: 502 "), warned
-        )
+        self.assertIn(f"epc: {REPO}#7: its body's write stands unchecked: 403 ", run.stdout)
+
+    def test_a_write_answered_by_a_server_error_is_sent_once(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.refuse(ISSUE, 502)
+        sent: list[Json] = []
+
+        def mutation(data: Json) -> Reply:
+            sent.append(data)
+            return UNTYPED
+
+        self.host.server.posts["/graphql"] = mutation
+        with (
+            mock.patch.dict(os.environ, self.host.env()),
+            mock.patch.object(provider.time, "sleep"),
+        ):
+            session = provider.Session(provider.GitHub(), "token")
+            with self.assertRaises(provider.HostError):
+                session.get(session.host.item_url(REPO, 7), "PATCH", {"body": "New."})
+            with self.assertRaises(provider.HostError):
+                session.graphql(REPO, session.host.ready_mutation("node", True))
+        self.assertEqual(self.patches(), ["New."])
+        self.assertEqual(len(sent), 1)
+
+    def test_a_read_answered_by_a_server_error_naming_a_wait_is_sent_once(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.deny(ISSUE, 503, headers={"Retry-After": "90"})
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.Session(provider.GitHub(), "token")
+            with self.assertRaises(provider.HostError):
+                session.get(session.host.item_url(REPO, 7))
+        self.assertEqual(self.host.server.requests, [ISSUE])
 
     def test_epc_pr_needs_with_an_app_refuses_a_feature_issue_whose_owner_line_names_another_bot_naming_take_and_writing_nothing(
         self,
@@ -2600,6 +2712,17 @@ class DraftTest(WriteCase):
         self.assertEqual(self.assignees(), [])
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertIn("owner/repo#8 returned to draft", run.stdout)
+
+    def test_epc_pr_draft_whose_body_edit_overwrote_a_change_returns_the_pr_and_fails_naming_it(
+        self,
+    ) -> None:
+        self.ready_pull()
+        overwritten(self.host, REPO, 8)
+        run = self.draft_run(ok=False)
+        self.assertIn(f"{REPO}#8", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
 
     def test_epc_pr_draft_puts_needs_attention_back_under_the_closes_and_epic_lines(self) -> None:
         head, rest = "- Closes #18\n- Epic: #33", "## Delivers\n\nX\n"

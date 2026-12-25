@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import functools
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -16,21 +18,27 @@ from dataclasses import replace
 from functools import partial
 
 from epicycle import environment
+from epicycle import lock
 from epicycle.body import normalised
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Generator
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
     from email.message import Message
     from pathlib import Path
     from typing import Any
+    from urllib.request import Request
 
     from epicycle import agent
 
 WRITES = 3
+# The references of the edits that overwrote another writer's or went unchecked;
+# bin/epc's exit status reads it.
+UNSETTLED: list[str] = []
 TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
@@ -285,6 +293,40 @@ class HostError(Exception):
     def __str__(self) -> str:
         message = super().__str__()
         return message if self.note in message else f"{message}: {self.note}"
+
+
+@contextlib.contextmanager
+def item_lock(reference: str) -> Generator[None]:
+    """lock.alone of the item; its lock.Refusal is a HostError,
+    so a command past its first write warns and names its rerun."""
+    try:
+        with lock.alone("item", reference):
+            yield
+    except lock.Refusal as error:
+        raise HostError(str(error)) from None
+
+
+def overwrote(reference: str) -> None:
+    """Prints that the edit of reference stands over another writer's change, and marks the run.
+    No error: the command's later steps still run, and a rerun could make the edit twice."""
+    print(
+        f"epc: {reference}: this command's edit stands, and overwrote another writer's; "
+        f"put that one back by hand from the edit history of {reference}",
+        file=sys.stderr,
+        flush=True,
+    )
+    UNSETTLED.append(reference)
+
+
+def unverified(reference: str, why: object) -> None:
+    """Prints that the edit of reference stands unchecked, and marks the run, as overwrote."""
+    print(
+        f"epc: {reference}: its body's write stands unchecked: {why}; "
+        f"check the edit history of {reference}",
+        file=sys.stderr,
+        flush=True,
+    )
+    UNSETTLED.append(reference)
 
 
 class GitHub:
@@ -1474,7 +1516,9 @@ class GitHub:
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(url, 429, detail, headers)
         message = errors[0].get("message", "GraphQL error")
-        return HostError(f"{url}: {message}", 200, detail)
+        # An error without a type is the host's own failure, which passes in time.
+        status = 200 if any(error.get("type") for error in errors) else 502
+        return HostError(f"{url}: {message}", status, detail)
 
     def token_fix(self) -> str:
         if environment.agent_session():
@@ -1828,10 +1872,7 @@ class Session:
                 data=None if data is None else json.dumps(data).encode(),
             )
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                    self.clock(response.headers)
-                    answer = None if response.status == 204 else json.load(response)
-                return answer, response.headers
+                return self.exchange(request, not self.host.request_writes(url, method, data))
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1866,12 +1907,42 @@ class Session:
             except (OSError, ValueError, http.client.HTTPException) as error:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
-    def graphql(self, repo: str, request: tuple[str, dict[str, Any]]) -> dict[str, Any]:
-        """Raises graphql_error's HostError for an answer holding errors."""
+    def exchange(
+        self, request: Request, again: bool
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
+        """(the decoded answer, its headers); where again, a request with no answer,
+        or a server error naming no wait, is sent once more, a second later."""
+        import http.client
+        import urllib.error
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                self.clock(response.headers)
+                answer = None if response.status == 204 else json.load(response)
+            return answer, response.headers
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                again = again and error.code >= 500 and waited(error.headers) is None
+            if not again:
+                raise
+            time.sleep(1)
+            return self.exchange(request, False)
+
+    def graphql(
+        self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True
+    ) -> dict[str, Any]:
+        """Raises graphql_error's HostError for an answer holding errors.
+        Where again, a query that failed by the host's own error is sent once more."""
         url, query = request
         data, headers = self.request(url, "POST", query, repo)
         if data.get("errors"):
-            raise self.host.graphql_error(url, data["errors"], headers)
+            error = self.host.graphql_error(url, data["errors"], headers)
+            reads = not self.host.request_writes(url, "POST", query)
+            if again and reads and error.status == 502 and waited(headers) is None:
+                time.sleep(1)
+                return self.graphql(repo, request, False)
+            raise error
         return data
 
     def clock(self, headers: Mapping[str, str] | Message[str, str]) -> None:
@@ -2784,12 +2855,21 @@ class Session:
     ) -> bool:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
-        another writer's body written in between takes edit and is written again,
-        at most WRITES writes in all, past which a warning names the item.
+        another writer's body written in between takes edit and is written again.
+        Where a newer edit follows, WRITES writes left another's change out,
+        or the history goes unchecked though the host refuses nothing,
+        the write stands and the run is marked.
+        A write with no answer or a server error, which may stand, raises that error,
+        and marks the run where another's change may be lost.
+        This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
+        with item_lock(f"{repo}#{number}"):
+            return self.edit_held(repo, number, edit, claim)
+
+    def edit_held(self, repo: str, number: int, edit: Callable[[str], str], claim: bool) -> bool:
         from epicycle import tracking
 
         url = self.host.item_url(repo, number)
@@ -2802,16 +2882,23 @@ class Session:
         if refusal:
             raise tracking.Owned(refusal)
         for count in range(1, WRITES + 1):
-            self.get(url, "PATCH", {"body": written})
+            try:
+                self.get(url, "PATCH", {"body": written})
+            except HostError as error:
+                answered = error.status is not None and error.status < 500
+                if not answered and self.changed(url, before):
+                    lost = self.other_body(repo, number, before, written, True) is not None
+                else:
+                    # A repair that went unwritten leaves the write below it.
+                    lost = count > 1
+                if lost:
+                    overwrote(item.reference)
+                raise
             other = self.other_body(repo, number, before, written)
             if other is None:
                 break
             if count == WRITES:
-                print(
-                    f"epc: {item.reference}: another writer's last change stands overwritten after {WRITES} writes; "
-                    f"check {item.reference}",
-                    flush=True,
-                )
+                overwrote(item.reference)
                 break
             try:
                 refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
@@ -2826,44 +2913,58 @@ class Session:
             before, written = written, repaired
         return True
 
+    def changed(self, url: str, before: str) -> bool:
+        """Whether the item's body differs from before, or goes unread."""
+        try:
+            return normalised(self.get(url)[0].get("body") or "") != normalised(before)
+        except HostError:
+            return True
+
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
                 f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
-                f"check {reference}",
+                f"put it back by hand from the edit history of {reference}",
+                file=sys.stderr,
                 flush=True,
             )
+            UNSETTLED.append(reference)
 
-    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
+    def other_body(
+        self, repo: str, number: int, before: str, written: str, failed: bool = False
+    ) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
-        None where the edit history holds none, or goes unread."""
+        None where the edit history holds none, goes unread, or holds a newer edit.
+        A history lacking the write is read once more, a second later.
+        A newer edit marks the run, and so does a write left unchecked
+        where the host refuses nothing or the write failed."""
         reference = f"{repo}#{number}"
         try:
-            edits = self.host.history_page(
-                self.graphql(repo, self.host.body_history(repo, number))
-            )[1]
+            for wait in (0, 1):
+                time.sleep(wait)
+                edits = self.host.history_page(
+                    self.graphql(repo, self.host.body_history(repo, number))
+                )[1]
+                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                if True in held:
+                    break
         except HostError as error:
-            print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            if not failed and (error.status == 200 or self.host.refused(error)):
+                print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            else:
+                unverified(reference, error)
             return None
-        held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
-            print(
-                f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks the write",
-                flush=True,
-            )
+            unverified(reference, "the edit history's first page lacks the write")
             return None
         newest = held.index(True)
         below = next((index for index in range(newest, len(edits)) if not held[index]), len(edits))
         if below == len(edits) or normalised(edits[below].body) == normalised(before):
             return None
         if newest > 0:
-            print(
-                f"epc: {reference}: another writer's change may be lost: it fell between this edit's read and its "
-                f"write, and a newer edit follows; check {reference}",
-                flush=True,
-            )
+            overwrote(reference)
             return None
         return edits[below].body
 

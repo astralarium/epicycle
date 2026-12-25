@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import unittest
 from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -30,11 +32,15 @@ from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import lock  # noqa: E402
 from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import worktree  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
@@ -66,6 +72,53 @@ def git(*args: str | Path, cwd: str | Path) -> str:
 def epc_env(env: Mapping[str, str]) -> dict[str, str]:
     path = env.get("PATH", os.defpath).split(os.pathsep)
     return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
+
+
+def overtaken(
+    args: Sequence[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    kind: str,
+    name: str,
+    act: Callable[[], object],
+) -> subprocess.CompletedProcess[str]:
+    """`epc <args>`, started while this process holds name of kind.
+    act runs once the command says that it waits for name, ahead of the release."""
+    env = epc_env(env)
+    with mock.patch.dict(os.environ, env, clear=True), lock.alone(kind, name):
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert process.stderr is not None
+        said = process.stderr.readline()
+        act()
+    out, err = process.communicate(timeout=120)
+    assert name in said and "waiting" in said, (said, out, err)
+    return subprocess.CompletedProcess(args, process.returncode, out, err)
+
+
+def overwritten(host: HostStub, repo: str, number: int) -> None:
+    """Puts another writer's change under the next body edit, and a newer edit over it."""
+    path = f"/repos/{repo}/issues/{number}"
+
+    def change(editor: str, text: str) -> None:
+        held = host.answers[path]["body"]
+        host.edit(repo, number, editor=editor, body=f"{held}\n{text}")
+
+    def followed(data: Json) -> Reply:
+        host.patch(path, data)
+        if "body" in data:
+            del host.server.patches[path]
+            change("third[bot]", "- newer")
+        return 200, host.answers[path]
+
+    host.server.patches[path] = followed
+    host.between(path, lambda: change("other[bot]", "- peer"))
 
 
 def task(k: int) -> layout.Task:
@@ -1395,6 +1448,60 @@ class FeaturePullTest(HostCase):
         self.finish_task()
         self.assertEqual(self.made()["number"], 19)
 
+    def test_the_pr_that_merged_a_feature_names_its_issue_and_a_patchs_has_the_branchs_head(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        head = git("rev-parse", "HEAD", cwd=self.ws / "feat/x" / "repo")
+        ws = config.load_workspace(self.ws)
+
+        def refused(name: str) -> bool:
+            with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
+                try:
+                    worktree.check_at_work(ws, "repo", "feat/x", layout.Task(name), [], "epc")
+                except Failure as error:
+                    self.assertIn(f"{REPO}#10", str(error))
+                    return True
+            return False
+
+        for body, sha, name, merged in (
+            ("- Closes #18", None, "repo#18.1", True),
+            ("- Closes #5", None, "repo#18.1", False),
+            ("", head, "repo#0.1", True),
+            ("", None, "repo#0.1", False),
+        ):
+            with self.subTest(body=body, sha=sha, task=name):
+                self.host.pull(REPO, 10, "alice", head="feat/x", body=body, merged=True, sha=sha)
+                self.assertEqual(refused(name), merged)
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #18", merged=True)
+        self.host.pull(REPO, 11, "alice", head="feat/x", draft=True)
+        self.assertFalse(refused("repo#18.1"))
+
+    def test_a_finish_whose_prs_go_unread_warns_once_and_pushes(self) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        path = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
+        self.host.deny(path, 503, "unavailable")
+        run = self.finish_task()
+        self.assertEqual(run.stdout.count("going on without its state"), 1, run.stdout)
+        remote = self.ws / ".remotes" / "repo.git"
+        self.assertNotEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
+    def test_a_finished_tasks_unpushed_commit_stays_off_origin_once_the_features_pr_merged(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.1")
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #18", merged=True)
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owner/repo#10", run.stderr)
+        remote = self.ws / ".remotes" / "repo.git"
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
     def test_epc_worktree_add_without_base_takes_the_base_of_the_feature_issues_base_line(
         self,
     ) -> None:
@@ -2601,7 +2708,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def raced(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = data["body"].replace("agents[bot]", "third[bot]")
+            self.host.patch(ISSUE, data)
+            body = data["body"].replace("agents[bot]", "third[bot]")
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = raced
@@ -2768,7 +2877,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def dropped(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.patch(ISSUE, data)
+            body = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = dropped
@@ -2826,7 +2937,36 @@ class BodyCheckTest(HostCase):
             f"- [x] `#18.1` First: {self.task_commit()}",
         )
 
-    def test_a_body_edit_stops_after_three_writes_its_command_warning_with_the_item(self) -> None:
+    def test_a_finish_whose_task_line_overwrote_a_change_opens_its_pr_removes_its_folder_and_fails(
+        self,
+    ) -> None:
+        self.feature_issue()
+        checkout = self.task()
+        overwritten(self.host, REPO, 18)
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: a", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"{REPO}#18", run.stderr)
+        self.assertNotIn("run `", run.stderr)
+        self.assertEqual([p["head"]["ref"] for p in self.host.pulls[REPO].values()], ["feat/x"])
+        self.assertFalse(checkout.exists())
+
+    def test_epc_task_start_whose_items_lock_cannot_be_written_adds_the_worktree_and_names_the_rerun(
+        self,
+    ) -> None:
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        cache = self.ws / "cache"
+        (cache / "lock").mkdir(parents=True)
+        (cache / "lock" / "item").touch()  # a file, which no user can open files in
+        run = self.epc("task", "start", "repo#18.1", env={"EPICYCLE_CACHE": str(cache)})
+        self.assertIn(str(cache / "lock" / "item"), run.stdout)
+        self.assertIn("run `epc task start repo#18.1` again", run.stdout)
+        self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo" / ".git").exists())
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: Planned")
+
+    def test_epc_task_start_stops_after_three_writes_makes_its_worktree_and_fails_naming_the_item(
+        self,
+    ) -> None:
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         written = []
@@ -2839,12 +2979,10 @@ class BodyCheckTest(HostCase):
             self.host.between(ISSUE, other_write)
 
         self.host.between(ISSUE, other_write)
-        run = self.epc("task", "start", "repo#18.1", "feat/x")
+        run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertEqual(len(self.body_writes()), 3)
-        self.assertIn(
-            f"epc: {REPO}#18: another writer's last change stands overwritten after 3 writes; check {REPO}#18\n",
-            run.stdout,
-        )
+        self.assertIn(f"{REPO}#18", run.stderr)
         self.assertIn("- [ ] `#18.1` First: In progress", self.body())
         self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo" / ".git").exists())
 
@@ -2925,23 +3063,95 @@ class BodyCheckTest(HostCase):
         run = self.epc(
             "task", "edit", "repo#18.1", "--title", "Renamed", ok=False, env=self.host.app_env()
         )
-        self.assertEqual(
-            (run.returncode, run.stderr),
-            (
-                1,
-                "epc task edit: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
-            ),
-        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("feat/x is owned by other[bot]", run.stderr)
         self.assertIn(
             f"epc: {REPO}#18: another writer's change stands overwritten: its write-back failed: ",
-            run.stdout,
+            run.stderr,
         )
-        self.assertIn(f"; check {REPO}#18\n", run.stdout)
+        self.assertIn(f"edit history of {REPO}#18\n", run.stderr)
         self.assertEqual(self.body_writes()[-1], OwnerLineTest.OWNED)
         self.assertEqual(
             self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` Renamed: Planned"
         )
+
+    def test_epc_worktree_remove_fails_where_the_write_back_of_another_bots_take_fails(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", "agents[bot]"))
+        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
+        self.epc("task", "start", "repo#18.1", "feat/x", env=self.host.app_env())
+
+        def take() -> None:
+            self.host.edit(REPO, 18, editor="other[bot]", body=OwnerLineTest.OWNED)
+            self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 502))
+
+        self.host.between(ISSUE, take)
+        run = self.epc("worktree", "remove", "repo#18.1", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f"edit history of {REPO}#18", run.stderr)
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_a_failed_body_write_that_leaves_another_writers_change_overwritten_fails_the_command(
+        self,
+    ) -> None:
+        def answered(data: Json) -> Reply:
+            self.host.patch(ISSUE, data)
+            return 502, {"message": "Bad Gateway"}
+
+        def peer() -> None:
+            body = "## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Theirs: Planned"
+            self.host.edit(REPO, 18, editor="other[bot]", body=body)
+
+        def refused() -> None:
+            peer()
+            self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 422))
+
+        for name, between, patches, lost in (
+            ("took effect over a change", peer, answered, True),
+            ("took effect alone", lambda: None, answered, False),
+            ("its repair refused", refused, None, True),
+            ("its history refused", peer, answered, True),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.feature_issue()
+                self.epc("worktree", "add", "feat/x")
+                self.host.between(ISSUE, between)
+                if patches:
+                    self.host.server.patches[ISSUE] = patches
+                if name == "its history refused":
+                    self.host.refuse("/graphql", 403)
+                run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
+                self.assertEqual(run.returncode, int(lost), run.stdout + run.stderr)
+                self.assertEqual(f"edit history of {REPO}#18" in run.stderr, lost, run.stderr)
+                self.assertIn("`#18.1` First: In progress", self.body())
+
+    def test_the_late_commit_of_a_finished_task_reaches_a_new_task_of_its_issue(self) -> None:
+        self.feature_issue()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        late = "echo late >late.txt; git add late.txt; git commit -qm late"
+        config["repos"]["repo"]["checkout"] = {"teardown": f"[ -e late.txt ] || ({late})"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        checkout = self.task()
+        finish = ("task", "finish", "repo#18.1", "feat/x")
+        self.assertEqual(self.epc(*finish, "-m", "feat: first", ok=False).returncode, 1)
+        stderr = self.epc(*finish, ok=False).stderr
+        add, start, merge, last, _ = (
+            shlex.split(command.replace("<title>", "Late").replace("<k>", "2"))
+            for command in re.findall("`([^`]+)`", stderr)
+        )
+        self.epc(*add[1:])
+        self.assertIn("`#18.2` Late: Planned", self.body())
+        self.epc(*start[1:])
+        new = self.ws / ".tasks" / "feat/x" / "repo-18.2" / "repo"
+        git(*merge[1:], cwd=new)
+        self.assertEqual((new / "late.txt").read_text(), "late\n")
+        config["repos"]["repo"].pop("checkout")
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.epc(*last[1:])
+        self.assertFalse(checkout.parent.exists())
 
 
 if __name__ == "__main__":

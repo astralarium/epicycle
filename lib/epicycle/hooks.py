@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from . import config
@@ -211,17 +210,13 @@ def turned_aside(root: str | Path, *scope: str) -> str | None:
 
 
 def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> bool:
-    """Runs git config --local with args, again after a short wait where it fails,
-    as it does while another process holds config.lock.
+    """Runs git config --local with args.
     Returns False where it failed and no value of scope turns the shims aside any longer;
     raises ConfigError naming the command where one still does."""
-    for wait in (0.05, 0.1, 0.2, 0.4, None):
-        if read_git("config", "--local", *args, cwd=root) is not None:
-            return True
-        if turned_aside(root, *scope) is None:
-            return False
-        if wait is not None:
-            time.sleep(wait)
+    if read_git("config", "--local", *args, cwd=root) is not None:
+        return True
+    if turned_aside(root, *scope) is None:
+        return False
     command = shlex.join(["git", "-C", str(root), "config", "--local", *args])
     raise config.ConfigError(
         f"core.hooksPath still turns the shims aside in {root}; run `{command}`"

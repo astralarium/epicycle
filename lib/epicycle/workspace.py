@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import Any
 from typing import Literal
 from typing import TypeVar
 from typing import overload
@@ -24,6 +25,7 @@ from . import harness
 from . import hooks
 from . import launcher
 from . import layout
+from . import lock
 from .git import Failure
 from .git import git
 from .git import has_ref
@@ -133,15 +135,16 @@ def write_config(
     and the pin.
     A config in place is kept; returns whether it wrote one."""
     path = Path(root) / CONFIG
-    if path.exists():
-        return False
     data = {
         "repos": {name: {"remotes": remotes} for name, remotes in repos.items()},
         "version": version,
     }
     if commit:
         data["commit"] = commit
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    with harness.alone_where_possible(root):
+        if path.exists():
+            return False
+        layout.write_whole(path, json.dumps(data, indent=2) + "\n")
     return True
 
 
@@ -174,6 +177,7 @@ def run_checkout(
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key)
     if command:
+        assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
@@ -267,7 +271,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
     for primary in primaries.values():
         if (primary / CONFIG).is_file():
             hooks.write_shims(primary)
-    harness.write(workspace)
+    harness.write(workspace.root)
     failed = []
     for repo, primary in primaries.items():
         try:
@@ -358,7 +362,8 @@ def init(
     if (root / CONFIG).exists():
         raise Failure(f"{root / CONFIG} exists and holds no repos; move it aside, then init")
     root.mkdir(parents=True, exist_ok=True)
-    write_config(root, {}, *pin([], releases))
+    if not write_config(root, {}, *pin([], releases)):
+        raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
 
@@ -421,7 +426,16 @@ def clone(
     except BaseException:
         shutil.rmtree(root if made else root / layout.PRIMARY, ignore_errors=True)
         raise
-    write_config(root, added, *pinned)
+    if not write_config(root, added, *pinned):
+        found = (
+            f"{name}={shlex.quote(remotes[config.UPSTREAM if fork else 'origin'])}"
+            for name, remotes in added.items()
+        )
+        raise Failure(
+            f"another command made the workspace {root}; the clones stay in {root / layout.PRIMARY}: "
+            f"move {', '.join(added)} aside, then run "
+            f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
+        )
     print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
 
@@ -591,6 +605,7 @@ def install(
             )
         return write_harness(root)
     releases = releases or launcher.Releases()
+    given = version
     if version:
         commit = releases.resolve(version)
     elif before and not update:
@@ -598,17 +613,21 @@ def install(
     else:
         version, commit = releases.newest()
     tree = launcher.workspace_release(workspace, version, commit, releases)
-    path = Path(root) / CONFIG
-    text = path.read_text(encoding="utf-8")
-    data = json.loads(text)
-    if (data.get("version"), data.get("commit")) != (version, commit):
-        path.write_text(config.pinned_text(text, data, version, commit), encoding="utf-8")
+    if (before, workspace.commit) == (version, commit):
+        print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
+    else:
+        with harness.alone(root):
+            text, data = config.read(root)
+            if not given:
+                command = "update" if update else "install"
+                refuse_moved("the workspace", before, data.get("version"), version, command)
+            # Until the pin is written, another command may delete the folder: place it again.
+            tree = launcher.workspace_release(workspace, version, commit, releases)
+            layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
         print(
             f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
             "each repo keeps its own pin"
         )
-    else:
-        print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
     if launcher.same_kit(tree, harness.KIT):
         return write_harness(root)
     # Each version writes the harness by its own rules.
@@ -618,8 +637,20 @@ def install(
     return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
 
 
+def refuse_moved(
+    what: str, before: str | None, held: str | None, target: str | None, command: str
+) -> None:
+    """Refuses to pin what, read at the version before, where another command has moved it to held,
+    unless that is the target."""
+    if held not in (before, target):
+        raise Failure(
+            f"another command moved {what} from {before or 'no pin'} to {held or 'no pin'}; "
+            f"run `epc {command}` again"
+        )
+
+
 def write_harness(root: str | Path) -> int:
-    harness.write(config.load_workspace(Path(root).resolve()))
+    harness.write(root)
     return 0
 
 
@@ -748,13 +779,18 @@ def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], 
                 f"git cannot read {url}; get `git ls-remote {shlex.quote(url)}` to pass, "
                 f"then run `{rerun}` again"
             ) from None
-    held = git("remote", cwd=primary).splitlines()
-    for remote, url in remotes.items():
-        git("remote", "set-url" if remote in held else "add", remote, url, cwd=primary)
-    if "origin" in remotes:
-        read_git("config", "--unset-all", "remote.origin.pushurl", cwd=primary)
-    listed = {name: git("remote", "get-url", name, cwd=primary) for name in remotes}
-    add_to_config(workspace.root, {repo: listed})
+    listed = {
+        name: git("ls-remote", "--get-url", url, cwd=primary) for name, url in remotes.items()
+    }
+    with harness.alone(workspace.root):
+        merged_config(workspace.root, {repo: listed})
+        held = git("remote", cwd=primary).splitlines()
+        for remote, url in remotes.items():
+            git("remote", "set-url" if remote in held else "add", remote, url, cwd=primary)
+        if "origin" in remotes:
+            read_git("config", "--unset-all", "remote.origin.pushurl", cwd=primary)
+        listed = {name: git("remote", "get-url", name, cwd=primary) for name in remotes}
+        add_to_config(workspace.root, {repo: listed})
     if "origin" in remotes and config.UPSTREAM in remotes:
         print(
             f"epc: origin of {repo} is now {remotes['origin']}, where pushes go too, and "
@@ -876,12 +912,26 @@ def install_note(cwd: str | Path, forks: list[str]) -> str | None:
     return f"epc: {agent.not_installed(slug, ', '.join(left))}" if left else None
 
 
+def merged_config(root: str | Path, repos: dict[str, dict[str, str]]) -> dict[str, Any]:
+    """The config at root as it is now, with repos, name -> its remotes, listed;
+    refuses one that breaks a rule, and one the user may not write."""
+    layout.refuse_read_only(Path(root) / CONFIG)
+    data = config.read_object(root)
+    if isinstance(data.get("repos"), dict):
+        for name, remotes in repos.items():
+            data["repos"].setdefault(name, {}).setdefault("remotes", {}).update(remotes)
+    found = config.workspace_problems(data)
+    if found:
+        raise Failure(f"{Path(root) / CONFIG} cannot list {', '.join(repos)}: {'; '.join(found)}")
+    return data
+
+
 def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
-    path = Path(root) / CONFIG
-    data = json.loads(path.read_text(encoding="utf-8"))
-    for name, remotes in repos.items():
-        data["repos"].setdefault(name, {}).setdefault("remotes", {}).update(remotes)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    """A caller that changes a checkout it lists holds harness.alone from before that change,
+    so a refusal leaves the checkout as it was."""
+    with harness.alone(root):
+        data = merged_config(root, repos)
+        layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
 
 
 def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[str, str]) -> str:
@@ -1040,12 +1090,17 @@ def repo_add(
         upstreams,
     )
     if added:
-        add_to_config(root, added)
+        try:
+            add_to_config(root, added)
+        except BaseException:
+            for name in added:
+                shutil.rmtree(root / layout.PRIMARY / name, ignore_errors=True)
+            raise
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
     failed = []
     try:
         finish(root, releases)
-    except (Failure, config.ConfigError) as error:
+    except (Failure, config.ConfigError, layout.LayoutError) as error:
         failed.append(str(error))
     from . import worktree  # worktree imports this module
 
