@@ -15,6 +15,7 @@ import unittest
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
@@ -49,12 +50,16 @@ for folder in ("config", "cache"):
     (XDG / folder).mkdir()
 
 
+# What an agent's harness sets, by which a command the user alone runs refuses.
+AGENT_SESSION = ("CLAUDECODE", "CODEX_SESSION_ID", "CODEX_THREAD_ID")
+
+
 def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
         if not k.startswith(("GIT_", "EPICYCLE_"))
-        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
+        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", *AGENT_SESSION)
     }
     env.update(
         GIT_CONFIG_GLOBAL=str(GITCONFIG),
@@ -200,7 +205,8 @@ def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[
 
 def workspace(folder: Path, name: str, pin: tuple[str | None, str | None] | None = None) -> Path:
     """The workspace's pin as (version, commit)."""
-    config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
+    remotes = {"origin": f"https://example.invalid/{name}.git"}
+    config: dict[str, Any] = {"repos": {name: {"remotes": remotes, "managed": True}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -226,6 +232,32 @@ def without_blocks(text: str) -> str:
 
 
 SECOND_NOTES = "- block-one names a third bullet\n- skill-one adds reference.md"
+
+
+TEMPLATE: Path | None = None
+
+
+def template() -> Path:
+    """The folder holding ws/ and cache/ that a test copies,
+    built at the first call under TMP, and again once that is gone.
+    Its workspace root holds no harness: a harness names the lock folder of its cache.
+    """
+    global TEMPLATE
+    if TEMPLATE is None or not TEMPLATE.is_dir():
+        builder = KitTest()
+        builder.dir = TMP.resolve() / "template"
+        builder.dir.mkdir()
+        builder.env = served(REMOTE, ARCHIVES, builder.dir / "cache")
+        ws = builder.consumer().parent.parent
+        for item in ws.iterdir():
+            if item.name in ("epicycle.json", "main", ".epicycle"):
+                continue
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        TEMPLATE = builder.dir
+    return TEMPLATE
 
 
 def setUpModule() -> None:
@@ -500,10 +532,14 @@ class EpicycleTest(KitTest):
                 (folders / "v0.10.0" / "blocks" / "block-one.md").read_text(),
                 (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
             )
+        with self.subTest("changes the blocks and the pin alone"):
+            self.assertEqual(
+                git("status", "--porcelain", cwd=path), "M AGENTS.md\n M epicycle.json"
+            )
         with self.subTest("leaves a checkout doctor passes"):
             self.epc(path, "doctor")
 
-    def test_epc_install_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_install_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         path = self.dir / "plain"
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         shutil.copytree(FIXTURES / "consumers" / "consumer", path, dirs_exist_ok=True)
@@ -514,7 +550,7 @@ class EpicycleTest(KitTest):
                 word = "failed: " if command == "doctor" else ""
                 self.assertEqual(
                     result.stderr,
-                    f"epc {command}: {word}runs inside a workspace; run `epc convert`\n",
+                    f"epc {command}: {word}runs inside a workspace; run `epc setup`\n",
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
         self.assertEqual(
@@ -789,6 +825,7 @@ class EpicycleTest(KitTest):
         self.epc(feature, "update", "v0.10.0")
         self.assertEqual(self.pin(feature), ("v0.10.0", KIT_SECOND))
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
+        self.epc(feature, "doctor")
 
 
 class BlockComparisonTest(unittest.TestCase):

@@ -78,7 +78,7 @@ class InstallScaffoldTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         self.epc("clone", remote, "--dir", "ws", cwd=self.dir)
         config = json.loads((self.ws / "epicycle.json").read_text())
-        config["repos"]["plain"].update(entry)
+        config["repos"]["plain"].update({"managed": True, **entry})
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
@@ -130,6 +130,14 @@ class InstallScaffoldTest(unittest.TestCase):
         with self.subTest("a feature worktree"):
             self.assertEqual(self.epc("install", cwd=feature, ok=False).stderr, refusal)
             self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+
+    def test_epc_install_in_an_unmanaged_repos_task_worktree_is_refused_naming_epc_repo_manage(
+        self,
+    ) -> None:
+        checkout = self.task(managed=False)
+        refused = self.epc("install", cwd=checkout, ok=False)
+        self.assertIn("`epc repo manage plain`", refused.stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(
         self,

@@ -1,6 +1,6 @@
 # Unmanaged repos
 
-An unmanaged repo's default branch holds no `epicycle.json`.
+An unmanaged repo's entry in the workspace's `epicycle.json` lacks `"managed": true`.
 Its PR template's content goes under Delivers.
 
 ## The conventions note

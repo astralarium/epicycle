@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import environment
 from . import layout
+from .layout import managed
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -63,7 +64,7 @@ def require_git() -> None:
 
 
 def project_env() -> dict[str, str]:
-    return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
+    return environment.copy(without=HOOK_GIT_VARIABLES)
 
 
 def checkout_root(cwd: str | Path | None = None) -> Path:
@@ -137,11 +138,11 @@ CHECKOUT = Field(
     ),
 )
 COMMAND_FIELDS = (CHECK, CHECKOUT)
-# A workspace entry's `check` serves a repo without `epicycle.json`, whose pre-commit hook runs
-# nothing: it takes no `commit`.
+# The commit hook reads a checkout's `epicycle.json` alone, so a workspace entry's `check` takes
+# no `commit`.
 ENTRY_CHECK = Field(
     CHECK.name,
-    "as a checkout's, for a repo without `epicycle.json`",
+    "as a checkout's, for an unmanaged repo or a branch without `epicycle.json`",
     OPTIONAL,
     tuple(field for field in CHECK.fields if field.name != "commit"),
     command=True,
@@ -165,15 +166,22 @@ REMOTES = Field(
         Field("<remote>", "another remote's URL", OPTIONAL),
     ),
 )
+MANAGED = Field(
+    layout.MANAGED,
+    "true once the user accepts the repo's `epicycle.json`, hooks, skills and `AGENTS.md`, "
+    "false once they leave the repo alone; `epc repo manage` and `epc repo unmanage` set it",
+    OPTIONAL,
+)
 REPO_FIELDS = (
     REMOTES,
     ENTRY_CHECK,
     Field(
         CHECKOUT.name,
-        "as a checkout's, for a repo without `epicycle.json`",
+        "as a checkout's, for an unmanaged repo or a branch without `epicycle.json`",
         OPTIONAL,
         CHECKOUT.fields,
     ),
+    MANAGED,
 )
 APP = Field("app", "the app ID, a positive integer")
 KEY = Field("key", "the path to the app's key")
@@ -202,6 +210,10 @@ REPOS = Field(
     "the workspace's repos",
     fields=(Field("<repo>", "the repo's entry", fields=REPO_FIELDS),),
 )
+
+# The commands that set MANAGED to true and to false.
+MANAGE = "epc repo manage {repo}"
+UNMANAGE = "epc repo unmanage {repo}"
 
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
@@ -295,12 +307,10 @@ def accounts(data: dict[str, Any]) -> list[str] | None:
     return list({name.lower(): name for name in value}.values())
 
 
-def no_check(repo: str, root: str | Path) -> str:
-    """The warning for repo's checkout at root holding no check; it names where the check goes:
-    the checkout's epicycle.json, else the workspace's entry for repo."""
-    home = (
-        f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
-    )
+def no_check(repo: str, own: bool) -> str:
+    """The warning for a checkout of repo holding no check; it names where the check goes:
+    with own the repo's epicycle.json, else the workspace's entry for repo."""
+    home = f"its {CONFIG}" if own else f"the workspace's entry for {repo}"
     return f"{repo} holds no check; declare check.feature in {home}"
 
 
@@ -312,17 +322,14 @@ def lacks_check(repo: str, kind: str) -> str:
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
 
-# Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
-IN_SETUP = environment.SETUP.name
 
-
-def warn_no_check(prefix: str, repo: str, root: Path) -> None:
-    if environment.SETUP.read() != "1":
-        print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
+def warn_no_check(prefix: str, repo: str, own: bool) -> None:
+    print(f"{prefix}: warning: {no_check(repo, own)}", file=sys.stderr)
 
 
 class Config:
-    """The commands for a checkout, from its epicycle.json or the workspace's entry for the repo.
+    """The commands for a checkout, from a managed repo's epicycle.json
+    or the workspace's entry for the repo.
     A check not named there is None, but check_pr falls back to check_feature."""
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -420,9 +427,20 @@ def origin(entry: dict[str, Any]) -> str:
     return entry["remotes"]["origin"]
 
 
+def entry_origin(entry: object) -> str | None:
+    """The origin's URL of an entry whose schema is unchecked; None without one."""
+    remotes = entry.get("remotes") if isinstance(entry, dict) else None
+    url = remotes.get("origin") if isinstance(remotes, dict) else None
+    return url if isinstance(url, str) and non_empty(url) else None
+
+
 def upstream(entry: dict[str, Any]) -> str | None:
     """The URL of the repo origin forks; None for an entry that lists no upstream."""
     return entry["remotes"].get(UPSTREAM)
+
+
+def holds_user(url: object) -> bool:
+    return isinstance(url, str) and layout.bare_url(url) != url
 
 
 def repo_problems(name: str, entry: object) -> list[str]:
@@ -448,6 +466,13 @@ def repo_problems(name: str, entry: object) -> list[str]:
             out += field_problems(
                 f"repos.{name}.{REMOTES.name}.{remote}", remotes.get(remote), True
             )
+        out += [
+            f"repos.{name}.{REMOTES.name}.{remote} holds credentials; remove them from the URL"
+            for remote, url in remotes.items()
+            if holds_user(url)
+        ]
+    if MANAGED.name in entry and not isinstance(entry[MANAGED.name], bool):
+        out.append(f"repos.{name}.{MANAGED.name} must be true or false")
     return out + group_problems(entry, f"repos.{name}.", (ENTRY_CHECK, CHECKOUT))
 
 
@@ -457,9 +482,8 @@ def shared_problems(repos: dict[str, Any]) -> list[str]:
         twin = names.setdefault(name.lower(), name)
         if twin != name:
             out.append(f"repos holds {twin} and {name}, one name ignoring case")
-        remotes = entry.get("remotes") if isinstance(entry, dict) else None
-        url = remotes.get("origin") if isinstance(remotes, dict) else None
-        if non_empty(url):
+        url = entry_origin(entry)
+        if url and not holds_user(url):
             held = origins.setdefault(url, name)
             if held != name:
                 out.append(f"repos {held} and {name} share the origin {url}")
@@ -545,8 +569,25 @@ def load_workspace(root: str | Path) -> layout.Workspace:
     )
 
 
+def answered(workspace: layout.Workspace, repo: str) -> bool:
+    """Whether the user accepted repo's own files or left the repo alone."""
+    entry = workspace.repos.get(repo)
+    return isinstance(entry, dict) and MANAGED.name in entry
+
+
+def unread(workspace: layout.Workspace, repo: str, root: str | Path) -> str | None:
+    """The line for repo's checkout at root, which holds an epicycle.json
+    the user neither accepted nor left alone; None for any other checkout."""
+    if answered(workspace, repo) or not (Path(root) / CONFIG).is_file():
+        return None
+    return (
+        f"{repo} is unmanaged and its {CONFIG} unread; the user runs "
+        f"`{MANAGE.format(repo=repo)}`, or `{UNMANAGE.format(repo=repo)}` to leave it alone"
+    )
+
+
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:
-    if (Path(root) / CONFIG).is_file():
+    if managed(workspace, repo) and (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
         raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")

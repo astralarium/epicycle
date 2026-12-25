@@ -10,8 +10,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
+from http.server import HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -22,7 +26,12 @@ FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
+from epicycle import git as kit_git  # noqa: E402
+from epicycle import install  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import provider  # noqa: E402
+from epicycle import sync  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -649,6 +658,44 @@ class LayoutTest(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "repos app and app2 share the origin u"):
             write_workspace(self.ws, dict(FIXTURE, repos=repos))
 
+    def test_bare_url_drops_the_user_part_of_an_http_url_alone(self) -> None:
+        for url, bare in (
+            ("https://alice:s3cret@example.com/o/r.git", "https://example.com/o/r.git"),
+            ("https://s3cret@example.com/o/r.git", "https://example.com/o/r.git"),
+            ("HTTP://alice:s3@cret@example.com:8080", "HTTP://example.com:8080"),
+            ("https://example.com/o/r@v1", "https://example.com/o/r@v1"),
+            ("https://example.com?q=a@b", "https://example.com?q=a@b"),
+            ("https://example.com#a@b", "https://example.com#a@b"),
+            ("ftp://alice:s3cret@example.com/r.git", "ftp://example.com/r.git"),
+            ("ftps://s3cret@example.com/r.git", "ftps://example.com/r.git"),
+            ("http::https://s3cret@example.com/r.git", "http::https://example.com/r.git"),
+            ("ssh://git@example.com/o/r.git", "ssh://git@example.com/o/r.git"),
+            ("git@example.com:o/r.git", "git@example.com:o/r.git"),
+            ("/srv/a@b/r.git", "/srv/a@b/r.git"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(layout.bare_url(url), bare)
+
+    def test_bare_text_drops_the_user_part_of_each_http_url(self) -> None:
+        self.assertEqual(
+            layout.bare_text("no 'https://a:b'c@example.com/r', see http://d@example.com by e@f"),
+            "no 'https://example.com/r', see http://example.com by e@f",
+        )
+
+    def test_a_remote_url_holding_a_user_part_is_refused_without_printing_it(self) -> None:
+        url = "https://alice:s3cret@example.com/o/r.git"
+        repos = {
+            "app": {"remotes": {"origin": url}},
+            "app2": {"remotes": {"origin": url, "upstream": "https://s3cret@example.com/x"}},
+        }
+        with self.assertRaises(config.ConfigError) as raised:
+            write_workspace(self.ws, dict(FIXTURE, repos=repos))
+        said = str(raised.exception)
+        for remote in ("app.remotes.origin", "app2.remotes.origin", "app2.remotes.upstream"):
+            self.assertIn(f"repos.{remote} holds credentials", said)
+        self.assertNotIn("alice", said)
+        self.assertNotIn("s3cret", said)
+
     def test_the_commands_of_a_repo_the_workspace_lacks_are_refused_naming_it(self) -> None:
         ws = write_workspace(self.ws, FIXTURE)
         with self.assertRaisesRegex(config.ConfigError, "no repo 'web'"):
@@ -670,6 +717,28 @@ class LayoutTest(unittest.TestCase):
                 write_workspace(
                     self.ws, dict(FIXTURE, repos={"app": FIXTURE["repos"]["app"], "lib": entry})
                 )
+
+    def test_a_repo_is_managed_where_its_entry_says_true_and_by_no_file_of_its_own(self) -> None:
+        remotes = {"remotes": {"origin": "u"}}
+        bare, holding = self.tmp / "bare", self.tmp / "holding"
+        for folder in (bare, holding):
+            folder.mkdir()
+        (holding / "epicycle.json").write_text('{"check": "own"}')
+        for entry, managed, named in (
+            (remotes, False, True),
+            ({**remotes, "managed": False}, False, False),
+            ({**remotes, "managed": True}, True, False),
+        ):
+            with self.subTest(entry=entry):
+                ws = write_workspace(self.ws, {"repos": {"app": entry}})
+                self.assertEqual(config.managed(ws, "app"), managed)
+                self.assertIsNone(config.unread(ws, "app", bare))
+                line = config.unread(ws, "app", holding) or ""
+                for command in ("`epc repo manage app`", "`epc repo unmanage app`"):
+                    self.assertEqual(command in line, named)
+        self.assertFalse(config.managed(ws, "web"))
+        with self.assertRaisesRegex(config.ConfigError, r"repos\.app\.managed must be true or"):
+            write_workspace(self.ws, {"repos": {"app": {**remotes, "managed": "yes"}}})
 
 
 class WriteWholeTest(unittest.TestCase):
@@ -715,6 +784,212 @@ class WriteWholeTest(unittest.TestCase):
             layout.write_whole(self.path, text)
             self.assertEqual(os.readlink(self.path), "folder/target")
             self.assertEqual(target.read_text(), text)
+
+
+class GitLockTest(unittest.TestCase):
+    """git.git beside another process that holds one of git's locks."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-layout.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        git("init", "-q", "-b", "main", cwd=self.dir)
+        self.commit("start")
+        # A language git translates its messages to, where the machine holds it.
+        env = mock.patch.dict(os.environ, dict(ENV, LC_ALL="de_DE.UTF-8"), clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def commit(self, text: str) -> None:
+        (self.dir / "yarn.lock").write_text(f"{text}\n")
+        git("add", "-A", cwd=self.dir)
+        git("commit", "-q", "-m", text, cwd=self.dir)
+
+    def test_a_command_waits_for_a_lock_another_process_holds_and_fails_with_gits_message_where_it_stays(
+        self,
+    ) -> None:
+        for name, command in (
+            ("config", ("config", "core.name", "value")),
+            ("index", ("reset", "-q", "--hard")),
+            ("refs/heads/feat", ("update-ref", "refs/heads/feat", "HEAD")),
+        ):
+            held = self.dir / ".git" / f"{name}.lock"
+            with self.subTest(name):
+                held.touch()
+                with mock.patch("time.sleep") as sleep:
+                    with self.assertRaisesRegex(kit_git.Failure, f"lock.*{name}|{name}.*lock"):
+                        kit_git.git(*command, cwd=self.dir)
+                self.assertEqual(
+                    [call.args[0] for call in sleep.call_args_list], [*kit_git.LOCK_WAITS]
+                )
+                with mock.patch("time.sleep", side_effect=lambda _: held.unlink()) as sleep:
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_called_once()
+
+    def hook(self, name: str, lock: Path) -> None:
+        """A hook that fails with git's message for a held lock."""
+        path = self.dir / ".git" / "hooks" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\necho \"Unable to create '{lock}': File exists\" >&2\nexit 1\n")
+        path.chmod(0o755)
+
+    def test_a_failure_that_names_no_held_lock_runs_once(self) -> None:
+        git("switch", "-q", "-c", "other", cwd=self.dir)
+        self.commit("theirs")
+        git("switch", "-q", "main", cwd=self.dir)
+        self.commit("ours")
+        for command in (
+            ("merge", "-q", "other"),
+            ("fetch", "-q", str(self.dir / "gone.lock"), "main"),
+            ("update-ref", "refs/heads/main", "other", "other"),
+            ("branch", "main/sub"),
+        ):
+            with self.subTest(command[0]), mock.patch("time.sleep") as sleep:
+                with self.assertRaises(kit_git.Failure):
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_not_called()
+
+    def test_a_failing_hook_that_prints_a_lock_runs_once(self) -> None:
+        git("switch", "-q", "-c", "other", cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "theirs", cwd=self.dir)
+        git("switch", "-q", "main", cwd=self.dir)
+        remote = self.dir / "remote"
+        git("init", "-q", "--bare", str(remote), cwd=self.dir)
+        own = self.dir / ".git" / "index.lock"
+        for name, lock, command in (
+            ("pre-commit", own, ("commit", "-q", "--allow-empty", "-m", "ours")),
+            ("pre-push", own, ("push", "-q", str(remote), "main")),
+            ("pre-merge-commit", remote / "index.lock", ("merge", "-q", "--no-ff", "other")),
+        ):
+            self.hook(name, lock)
+            with self.subTest(name), mock.patch("time.sleep") as sleep:
+                with self.assertRaisesRegex(kit_git.Failure, str(lock)):
+                    kit_git.git(*command, cwd=self.dir)
+                sleep.assert_not_called()
+
+    def test_a_fetch_runs_again_where_another_moved_its_ref(self) -> None:
+        tools = self.dir / "tools"
+        tools.mkdir()
+        stub = tools / "git"
+        moved = "error: cannot lock ref 'refs/remotes/origin/main': is at 1 but expected 2"
+        stub.write_text(
+            f"#!/bin/sh\n[ ! -e {tools}/moved ] || exit 0\n"
+            f': >{tools}/moved\necho "{moved}" >&2\nexit 1\n'
+        )
+        stub.chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        with mock.patch.dict(os.environ, PATH=path), mock.patch("time.sleep") as sleep:
+            kit_git.git("fetch", "-q", "origin", cwd=self.dir)
+        sleep.assert_called_once()
+
+    def test_a_later_run_refused_for_what_the_first_half_did_still_names_the_lock(self) -> None:
+        held = self.dir / ".git" / "HEAD.lock"
+        held.touch()
+        with mock.patch("time.sleep", side_effect=lambda _: held.unlink()):
+            with self.assertRaises(kit_git.Failure) as caught:
+                kit_git.git("switch", "-q", "-c", "feat", cwd=self.dir)
+        self.assertIn(str(held), str(caught.exception))
+        self.assertIn("'feat' already exists", str(caught.exception))
+
+    def test_git_keeps_the_locale_but_for_the_language_of_its_messages(self) -> None:
+        self.assertEqual(
+            kit_git.english(
+                {"LC_ALL": "de_DE.UTF-8", "LC_CTYPE": "C", "LANG": "C", "PATH": "/bin"}
+            ),
+            {"LANG": "de_DE.UTF-8", "LC_MESSAGES": "C", "PATH": "/bin"},
+        )
+
+
+class Refusing(BaseHTTPRequestHandler):
+    """Answers each request with 401, asking for a password."""
+
+    def do_GET(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", "Basic")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class RemoteUrlTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-remote-url."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        env = {
+            **os.environ,
+            "HOME": str(self.dir),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ASKPASS": "",
+        }
+        patched = mock.patch.dict(os.environ, env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_remotes_url_is_read_without_the_user_part_the_config_or_an_insteadof_gives_it(
+        self,
+    ) -> None:
+        kit_git.git("init", "-q", cwd=self.dir)
+        kit_git.git("remote", "add", "origin", "https://a:s3cret@example.com/r", cwd=self.dir)
+        kit_git.git("remote", "add", "short", "x:r", cwd=self.dir)
+        kit_git.git("config", "url.https://a:s3cret@example.com/.insteadOf", "x:", cwd=self.dir)
+        bare = "https://example.com/r"
+        for args in (
+            ("remote", "get-url", "origin"),
+            ("remote", "get-url", "short"),
+            ("ls-remote", "--get-url", "x:r"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(kit_git.git(*args, cwd=self.dir), bare)
+                self.assertEqual(kit_git.read_git(*args, cwd=self.dir), bare)
+        self.assertEqual(provider.origin_url(self.dir), bare)
+
+    def test_a_refused_login_prints_the_url_without_its_user_part(self) -> None:
+        server = HTTPServer(("127.0.0.1", 0), Refusing)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host = f"127.0.0.1:{server.server_port}"
+        url = f"http://alice@{host}/kit.git"  # git names the user it lacks a password for
+        reads: dict[str, Callable[[], object]] = {
+            "git": lambda: kit_git.git("ls-remote", url, cwd=self.dir),
+            "sync": lambda: sync.ls_remote(self.dir, url),
+            "launcher": lambda: launcher.Releases(remote=url).tags(),
+            "install": lambda: install.git("ls-remote", url, cwd=self.dir),
+        }
+        for name, read in reads.items():
+            with self.subTest(name):
+                with self.assertRaises(Exception) as raised:
+                    read()
+                said = str(raised.exception)
+                self.assertIn(f"http://{host}/kit.git", said)
+                self.assertIn(f"'http://{host}'", said)
+                self.assertNotIn("alice", said)
+
+    def test_a_kit_remote_without_releases_is_named_without_its_user_part(self) -> None:
+        kit = self.dir / "kit"
+        kit_git.git("init", "-q", "--bare", str(kit), cwd=self.dir)
+        kit_git.git(
+            "config",
+            "--file",
+            ".gitconfig",
+            f"url.{kit}.insteadOf",
+            "https://s3cret@example.com/k",
+            cwd=self.dir,
+        )
+        os.environ["GIT_CONFIG_GLOBAL"] = str(self.dir / ".gitconfig")
+        os.environ["EPICYCLE_REMOTE"] = "https://s3cret@example.com/k"
+        os.environ["EPICYCLE_CACHE"] = str(self.dir / "cache")
+        releases = install.Releases()
+        for read in (
+            releases.newest,
+            lambda: releases.resolve("v1.0.0"),
+            lambda: install.newest_release(releases, []),
+        ):
+            with self.assertRaisesRegex(Exception, "^https://example.com/k has no"):
+                read()
 
 
 if __name__ == "__main__":

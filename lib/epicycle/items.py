@@ -401,7 +401,6 @@ def write_decision(
     holder: provider.Details,
     name: str,
     text: str,
-    topic: str | None,
     out: TextIO,
 ) -> None:
     from epicycle import epic
@@ -410,7 +409,7 @@ def write_decision(
     written = session.edit_body(
         holder.repo,
         holder.number,
-        Edit(holder.reference, body.put_decision, name, text, topic, feature),
+        Edit(holder.reference, body.put_decision, name, text, feature),
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
@@ -421,7 +420,6 @@ def needs(
     ask: str | None = None,
     done: str | None = None,
     text: str | None = None,
-    topic: str | None = None,
     repo_option: str | None = None,
     assign: bool = False,
     cwd: str | Path = ".",
@@ -453,8 +451,6 @@ def needs(
         text = None
     if ask is None and done is None and text is not None:
         raise Failure("pass --ask <name> <text>: the item's name, then its text")
-    if topic is not None and (ask is not None or text is None):
-        raise Failure("--topic places an answer's Decision; pass it with --done <name> <answer>")
     name = (
         item_name(ask, "--ask", "--ask <name> <text>")
         if ask is not None
@@ -492,7 +488,7 @@ def needs(
                 needed_user(session)
             if text is not None:
                 assert name is not None
-                write_decision(session, decision_holder(session, details), name, text, topic, out)
+                write_decision(session, decision_holder(session, details), name, text, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
             before, left = edit.result
@@ -549,7 +545,6 @@ def decide(
     item: str,
     name: str,
     path: str | Path,
-    topic: str | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
@@ -560,9 +555,7 @@ def decide(
 
     def on_pr(pull: provider.Details) -> str:
         holder = decision_holder(session, pull)
-        rest = shlex.join(
-            [name, "--file", str(path), *(["--topic", topic] if topic is not None else [])]
-        )
+        rest = shlex.join([name, "--file", str(path)])
         if holder is pull:
             return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <issue> {rest}`"
         return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
@@ -574,7 +567,6 @@ def decide(
             opened(session, "issue", repo, number, "decide", cwd, on_pr),
             name,
             text,
-            topic,
             out,
         )
     except provider.HostError as error:
@@ -659,7 +651,7 @@ class Sections:
             for name, held in self.decisions.items():
                 body.decision_lines(name, held)
             span = body.section(lines, body.DECISIONS)
-            names = [name for name, _, _ in body.decisions(lines, span)[1] if name] if span else []
+            names = [name for name, _, _ in body.decisions(lines, span) if name] if span else []
         except ValueError as error:
             raise Failure(f"{flag}: {error}") from None
         twice = next((name for name in names if names.count(name) > 1), None)
@@ -671,10 +663,9 @@ class Sections:
                 "- **<name>.** <text>"
             )
 
-    def __call__(self, text: str, topic: str | None = None, draft: bool = False) -> str:
+    def __call__(self, text: str, draft: bool = False) -> str:
         """text with these sections, and for a draft Needs attention where text lacks one.
-        These Decisions replace those of their names;
-        a new one goes in the topic group topic names.
+        These Decisions replace those of their names.
         Further Closes lines replace those of text."""
         if self.closes:
             text = with_closes(text, self.closes)
@@ -683,7 +674,7 @@ class Sections:
         if "Delivers" in self.sections:
             text = body.with_section(text, "Delivers", self.sections["Delivers"])
         for name, held in self.decisions.items():
-            text = body.put_decision(text, name, held, topic)
+            text = body.put_decision(text, name, held)
         return text
 
     def names(self) -> list[str]:
@@ -717,7 +708,6 @@ def with_closes(text: str, closes: list[str]) -> str:
 def pr_body(
     item: str,
     path: str | Path,
-    topic: str | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
@@ -743,7 +733,7 @@ def pr_body(
                 f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
                 "<name> --file <file>` for each"
             )
-        edit = Edit(pull.reference, sections, topic, pull.state == "draft")
+        edit = Edit(pull.reference, sections, pull.state == "draft")
         written = session.edit_body(repo, number, edit)
     except provider.HostError as error:
         again = shlex.join(
@@ -754,7 +744,6 @@ def pr_body(
                 item,
                 "--file",
                 str(path),
-                *(["--topic", topic] if topic is not None else []),
                 *(["-R", repo_option] if repo_option else []),
             ]
         )
@@ -938,12 +927,13 @@ def unchecked(text: str) -> list[str]:
     return [held.rstrip() for _, checked, held in found if not checked]
 
 
-def drop_needs(text: str, number: str) -> str:
-    """text without Needs attention; raises ValueError where it holds an unchecked item."""
+def drop_needs(text: str, again: str) -> str:
+    """text without Needs attention; raises ValueError where it holds an unchecked item,
+    naming again, the command to run once each is checked."""
     if found := unchecked(text):
         raise ValueError(
             f"keeps {body.NEEDS_ATTENTION}, unchecked: {'; '.join(found)}; "
-            f"run `epc pr draft {number}`"
+            f"run `{again}` again once each is checked"
         )
     return body.with_section(text, body.NEEDS_ATTENTION, [])
 
@@ -1039,12 +1029,14 @@ def ready(
     and the gates held names.
     A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
     for each, and nothing else changes.
-    Then a draft or DRAFT_PREFIX title becomes ready;
-    one body edit drops Needs attention, as drop_needs does;
+    Then one body edit drops Needs attention, as drop_needs does;
     the user is unassigned;
+    a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
+    the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
     host, repo, number = resolve(item, repo_option, cwd)
+    again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
     try:
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
@@ -1063,9 +1055,6 @@ def ready(
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        again = shlex.join(
-            ["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])]
-        )
         held_in = placed(details, cwd)
         if held_in is not None:
             from epicycle import worktree
@@ -1112,13 +1101,7 @@ def ready(
                 file=out,
             )
             return 0
-        unprefixed = session.ready(repo, number)
-        print(
-            f"{details.reference} ready"
-            + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
-            file=out,
-        )
-        drop = Edit(details.reference, drop_needs, fix_item(details, cwd))
+        drop = Edit(details.reference, drop_needs, again)
         if session.edit_body(repo, number, drop):
             print(f"{details.reference} removed {body.NEEDS_ATTENTION}", file=out)
         user = session.user
@@ -1126,14 +1109,27 @@ def ready(
             print(
                 f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
             )
-        elif assigned(details, user):
-            session.unassign(repo, number, user)
-            print(f"{details.reference} unassigned {user}", file=out)
+        try:
+            if user is not None and assigned(details, user):
+                session.unassign(repo, number, user)
+                print(f"{details.reference} unassigned {user}", file=out)
+            # The user merges on the mark alone, so it follows each write that can refuse.
+            unprefixed = session.ready(repo, number, details.sha)
+        except provider.HostError:
+            # epc next names the rerun of a waiting PR by these lines.
+            if numbers := awaited(details.body):
+                session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            raise
+        print(
+            f"{details.reference} ready"
+            + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
+            file=out,
+        )
         in_review(session, details)
         if user is not None:
             request_review(session, details, user, cwd, out)
     except provider.HostError as error:
-        raise Failure(str(error)) from None
+        raise Failure(f"{error}; run `{again}` again") from None
     return 0
 
 
@@ -1193,7 +1189,8 @@ def reply(
 ) -> int:
     """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
     prints the reply's URL.
-    Refuses an id naming no review comment of that PR."""
+    Refuses an id naming no review comment of that PR,
+    and a PR whose body fails tracking.owned_body."""
     if (text is None) == (file is None):
         raise Failure("pass the reply's <text> or --file <file>, not both or neither")
     text = file_text(file, "the reply") if file is not None else text
@@ -1204,6 +1201,9 @@ def reply(
     try:
         session = provider.session_of(host, cwd)
         details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <issue>")
+        from epicycle import tracking
+
+        tracking.check_owner(session, details)
         thread = session.review_thread(repo, number, comment)
         if thread is None:
             raise Failure(

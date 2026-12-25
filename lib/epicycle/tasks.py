@@ -374,7 +374,7 @@ def add(
                 f"the origin of {repo} is on a host epc has no provider for; {tracking.NO_PROVIDER}"
             )
         try:
-            session = provider.session_of(host)
+            session = provider.session_of(host, ws.root)
             issue = tracking.Issues(session, [own]).feature(feature, own)
         except provider.HostError as error:
             raise Failure(
@@ -817,7 +817,8 @@ def check_elsewhere(
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """With the agents' app, refuses a feature another orchestrator owns (check_owner)
+    """With the agents' app, refuses a feature another orchestrator owns (check_owner),
+    one that none owns
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
@@ -838,6 +839,11 @@ def start(
             raise Failure(str(error)) from None
         blocked(task, line.status)
         check_owner(session, issue, f"{task} goes on {branch}")
+        if session.app() and tracking.owner_of(issue.body) is None:
+            raise Failure(
+                f"{issue.reference} holds no Owner line, so no orchestrator owns {branch}; "
+                f"run `{shlex.join(['epc', 'worktree', 'add', fix])}`"
+            )
         if line.rank == fields.PLANNED:
             hold_waits(ws, task, found, rerun)
         if not take and session.app():
@@ -961,10 +967,13 @@ def finish(
         if patch
         else None
     )
-    if commit is not None:
-        return worktree.finish_squashed(ws, repo, task, branch, commit, found)
-    assert message is not None  # refused above where the task is unfinished
-    return worktree.squash_task(ws, task, message, branch, found)
+    if commit is None:
+        rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
+    with worktree.finishing(ws, repo, branch, task, rerun):
+        if commit is not None:
+            return worktree.finish_squashed(ws, repo, task, branch, commit, found)
+        assert message is not None  # refused above where the task is unfinished
+        return worktree.squash_task(ws, task, message, branch, found)
 
 
 def opening(
@@ -979,8 +988,7 @@ def opening(
     """Returns the tracking.Opening of the patch PR of branch that finishing task opens,
     or that its finish completes where squashed; None where no PR opens.
     Refuses a PR to open without sections, sections or epic_name where no PR opens,
-    an epic no open milestone names, a private repo's epic for a public repo's PR,
-    and unread items."""
+    an epic no open milestone names, and unread items."""
     host, own = tracking.served(ws, repo)
     given = sections is not None or epic_name is not None
     if host is None:
@@ -1001,7 +1009,7 @@ def opening(
         if named is None:
             raise Failure(f"--epic takes <n>, <owner>/<repo>#<n> or its URL: {epic_name!r}")
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         pulls = [
             pull
@@ -1044,7 +1052,6 @@ def opening(
         return tracking.Opening(None, sections)
     try:
         known = membership.key(named) in epic.milestone_epics(session, [own, named[0]])
-        lined = tracking.epic_line(session, own, named)
     except provider.HostError as error:
         raise Failure(
             f"the epics of {own} went unread: {error}; {waits}run `{rerun}` again once the host "
@@ -1055,10 +1062,6 @@ def opening(
         raise Failure(
             f"--epic {epic_name} names no epic: no open milestone of {repos} holds the line "
             f"Epic: {named[0]}#{named[1]}; pass the epic an open milestone names, or drop --epic"
-        )
-    if not lined:
-        raise Failure(
-            f"--epic {epic_name} is a private repo's epic and {own} is public; drop --epic"
         )
     return tracking.Opening(named, sections, epic_name)
 
@@ -1146,7 +1149,7 @@ def patch_pull(
         else None
     )
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         pulls = [
             pull
@@ -1292,7 +1295,7 @@ def patch_view(ws: layout.Workspace, repo: str, task: str, branch: str | None) -
     host, own = tracking.served(ws, repo)
     pull = session = None
     if host is not None:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         if issue is not None:
             raise Failure(

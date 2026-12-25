@@ -61,7 +61,6 @@ if TYPE_CHECKING:
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-CONVERT = launcher.CONVERT
 
 
 def pins_commit(config: dict[str, Any]) -> bool:
@@ -449,8 +448,8 @@ def repo_settings(
     try:
         session = user_session(host, sessions)
         primary = layout.path(workspace, repo)
-        unmanaged = harness.unmanaged(primary) or not (primary / ".git").exists()
-        judge = partial(provider.Session.settings, repo=name, unmanaged=unmanaged)
+        managed = kit_config.managed(workspace, repo) and (primary / ".git").exists()
+        judge = partial(provider.Session.settings, repo=name, unmanaged=not managed)
         found = judge(session)
         return Checked(session, host.full_name(session.repo(name), name), judge, found)
     except provider.HostError as error:
@@ -486,8 +485,8 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
 
 
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
-    """(host, name there) of a repo holding epicycle.json that has an origin on a host,
-    whose agent accounts doctor checks unless it is a fork; None also for an unmanaged one."""
+    """(host, name there) of a managed repo that has an origin on a host,
+    whose agent accounts doctor checks unless it is a fork."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
@@ -495,7 +494,7 @@ def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub
     if (
         kit_config.repo_problems(repo, entry)
         or not (primary / ".git").exists()
-        or harness.unmanaged(primary)
+        or not kit_config.managed(workspace, repo)
     ):
         return None
     host, name = provider.provider(kit_config.origin(entry))
@@ -511,7 +510,7 @@ def access_checks(
     sessions: dict[str, provider.Session | str],
     teams: dict[str, provider.Team],
 ) -> tuple[dict[str, Checked], dict[str, Organization]]:
-    """The agent accounts' settings of each repo holding epicycle.json that is no fork,
+    """The agent accounts' settings of each managed repo that is no fork,
     and by its login lowercased each organization owning one, where there is an agent account.
     teams: the team the user chose to approve, by its organization's login lowercased.
     Leaves out a repo that fails to read, which its settings' notice names,
@@ -593,7 +592,7 @@ def fix(directory: Path, yes: bool) -> int:
     Returns 1 where a fix failed or a problem remains."""
     place = layout.locate(directory)
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     try:
         workspace = kit_config.load_workspace(place.workspace.root)
     except Failure:
@@ -601,7 +600,7 @@ def fix(directory: Path, yes: bool) -> int:
         return report(*doctor(directory))
     failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    changing = not environment.agent_session() and (
+    changing = not harness.in_agent_session() and (
         yes or sys.stdin.isatty() and sys.stdout.isatty()
     )
     if changing:
@@ -836,26 +835,36 @@ def workspace_doctor(
                 missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
             problems.append(missing)
             continue
-        with contextlib.suppress(Failure):
-            if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
-                notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
-        if not kit_config.repo_problems(repo, workspace.repos[repo]):
+        managed = kit_config.managed(workspace, repo)
+        unread = kit_config.unread(workspace, repo, primary)
+        if unread:
+            notices.append((style.NEEDS, f"{rel}: {unread}"))
+        elif managed or not kit_config.answered(workspace, repo):
+            with contextlib.suppress(Failure):
+                if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
+                    notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, managed)}"))
+            if (
+                not kit_config.answered(workspace, repo)
+                and not harness.conventions_note(workspace, repo).is_file()
+            ):
+                notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
+        if managed and not kit_config.repo_problems(repo, workspace.repos[repo]):
             notices += [
                 (style.NOTE, f"{rel}: {notice}")
                 for notice in entry_doubles(workspace, repo, primary)
             ]
-        if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
-            notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
-        if (primary / CONFIG).is_file():
+        # The default branch of a managed repo holds no epicycle.json until its adoption merges.
+        if managed and (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
             except launcher.Failure as error:
                 problems.append(f"{rel}: {error}")
-            problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
             pinned = launcher.read_pin(primary)[0]
             if released and pinned and pinned != workspace.version:
                 pins = f"{rel}: pins {pinned}, and the workspace {workspace.version}"
                 notices.append((style.NOTE, pins))
+        if managed:
+            problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
         problems += moved_worktrees(workspace, repo, rel)
         problems += [
             f"{rel}: {layout.gone_line(primary, record)}"
@@ -1020,7 +1029,7 @@ def doctor(
     offer names epc doctor --fix for the settings it can change."""
     place = layout.locate(directory)
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     workspace = place.workspace
     if checkout_alone:
         if place.root is None:

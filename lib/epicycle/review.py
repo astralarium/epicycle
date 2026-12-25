@@ -22,11 +22,9 @@ from . import commit_message
 from . import config
 from . import epic
 from . import fields
-from . import harness
 from . import items
 from . import layout
 from . import lock
-from . import membership
 from . import provider
 from . import tasks
 from . import tracking
@@ -71,6 +69,8 @@ RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
+# Rulings a commit past the one the reviewers read may answer.
+CHANGING = ("fixed", "confirmed", "documented")
 # GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
 # its issue's, its GH- form or its URL.
 CLOSING = re.compile(
@@ -291,19 +291,6 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
     return out
 
 
-def check_run(path: str | Path) -> tuple[str, str]:
-    """(command, output) of the check file at path: the command on the first line,
-    its output below."""
-    command, _, output = file_text(
-        path, "the command on its first line and its output below"
-    ).partition("\n")
-    if not command.strip():
-        raise Failure(
-            f"--check {path} holds no command on its first line; write the command, then its output"
-        )
-    return command.strip(), output.strip("\n")
-
-
 def valid(data: object) -> bool:
     rounds = data.get("rounds") if isinstance(data, dict) else None
     return isinstance(rounds, list) and all(
@@ -456,28 +443,6 @@ def ranges(held: dict[str, Any]) -> str:
     )
 
 
-def check_output(text: str, rounds: list[dict[str, Any]]) -> str:
-    """The output of the last round, a check, read from the comment's fence."""
-    lines = body.lines_of(text)[0]
-    heading = f"Round {len(rounds)}, "
-    at = next(
-        (index for index in reversed(body.unfenced(lines)) if lines[index].startswith(heading)),
-        len(lines),
-    )
-    index = at + 1
-    fence = None
-    while index < len(lines) and not (fence := body.FENCE.fullmatch(lines[index].rstrip())):
-        index += 1
-    if fence is None:
-        return ""
-    held = []
-    for line in lines[index + 1 :]:
-        if line.strip() == fence.group(1):
-            break
-        held.append(line)
-    return "\n".join(held)
-
-
 def rendered(
     review: Review,
     rounds: list[dict[str, Any]],
@@ -487,10 +452,10 @@ def rendered(
 ) -> str:
     """The comment of review's record holding rounds. texts: the last round's finding texts.
     Refuses one past the host's LIMIT; names the files at paths and the command to run again."""
-    # Each check's output and each finding's opening line sit in the comment's text alone.
+    # Each finding's opening line sits in the comment's text alone.
     bare = [
         {
-            **{name: value for name, value in held.items() if name != "output"},
+            **held,
             "findings": [
                 {name: value for name, value in finding.items() if name != "at"}
                 for finding in held["findings"]
@@ -519,12 +484,7 @@ def round_blocks(rounds: list[dict[str, Any]], texts: list[str], cut: int) -> li
     for number, held in enumerate(rounds, 1):
         lines += ["", f"Round {number}, {ranges(held)}:", ""]
         last = number == len(rounds)
-        if held.get("check"):
-            lines.append(f"Check `{held['check']}`:")
-            lines += (
-                ["", *items.fence(held.get("output", ""))] if last and held.get("output") else []
-            )
-        elif not held["findings"]:
+        if not held["findings"]:
             lines.append("No findings.")
         for at, finding in enumerate(held["findings"], 1):
             if not last:
@@ -693,32 +653,24 @@ def feature_review(
     return review
 
 
-def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
-    pulls = [
-        pull
+def epic_merges(
+    ws: layout.Workspace, session: provider.Session, held: provider.Details
+) -> list[provider.Details]:
+    """The merged PRs of the epic: those of its sub-issues' features,
+    and those of each repo, the epic's and the workspace's, whose Epic line names it."""
+    pulls = {
+        pull.key: pull
         for sub in session.sub_issues(held.repo, held.number)
         for pull in epic.feature_pulls(session, sub)
         if pull.state == "merged"
-    ]
-    for _, head, nested in epic.entries(body.marked(held.body, epic.MARKER) or ""):
-        for line in [head, *(line.strip().lstrip("-").strip() for line in nested)]:
-            match = epic.HEAD_ITEM.match(line)
-            ref = match and membership.reference(match.group(1), held.repo)
-            if not ref:
-                continue
-            try:
-                pull = session.details(*ref)
-            except provider.HostError as error:
-                if error.status not in epic.GONE:
-                    raise
-                continue
-            if (
-                pull.kind == "pr"
-                and pull.state == "merged"
-                and epic.names_epic(session, pull, held)
-            ):
-                pulls.append(pull)
-    return pulls
+    }
+    repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
+    for repo in {repo.lower(): repo for repo in repos}.values():
+        # No PR updated before the epic opened holds work of it.
+        for pull in session.merged_pulls(repo, "", "", held.created):
+            if pull.key not in pulls and epic.names_epic(session, pull, held):
+                pulls[pull.key] = pull
+    return list(pulls.values())
 
 
 def position(primary: Path, commit: str) -> int:
@@ -777,7 +729,7 @@ def epic_spans(
     Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
     branch; names the route of its base into the default branch where the base is another branch."""
     merged = {}
-    for pull in epic_merges(session, held):
+    for pull in epic_merges(ws, session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
     out = []
     for repo, pulls in merged.values():
@@ -853,7 +805,7 @@ def item_review(
     A round (ranged, from epc review record) takes an open PR;
     a ruling or a view takes a PR in any state, else a feature issue's merged PR."""
     host, own, number = items.resolve(text, None, cwd)
-    session = provider.session_of(host)
+    session = provider.session_of(host, ws.root)
     held = session.details(own, number)
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):
@@ -964,39 +916,24 @@ def record(
     round_number: int | None = None,
     cwd: str | Path | None = None,
     out: TextIO = sys.stdout,
-    check_file: str | Path | None = None,
     commits: Sequence[str] = (),
 ) -> int:
     """Records a review round of item from the reviewer outputs, each (size, path),
     on commits, the commit its reviewers read in each repo;
-    with round_number, the rulings of files on that round;
-    with check_file, a tool's check round, holding no finding."""
+    with round_number, the rulings of files on that round."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if layout.TYPED_TASK.fullmatch(item):
         item = worktree.task_named(ws, item, cwd)
-    if check_file is not None:
-        if outputs or files or round_number is not None:
-            raise Failure(
-                "--check takes no reviewer output, --file or --round: "
-                "run `epc review record <task> --commit <sha> --check <file>`"
-            )
-        if not isinstance(item, layout.Task):
-            raise Failure(
-                "--check records on a task: run "
-                f"`epc review record <task> --commit <sha> --check <file>`; {item} is no task"
-            )
     if round_number is not None and (outputs or commits or not files):
         raise Failure(
             f"--round takes only the rulings: run `epc review record {item} --round {round_number} "
             "--file <rulings>`"
         )
-    if round_number is None and (not commits or (check_file is None and (files or not outputs))):
+    if round_number is None and (not commits or files or not outputs):
         raise Failure(
             "a round takes the commit reviewed and its result: "
-            f"run `epc review record {item} "
-            + ("--commit <sha> --check <file>" if check_file else item_flags(ws, item, cwd))
-            + "`"
+            f"run `epc review record {item} {item_flags(ws, item, cwd)}`"
             + ("; --file takes rulings with --round <n>" if files else "")
         )
     again = shlex.join(
@@ -1009,11 +946,9 @@ def record(
             *(["--round", str(round_number)] if round_number is not None else []),
             *[arg for commit in commits for arg in ("--commit", commit)],
             *[arg for size, path in outputs for arg in (f"--{size}", str(path))],
-            *(["--check", str(check_file)] if check_file is not None else []),
             *[arg for path in files for arg in ("--file", str(path))],
         ]
     )
-    ran = check_run(check_file) if check_file is not None else None
     ruled = rulings(files) if round_number is not None else None
     found = (
         None
@@ -1025,15 +960,12 @@ def record(
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
-            holder = review.holder
-            if review.task:  # another command may have changed the issue during the wait
-                holder = review.session.details(holder.repo, holder.number)
+            # Another command may have changed the item since its first read.
+            holder = review.session.details(review.holder.repo, review.holder.number)
             refusal = tracking.owned_body(review.session, holder)
             if refusal:
                 raise Failure(refusal)
-            return recorded(
-                ws, review, outputs, files, found, ruled, round_number, out, again, ran, check_file
-            )
+            return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
 
@@ -1079,12 +1011,11 @@ def recorded(
     round_number: int | None,
     out: TextIO,
     again: str,
-    ran: tuple[str, str] | None = None,
-    check_file: str | Path | None = None,
 ) -> int:
     """Records in review's record the round of found, the findings of outputs;
-    or the rulings ruled of files on round round_number;
-    or the check round ran, (command, output).
+    or the rulings ruled of files on round round_number.
+    Refuses a round while a defect of the last one is unruled,
+    since the gates read the last round alone.
     The caller holds review's item, so each round and ruling reads the one before."""
     record = held_record(review)
     comment, text = record.comment, record.text
@@ -1109,13 +1040,6 @@ def recorded(
             f"comment {comment} of {review.holder.reference} {what} finding {item} of round "
             f"{number}; {form}, then run `{again}` again"
         )
-    if ran and any(not held.get("check") for held in rounds):
-        raise Failure(
-            f"the {review.label} holds a reviewer's round, which a round of the check would hide; "
-            f"run `epc review record {review.item} {flags('task', rounds)}`"
-        )
-    if rounds and rounds[-1].get("check"):
-        rounds = [*rounds[:-1], {**rounds[-1], "output": check_output(text, rounds)}]
     where = review.holder.reference
 
     if ruled is not None:
@@ -1133,23 +1057,27 @@ def recorded(
         {"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans
     ]
     moved = [span for span in spans if span["from"] != span["to"]]
-    if rounds and unchanged(review, rounds, texts, found, out, ran, bool(moved)):
+    if rounds and unchanged(review, rounds, texts, found, out, bool(moved)):
         return 0
+    if rounds and (left := [held for held in defects_left(rounds) if held[1] is None]):
+        raise Failure(
+            f"round {len(rounds)} of the {review.label} holds {left_words(left)}; rule on it first: "
+            f"run `{ruling_command(review.item, len(rounds))}`"
+        )
     held = {
         "ranges": moved or spans,
         **(
             {}
-            if rounds or ran
+            if rounds
             else {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}
         ),
-        **({"check": ran[0], "output": ran[1]} if ran else {}),
         "findings": [
             {name: finding[name] for name in ("kind", "size", "own", "at")} for finding in found
         ],
     }
     rounds = [
         {
-            **{name: value for name, value in past.items() if name != "output"},
+            **past,
             "findings": [
                 {
                     name: finding[name]
@@ -1165,7 +1093,7 @@ def recorded(
         review,
         rounds,
         [finding["text"] for finding in found],
-        [*(path for _, path in outputs), *([check_file] if check_file is not None else [])],
+        [path for _, path in outputs],
         again,
     )
     if review.task:
@@ -1187,7 +1115,6 @@ def unchanged(
     texts: list[str],
     found: list[dict[str, Any]],
     out: TextIO,
-    ran: tuple[str, str] | None,
     moved: bool,
 ) -> bool:
     """Prints a rerun of the last round as recorded and returns True;
@@ -1207,7 +1134,7 @@ def unchanged(
     if moved and not older:
         return False
     last = rounds[-1]["findings"]
-    if (ran and ran[0]) == rounds[-1].get("check") and [
+    if [
         (finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found
     ] == [
         (finding["kind"], finding.get("size"), finding.get("at"), text)
@@ -1299,16 +1226,7 @@ def round_lines(rounds: list[dict[str, Any]], text: str | None = None) -> list[s
     out = []
     for number, held in enumerate(rounds, 1):
         spans = ranges(held).replace("`", "")
-        out.append(
-            f"round {number} ({spans}):"
-            + (
-                f" check `{held['check']}`"
-                if held.get("check")
-                else ""
-                if held["findings"]
-                else " no findings"
-            )
-        )
+        out.append(f"round {number} ({spans}):" + ("" if held["findings"] else " no findings"))
         # A merged round numbers on past its first reviewer's findings.
         merged = any(finding.get("own", at) != at for at, finding in enumerate(held["findings"], 1))
         for at, finding in enumerate(held["findings"], 1):
@@ -1378,10 +1296,14 @@ def confirming(left: list[tuple[int, str | None]]) -> str:
     return ""
 
 
+def ruling_command(item: str, number: int) -> str:
+    return f"epc review record {item} --round {number} --file <rulings>"
+
+
 def ruling_fix(item: str, number: int) -> str:
     return (
         "record its ruling, refuted by evidence, documented in the docs or answered by the user: "
-        f"run `epc review record {item} --round {number} --file <rulings>`"
+        f"run `{ruling_command(item, number)}`"
     )
 
 
@@ -1408,15 +1330,17 @@ def finished_task(
     """Why the finished task of pull's feature, committed as commit on parent in primary,
     fails the gate of epc pr ready:
     its task review is unrecorded, its last round holds a defect ruled outside PASSING,
-    or that round holds no finding and commit makes another change than it read;
+    or commit makes another change than that round read and no ruling on the round is in CHANGING;
     the reason names the fix.
     None where it passes."""
     if task.patch:
         return f"{task}, a patch's task commit past the feature review"
     try:
         review = task_review(ws, task, None, ranged=False)
-    except WorkspaceRefusal:
-        return f"{task}, its task review unread"
+    except WorkspaceRefusal as error:
+        # The text of Unread names a rerun of epc review record.
+        reason = error.reason if isinstance(error, tracking.Unread) else error
+        return f"{task}, its task review unread: {reason}"
     if review.branch != pull.head:
         return f"{task}, a task of {review.branch}"
     try:
@@ -1428,15 +1352,23 @@ def finished_task(
     left = defects_left(rounds)
     if not left:
         read = last_heads(rounds).get(pull.repo.lower())
-        # Findings take fixes past the commit read; git prunes it once the task branch goes.
+        # git prunes the commit read once the task branch goes.
         if (
-            rounds[-1]["findings"]
+            any(finding.get("ruling") in CHANGING for finding in rounds[-1]["findings"])
             or not read
             or not has_commit(primary, read)
             or clean_merge(primary, commit, [parent, read])
         ):
             return None
-        return f"{task}, changed past {short(read)}, which its task review read without findings"
+        return (
+            f"{task}, changed past {short(read)}, which its task review read, and no ruling of round "
+            f"{len(rounds)} names the change"
+            + (
+                f"; rule on its finding: run `{ruling_command(task, len(rounds))}`"
+                if rounds[-1]["findings"]
+                else ""
+            )
+        )
     fix = ruling_fix(task, len(rounds))
     return (
         f"{task}, its task review's round {len(rounds)} holding unpassed defects: {left_words(left)}, or {fix}"
@@ -1502,7 +1434,10 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     with its fix.
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
-    A head primary lacks passes here; ready_gates names that head."""
+    A head primary lacks passes here; ready_gates names that head.
+    An unmanaged repo's blocks are its own."""
+    if not config.managed(ws, repo_of(ws, pull.repo)):
+        return []
     if not pull.sha or not has_commit(primary, pull.sha):
         return []
     try:
@@ -1586,7 +1521,7 @@ def message_gates(
     closes an issue by words outside a Closes line,
     or its title lacks the `!` of a breaking commit; each names the edit.
     None for an unmanaged repo, whose titles are its own."""
-    if harness.unmanaged(primary):
+    if not config.managed(ws, repo_of(ws, pull.repo)):
         return []
     header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     description = body.with_section(pull.body, body.NEEDS_ATTENTION, [])
@@ -1719,10 +1654,18 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     last = f"round {len(rounds)} of the feature review"
     left = defects_left(rounds)
     if left:
+        unruled = any(ruling is None for _, ruling in left)
         held.append(
-            f"{last} holds unpassed defects ({left_words(left)}): review the fixes in a round: run `{record}`, or "
-            + ruling_fix(item, len(rounds))
-            + confirming(left)
+            f"{last} holds unpassed defects ({left_words(left)}): "
+            + (
+                "rule on each, fixed ahead of a fix review, confirmed by a test or command, "
+                "refuted by evidence, documented in the docs or answered by the user: "
+                f"run `{ruling_command(item, len(rounds))}`"
+                if unruled
+                else f"review the fixes in a round: run `{record}`, or "
+                + ruling_fix(item, len(rounds))
+                + confirming(left)
+            )
         )
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_commit(primary, pull.sha):

@@ -12,6 +12,8 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_epic import in_process  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
@@ -147,8 +149,6 @@ class PlanMoveTest(InProcessCase):
         )
         self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
         self.assertIn(f"{REPO}#34 refreshed\n", run.stdout)
-        self.assertIn("## Features\n\n1. #14\n2. #12\n", self.entry(34)["body"])
-        self.assertIn("## Features\n\n1. #11\n2. #13\n", self.entry(33)["body"])
 
     def test_epc_plan_move_within_its_own_epic_keeps_its_base_and_refuses_a_place_ahead_of_its_base(
         self,
@@ -528,11 +528,97 @@ class PlanMoveTest(InProcessCase):
         )
         self.assertEqual(self.entry(20)["body"], owned)
 
+    def test_epc_plan_move_of_the_orchestrators_own_feature_leaves_the_epic_another_leads_and_names_the_lead(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        own = "agents[bot]/22222222"
+        orchestrator(self.ws, "22222222")
+        led = f"- Owner: `{NAME}`\n\n## Aim\n\nOne."
+        self.host.edit(REPO, 33, body=led)
+        tasks = TASKS.format(n=20)
+        self.host.edit(REPO, 20, body=f"- Base: `main`\n- Owner: `{own}`\n\n{tasks}")
+        for args, subs, milestone, text in (
+            (
+                ("--epic", "33"),
+                [11, 12, 13, 20],
+                "01 Kit",
+                f"- Epic: #33\n- Base: `main`\n- Owner: `{own}`\n\n{tasks}",
+            ),
+            (("--backlog",), [11, 12, 13], None, f"- Base: `main`\n\n{tasks}"),
+        ):
+            with self.subTest(args=args):
+                run = self.epc("plan", "move", "20", *args, env=self.host.app_env())
+                self.assertEqual((self.subs(), self.milestone(20)), (subs, milestone))
+                self.assertEqual(self.entry(20)["body"], text)
+                self.assertEqual(self.entry(33)["body"], led)
+                self.assertIn(NAME, run.stdout)
+
+    def test_epc_plan_move_within_its_epic_of_another_orchestrators_feature_refuses_keeping_the_order(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws, "22222222")
+        owned = f"- Epic: #33\n- Base: #11\n- Owner: `{NAME}`\n\n{TASKS.format(n=12)}"
+        self.host.edit(REPO, 12, body=owned)
+        run = self.epc("plan", "move", "12", "--epic", "33", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertEqual(self.subs(), [11, 12, 13])
+        self.assertEqual(self.epic_writes(), [])
+
+    def test_epc_plan_move_out_of_an_epic_no_milestone_names_moves_the_feature(self) -> None:
+        self.host.issue(REPO, 35, "alice", title="A question", body="Why?")
+        self.host.sub_issues(REPO, 35)
+        text = f"- Epic: #35\n- Base: `main`\n\n{TASKS.format(n=20)}"
+        self.host.edit(REPO, 20, body=text)
+        self.epc("plan", "move", "20", "--epic", "33")
+        self.assertEqual(self.subs(), [11, 12, 13, 20])
+        self.assertEqual(self.entry(35)["body"], "Why?")
+
+    def test_epc_plan_move_and_epc_plan_cancel_refuse_an_issue_core_did_not_write_naming_its_author(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 21, "mallory", title="`feat/m`: mine", body="- Base: `main`")
+        for args in (("move", "21", "--epic", "33"), ("cancel", "21", "--reason", "x")):
+            with self.subTest(args=args):
+                run = self.epc("plan", *args, ok=False)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("mallory", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
 
 class PlanCancelTest(InProcessCase):
     def setUp(self) -> None:
         super().setUp()
         self.hosted()
+
+    def test_epc_plan_cancel_of_another_orchestrators_backlog_feature_refuses_writing_nothing(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws, "22222222")
+        owned = f"- Base: `main`\n- Owner: `{NAME}`\n\n{TASKS.format(n=20)}"
+        self.host.edit(REPO, 20, body=owned)
+        # The refusal comes ahead of the one that has the caller close the PR.
+        self.host.pull(REPO, 40, "alice", head="feat/b", draft=True)
+        run = self.epc("plan", "cancel", "20", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertEqual(self.epic_writes(), [])
+        self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
+
+    def test_epc_plan_cancel_by_another_than_the_lead_closes_where_the_reads_of_its_lists_fail(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws, "22222222")
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nOne.")
+        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
+        run = self.epc("plan", "cancel", "13", "--reason", "x", env=self.host.app_env())
+        self.assertEqual(self.entry(13)["state"], "closed")
+        self.assertIn(NAME, run.stdout)
 
     def test_epc_plan_cancel_13_reason_x_makes_the_backlogs_edits_comments_x_and_closes_it_as_not_planned(
         self,

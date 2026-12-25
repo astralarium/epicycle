@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shlex
@@ -12,6 +15,7 @@ import time
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -44,6 +48,9 @@ from epicycle import review  # noqa: E402
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
+# The host's own failures of a GraphQL query: a server error, and errors without a type.
+UNAVAILABLE: Reply = (502, {"message": "Bad Gateway"})
+UNTYPED: Reply = (200, {"data": None, "errors": [{"message": "Something went wrong"}]})
 PUSH_REFUSAL = "Must have push access to view repository collaborators."
 
 
@@ -57,6 +64,7 @@ class HostCase(unittest.TestCase):
             self.host.permission(REPO, login, "write")
         self.host.permission(REPO, "carol", "maintain")
         self.host.permission(REPO, "mallory", "read")
+        self.workspace("repo", "second")
 
     def epc(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
@@ -84,13 +92,18 @@ class HostCase(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
-    def workspace(self, *names: str) -> None:
+    def workspace(self, *repos: str) -> None:
+        """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's."""
         (self.scratch / "epicycle.json").write_text(
             json.dumps(
                 {
                     "repos": {
-                        name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
-                        for name in names
+                        repo.split("/")[-1]: {
+                            "remotes": {
+                                "origin": f"https://github.com/{repo if '/' in repo else f'owner/{repo}'}.git"
+                            }
+                        }
+                        for repo in repos
                     }
                 }
             )
@@ -910,29 +923,6 @@ class NeedsTest(WriteCase):
             "- **release.** Ship 0.2\n",
         )
 
-    def test_epc_issue_needs_33_done_release_ship_0_2_refuses_where_the_decisions_hold_groups_naming_them_and_checks_nothing(
-        self,
-    ) -> None:
-        held = (
-            f"{NEEDS}- [ ] **release.** Which version ships?\n\n## Decisions\n\n"
-            "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n\n</details>\n"
-        )
-        self.host.issue(REPO, 33, "alice", assignees=["alice"], body=held)
-        run = self.needs("issue", "33", "--done", "release", "Ship 0.2", "-R", REPO, ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn(
-            "owner/repo#33: the Decisions hold the topic groups Kit, Hosting; pass --topic <topic>",
-            run.stderr,
-        )
-        self.assertEqual(self.host.writes, [])
-        self.needs("issue", "33", "--done", "release", "Ship 0.2", "--topic", "Kit", "-R", REPO)
-        self.assertIn(
-            "- **a.** A\n- **release.** Ship 0.2\n\n</details>",
-            self.body(f"/repos/{REPO}/issues/33"),
-        )
-        self.assertIn("- [x] **release.**", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_epc_pr_needs_done_with_an_answer_on_a_features_pr_writes_the_decision_on_its_feature_issue(
         self,
     ) -> None:
@@ -984,14 +974,6 @@ class NeedsTest(WriteCase):
             f"{NEEDS}- [x] **release.** Which version ships?\n\n## Decisions\n\n"
             "- **old.** Kept\n- **release.** Ship 0.2\n\n## Notes\n\n- Clean.",
         )
-
-    def test_epc_pr_needs_refuses_topic_without_an_answer(self) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] **a.** A")
-        run = self.needs("pr", f"{REPO}#8", "--done", "a", "--topic", "Kit", ok=False)
-        self.assertIn(
-            "--topic places an answer's Decision; pass it with --done <name> <answer>", run.stderr
-        )
-        self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_needs_refuses_a_closed_pr_naming_its_state(self) -> None:
         self.host.pull(REPO, 8, "alice", merged=True)
@@ -1327,7 +1309,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(len(self.patches()), 1)
 
-    def test_a_body_edit_whose_own_edit_the_historys_first_page_lacks_keeps_its_write_warns_in_one_line_and_writes_nothing_more(
+    def test_a_body_edit_whose_own_edit_the_historys_first_page_lacks_reads_it_twice_and_fails_writing_nothing_more(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -1337,27 +1319,133 @@ class BodyCheckTest(WriteCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = unrecorded
-        run = self.ask()
+        status, err = self.ask_here()
+        self.assertEqual(status, 1, err)
         self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(len(self.patches()), 1)
-        self.assertIn(
-            f"epc: {REPO}#7: its body's write stands unchecked: the edit history's first page lacks the write\n",
-            run.stdout,
+        self.assertEqual(self.host.graphql_queries, 2)
+        self.assertIn(f"edit history of {REPO}#7", err)
+
+    def test_a_history_listing_the_write_late_is_read_again_and_both_changes_stand(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.failing_history(1, late=True)
+        status, err = self.ask_here()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.body(ISSUE), f"Text.\n\nPeer one.\n\n{NEEDS}- [ ] **name.** Choose the name"
         )
 
-    def test_a_body_edit_whose_history_read_fails_keeps_its_write_and_warns_in_one_line(
+    def failing_history(self, count: int, reply: Reply = UNAVAILABLE, late: bool = False) -> None:
+        """Answers the next count history queries reply, another writer's line going in first;
+        where late, the history without its newest edit."""
+        self.other_writes(ISSUE, lambda held: held + "\n\nPeer one.")
+        answer = self.host.server.posts["/graphql"]
+        left = [count]
+
+        def failing(data: Json) -> Reply:
+            if not left[0]:
+                return answer(data)
+            left[0] -= 1
+            if not late:
+                return reply
+            status, held = answer(data)
+            found: Any = held
+            item = found["data"]["repository"]["issueOrPullRequest"]
+            del item["userContentEdits"]["nodes"][0]
+            return status, held
+
+        self.host.server.posts["/graphql"] = failing
+
+    def ask_here(self) -> tuple[int, str]:
+        """(bin/epc's exit status, its stderr) of ask, in this process with its wait mocked."""
+        loader = SourceFileLoader("epc_bin", str(ROOT / "bin" / "epc"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        epc = importlib.util.module_from_spec(spec)
+        loader.exec_module(epc)
+        env = {
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+        }
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
+        argv = ["epc", "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
+        err, held = io.StringIO(), os.getcwd()
+        os.chdir(self.scratch)
+        try:
+            with (
+                mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(provider.time, "sleep"),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                return epc.main(), err.getvalue()
+        finally:
+            os.chdir(held)
+
+    def test_a_history_read_that_fails_once_is_repeated_and_both_changes_stand(self) -> None:
+        for number, reply in enumerate((UNAVAILABLE, UNTYPED)):
+            with self.subTest(reply=reply):
+                self.host.issue(REPO, 7, "alice", body="Text.")
+                self.host.edits.clear()
+                self.failing_history(1, reply)
+                status, err = self.ask_here()
+                self.assertEqual(status, 0, err)
+                self.assertEqual(
+                    self.body(ISSUE),
+                    f"Text.\n\nPeer one.\n\n{NEEDS}- [ ] **name.** Choose the name",
+                )
+
+    def test_a_history_read_that_fails_twice_fails_the_command_naming_the_edit_history(
         self,
     ) -> None:
+        for reply in (UNAVAILABLE, UNTYPED):
+            with self.subTest(reply=reply):
+                self.host.issue(REPO, 7, "alice", body="Text.")
+                self.host.edits.clear()
+                self.host.server.writes.clear()
+                self.failing_history(2, reply)
+                status, err = self.ask_here()
+                self.assertEqual(status, 1, err)
+                self.assertEqual(len(self.patches()), 1)
+                self.assertIn(f"edit history of {REPO}#7", err)
+                self.assertNotIn("Peer one.", err)
+
+    def test_a_host_refusing_the_history_read_keeps_the_write_and_warns_exiting_0(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
-        self.host.refuse("/graphql", 502)
+        self.host.refuse("/graphql", 403)
         run = self.ask()
-        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
-        self.assertEqual(len(self.patches()), 1)
-        warned = [line for line in run.stdout.splitlines() if "unchecked" in line]
-        self.assertEqual(len(warned), 1, run.stdout)
-        self.assertTrue(
-            warned[0].startswith(f"epc: {REPO}#7: its body's write stands unchecked: 502 "), warned
-        )
+        self.assertIn(f"epc: {REPO}#7: its body's write stands unchecked: 403 ", run.stdout)
+
+    def test_a_write_answered_by_a_server_error_is_sent_once(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.refuse(ISSUE, 502)
+        sent: list[Json] = []
+
+        def mutation(data: Json) -> Reply:
+            sent.append(data)
+            return UNTYPED
+
+        self.host.server.posts["/graphql"] = mutation
+        with (
+            mock.patch.dict(os.environ, self.host.env()),
+            mock.patch.object(provider.time, "sleep"),
+        ):
+            session = provider.Session(provider.GitHub(), "token")
+            with self.assertRaises(provider.HostError):
+                session.get(session.host.item_url(REPO, 7), "PATCH", {"body": "New."})
+            with self.assertRaises(provider.HostError):
+                session.graphql(REPO, session.host.ready_mutation("node", True))
+        self.assertEqual(self.patches(), ["New."])
+        self.assertEqual(len(sent), 1)
+
+    def test_a_read_answered_by_a_server_error_naming_a_wait_is_sent_once(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.deny(ISSUE, 503, headers={"Retry-After": "90"})
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.Session(provider.GitHub(), "token")
+            with self.assertRaises(provider.HostError):
+                session.get(session.host.item_url(REPO, 7))
+        self.assertEqual(self.host.server.requests, [ISSUE])
 
     def test_epc_pr_needs_with_an_app_refuses_a_feature_issue_whose_owner_line_names_another_bot_naming_take_and_writing_nothing(
         self,
@@ -1478,6 +1566,30 @@ class BodyCheckTest(WriteCase):
 
 
 class DecideTest(WriteCase):
+    def test_epc_issue_decide_on_an_epic_another_orchestrator_leads_refuses_naming_the_lead(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch, "22222222")
+        led = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
+        self.host.issue(REPO, 33, "alice", title="The epic", body=led)
+        path = self.scratch / "decision.md"
+        path.write_text("An outcome.")
+        run = self.epc(
+            "issue",
+            "decide",
+            f"{REPO}#33",
+            "one",
+            "--file",
+            str(path),
+            env={"PATH": self.path, **self.host.app_env()},
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"led by {NAME},", run.stderr)
+        self.assertIn("`epc epic refresh 33 --take`", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), led)
+
     def decide(
         self, item: str, name: str, text: str, *args: str, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
@@ -1562,32 +1674,6 @@ class DecideTest(WriteCase):
             "owner/repo#7 already decided: Budgets\n",
         )
 
-    def test_epc_issue_decide_puts_a_new_name_into_the_details_group_topic_names_and_refuses_a_new_name_without_topic_where_the_decisions_hold_groups_naming_the_groups(
-        self,
-    ) -> None:
-        held = (
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n\n</details>\n"
-        )
-        self.host.issue(REPO, 33, "alice", body=held)
-        for args, said in (
-            ((), "the Decisions hold the topic groups Kit, Hosting; pass --topic <topic>"),
-            (("--topic", "Docs"), "no topic group is named Docs; the groups: Kit, Hosting"),
-        ):
-            with self.subTest(args=args):
-                run = self.decide(f"{REPO}#33", "c", "C", *args, ok=False)
-                self.assertEqual(run.returncode, 1)
-                self.assertIn(f"owner/repo#33: {said}", run.stderr)
-                self.assertEqual(self.host.writes, [])
-        self.decide(f"{REPO}#33", "c", "C", "--topic", "Hosting")
-        self.assertEqual(
-            self.body(f"/repos/{REPO}/issues/33"),
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n- **c.** C\n\n</details>\n",
-        )
-        self.decide(f"{REPO}#33", "a", "A2")
-        self.assertIn("- **a.** A2\n\n</details>", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_epc_issue_decide_refuses_an_issue_an_author_outside_the_core_trust_level_opened(
         self,
     ) -> None:
@@ -1635,13 +1721,13 @@ class DecideTest(WriteCase):
         self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body="- Closes #7\n")
         path = self.scratch / "decision.md"
-        run = self.decide(f"{REPO}#8", "two words", "A", "--topic", "Kit", ok=False)
+        run = self.decide(f"{REPO}#8", "two words", "A", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
                 "epc issue decide: owner/repo#8 is a PR; epc issue decide takes an issue; run "
-                f"`epc issue decide owner/repo#7 'two words' --file {path} --topic Kit`\n",
+                f"`epc issue decide owner/repo#7 'two words' --file {path}`\n",
             ),
         )
         (self.scratch / "epicycle.json").write_text(
@@ -1862,33 +1948,6 @@ class PrBodyTest(WriteCase):
         self.assertIn("section Needs attention", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_body_puts_a_new_decision_into_the_topic_group_topic_names(self) -> None:
-        groups = (
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-        )
-        self.host.pull(
-            REPO,
-            8,
-            "alice",
-            head="fix/y",
-            draft=True,
-            body="- Epic: #33\n\n" + NEEDS + "Nothing.\n\n" + groups,
-        )
-        text = SECTIONS + "\n## Decisions\n\n- **b.** B\n"
-        run = self.write(text, ok=False)
-        self.assertEqual(
-            run.stderr,
-            "epc pr body: owner/repo#8: the Decisions hold the topic groups Kit; pass --topic "
-            "<topic>\n",
-        )
-        self.write(text, "--topic", "Kit")
-        self.assertEqual(
-            self.body(),
-            "- Epic: #33\n\n" + NEEDS + "Nothing.\n\n## Delivers\n\n- The fix.\n\n"
-            "## Decisions\n\n"
-            "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n",
-        )
-
     def test_epc_pr_body_refuses_a_pr_an_author_outside_the_core_trust_level_opened(self) -> None:
         self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")
         run = self.write(SECTIONS, ok=False)
@@ -2041,8 +2100,12 @@ class ReadyTest(WriteCase):
         self.assertFalse(self.draft())
         self.assertEqual(self.body(), "")
         self.assertEqual(
-            run.stdout.splitlines()[:2],
-            ["owner/repo#8 checks passed (build success, deploy success)", "owner/repo#8 ready"],
+            run.stdout.splitlines()[:3],
+            [
+                "owner/repo#8 checks passed (build success, deploy success)",
+                "owner/repo#8 removed Needs attention",
+                "owner/repo#8 ready",
+            ],
         )
 
     def test_epc_pr_ready_passes_a_head_with_no_checks_yet(self) -> None:
@@ -2173,16 +2236,33 @@ class ReadyTest(WriteCase):
                     "- Closes #18\n\n## Notes\n\nText.",
                 )
 
-    def test_epc_pr_ready_stopped_after_marking_the_pr_ready_finishes_when_run_again(self) -> None:
+    def test_epc_pr_ready_whose_body_write_fails_leaves_a_draft_and_finishes_when_run_again(
+        self,
+    ) -> None:
         held = f"- Closes #18\n\n{NEEDS}- Nothing: agents are working"
         self.pull(8, draft=True, body=held)
         self.host.refuse(f"/repos/{REPO}/issues/8")
-        self.ready(f"{REPO}#8", ok=False)
-        self.assertFalse(self.draft())
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(f"run `epc pr ready '{REPO}#8'` again", run.stderr)
+        self.assertTrue(self.draft())
         self.assertEqual(self.body(), held)
         self.host.refuse(f"/repos/{REPO}/issues/8", None)
         self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
         self.assertEqual(self.body(), "- Closes #18")
+
+    def test_epc_pr_ready_leaves_a_draft_whose_head_moves_after_its_gates_naming_the_new_head(
+        self,
+    ) -> None:
+        self.pull(8, draft=True, body=f"- Closes #18\n\n{NEEDS}- Nothing: agents are working")
+        moved = "ab" * 20
+        self.host.between(
+            f"/repos/{REPO}/issues/8",
+            lambda: self.host.pulls[REPO][8]["head"].update(sha=moved),
+        )
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(moved[:12], run.stderr)
+        self.assertTrue(self.draft())
 
     def test_epc_pr_ready_keeps_needs_attention_where_an_item_lands_after_its_gates(self) -> None:
         self.pull(8, draft=True, body=f"- Closes #18\n\n{NEEDS}- Nothing: agents are working")
@@ -2193,7 +2273,8 @@ class ReadyTest(WriteCase):
         )
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("**q.** Which?", run.stderr)
-        self.assertIn("`epc pr draft 8`", run.stderr)
+        self.assertIn(f"run `epc pr ready '{REPO}#8'` again", run.stderr)
+        self.assertTrue(self.draft())
         self.assertEqual(len(run.stderr.splitlines()), 1)
         self.assertEqual(self.body(), asked)
 
@@ -2242,27 +2323,6 @@ class ReadyTest(WriteCase):
             "--base main`;",
             run.stderr,
         )
-
-    def patch(self) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
-        )
-        self.host.issue(
-            REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit", state="closed"
-        )
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.set_status(REPO, 33)
-        self.host.set_status(REPO, 18, "Done")
-        self.pull(8, head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
-
-    def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self) -> None:
-        self.patch()
-        self.ready(f"{REPO}#8")
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.host.edit(REPO, 8, merged=True)
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
 
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
@@ -2545,6 +2605,16 @@ class ReplyTest(WriteCase):
         self.reply(str(self.first), "  ", ok=False)
         self.assertEqual(self.posted(), [])
 
+    def test_epc_pr_reply_refuses_a_pr_whose_feature_another_orchestrator_owns(self) -> None:
+        self.workspace("repo")
+        self.host.app(installed=[REPO])
+        body = "- Owner: `other[bot]`\n\n## Tasks\n"
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body)
+        self.host.edit(REPO, 8, body="- Closes #18")
+        run = self.reply(str(self.first), "Done.", ok=False, **self.host.app_env())
+        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertEqual(self.posted(), [])
+
     def test_epc_pr_reply_refuses_an_issue_writing_nothing(self) -> None:
         self.host.issue(REPO, 12, "alice", title="An issue")
         run = self.epc("pr", "reply", f"{REPO}#12", str(self.first), "Hi.", env={"PATH": self.path})
@@ -2821,7 +2891,8 @@ class ReadyRecordsTest(ReviewCase):
         return self.head("feat/x")
 
     def own_check(self) -> None:
-        """Gives the feature an epicycle.json naming its check."""
+        """Makes the repo managed and gives the feature an epicycle.json naming its check."""
+        self.managed()
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
         git("add", "epicycle.json", cwd=self.feature)
         git("commit", "-qm", "chore: name the check", cwd=self.feature)
@@ -2831,8 +2902,10 @@ class ReadyRecordsTest(ReviewCase):
         git("push", "-q", "origin", "main", cwd=self.primary)
 
     def managed(self) -> None:
-        """Gives the default branch of the primary checkout an epicycle.json."""
-        self.commit(self.primary, "chore: adopt", name="epicycle.json")
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["repo"]["managed"] = True
+        path.write_text(json.dumps(data))
 
     def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
         held = {"title": title, **({} if body is None else {"body": body})}
@@ -2951,6 +3024,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_marks_an_unmanaged_repos_pr_ready_with_a_title_of_its_own_form(
         self,
     ) -> None:
+        self.commit(self.primary, "chore: hold a config", name="epicycle.json")
         self.titled("Improve the parser.")
         self.round()
         self.checked()
@@ -2959,6 +3033,7 @@ class ReadyRecordsTest(ReviewCase):
 
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
+        self.titled("feat: name the check")
         head = self.finish_task(2)
         self.round()
         out = self.epc("worktree", "check", "feat/x").stdout
@@ -3137,10 +3212,12 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         for part in (
             "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
-            "`epc review record 13 --commit <sha> --lg <file>`",
             "`epc review record 13 --round 1 --file <rulings>`",
+            *review.RULINGS,
         ):
             self.assertIn(part, refused)
+        # epc review record refuses a round before the ruling.
+        self.assertNotIn("epc review record 13 --commit", refused)
 
     def test_epc_pr_ready_refuses_a_last_round_whose_defect_is_ruled_fixed_naming_epc_review_record_n(
         self,
@@ -3570,7 +3647,7 @@ class AppTest(WriteCase):
         self.host.permission(OTHER, "alice", "write")
         self.host.app(installed=[REPO, OTHER])
         self.host.pull(OTHER, 8, "alice", title="feat: x")
-        self.workspace("repo")
+        self.workspace("repo", OTHER)
         self.run_epc("pr", "draft", f"{OTHER}#8")
         graphql = [
             auth.removeprefix("Bearer ")
@@ -3628,6 +3705,16 @@ class AppTest(WriteCase):
         )
         self.assertEqual(set(self.tokens()), {"Bearer token"})
         self.assertEqual(self.host.minted, [])
+
+    def test_epc_labels_the_user_alone_core_in_a_repo_the_workspace_does_not_list(self) -> None:
+        self.host.app(installed=[OTHER])
+        self.host.permission(OTHER, "carol", "write")
+        self.host.issue(OTHER, 7, "carol", title="The title")
+        self.host.comment(OTHER, 7, "alice", "The user's note.", T1)
+        out = self.run_epc("issue", "view", f"{OTHER}#7").stdout
+        self.assertIn("author: carol (community)", out)
+        self.assertIn(f"comment by alice (core) at {T1}", out)
+        self.assertEqual(set(self.tokens()), {"Bearer token"})
 
     def test_epc_reads_a_repo_the_installation_leaves_out_with_ghs_stored_login_in_an_agent_session_whose_gh_token_holds_another_token(
         self,

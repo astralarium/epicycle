@@ -16,7 +16,9 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_epic import in_process  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -173,8 +175,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"{REPO}#34", run.stderr)
         self.assertEqual(self.subs(), [12, 13, 34, 35])
         epic = self.entry(33)["body"]
-        self.assertIn("#34", epic)
-        self.assertIn("#35", epic)
+        self.assertIn(MARK, epic)
 
     def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(
         self,
@@ -258,7 +259,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_a_file_whose_title_branch_is_outside_type_slug_naming_it_and_posting_none(
         self,
     ) -> None:
-        for branch in ("feature-x", "wip/x", "feat/", "feat/a b"):
+        for branch in ("wip/x", "feat/", "feat/a b"):
             with self.subTest(branch=branch):
                 run = self.post(
                     self.file("a.md", "`feat/a`: one"),
@@ -426,10 +427,40 @@ class PlanAddTest(unittest.TestCase):
 
     def test_epc_plan_add_refreshes_the_epics_lists(self) -> None:
         out = self.post(self.file("a.md", "`feat/a`: one")).stdout
-        body = self.entry(33)["body"]
-        lists = body[body.index(MARK) :]
-        self.assertIn("1. #12\n2. #13\n3. #34", lists)
+        self.assertIn(MARK, self.entry(33)["body"])
         self.assertIn(f"{EPIC} refreshed", out)
+
+    def test_epc_plan_add_leaves_the_lists_of_an_epic_it_does_not_lead_naming_the_lead_or_the_take(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.scratch, "22222222")
+        for number, line, said in (
+            (34, f"- Owner: `{NAME}`\n\n", NAME),
+            (35, "", "`epc epic refresh 33 --take`"),
+        ):
+            with self.subTest(line=line):
+                held = f"{line}## Aim\n\nThe aim."
+                self.host.edit(REPO, 33, body=held)
+                file = self.file("a.md", f"`feat/{number}`: one")
+                out = self.epc("plan", "add", EPIC, file, env=self.host.app_env()).stdout
+                self.assertIn(f"{REPO}#{number} posted", out)
+                self.assertIn(number, self.subs())
+                self.assertEqual(self.entry(33)["body"], held)
+                self.assertIn(said, out)
+
+    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_reads_of_its_lists_fail(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.scratch, "22222222")
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim.")
+        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
+        file = self.file("a.md", "`feat/a`: one")
+        run = self.epc("plan", "add", EPIC, file, env=self.host.app_env())
+        self.assertIn(34, self.subs())
+        self.assertIn(NAME, run.stdout)
 
     def test_epc_plan_add_stops_at_a_failed_host_step_naming_the_issues_posted_and_the_files_left(
         self,
@@ -1257,6 +1288,15 @@ class PlanAddPullTest(HostCase):
                 ),
             )
             self.assertEqual(self.body(PULL), self.pulled)
+        with self.subTest("the issue's Decisions hold a numbered line"):
+            held = self.host.issues[REPO][41]["body"]
+            self.host.edit(REPO, 41, body=held.replace("- **one.**", "1. **one.**"))
+            run = self.add(ok=False)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn(f"epc plan add: {REPO}#41: ", run.stderr)
+            self.assertIn("'1. **one.** A Decision.'", run.stderr)
+            self.assertIn("then run `epc plan add 33 --pr 40` again\n", run.stderr)
+            self.host.edit(REPO, 41, body=held)
         with self.subTest("the PR gained an unnamed one"):
             self.pulled = PULL_BODY.replace("\n\n## Notes", "\n- An unnamed note.\n\n## Notes")
             self.host.edit(REPO, 40, body=self.pulled)

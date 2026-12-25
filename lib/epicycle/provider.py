@@ -20,6 +20,7 @@ from functools import partial
 from epicycle import environment
 from epicycle import lock
 from epicycle.body import normalised
+from epicycle.git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -31,12 +32,14 @@ if TYPE_CHECKING:
     from email.message import Message
     from pathlib import Path
     from typing import Any
+    from urllib.request import Request
 
     from epicycle import agent
 
 WRITES = 3
-# The references of the edits that overwrote reports; bin/epc's exit status reads it.
-OVERWRITTEN: list[str] = []
+# The references of the edits that overwrote another writer's or went unchecked;
+# bin/epc's exit status reads it.
+UNSETTLED: list[str] = []
 TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
@@ -44,6 +47,8 @@ DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
+# The variables that give gh a github.com token in place of its stored login.
+TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -101,6 +106,7 @@ class Milestone:
     number: int
     title: str
     description: str
+    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -314,7 +320,36 @@ def overwrote(reference: str) -> None:
         file=sys.stderr,
         flush=True,
     )
-    OVERWRITTEN.append(reference)
+    UNSETTLED.append(reference)
+
+
+def unverified(reference: str, why: object) -> None:
+    """Prints that the edit of reference stands unchecked, and marks the run, as overwrote."""
+    print(
+        f"epc: {reference}: its body's write stands unchecked: {why}; "
+        f"check the edit history of {reference}",
+        file=sys.stderr,
+        flush=True,
+    )
+    UNSETTLED.append(reference)
+
+
+def scopes(header: str) -> list[str]:
+    return [scope.strip() for scope in header.split(",") if scope.strip()]
+
+
+def includes(held: Sequence[str], scope: str) -> bool:
+    """Whether the scopes held give scope, by itself or by a scope that includes it."""
+    level, _, area = scope.partition(":")
+    # "repo:status" is part of "repo", and "read:org" of "write:org" and "admin:org".
+    wider = {scope, level}
+    if level in ("read", "write"):
+        wider |= {area, f"admin:{area}"}
+    if level == "read":
+        wider.add(f"write:{area}")
+    if scope in ("public_repo", "repo_deployment", "security_events"):
+        wider.add("repo")
+    return not wider.isdisjoint(held)
 
 
 class GitHub:
@@ -815,10 +850,9 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        return (
-            f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
-            "&sort=updated&direction=desc&per_page=100"
-        )
+        """The closed PRs into branch, or into any branch where it is empty."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -1504,7 +1538,9 @@ class GitHub:
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(url, 429, detail, headers)
         message = errors[0].get("message", "GraphQL error")
-        return HostError(f"{url}: {message}", 200, detail)
+        # An error without a type is the host's own failure, which passes in time.
+        status = 200 if any(error.get("type") for error in errors) else 502
+        return HostError(f"{url}: {message}", status, detail)
 
     def token_fix(self) -> str:
         if environment.agent_session():
@@ -1514,23 +1550,45 @@ class GitHub:
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
 
+    def scope_fix(self, error: HostError) -> str | None:
+        """The command that adds a scope the refused request lacks, else None:
+        also where the token is not gh's stored login, which alone the command changes."""
+        held = error.headers.get("X-OAuth-Scopes")
+        accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
+        if error.status not in (403, 404) or error.limited or not held or not accepted:
+            return None
+        if any(includes(scopes(held), scope) for scope in accepted) or not self.stored_login():
+            return None
+        return (
+            f"run `gh auth refresh -h github.com -s {accepted[0]}`, "
+            "then run `epc doctor --fix` again"
+        )
+
+    def gh_env(self) -> dict[str, str]:
+        """The environment the user's token is read in; an agent session's names no token."""
+        env = cli_env()
+        if environment.agent_session():
+            for name in (*TOKEN_VARIABLES, "GH_ENTERPRISE_TOKEN"):
+                env.pop(name, None)
+        return env
+
+    def stored_login(self) -> bool:
+        """Whether token() gives gh's stored login."""
+        env = self.gh_env()
+        return not any(env.get(name) for name in TOKEN_VARIABLES)
+
     def token(self) -> str | None:
         """The user's token, or None.
         An agent session reads `gh auth token` with GH_TOKEN,
         GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        session = environment.agent_session()
-        if environment.GH_TOKEN.read() and not session:
+        if environment.GH_TOKEN.read() and not environment.agent_session():
             return environment.GH_TOKEN.read()
-        env = cli_env()
-        if session:
-            for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
-                env.pop(name, None)
         try:
             run = subprocess.run(
                 ["gh", "auth", "token"],
                 capture_output=True,
                 text=True,
-                env=env,
+                env=self.gh_env(),
                 stdin=subprocess.DEVNULL,
                 timeout=TIMEOUT,
             )
@@ -1630,12 +1688,12 @@ class GitHub:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
     def milestone(self, data: dict[str, Any]) -> Milestone:
-        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
-
-    def public(self, data: dict[str, Any]) -> bool:
-        return (
-            data.get("visibility") or ("private" if data.get("private") else "public")
-        ) == "public"
+        return Milestone(
+            data["number"],
+            data.get("title") or "",
+            data.get("description") or "",
+            data.get("state") == "closed",
+        )
 
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
@@ -1860,10 +1918,7 @@ class Session:
                 data=None if data is None else json.dumps(data).encode(),
             )
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                    self.clock(response.headers)
-                    answer = None if response.status == 204 else json.load(response)
-                return answer, response.headers
+                return self.exchange(request, not self.host.request_writes(url, method, data))
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1898,12 +1953,42 @@ class Session:
             except (OSError, ValueError, http.client.HTTPException) as error:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
-    def graphql(self, repo: str, request: tuple[str, dict[str, Any]]) -> dict[str, Any]:
-        """Raises graphql_error's HostError for an answer holding errors."""
+    def exchange(
+        self, request: Request, again: bool
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
+        """(the decoded answer, its headers); where again, a request with no answer,
+        or a server error naming no wait, is sent once more, a second later."""
+        import http.client
+        import urllib.error
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                self.clock(response.headers)
+                answer = None if response.status == 204 else json.load(response)
+            return answer, response.headers
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                again = again and error.code >= 500 and waited(error.headers) is None
+            if not again:
+                raise
+            time.sleep(1)
+            return self.exchange(request, False)
+
+    def graphql(
+        self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True
+    ) -> dict[str, Any]:
+        """Raises graphql_error's HostError for an answer holding errors.
+        Where again, a query that failed by the host's own error is sent once more."""
         url, query = request
         data, headers = self.request(url, "POST", query, repo)
         if data.get("errors"):
-            raise self.host.graphql_error(url, data["errors"], headers)
+            error = self.host.graphql_error(url, data["errors"], headers)
+            reads = not self.host.request_writes(url, "POST", query)
+            if again and reads and error.status == 502 and waited(headers) is None:
+                time.sleep(1)
+                return self.graphql(repo, request, False)
+            raise error
         return data
 
     def clock(self, headers: Mapping[str, str] | Message[str, str]) -> None:
@@ -1936,6 +2021,16 @@ class Session:
         issue = self.get(self.host.item_url(repo, number))[0]
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
+
+    def item(self, repo: str, number: int) -> Details | None:
+        """From one request, which leaves out a PR's base and head;
+        None where the host holds none."""
+        try:
+            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+        except HostError as error:
+            if error.status not in (404, 410):
+                raise
+            return None
 
     def pull(self, repo: str, number: int) -> Details:
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
@@ -2684,7 +2779,8 @@ class Session:
     def send(self, changes: Sequence[Change]) -> dict[Change, str]:
         """Makes the requests of changes, neighbouring PATCHes of one URL as one,
         since the host refuses some repo fields alone.
-        Returns the host's reason per refused change."""
+        Returns the host's reason per refused change,
+        or the command that adds the scope it lacks."""
         requests, refused = [], {}
         for change in changes:
             method, url, data = change.request
@@ -2697,7 +2793,8 @@ class Session:
             try:
                 self.get(url, method, data)
             except HostError as error:
-                refused.update(dict.fromkeys(made, str(error)))
+                reason = self.host.scope_fix(error) or str(error)
+                refused.update(dict.fromkeys(made, reason))
         return refused
 
     def read(
@@ -2817,8 +2914,11 @@ class Session:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
         another writer's body written in between takes edit and is written again.
-        Where a newer edit follows, or WRITES writes left another's change out,
-        the write stands and overwrote reports it.
+        Where a newer edit follows, WRITES writes left another's change out,
+        or the history goes unchecked though the host refuses nothing,
+        the write stands and the run is marked.
+        A write with no answer or a server error, which may stand, raises that error,
+        and marks the run where another's change may be lost.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another orchestrator owns raises tracking.Owned;
@@ -2836,11 +2936,21 @@ class Session:
         written = edit(before)
         if normalised(written) == normalised(before):
             return False
-        refusal = None if claim else tracking.owned_body(self, item)
-        if refusal:
-            raise tracking.Owned(refusal)
+        if not claim:
+            tracking.check_owner(self, item)
         for count in range(1, WRITES + 1):
-            self.get(url, "PATCH", {"body": written})
+            try:
+                self.get(url, "PATCH", {"body": written})
+            except HostError as error:
+                answered = error.status is not None and error.status < 500
+                if not answered and self.changed(url, before):
+                    lost = self.other_body(repo, number, before, written, True) is not None
+                else:
+                    # A repair that went unwritten leaves the write below it.
+                    lost = count > 1
+                if lost:
+                    overwrote(item.reference)
+                raise
             other = self.other_body(repo, number, before, written)
             if other is None:
                 break
@@ -2848,9 +2958,8 @@ class Session:
                 overwrote(item.reference)
                 break
             try:
-                refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
-                if refusal:
-                    raise tracking.Owned(refusal)
+                if not claim:
+                    tracking.check_owner(self, replace(item, body=other))
                 repaired = edit(other)
             except Exception:
                 self.write_back(url, item.reference, other)
@@ -2860,34 +2969,51 @@ class Session:
             before, written = written, repaired
         return True
 
+    def changed(self, url: str, before: str) -> bool:
+        """Whether the item's body differs from before, or goes unread."""
+        try:
+            return normalised(self.get(url)[0].get("body") or "") != normalised(before)
+        except HostError:
+            return True
+
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
                 f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
-                f"check {reference}",
+                f"put it back by hand from the edit history of {reference}",
+                file=sys.stderr,
                 flush=True,
             )
+            UNSETTLED.append(reference)
 
-    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
+    def other_body(
+        self, repo: str, number: int, before: str, written: str, failed: bool = False
+    ) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
-        None where the edit history holds none, goes unread, or holds a newer edit,
-        which overwrote reports."""
+        None where the edit history holds none, goes unread, or holds a newer edit.
+        A history lacking the write is read once more, a second later.
+        A newer edit marks the run, and so does a write left unchecked
+        where the host refuses nothing or the write failed."""
         reference = f"{repo}#{number}"
         try:
-            edits = self.host.history_page(
-                self.graphql(repo, self.host.body_history(repo, number))
-            )[1]
+            for wait in (0, 1):
+                time.sleep(wait)
+                edits = self.host.history_page(
+                    self.graphql(repo, self.host.body_history(repo, number))
+                )[1]
+                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                if True in held:
+                    break
         except HostError as error:
-            print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            if not failed and (error.status == 200 or self.host.refused(error)):
+                print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            else:
+                unverified(reference, error)
             return None
-        held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
-            print(
-                f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks the write",
-                flush=True,
-            )
+            unverified(reference, "the edit history's first page lacks the write")
             return None
         newest = held.index(True)
         below = next((index for index in range(newest, len(edits)) if not held[index]), len(edits))
@@ -2925,9 +3051,13 @@ class Session:
             return True
         return False
 
-    def ready(self, repo: str, number: int) -> bool:
-        """Whether the title lost the prefix."""
+    def ready(self, repo: str, number: int, sha: str | None) -> bool:
+        """Marks the PR ready, refusing a head other than sha.
+        Returns whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
+        head = data["head"]["sha"]
+        if head != sha:
+            raise HostError(f"the head of {repo}#{number} moved to {head[:12]}")
         if data.get("draft"):
             self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):
@@ -3057,9 +3187,6 @@ class Session:
             return False
         return True
 
-    def close_pull(self, repo: str, number: int) -> None:
-        self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
-
     def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
@@ -3102,14 +3229,16 @@ class Session:
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
+        updated at since or later (MERGED).
+        An empty branch takes those into any branch; an empty tip reads the host anew."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            MERGED[first, tip] = entries, url
+            if tip:
+                MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
@@ -3122,9 +3251,6 @@ class Session:
 
     def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
-
-    def public(self, repo: str) -> bool:
-        return self.host.public(self.repo(repo))
 
     def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))
@@ -3219,7 +3345,9 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the user and the token's login are core."""
+        only the user and the token's login are core.
+        With tokens, in a repo the workspace does not list,
+        only the user and the agents' bot are core, and the host is not asked."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -3236,11 +3364,14 @@ class Session:
 
     def judged(self, repo: str, author: str) -> bool:
         name = author.lower()
+        listed = self.tokens is None or self.tokens.lists(repo)
         if name.endswith("[bot]"):
             if name == self.own_login() or (
                 self.app() and self.tokens is not None and name == self.tokens.bot().lower()
             ):
                 return True
+            if not listed:
+                return False
             owner = self.app_owner(author[: -len("[bot]")], repo)
             return (
                 owner is not None
@@ -3249,7 +3380,7 @@ class Session:
             )
         url = self.host.permission_url(repo, author)
         try:
-            data = self.get(url)[0]
+            data = self.get(url)[0] if listed else {}
         except HostError as error:
             if error.status != 404 and not self.unpushed(repo, error):
                 raise
@@ -3328,10 +3459,7 @@ def user_session(host: GitHub) -> Session:
 
 
 def origin_url(root: str | Path) -> str:
-    run = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True
-    )
-    return run.stdout.strip() if run.returncode == 0 else ""
+    return read_git("remote", "get-url", "origin", cwd=root) or ""
 
 
 def provider(url: str) -> tuple[GitHub, str] | tuple[None, None]:

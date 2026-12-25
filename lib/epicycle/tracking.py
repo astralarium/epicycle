@@ -256,7 +256,7 @@ def feature_issue(
             host=False,
         )
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         found = session.details(own, number)
         trusted = session.trusted(own, found.author)
     except provider.HostError as error:
@@ -376,7 +376,7 @@ def squashed_patches(
         return [], []
     patches, features = [], []
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         for head in git(
             "for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=primary
         ).split():
@@ -411,7 +411,7 @@ def patch_fix(
         held = (layout.path(ws, repo, branch, task) / ".git").exists() if held is None else held
         host, own = served(ws, repo)
         try:
-            session = provider.session_of(host) if host is not None else None
+            session = provider.session_of(host, ws.root) if host is not None else None
             if session is not None:
                 pull = next(
                     (
@@ -452,7 +452,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
     if host is None:
         return
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         issue = issues.feature(branch, own)
     except provider.HostError as error:
         print(unread(branch, error, f"starting {task} unchecked"), flush=True)
@@ -525,7 +525,7 @@ def finish(
     if host is None:
         return
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
@@ -691,6 +691,12 @@ def with_owner(text: str, name: str) -> str:
     return out + newline if text.endswith(newline) and not out.endswith(newline) else out
 
 
+def without_owner(text: str) -> str:
+    lines, newline = body.lines_of(text)
+    held = {index for index in body.preamble(lines) if fields.OWNER.fullmatch(lines[index])}
+    return newline.join(line for index, line in enumerate(lines) if index not in held)
+
+
 def with_base(text: str, line: str) -> str:
     lines, newline = body.lines_of(text)
     head = body.preamble(lines)
@@ -741,8 +747,16 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     )
 
 
+def lead_command(session: provider.Session, issue: provider.Details) -> str:
+    """The take of the epic issue."""
+    root = session.tokens.root if session.tokens is not None else None
+    item = items.fix_item(issue, root) if root is not None else issue.reference
+    return shlex.join(["epc", "epic", "refresh", item, "--take"])
+
+
 class Owned(items.Failure):
-    """Refuses a write to a body another orchestrator owns (owned_body)."""
+    """Refuses a write to a body another orchestrator owns (owned_body),
+    or to the text of an epic this one does not lead (epic.unled)."""
 
 
 def owned_after(failed: Iterable[str]) -> None:
@@ -754,8 +768,8 @@ def owned_after(failed: Iterable[str]) -> None:
 
 def owned_body(session: provider.Session, item: provider.Details) -> str | None:
     """Returns None unless, with the agents' app, another orchestrator owns the body of item:
-    a feature issue whose Owner line names it, or a PR whose Closes line
-    by a core author names one."""
+    an issue whose Owner line names it, or a PR whose Closes line
+    by a core author names a feature issue."""
     if not session.app():
         return None
     if item.kind == "pr":
@@ -763,9 +777,22 @@ def owned_body(session: provider.Session, item: provider.Details) -> str | None:
         if feature is None:
             return None
         item = feature
+    held = other_owner(session, item.body)
+    if held is None:
+        return None
     branch = title_branch(item.title)
-    held = other_owner(session, item.body) if branch else None
-    return owned_issue(session, held, branch, item) if held and branch else None
+    if branch is not None:
+        return owned_issue(session, held, branch, item)
+    return (
+        f"{item.reference} is led by {held}, its Owner line says; leave its text to the lead, or "
+        f"at the user's word run `{lead_command(session, item)}`"
+    )
+
+
+def check_owner(session: provider.Session, item: provider.Details) -> None:
+    refusal = owned_body(session, item)
+    if refusal:
+        raise Owned(refusal)
 
 
 def pull_feature(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -849,7 +876,7 @@ def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     host, own = served(ws, repo)
     if host is None:
         return None
-    return base_branch(Issues(provider.session_of(host), [own]), None, ws, repo, branch)
+    return base_branch(Issues(provider.session_of(host, ws.root), [own]), None, ws, repo, branch)
 
 
 def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = False) -> str:
@@ -874,14 +901,11 @@ def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = Fals
     return newline.join([line] + ([""] + kept if kept else []))
 
 
-def epic_line(session: provider.Session, repo: str, epic: tuple[str, int] | None) -> list[str]:
-    """Returns [] for no epic, and for a private epic of a public repo."""
+def epic_line(repo: str, epic: tuple[str, int] | None) -> list[str]:
     if epic is None:
         return []
     if epic[0].lower() == repo.lower():
         return [fields.epic_line(f"#{epic[1]}")]
-    if session.public(repo) and not session.public(epic[0]):
-        return []
     return [fields.epic_line(f"{epic[0]}#{epic[1]}")]
 
 
@@ -916,7 +940,7 @@ class Based:
                     issues.feature(branch, own, issue)
                 else:
                     if host not in sessions:
-                        sessions[host] = provider.session_of(host)
+                        sessions[host] = provider.session_of(host, ws.root)
                     issues = Issues(sessions[host], [own])
                     issue = read_feature(issues, branch, own)
                 if issue is None:
@@ -1004,6 +1028,12 @@ class Based:
                     f"run `{self.rerun}` again; if that refuses, leave the branch, or at the user's "
                     f"word run `{take}`"
                 )
+            # A rerun covers a late write of the owner this take replaced.
+            if claimed[0] and orchestrator.same(held, before[0]):
+                raise Failure(
+                    f"run `{self.rerun}` again: {held} stands in the Owner line of "
+                    f"{issue.reference} after this command's write"
+                )
             raise Failure(owned_elsewhere(held, self.branch, self.ws, repo))
         if wrote and line is not None:
             print(f"{issue.reference} {line[2:]}", flush=True)
@@ -1079,7 +1109,7 @@ def open_pull(
     found = epic_of(session, issue) if issue is not None else (opening.epic if opening else None)
     lines = [
         *([fields.closes_line(issue.number)] if issue is not None else []),
-        *epic_line(session, own, found),
+        *epic_line(own, found),
     ]
     milestone = next(
         (
@@ -1331,14 +1361,16 @@ def check_features(
     session: provider.Session,
     repos: list[str],
     features: Mapping[str, Sequence[str]],
+    elsewhere: set[tuple[str, str]],
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}, and writes nothing.
     A branch with no issue in the repo is a patch (check_patch_branch).
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.
-    repos: owner/repo names."""
-    failed, issues, elsewhere = [], Issues(session, repos), set()
+    repos: owner/repo names.
+    elsewhere gets (owner/repo, branch) of each feature another orchestrator owns."""
+    failed, issues = [], Issues(session, repos)
     primaries = {
         repo: layout.path(ws, repo)
         for repo in ws.repos

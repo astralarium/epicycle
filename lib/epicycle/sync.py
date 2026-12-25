@@ -34,6 +34,7 @@ from .git import is_ancestor
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
+from .git import uncommitted_lines
 
 ORIGIN_TIMEOUT = 60
 
@@ -50,7 +51,7 @@ def release_folder(entry: Path) -> bool:
 def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
     A version folder is a real folder named as a release and holding no .git.
-    Pins come from ws, from checkouts at a place of the layout
+    Pins come from ws and, for its managed repos, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
@@ -58,8 +59,14 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     roots = set()
     for found in layout.checkouts(ws):
         assert found.root is not None
-        roots.add(found.root)
-    roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
+        if config.managed(ws, found.repo):
+            roots.add(found.root)
+    roots |= {
+        tree
+        for repo in ws.repos
+        if config.managed(ws, repo)
+        for tree in layout.linked_worktrees(layout.path(ws, repo))
+    }
     # A config epc doctor reports can hold a version that is no string.
     pins: set[str | None] = {str(ws.version)}
     unread = []
@@ -90,6 +97,8 @@ def delete_unused_versions(ws: layout.Workspace) -> list[str]:
                 return [f"kept every version folder: {'; '.join(unread)}"]
             for folder in unused:
                 try:
+                    # First, so a deletion cut short leaves no folder that passes for a release.
+                    (folder / launcher.COMMAND).unlink(missing_ok=True)
                     shutil.rmtree(folder)
                 except OSError as error:
                     failed.append(f"cannot delete the version folder {folder}: {error}")
@@ -209,7 +218,7 @@ def sync_fork(
     branch, fix = None, f"sync the fork on its page on {host.name}"
     try:
         if host.name not in sessions:
-            sessions[host.name] = provider.session_of(host)
+            sessions[host.name] = provider.session_of(host, ws.root)
         branch = sessions[host.name].default_branch(fork)
         if not branch:
             print(
@@ -339,10 +348,9 @@ def folder_removals(
 
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
-    A folder todo keeps stays, reported."""
+    A folder todo keeps stays."""
     folder = layout.folder(ws, branch)
     if branch in todo.kept:
-        print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
     tasks, features = todo.removals[branch]
     failed = worktree.remove_all(ws, tasks, "epc sync")
@@ -353,6 +361,20 @@ def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[s
     failed = worktree.remove_all(ws, features, "epc sync")
     worktree.remove_empty(folder, ws.root)
     return failed, True
+
+
+def print_kept(ws: layout.Workspace, todo: Work, elsewhere: set[tuple[str, str]]) -> None:
+    """Prints why each folder todo keeps stays.
+    elsewhere: the (owner/repo, branch) of each feature another orchestrator owns,
+    whose tasks only that one finishes or cancels."""
+    for branch, why in todo.kept.items():
+        for task in task_names(ws, branch, todo.listed):
+            found = layout.task(task)
+            if found is None or found.repo not in ws.repos:
+                continue
+            if (tracking.served(ws, found.repo)[1], branch) in elsewhere:
+                why = why.replace(f"; {worktree.task_fixes(task, branch)}", "")
+        print(f"epc: kept {layout.folder(ws, branch)}: {why}")
 
 
 class Work:
@@ -392,7 +414,7 @@ def ls_remote(primary: Path, *args: str) -> str:
     except subprocess.TimeoutExpired:
         raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {run.stderr.strip()}"))
     return run.stdout.strip()
 
 
@@ -559,7 +581,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             continue
         print(f"epc: cloned {config.origin(entry)} into {primary}")
         try:
-            if (primary / layout.CONFIG).is_file():
+            if config.managed(ws, repo):
                 hooks.write_shims(primary)
             workspace.setup(ws, repo, primary)
         except (Failure, config.ConfigError) as error:
@@ -595,6 +617,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
+    failed += workspace.write_shims(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
     return failed
@@ -605,6 +628,8 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
 
     failed = []
     for repo, primary in primaries.items():
+        if not config.managed(ws, repo):
+            continue
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
         fix = (
@@ -699,10 +724,13 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     return list(dict.fromkeys(failed))
 
 
-def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
+def host_steps(
+    ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
+) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     and sets each stale PR base again.
     `epc:` lines report the work done.
+    elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
     a limit one for each end."""
     failed = []
@@ -711,14 +739,14 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         if not repos:
             continue
         try:
-            session = provider.session_of(host)
+            session = provider.session_of(host, ws.root)
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
         found = epic.sync_host(session, repos, sys.stdout)
-        found += tracking.check_features(ws, session, repos, features)
+        found += tracking.check_features(ws, session, repos, features, elsewhere)
         found += set_stale_bases(ws, session)
         sys.stdout.flush()
         found += items.check_assignees(session, repos, sys.stdout)
@@ -750,7 +778,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
                 continue
             try:
                 ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
-                changed = git("status", "--porcelain", cwd=place)
+                changed = uncommitted_lines(place)
             except Failure as error:
                 failed.append(f"{task} in {place} went unread: {worktree.one_line(error)}")
                 continue
@@ -808,7 +836,7 @@ def sync(cwd: str | Path | None = None) -> int:
     Refuses as shared_line says, first."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     ws = config.load_workspace(root)
     refuse_shared(ws)
     sessions = {}
@@ -833,6 +861,7 @@ def sync(cwd: str | Path | None = None) -> int:
         steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
         if steps:
             print(f"epc: {steps}")
+    failed += workspace.write_shims(ws)
     failed += write_harness(ws)
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
@@ -858,7 +887,9 @@ def sync(cwd: str | Path | None = None) -> int:
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
-    failed += host_steps(ws, features)
+    elsewhere: set[tuple[str, str]] = set()
+    failed += host_steps(ws, features, elsewhere)
+    print_kept(ws, todo, elsewhere)
     failed += task_lines(ws, primaries)
     sys.stdout.flush()
     failed += delete_unused_versions(ws)

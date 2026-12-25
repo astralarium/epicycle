@@ -72,7 +72,7 @@ def hook(arguments: list[str]) -> int:
         from epicycle import launcher
 
         if launcher.hook_place(Path.cwd()) is None:
-            raise Failure(launcher.CONVERT)
+            raise Failure(launcher.OUTSIDE)
     root = checkout_root()
     if not (root / CONFIG).is_file():
         return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
@@ -112,44 +112,41 @@ from epicycle.git import Failure as WorkspaceRefusal  # noqa: E402
 
 def check(pr: bool) -> int:
     """Runs check.feature, or check.pr, in the machine's check turn, else says which is lacking."""
-    found = layout.find_workspace(Path.cwd())
-    if found is None:
-        root, repo = layout.checkout_root(Path.cwd()), None
-    else:
-        place = layout.place(kit_config.load_workspace(found), Path.cwd())
-        root, repo = place.root, place.repo
+    place = launcher.hook_place(Path.cwd())
+    root = place.root if place else layout.checkout_root(Path.cwd())
     if root is None:
         raise Failure("runs inside a git checkout; cd into a checkout")
-    if not (root / CONFIG).is_file() and repo is None:
-        if found is not None:
-            raise Failure(
-                f"{root} holds no {CONFIG}, and the workspace lists no repo of this checkout; "
-                "run `epc repo add <url>`"
-            )
-        held = layout.stray_workspace(root)
+    if place is None and layout.stray_workspace(root):
+        raise Failure(launcher.REPAIR)
+    repo = place.repo if place else None
+    if place and repo is None:
         raise Failure(
-            f"{root} holds no {CONFIG}, and no workspace holds this checkout; "
-            f"run `epc convert --worktrees {held}`"
-            if held
-            else f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
+            f"the workspace lists no repo of {root}; move it aside, then run `epc repo add <url>`"
         )
+    if repo is None and not (root / CONFIG).is_file():
+        raise Failure(
+            f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
+        )
+    ws = kit_config.load_workspace(place.workspace.root) if place else None
+    unread = kit_config.unread(ws, repo, root) if ws and repo else None
+    if unread:
+        raise Failure(unread)
     try:
         commands = (
-            kit_config.load(root)
-            if repo is None
-            else kit_config.checkout_commands(place.workspace, repo, root)
+            kit_config.checkout_commands(ws, repo, root) if ws and repo else kit_config.load(root)
         )
     except Failure as error:
         raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
     command = commands.check_pr if pr else commands.check_feature
+    managed = ws is None or kit_config.managed(ws, repo)
     if command is None:
         name = repo or root.name
         if commands.holds_check:
             print(f"epc check: {kit_config.lacks_check(name, 'pr' if pr else 'feature')}")
         else:
-            kit_config.warn_no_check("epc check", name, root)
+            kit_config.warn_no_check("epc check", name, managed)
         return 0
-    turn.check_in_turn(command, root, "pr" if pr else "feature")
+    turn.check_in_turn(command, root, "pr" if pr else "feature", managed)
     return 0
 
 
@@ -182,16 +179,16 @@ def main() -> int:
 
 def refused_writes(label: str, status: int) -> int:
     """status, or 1 where a command exited 0 past a refused host write, printing the refusal,
-    or past an edit that overwrote another writer's."""
+    or past an edit that overwrote another writer's or went unchecked."""
     provider = sys.modules.get("epicycle.provider")
-    overwritten = provider is not None and bool(provider.OVERWRITTEN)
-    if overwritten:
-        provider.OVERWRITTEN.clear()
+    unsettled = provider is not None and bool(provider.UNSETTLED)
+    if unsettled:
+        provider.UNSETTLED.clear()
     agent = sys.modules.get("epicycle.agent")
     if status == 0 and agent is not None and agent.REFUSED:
         refuse(label, agent.REFUSED[0])
         return 1
-    return status or int(overwritten)
+    return status or int(unsettled)
 
 
 def dispatch(args: argparse.Namespace, label: str) -> int:
@@ -201,10 +198,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.command == "setup":
             from epicycle import setup
 
-            try:
-                return setup.main(args)
-            except setup.Failure as error:
-                raise Failure(str(error)) from None
+            return setup.main()
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
@@ -215,6 +209,8 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import combine
 
             return combine.combine(args.path, args.repo, args.remote)
+        if args.command == "repo" and args.action in ("manage", "unmanage"):
+            return workspace.manage(args.repos, args.action == "manage")
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
@@ -277,12 +273,11 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                         args.ask,
                         args.done,
                         args.text,
-                        args.topic,
                         args.repo,
                         args.assign,
                     )
                 if args.action == "decide":
-                    return items.decide(args.item, args.name, args.file, args.topic, args.repo)
+                    return items.decide(args.item, args.name, args.file, args.repo)
                 if args.action == "edit":
                     return items.edit(args.item, args.old, args.new, args.repo)
                 if args.action == "ready":
@@ -292,7 +287,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                 if args.action == "draft":
                     return items.draft(args.item, args.repo)
                 if args.action == "body":
-                    return items.pr_body(args.item, args.file, args.topic, args.repo)
+                    return items.pr_body(args.item, args.file, args.repo)
                 return items.view(args.command, args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
@@ -306,7 +301,6 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                     args.files,
                     args.branch,
                     args.round,
-                    check_file=args.check,
                     commits=args.commits,
                 )
             return review.view(args.item)
@@ -327,7 +321,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import items
 
             try:
-                return epic.main(args.item, args.repo)
+                return epic.main(args.item, args.repo, args.take)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "agent":

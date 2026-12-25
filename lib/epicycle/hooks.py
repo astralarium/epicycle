@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from . import config
@@ -97,7 +96,8 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
 def load(hook: str) -> Path:
     try:
         root = config.checkout_root()
-        config.load(root)
+        if (root / config.CONFIG).is_file():
+            config.load(root)
         return root
     except config.ConfigError as error:
         raise config.ConfigError(f"{hook}: {error}")
@@ -211,17 +211,13 @@ def turned_aside(root: str | Path, *scope: str) -> str | None:
 
 
 def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> bool:
-    """Runs git config --local with args, again after a short wait where it fails,
-    as it does while another process holds config.lock.
+    """Runs git config --local with args.
     Returns False where it failed and no value of scope turns the shims aside any longer;
     raises ConfigError naming the command where one still does."""
-    for wait in (0.05, 0.1, 0.2, 0.4, None):
-        if read_git("config", "--local", *args, cwd=root) is not None:
-            return True
-        if turned_aside(root, *scope) is None:
-            return False
-        if wait is not None:
-            time.sleep(wait)
+    if read_git("config", "--local", *args, cwd=root) is not None:
+        return True
+    if turned_aside(root, *scope) is None:
+        return False
     command = shlex.join(["git", "-C", str(root), "config", "--local", *args])
     raise config.ConfigError(
         f"core.hooksPath still turns the shims aside in {root}; run `{command}`"
@@ -254,11 +250,11 @@ def take_hooks_path(root: str | Path) -> None:
         print(f"set core.hooksPath to {folder}, overriding {held}", flush=True)
 
 
-def keep_shims(root: str | Path) -> None:
+def keep_shims(root: str | Path, managed: bool) -> None:
     """take_hooks_path after a command of the repo's run in root,
     which can set core.hooksPath, as husky's prepare script does.
-    A checkout holding no epicycle.json keeps its hooks."""
-    if (Path(root) / config.CONFIG).is_file():
+    A repo that is not managed keeps its hooks."""
+    if managed:
         take_hooks_path(root)
 
 
@@ -290,12 +286,32 @@ def write_shims(root: str | Path) -> None:
             raise
 
 
+def remove_shims(root: str | Path) -> None:
+    """Undoes write_shims: removes each shim and the core.hooksPath take_hooks_path set.
+    A hook file of other content stays."""
+    folder = hooks_dir(root)
+    shims = [folder / name for name in NAMES if read_text(folder / name) == shim(name)]
+    for path in shims:
+        path.unlink()
+    unset = ("config", "--local", "--unset-all", "core.hooksPath")
+    held = read_git("config", "--local", "--get", "core.hooksPath", cwd=root)
+    if held == str(folder) and read_git(*unset, cwd=root) is None:
+        command = shlex.join(["git", "-C", str(root), *unset])
+        raise config.ConfigError(f"core.hooksPath still names {folder}; run `{command}`")
+    if not shims:
+        return
+    print(f"epc: removed the hook shims of {root}", flush=True)
+    if lfs_on(root):
+        command = shlex.join(["git", "-C", str(root), "lfs", "install", "--local"])
+        print(f"epc: the shims ran Git LFS's hooks; run `{command}`", flush=True)
+
+
 def shim_problems(root: str | Path) -> list[str]:
     try:
         folder = hooks_dir(root)
     except config.ConfigError as error:
         return [str(error)]
-    fix = "run `epc install`"
+    fix = "run `epc sync`"
     out = []
     for name in NAMES:
         path = folder / name
@@ -320,4 +336,4 @@ def hooks_path_fix(root: str | Path) -> str:
     path = (Path(root) / origin.removeprefix("file:")).resolve()
     if scope == "local" and path != hooks_dir(root).parent / "config":
         return f"remove it from {path}"
-    return "run `epc install`"
+    return "run `epc sync`"

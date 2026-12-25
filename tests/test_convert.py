@@ -192,7 +192,8 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_called_from_a_subfolder_converts_the_checkout_holding_it(self) -> None:
         remote = self.pinned()
         app = self.checkout(remote, self.outside / "app")
-        self.convert(cwd=app / "src")
+        unread = self.convert(cwd=app / "src").stderr
+        self.assertIn("`epc repo manage app`", unread)
         main = app / "main" / "app"
         self.assertTrue((main / ".git").is_dir())
         self.assertEqual((main / "src" / "code.txt").read_text(), "code\n")
@@ -209,7 +210,7 @@ class ConvertTest(unittest.TestCase):
             },
         )
         self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.9.0"])
-        self.assertEqual(self.log.read_text(), f"setup {main}\n")
+        self.assertFalse(self.log.exists())
 
     def test_epc_convert_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(
         self,
@@ -319,10 +320,7 @@ class ConvertTest(unittest.TestCase):
                 "lib": {"remotes": {"origin": str(lib_remote)}},
             },
         )
-        self.assertEqual(
-            sorted(self.log.read_text().splitlines()),
-            [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'lib'}"],
-        )
+        self.assertFalse(self.log.exists())
 
     def test_epc_convert_of_a_folder_holding_a_checkout_named_main_whose_tree_holds_a_sibling_s_name_places_both(
         self,
@@ -1020,10 +1018,7 @@ class ConvertTest(unittest.TestCase):
             },
         )
         self.assertEqual(snapshot(other), before)
-        self.assertEqual(
-            sorted(self.log.read_text().splitlines()),
-            [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'tools'}"],
-        )
+        self.assertFalse(self.log.exists())
 
     def test_epc_convert_dir_at_an_existing_workspace_adds_the_checkouts_to_it(self) -> None:
         ws = self.checkout(self.pinned(), self.outside / "ws")
@@ -1046,7 +1041,6 @@ class ConvertTest(unittest.TestCase):
                 "commit": COMMITS["v0.9.0"],
             },
         )
-        self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
         before = snapshot(self.outside)
         self.convert("ws/main/lib", "--dir", "ws", cwd=self.outside)
         self.assertEqual(snapshot(self.outside), before)
@@ -1635,11 +1629,11 @@ class ConvertTest(unittest.TestCase):
         run("sh", "-c", fix, cwd=self.dir)
         git("fetch", "-q", "upstream", cwd=app / "main" / "app")
 
-    def test_epc_convert_records_each_remote_of_the_checkout(self) -> None:
+    def test_epc_convert_records_each_remote_of_the_checkout_without_a_user_part(self) -> None:
         remote, upstream = self.remote(), self.remote(name="upstream")
         app = self.checkout(remote, self.outside / "app")
         git("remote", "add", "upstream", upstream, cwd=app)
-        git("remote", "add", "mirror", "https://example.invalid/app.git", cwd=app)
+        git("remote", "add", "mirror", "https://alice:s3cret@example.invalid/app.git", cwd=app)
         self.convert(cwd=app)
         self.assertEqual(
             self.config(app)["repos"],
@@ -1665,13 +1659,15 @@ class ConvertTest(unittest.TestCase):
             {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
         )
 
-    def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(
+    def test_epc_repo_manage_of_a_converted_repo_writes_the_shims_and_unsets_its_core_hookspath(
         self,
     ) -> None:
         app = self.checkout(self.pinned(), self.outside / "app")
         git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
-        out = self.convert(cwd=app).stdout
+        self.convert(cwd=app)
         main = app / "main" / "app"
+        self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
+        out = run(EPC, "repo", "manage", "app", cwd=app, env=self.env).stdout
         self.assertIn("unset core.hooksPath, which held .githooks\n", out)
         self.assertEqual(
             run("git", "config", "--local", "core.hooksPath", cwd=main, check=False).stdout, ""
@@ -1847,35 +1843,6 @@ class ConvertTest(unittest.TestCase):
             stderr,
         )
         self.assertEqual(snapshot(self.outside), before)
-
-    def test_each_convert_refusal_states_whose_fix_it_is_where_it_is_made(self) -> None:
-        app = self.checkout(self.remote(), self.outside / "app")
-        locked = self.worktree(app, "feat/locked", self.outside / "app-locked", "--lock")
-        rebasing = self.worktree(app, "feat/rebasing", self.outside / "app-rebasing")
-        (rebasing / "README.md").write_text("# rebasing\n")
-        git("commit", "-qam", "feat: rebasing", cwd=rebasing)
-        (app / "README.md").write_text("# main\n")
-        git("commit", "-qam", "feat: main", cwd=app)
-        self.assertEqual(
-            run("git", "rebase", "-q", "main", cwd=rebasing, check=False).returncode, 1
-        )
-        missing = self.worktree(app, "feat/missing", self.outside / "app-missing")
-        shutil.rmtree(missing)
-        lone = self.checkout(self.remote(name="lone"), self.outside / "lone")
-        git("remote", "remove", "origin", cwd=lone)
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            root, moves, refusals = convert.in_place(app)
-            plan = convert.Plan(root, None, moves, refusals, worktrees=True)
-            origin = convert.in_place(lone)[2]
-        self.assertEqual(
-            {refusal.reason: refusal.user for refusal in plan.refusals},
-            {
-                f"the worktree {locked} is locked (added with --lock)": False,
-                f"the worktree {rebasing} is in the middle of a rebase": True,
-                f"the worktree {missing} is missing": True,
-            },
-        )
-        self.assertEqual([refusal.user for refusal in origin], [True])
 
     def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_another_checkout(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
@@ -2065,7 +2032,10 @@ class ConvertTest(unittest.TestCase):
 
     def test_epc_convert_worktrees_runs_setup_in_each_moved_worktree(self) -> None:
         app = self.checkout(self.pinned(), self.outside / "app")
-        self.worktree(app, "feat/beside", self.outside / "app-feature")
+        self.convert(cwd=app)
+        run(EPC, "repo", "manage", "app", cwd=app, env=self.env)
+        self.log.unlink()
+        self.worktree(app / "main" / "app", "feat/beside", self.outside / "app-feature")
         self.convert("--worktrees", cwd=app)
         self.assertEqual(
             sorted(self.log.read_text().splitlines()),

@@ -98,7 +98,7 @@ class BlockCase(KitTest, HostedCase):
         git("branch", "-q", "--set-upstream-to", "origin/main", cwd=self.main)
         config = json.loads((self.ws / "epicycle.json").read_text())
         url = f"https://github.com/{REPO}.git" if self.hosted else str(self.origin)
-        config["repos"] = {"consumer": {"remotes": {"origin": url}}}
+        config["repos"] = {"consumer": {"remotes": {"origin": url}, "managed": True}}
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.agents = self.main / "AGENTS.md"
         self.line = line_of(self.agents, "block-one")
@@ -116,6 +116,11 @@ class BlockCase(KitTest, HostedCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         return result
+
+    def unmanage(self) -> None:
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["managed"] = False
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
     def kit_at(self, version: str) -> str:
         return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
@@ -161,6 +166,12 @@ class SyncTest(BlockCase):
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
+    def test_epc_sync_compares_no_block_of_an_unmanaged_repo(self) -> None:
+        edited(self.agents, "first bullet", "first changed bullet")
+        commit(self.main, "docs: edit the block")
+        self.unmanage()
+        self.assertNotIn("block-one", self.sync().stderr)
+
     def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self) -> None:
         result = self.sync()
         self.assertNotIn("block", result.stdout + result.stderr)
@@ -194,7 +205,7 @@ class DoctorTest(BlockCase):
         )
         self.assertIn(
             f"epc doctor: failed: main/consumer: the shim {shim} differs from this kit version's; run "
-            "`epc install`",
+            "`epc sync`",
             result.stderr,
         )
 
@@ -236,6 +247,13 @@ class ReadyTest(BlockCase):
         commit(feature, "chore: move the pin")
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
+
+    def test_epc_pr_ready_compares_no_block_of_an_unmanaged_repo(self) -> None:
+        feature = self.feature()
+        edited(feature / "AGENTS.md", "first bullet", "first changed bullet")
+        commit(feature, "docs: edit the block")
+        self.unmanage()
+        self.ready_on(self.head(feature), ok=True)
 
     def test_epc_pr_ready_compares_a_head_holding_no_pin_with_the_kit_the_workspace_pins(
         self,
@@ -310,7 +328,14 @@ class PlainRepoTest(HostedCase):
     def checkout(self, files: Mapping[str, str | bytes]) -> Path:
         (self.ws / "epicycle.json").write_text(
             json.dumps(
-                {"repos": {"kit": {"remotes": {"origin": "https://github.com/owner/kit.git"}}}}
+                {
+                    "repos": {
+                        "kit": {
+                            "remotes": {"origin": "https://github.com/owner/kit.git"},
+                            "managed": True,
+                        }
+                    }
+                }
             )
         )
         main = self.ws / "main" / "kit"

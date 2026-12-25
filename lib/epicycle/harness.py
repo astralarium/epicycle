@@ -18,7 +18,6 @@ from . import launcher
 from . import layout
 from . import lock
 from . import style
-from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -44,37 +43,30 @@ GUARD = (
 )
 
 
-def session_harness(env: dict[str, str] | None = None) -> str | None:
-    if environment.CLAUDECODE.read(env) == "1":
+def session_harness() -> str | None:
+    if environment.CLAUDECODE.read() == "1":
         return "claude"
-    if environment.CODEX_SESSION_ID.read(env) or environment.CODEX_THREAD_ID.read(env):
+    if environment.CODEX_SESSION_ID.read() or environment.CODEX_THREAD_ID.read():
         return "codex"
     return None
+
+
+def in_agent_session() -> bool:
+    return environment.agent_session() or session_harness() is not None
+
+
+def user_only(command: str) -> None:
+    """Refuses command in an agent's session."""
+    if in_agent_session():
+        raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CODEX_CONFIG = ".codex/config.toml"
-# The Codex table and key holding the lock folder, read from .codex/config.toml as text.
+# The Codex table and key holding the lock folder.
 CODEX_TABLE = "sandbox_workspace_write"
 CODEX_ROOTS = "writable_roots"
-TOML_STRING = re.compile(
-    r'"""(?:[^\\]|\\.)*?"""|\'\'\'.*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'', re.S
-)
-TOML_KEY_PART = re.compile(r"""[A-Za-z0-9_-]+|"[^"\n]*"|'[^'\n]*'""")
-# A key/value pair: the key, dotted or not, and the value.
-TOML_PAIR = re.compile(
-    rf"((?:{TOML_KEY_PART.pattern})(?:\s*\.\s*(?:{TOML_KEY_PART.pattern}))*)\s*=\s*(.*)", re.S
-)
-TOML_ARRAY_TOKEN = re.compile(TOML_STRING.pattern + r"|[\[\]]", re.S)
-# A token of an inline table: the writable_roots key, from the brace or comma before it to its
-# value; a string; a bracket or a brace.
-CODEX_INLINE_TOKEN = re.compile(
-    r"""(?P<roots>[{,]\s*(?:writable_roots|"writable_roots"|'writable_roots')\s*=\s*)|"""
-    + TOML_STRING.pattern
-    + r"|[\[\]{}]",
-    re.S,
-)
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 GH_SHIM = ".claude/shims/gh"
@@ -90,12 +82,8 @@ from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
 """
-# Required Claude permissions: deny skipping the commit hooks; ask before edits to
+# Required Claude permissions: ask before edits to
 # .epicycle/, the kit config, the agent settings and the gh shim.
-DENY = (
-    "Bash(git commit --no-verify:*)",
-    "Bash(git commit -n:*)",
-)
 ASK = tuple(
     f"{tool}({path})"
     for path in (
@@ -131,14 +119,6 @@ CONVENTIONS_NOTES = ".notes/unmanaged"
 
 class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
-
-
-def unmanaged(primary: Path) -> bool:
-    """The repo of the primary checkout primary is unmanaged: its default branch,
-    the primary's HEAD, holds no epicycle.json."""
-    return (primary / ".git").exists() and read_git(
-        "cat-file", "-e", f"HEAD:{layout.CONFIG}", cwd=primary
-    ) is None
 
 
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
@@ -247,7 +227,7 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
     """data, an agent settings object, with the guard hook beside its other hooks;
-    Claude's settings also get the SessionStart hook and the deny and ask entries."""
+    Claude's settings also get the SessionStart hook and the ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
     if not has_hook(data, GUARD):
@@ -258,24 +238,23 @@ def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
         )
     if claude:
         allowed = member(data, "permissions", dict, rel, {})
-        for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
-            present = member(allowed, kind, list, f"{rel}: permissions", [])
-            present += [entry for entry in wanted if entry not in present]
+        present = member(allowed, "ask", list, f"{rel}: permissions", [])
+        present += [entry for entry in WORKSPACE_ASK if entry not in present]
     return data
 
 
 def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
     """Each way the agent settings data differ from with_guard's: a missing guard hook;
-    for Claude's settings, a missing SessionStart hook and each missing deny and ask entry."""
+    for Claude's settings, a missing SessionStart hook and each missing ask entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
     if claude and not has_env_hook(data):
         gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
-    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
-    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
-        present = allowed[kind] if isinstance(allowed.get(kind), list) else []
+    if claude:
+        allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
+        present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
         gaps += [
-            f"lacks the permissions.{kind} entry {entry}"
-            for entry in wanted
+            f"lacks the permissions.ask entry {entry}"
+            for entry in WORKSPACE_ASK
             if entry not in present
         ]
     return gaps
@@ -293,90 +272,6 @@ def allow_writes(data: dict[str, Any], rel: str) -> list[Any]:
 
 def codex_roots_line(folder: str | Path) -> str:
     return f"{CODEX_ROOTS} = [{toml_string(str(folder))}]"
-
-
-def toml_statements(text: str) -> list[str]:
-    """The table headers and key/value pairs of TOML text, read loosely: comments and a leading
-    byte order mark dropped, strings as written, a value through its closing bracket."""
-    text = text.removeprefix("\ufeff")
-    statements, current, depth, i = [], [], 0, 0
-    while i < len(text):
-        c = text[i]
-        string = TOML_STRING.match(text, i) if c in "\"'" else None
-        if string:
-            current.append(string[0])
-            i = string.end()
-            continue
-        if c == "#":
-            end = text.find("\n", i)
-            i = end if end >= 0 else len(text)
-            continue
-        if c == "\n" and depth == 0:
-            statements.append("".join(current).strip())
-            current = []
-        else:
-            depth = max(depth + (c in "[{") - (c in "]}"), 0)
-            current.append(c)
-        i += 1
-    statements.append("".join(current).strip())
-    return [statement for statement in statements if statement]
-
-
-def toml_key(text: str) -> list[str]:
-    return [part.strip("\"'") for part in TOML_KEY_PART.findall(text)]
-
-
-def toml_array_strings(value: str) -> list[str]:
-    found, depth = [], 0
-    for token in TOML_ARRAY_TOKEN.finditer(value):
-        if token[0] == "[":
-            depth += 1
-        elif token[0] == "]":
-            depth -= 1
-            if depth <= 0:
-                break
-        elif depth == 1:
-            found.append(token[0])
-    return found
-
-
-def codex_roots(text: str) -> list[list[str]]:
-    """The writable_roots arrays of the sandbox_workspace_write table in the Codex config text,
-    each a list of its strings as written: under the [sandbox_workspace_write] header,
-    or as a dotted key or an inline table at the top level."""
-    table, arrays = [], []
-    for statement in toml_statements(text):
-        if statement.startswith("["):
-            table = None if statement.startswith("[[") else toml_key(statement.strip("[] \t"))
-            continue
-        pair = TOML_PAIR.fullmatch(statement)
-        if table is None or not pair:
-            continue
-        key, value = table + toml_key(pair[1]), pair[2]
-        if key == [CODEX_TABLE, CODEX_ROOTS]:
-            arrays.append(toml_array_strings(value))
-        elif key == [CODEX_TABLE] and value.startswith("{"):
-            roots = inline_roots(value)
-            if roots is not None:
-                arrays.append(toml_array_strings(roots))
-    return arrays
-
-
-def inline_roots(value: str) -> str | None:
-    """The value of the writable_roots key of the inline table value opens,
-    through the table's end; None if the table has no such key of its own."""
-    depth = 0
-    for token in CODEX_INLINE_TOKEN.finditer(value):
-        opens = token[0][0] in "[{"
-        if token["roots"] is not None and depth + opens == 1:
-            return value[token.end() :]
-        depth += 1 if opens else -1 if token[0] in "]}" else 0
-    return None
-
-
-def codex_holds(text: str, folder: str | Path) -> bool:
-    spellings = (toml_string(str(folder)), f"'{folder}'")
-    return any(s in array for array in codex_roots(text) for s in spellings)
 
 
 def json_text(data: object, before: str | None) -> str:
@@ -442,6 +337,11 @@ class Harness:
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             if (primary / ".git").exists():
+                yield repo, primary
+
+    def managed_primaries(self) -> Iterator[tuple[str, Path]]:
+        for repo, primary in self.primaries():
+            if config.managed(self.workspace, repo):
                 yield repo, primary
 
     def rel(self, path: str | Path) -> str:
@@ -539,11 +439,11 @@ class Harness:
         kit: Container[str],
         keep: Callable[[Path], bool] = lambda entry: True,
     ) -> None:
-        """Adds to wanted a link to each repo's own entry in its primary's folder rel,
+        """Adds to wanted a link to each managed repo's own entry in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
         found = {}
-        for repo, primary in self.primaries():
+        for repo, primary in self.managed_primaries():
             folder = primary / rel
             if folder.is_dir() and not folder.is_symlink():
                 for entry in sorted(folder.iterdir()):
@@ -639,7 +539,8 @@ class Harness:
         self.place(CODEX_AGENTS, None, wanted)
 
     def holds_core(self) -> bool:
-        for _, primary in self.primaries():
+        """Whether an AGENTS.md the workspace imports holds the core block."""
+        for _, primary in self.managed_primaries():
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
             except config.ConfigError:
@@ -648,14 +549,12 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held: set[str], current: set[str]) -> str:
+    def block_text(self, held: set[str]) -> str:
         """The workspace block: the kit's text,
         then an import of the kit tree's core block
-        where no repo's primary AGENTS.md holds it, then an import of each repo's primary AGENTS.md,
-        present or not, each unmanaged repo's followed by its conventions note, present or not.
-        A repo whose primary checkout is missing keeps the note import the block holds;
-        imports already held, by the block or the user's text, are left out.
-        current: the lines the workspace block holds now."""
+        where no import holds it, then an import of each managed repo's primary AGENTS.md
+        and each other repo's conventions note, present or not.
+        Imports held, those the user's text has, are left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
             encoding="utf-8"
@@ -664,10 +563,9 @@ class Harness:
         imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            imports.append(f"@{self.rel(primary / AGENTS_MD)}")
-            note = f"@{self.rel(conventions_note(self.workspace, repo))}"
-            if unmanaged(primary) or not (primary / ".git").exists() and note in current:
-                imports.append(note)
+            own = config.managed(self.workspace, repo)
+            path = primary / AGENTS_MD if own else conventions_note(self.workspace, repo)
+            imports.append(f"@{self.rel(path)}")
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
@@ -684,7 +582,7 @@ class Harness:
             if i not in inside
             for word in line.split()
         }
-        text = self.block_text(held, {lines[i].strip() for i in inside})
+        text = self.block_text(held)
         if not found:
             lines = check.with_block(lines, BLOCK, text)
         else:
@@ -762,17 +660,14 @@ class Harness:
         except (OSError, UnicodeDecodeError) as error:
             raise Failure(f"{CODEX_CONFIG} is no text file epc can read: {error}")
         if any(CODEX_TABLE in line for line in text.splitlines()):
-            if not codex_holds(text, folder):
-                add = (
-                    f"`{toml_string(str(folder))}` to its {CODEX_ROOTS}"
-                    if codex_roots(text)
-                    else f"to {CODEX_TABLE} `{codex_roots_line(folder)}`"
-                )
+            # As a literal string holds the path, or as the note below escapes it.
+            if str(folder) not in text and toml_string(str(folder)) not in text:
                 self.note(
                     style.Marked(
                         style.NEEDS,
                         f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its "
-                        f"{CODEX_ROOTS}; the harness leaves it as it is: add {add}",
+                        f"{CODEX_ROOTS}; the harness leaves it as it is: add "
+                        f"`{toml_string(str(folder))}` there",
                     )
                 )
             return

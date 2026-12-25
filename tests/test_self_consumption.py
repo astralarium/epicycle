@@ -102,11 +102,10 @@ class SelfConsumptionTest(unittest.TestCase):
             "git", "commit", "--allow-empty", "-m", message, cwd=self.kit, env=self.env, check=False
         )
 
-    def stub_suites(self) -> None:
-        for name in ("run-tests", "test-distribution"):
-            path = self.kit / "tests" / name
-            path.write_text(f"#!/bin/sh\necho {name} >> '{self.dir}/steps'\n")
-            path.chmod(0o755)
+    def stub_suite(self) -> None:
+        path = self.kit / "tests" / "run-tests"
+        path.write_text(f"#!/bin/sh\necho run-tests >> '{self.dir}/steps'\n")
+        path.chmod(0o755)
 
     def steps_run(self) -> list[str]:
         return (
@@ -154,12 +153,12 @@ class SelfConsumptionTest(unittest.TestCase):
         config["check"] = {"commit": 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'}
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        self.stub_suites()
+        self.stub_suite()
         # The lint would download its Python grammar into the copied kit.
         env = dict(ENV, KIT_LINT="skip")
         check = run(self.kit / "check", cwd=self.kit, env=env, check=False)
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
-        self.assertEqual(self.steps_run(), ["run-tests", "test-distribution"])
+        self.assertEqual(self.steps_run(), ["run-tests"])
         self.assertEqual(check.stderr.splitlines()[-1], "check failed: marked blocks")
         problems = [line for line in check.stderr.splitlines() if line.startswith("verification: ")]
         named = [
@@ -182,7 +181,7 @@ class SelfConsumptionTest(unittest.TestCase):
         config["check"] = json.loads((ROOT / "epicycle.json").read_text())["check"]
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        self.stub_suites()
+        self.stub_suite()
         lint = self.kit / "tests" / "lint"
         lint.write_text(f"#!/bin/sh\necho lint \"$@\" >> '{self.dir}/steps'\n")
         # A changed block: the verification has a problem to report.
@@ -195,21 +194,22 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("check failed: marked blocks", result.stderr)
         self.assertEqual(self.steps_run(), ["AGENTS.md", "lint"])
 
-    def test_the_kits_check_with_full_runs_the_package_tests_and_fails_naming_the_build_tools_in_a_python_without_them(
+    def test_the_package_tests_fail_naming_the_build_tools_in_a_python_without_them(
         self,
     ) -> None:
         bare = self.dir / "bare-python"
         run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.dir)
-        env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}", KIT_LINT="skip")
-        self.stub_suites()
-        result = run(self.kit / "check", "--full", cwd=self.kit, env=env, check=False)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.steps_run(), ["run-tests", "test-distribution"])
-        self.assertEqual(result.stderr.splitlines()[-1], "check failed: package tests")
-        self.assertIn("==> package tests (tests/test_bootstrap.py, PackageTest)", result.stdout)
-        output = result.stdout + result.stderr
-        self.assertIn("needs the build tools in this Python", output)
-        self.assertIn("build, setuptools>=77, setuptools-scm>=8", output)
+        result = run(
+            bare / "bin" / "python",
+            self.kit / "tests" / "run-tests",
+            "test_bootstrap.PackageTest",
+            cwd=self.kit,
+            env=dict(ENV, KIT_PACKAGE_TESTS="1"),
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("needs the build tools in this Python", result.stdout)
+        self.assertIn("build, setuptools>=77, setuptools-scm>=8", result.stdout)
 
     def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self) -> None:
         config = json.loads((self.kit / "epicycle.json").read_text())
@@ -266,7 +266,7 @@ class SelfConsumptionTest(unittest.TestCase):
         git("push", "-q", "origin", "main", cwd=ahead)
         config = json.loads((ws / "epicycle.json").read_text())
         for name, url in {"kit": str(origin), **(repos or {})}.items():
-            config["repos"][name] = {"remotes": {"origin": url}}
+            config["repos"][name] = {"remotes": {"origin": url}, "managed": True}
         (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         return ws
 
@@ -488,7 +488,7 @@ class SelfConsumptionTest(unittest.TestCase):
         ws = self.dir / "both"
         (ws / "main").mkdir(parents=True)
         repos = {
-            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
+            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}, "managed": True}
             for name in ("kit", "app")
         }
         (ws / "epicycle.json").write_text(
@@ -523,6 +523,22 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn(
             "pins main, which runs the kit's primary checkout for every command", refused.stderr
         )
+
+    def test_epc_repo_manage_runs_where_no_managed_repo_holds_the_kit_and_every_other_command_names_it(
+        self,
+    ) -> None:
+        ws = self.kit.parent.parent
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["kit"]["managed"] = False
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        refused = self.installed_epc(ws, "sync")
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("`epc repo manage ", refused.stderr)
+        self.assert_ok(self.installed_epc(ws, "repo", "manage", "kit"))
+        self.assertIs(
+            json.loads((ws / "epicycle.json").read_text())["repos"]["kit"]["managed"], True
+        )
+        self.assert_ok(self.installed_epc(ws, "doctor"))
 
     def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
         consumer = self.consumer(verify=False)

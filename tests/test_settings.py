@@ -19,7 +19,6 @@ from unittest import mock
 
 import hoststub
 import test_epicycle
-import test_setup
 from hoststub import HostStub
 from hoststub import Json
 from test_epicycle import EPC
@@ -59,7 +58,7 @@ class HostCase(KitTest):
         self.host.repo(REPO)
         self.ws = self.dir / "ws"
         for folder in ("ws", "cache"):
-            test_epicycle.copy_tree(test_setup.template() / folder, self.dir / folder)
+            test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.harness(self.ws / "main" / "consumer")
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["consumer"]["remotes"]["origin"] = f"https://github.com/{REPO}.git"
@@ -796,6 +795,12 @@ class DoctorFixTest(FixLines, HostCase):
         del writes[:]
         self.assertEqual(self.doctor(), [])
 
+    def test_epc_doctor_fix_writes_the_missing_shims_of_a_managed_repo(self) -> None:
+        shim = self.ws / "main" / "consumer" / ".git" / "hooks" / "pre-commit"
+        shim.unlink()
+        self.piped()
+        self.assertIn("exec epc hook pre-commit ", shim.read_text())
+
     def test_epc_doctor_fix_applies_the_changes_on_yes_in_any_case(self) -> None:
         for answer in ("yes", "YES", "Yes", "Y"):
             with self.subTest(answer=answer):
@@ -886,13 +891,16 @@ class DoctorFixTest(FixLines, HostCase):
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
         self.host.cli(self.dir)
-        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=f"{self.dir}:{self.env['PATH']}")
-        for name, fix in (
-            ("at a terminal", self.fix),
-            ("--yes", lambda: self.fix("--yes")),
-            ("--yes piped", lambda: self.piped("--yes")),
+        env = dict(self.env, PATH=f"{self.dir}:{self.env['PATH']}")
+        for session, name, fix in (
+            ("EPICYCLE_AGENT", "at a terminal", self.fix),
+            ("EPICYCLE_AGENT", "--yes", lambda: self.fix("--yes")),
+            ("EPICYCLE_AGENT", "--yes piped", lambda: self.piped("--yes")),
+            ("CLAUDECODE", "--yes piped", lambda: self.piped("--yes")),
+            ("CODEX_THREAD_ID", "--yes piped", lambda: self.piped("--yes")),
         ):
-            with self.subTest(name):
+            with self.subTest(name, session=session):
+                self.env = {**env, session: "1"}
                 self.unlink()
                 run = fix()
                 self.assertTrue(self.link.is_symlink())
@@ -1089,6 +1097,9 @@ class DoctorFixTest(FixLines, HostCase):
 
     def unmanaged(self) -> None:
         primary = self.ws / "main" / "consumer"
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        del config["repos"]["consumer"]["managed"]
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("rm", "-q", "epicycle.json", cwd=primary)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
         self.harness(primary)
@@ -1103,17 +1114,6 @@ class DoctorFixTest(FixLines, HostCase):
         self.unmanaged()
         self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertEqual(self.host.writes, [])
-
-    def test_epc_doctor_names_no_repository_setting_of_a_repo_whose_primary_checkout_holds_an_untracked_epicycle_json(
-        self,
-    ) -> None:
-        self.differing()
-        primary = self.ws / "main" / "consumer"
-        git("rm", "-q", "--cached", "epicycle.json", cwd=primary)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
-        self.harness(primary)
-        self.assertTrue((primary / "epicycle.json").is_file())
-        self.assertEqual(self.doctor(), [])
 
     def test_epc_doctor_fix_changes_nothing_in_a_repo_whose_primary_checkout_is_missing(
         self,

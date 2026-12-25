@@ -25,7 +25,8 @@ pipx install epicycle                                   # or: uv tool install ep
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-Then, in the workspace's `epicycle.json`, set `"version": "main"`, remove `commit`
+Then run `epc repo manage epicycle` in the workspace.
+In the workspace's `epicycle.json`, set `"version": "main"` and remove `commit`,
 and run `epc sync`.
 At the workspace's root,
 install the launcher editable from the primary checkout, with pipx:
@@ -95,25 +96,31 @@ since a launcher writes only the entries it knows.
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit,
-and the workspace's entry for the repo holds its check and checkout commands.
+The workspace records which repos it manages: `"managed": true` in the repo's entry.
+The user sets it with `epc repo manage <repo>...`.
+No file in the repo changes it.
+A managed repo's `epicycle.json`, hooks, skills, agents and `AGENTS.md` are in use.
+On a branch without `epicycle.json`, the workspace's entry holds its check and checkout commands,
+as it does for an unmanaged repo, whose own files the workspace leaves unread.
+The user runs `epc repo unmanage <repo>...` to leave a repo alone:
+it records `"managed": false` and removes the kit's hook shims from the repo.
+Without the field, a repo that holds `epicycle.json` awaits that answer:
+`epc doctor` names both commands, and the commands that run its check refuse.
 `accounts` of the workspace's `epicycle.json` lists the GitHub logins
 of the machine accounts the agents use, if any.
 The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `core` block where no repo's `AGENTS.md` holds it,
-then each repo's `AGENTS.md`.
+imports the kit's `core` block where no managed repo's `AGENTS.md` holds it,
+then each managed repo's `AGENTS.md`
+and each unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
+which the deliver skill writes.
 With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
 which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
 A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
-An unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
-written by the deliver skill, follows its `AGENTS.md`.
-`epc setup` makes the current folder the workspace by default
-and adopts the repos the user picks.
-Per repo, it opens an adoption issue
-and commits an adoption task on the feature `chore/epicycle`,
-holding `epc install`'s files and the repo's check; the deliver skill takes the feature from there.
+`epc setup` names each step from a folder to a set-up workspace, and changes nothing.
+An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
+(`skills/deliver/adopt.md`).
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
@@ -136,7 +143,7 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of a managed repo's `epicycle.json`, else of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
@@ -161,7 +168,8 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   and `epc worktree merge --continue`.
 
 A pass of `check.feature` or `check.pr` counts for files that stood still:
-the command fails where `HEAD`, the index or a file changed during the check.
+`epc task finish`, `epc worktree merge --continue` and `epc worktree check` fail
+where `HEAD`, the index or a file changed during the check.
 So the check leaves no uncommitted file: have git ignore what the check writes.
 
 A plain `"check": "<command>"` names `check.feature`.
@@ -253,19 +261,21 @@ When it writes the shims, and after a `checkout.setup`, a `check.feature` or a `
 so the work of the hooks it named belongs in `check.commit`.
 Where a user's or system's value turns them aside,
 `epc` overrides that value by setting the repo's own to its hooks folder.
-After a command, a repo without `epicycle.json` keeps its value.
+After a command, an unmanaged repo keeps its value.
 
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
-`$1` the command about to run.
-To see it at work, ask an agent to run `git stash drop 'stash@{9999}'`:
+`$1` the command about to run;
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
+which makes the commands only the user runs refuse.
+To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
 ## Repository settings
 
-The kit expects these settings of each repo on GitHub holding `epicycle.json`,
+The kit expects these settings of each managed repo on GitHub,
 and of every fork the one below.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
@@ -296,7 +306,7 @@ The fix moves the secret to an environment deploying only from the default branc
 
 An agent account is the agents' app, where installed on the repo,
 or a machine account that `accounts` of the workspace's `epicycle.json` lists.
-On a repo holding `epicycle.json` that is no fork, the kit also expects:
+On a managed repo that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
@@ -368,7 +378,7 @@ each with its value and its page.
 and the `verify` skill names the changes that run it here.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
-a lint job runs `tests/lint` with the pinned tools,
+a lint job runs `tests/lint` and the lint's tests with the pinned tools,
 and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.
 Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
 The 3.9 job holds what ruff and ty pass:
@@ -396,9 +406,6 @@ a module-level `ENV` names one of its own,
 an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
 Tests that run fixture hooks put `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
-
-`tests/test-distribution` builds a fixture consumer workspace
-and asserts that each checkout runs the hooks of the kit version it pins.
 
 The package tests in `tests/test_bootstrap.py` need `build`,
 `setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;

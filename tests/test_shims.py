@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -25,6 +26,8 @@ NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit",
 sys.path.insert(0, str(LIB))
 from epicycle import config  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
+from epicycle import launcher  # noqa: E402
+from epicycle import layout  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -144,7 +147,8 @@ class ShimTest(unittest.TestCase):
     ) -> Path:
         ws = self.dir / "ws"
         (ws / "main" / "app").mkdir(parents=True)
-        repo = {"remotes": {"origin": "https://example.invalid/app.git"}, **(entry or {})}
+        remotes = {"origin": "https://example.invalid/app.git"}
+        repo = {"remotes": remotes, "managed": True, **(entry or {})}
         (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": repo}, "version": version}))
         for name in ("v1.0.0", "v2.0.0"):
             self.version_folder(ws, name)
@@ -252,6 +256,34 @@ class ShimTest(unittest.TestCase):
                 f"v1.0.0 post-commit {feature}",
             ],
         )
+        self.assertEqual(self.git("status", "--porcelain", cwd=feature).stdout, "")
+
+    def test_a_commit_from_a_subfolder_runs_the_pinned_versions_pre_commit(self) -> None:
+        main = self.workspace(pin="v1.0.0") / "main" / "app"
+        self.write_shims(main)
+        (main / "docs").mkdir()
+        self.commit(main / "docs")
+        self.assertIn(f"v1.0.0 pre-commit {main}", self.logged())
+
+    def test_a_checkout_of_a_commit_from_before_the_kit_runs_no_hook_and_prints_nothing(
+        self,
+    ) -> None:
+        main = self.workspace(pin=None) / "main" / "app"
+        self.pin(main, "v1.0.0")
+        self.git("add", "-A", cwd=main)
+        self.git("commit", "-q", "-m", "chore: take the kit", cwd=main)
+        self.write_shims(main)
+        switched = self.git(
+            "-c", "advice.detachedHead=false", "switch", "-q", "--detach", "HEAD~1", cwd=main
+        )
+        committed = self.commit(main)
+        self.assertEqual(
+            [r.stdout + r.stderr for r in (switched, committed)],
+            ["", ""],
+        )
+        self.assertEqual(self.logged(), [])
+        self.git("switch", "-q", "main", cwd=main)
+        self.assertEqual(self.logged(), [f"v1.0.0 post-checkout {main}"])
 
     def test_a_shim_without_epc_on_path_refuses_naming_the_install(self) -> None:
         ws = self.workspace()
@@ -344,10 +376,10 @@ class ShimTest(unittest.TestCase):
         self.assertNotEqual(pushed.returncode, 0)
         self.assertIn("pre-push: refusing an update of main on origin", pushed.stderr)
 
-    def test_a_linked_worktree_outside_the_workspace_holding_no_epicycle_json_runs_no_check(
+    def test_an_unmanaged_repos_worktree_outside_the_workspace_without_epicycle_json_runs_no_hook(
         self,
     ) -> None:
-        ws = self.workspace(pin=None)
+        ws = self.workspace(pin=None, entry={"managed": False})
         main, beside = ws / "main" / "app", self.dir / "beside"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=main)
@@ -355,7 +387,7 @@ class ShimTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "bad", cwd=beside)
         self.assertEqual(self.logged(), [])
 
-    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_hook_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         project = self.dir / "project"
         self.git("init", "-q", "-b", "main", project, cwd=self.dir)
         self.pin(project, "v1.0.0")
@@ -370,7 +402,7 @@ class ShimTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc convert`\n")
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc setup`\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(
@@ -438,10 +470,55 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(files(), before)
 
-    def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_install(self) -> None:
+    def test_only_a_managed_repos_epicycle_json_picks_the_version_that_runs_its_hooks(self) -> None:
+        ws = self.workspace(version="v2.0.0", pin="v1.0.0")
+        data = json.loads((ws / "epicycle.json").read_text())
+        for managed, version in ((True, "v1.0.0"), (False, "v2.0.0")):
+            with self.subTest(managed=managed):
+                data["repos"]["app"]["managed"] = managed
+                (ws / "epicycle.json").write_text(json.dumps(data))
+                with mock.patch.object(launcher, "version_folder", lambda folder, *_: folder):
+                    tree = launcher.kit_tree(ws / "main" / "app", launcher.HOOK)
+                self.assertEqual(tree.name, version)
+
+    def test_the_kits_own_tree_is_a_managed_repos_or_one_of_the_kits_origin_awaiting_the_answer(
+        self,
+    ) -> None:
+        ws = self.dir / "ws"
+        for name in ("other", "kit"):
+            (ws / "main" / name / "bin").mkdir(parents=True)
+            (ws / "main" / name / "bin" / "epc").write_text("")
+            (ws / "main" / name / "epicycle.json").write_text("{}")
+        (ws / "main" / "kit" / "epicycle.json").write_text('{"version": "v1.0.0"}')
+        ours = {"remotes": {"origin": "git@github.com:Up/kit.git"}}
+        theirs = {"remotes": {"origin": "https://example.invalid/other.git"}}
+        accepted, left = {"managed": True}, {"managed": False}
+        with mock.patch.dict(os.environ, EPICYCLE_REMOTE="https://github.com/up/kit"):
+            for other, kit, primary in (
+                (left, accepted, "kit"),
+                (theirs, accepted, "kit"),
+                (theirs, ours, "kit"),
+                (accepted, ours, "other"),
+                (theirs, {**ours, **left}, None),
+                (left, theirs, None),
+            ):
+                found = layout.Workspace(ws, {"other": other, "kit": kit}, "main")
+                with self.subTest(other=other, kit=kit):
+                    if primary:
+                        self.assertEqual(launcher.kit_primary(found), ws / "main" / primary)
+                        continue
+                    named = (
+                        "kit"
+                        if "remotes" in kit and kit["remotes"] == ours["remotes"]
+                        else "<repo>"
+                    )
+                    with self.assertRaisesRegex(launcher.Failure, f"`epc repo manage {named}`"):
+                        launcher.kit_primary(found)
+
+    def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_fix(self) -> None:
         main = self.workspace() / "main" / "app"
         hooks = self.hooks_dir(main)
-        fix = "run `epc install`"
+        fix = "run `epc sync`"
         self.write_shims(main)
 
         def problems() -> list[str]:
@@ -492,6 +569,7 @@ class ShimTest(unittest.TestCase):
     ) -> None:
         main = self.workspace() / "main" / "app"
         self.write_shims(main)
+        keep = partial(kit_hooks.keep_shims, managed=True)
         personal = self.dir / "gitconfig"
         personal.write_text("[core]\n\thooksPath = /elsewhere\n")
         env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
@@ -499,10 +577,10 @@ class ShimTest(unittest.TestCase):
             (None, kit_hooks.write_shims),
             (".husky/_", kit_hooks.write_shims),
             ("", kit_hooks.write_shims),
-            (None, kit_hooks.keep_shims),
-            (".husky/_", kit_hooks.keep_shims),
+            (None, keep),
+            (".husky/_", keep),
         ):
-            with self.subTest(own=own, act=act.__name__):
+            with self.subTest(own=own, act=act):
                 self.git("config", "--unset-all", "core.hooksPath", cwd=main, check=False)
                 if own is not None:
                     self.git("config", "core.hooksPath", own, cwd=main)
@@ -512,14 +590,13 @@ class ShimTest(unittest.TestCase):
                     with contextlib.redirect_stdout(out):
                         act(main)
                     self.assertEqual(kit_hooks.shim_problems(main), [])
-                self.assertIn("run `epc install`", named)
+                self.assertIn("run `epc sync`", named)
                 self.assertIn("/elsewhere", out.getvalue())
         self.git("config", "--unset-all", "core.hooksPath", cwd=main)
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(kit_hooks.hooks_path_source(main), ("", ""))
-        (main / "epicycle.json").unlink()
         with mock.patch.dict(os.environ, env, clear=True):
-            kit_hooks.keep_shims(main)
+            kit_hooks.keep_shims(main, managed=False)
         self.assertEqual(
             self.git("config", "core.hooksPath", cwd=main, env=env).stdout.strip(), "/elsewhere"
         )
@@ -549,9 +626,9 @@ class ShimTest(unittest.TestCase):
                         with contextlib.redirect_stdout(io.StringIO()):
                             if raises:
                                 with self.assertRaisesRegex(config.ConfigError, "--unset-all"):
-                                    kit_hooks.keep_shims(main)
+                                    kit_hooks.keep_shims(main, managed=True)
                                 continue
-                            kit_hooks.keep_shims(main)
+                            kit_hooks.keep_shims(main, managed=True)
                 held = self.git("config", "--get", "core.hooksPath", cwd=main, check=False)
                 self.assertEqual(held.stdout, "")
 

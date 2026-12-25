@@ -66,14 +66,10 @@ class Move:
 
 
 class Refusal:
-    """A reason the conversion cannot run, with its fix.
+    """A reason the conversion cannot run, with its fix."""
 
-    user  the user applies the fix: it moves, renames or finishes the user's work, or takes a value
-          only the user knows; else the agent applies it
-    """
-
-    def __init__(self, reason: str, fix: str, user: bool = False) -> None:
-        self.reason, self.fix, self.user = reason, fix, user
+    def __init__(self, reason: str, fix: str) -> None:
+        self.reason, self.fix = reason, fix
 
     def __str__(self) -> str:
         return f"{self.reason}; {self.fix}"
@@ -91,7 +87,7 @@ class NoOrigin(Failure):
 def failure_refusal(error: Exception) -> Refusal:
     """The refusal of a failure of git."""
     if isinstance(error, NoOrigin):
-        return Refusal(error.reason, error.fix, True)
+        return Refusal(error.reason, error.fix)
     return Refusal(str(error), "fix what git names, then convert")
 
 
@@ -99,7 +95,7 @@ def name_refusal(error: Failure) -> Refusal:
     """The refusal of a checkout whose origin gives no repo name."""
     if isinstance(error, NoOrigin):
         return failure_refusal(error)
-    return Refusal(str(error), NAMES_FIX, True)
+    return Refusal(str(error), NAMES_FIX)
 
 
 class Journal:
@@ -233,7 +229,7 @@ def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
         trees = [str(found.path) for found in worktree_list(common)]
     held = f" (its worktrees: {', '.join(trees)})" if trees else ""
     reason = f"{common} is a bare repo, which convert cannot move{held}"
-    return Refusal(reason, fresh_fix(common, project), True)
+    return Refusal(reason, fresh_fix(common, project))
 
 
 def no_primary(top: Path) -> Refusal:
@@ -253,7 +249,6 @@ def no_primary(top: Path) -> Refusal:
             return Refusal(
                 f"{top} is a linked worktree of the workspace {held}",
                 f"run `epc convert --worktrees {shlex.quote(str(held))}`",
-                user=True,
             )
         return Refusal(
             f"{top} is a linked worktree", f"run `epc convert {shlex.quote(str(common.parent))}`"
@@ -261,7 +256,6 @@ def no_primary(top: Path) -> Refusal:
     return Refusal(
         f"{top} is no primary checkout, which convert cannot move: its .git is a file",
         fresh_fix(top, top.parent),
-        True,
     )
 
 
@@ -309,17 +303,16 @@ def folder_refusals(root: Path) -> list[Refusal]:
     held = next((folder for folder in (root, *root.parents) if is_bare(folder)), None)
     if held:
         named = f"{root} is a bare repo" if held == root else f"{root} sits in the bare repo {held}"
-        return [Refusal(named, f"name a folder outside {held}: --dir <dir>", True)]
+        return [Refusal(named, f"name a folder outside {held}: --dir <dir>")]
     main = root / layout.PRIMARY
     if main.is_symlink() and not is_primary(main):
         away = f"move {main} out of {root}, then convert"
-        return [Refusal(f"{main} is a symlink to no primary checkout", away, True)]
+        return [Refusal(f"{main} is a symlink to no primary checkout", away)]
     refused = held_bare(main, root)
     if refused is None and (main / ".git").is_file():
         refused = Refusal(
             f"{main} is no primary checkout: its .git is a file",
             move_worktree(root, main) or fresh_fix(main, root),
-            True,
         )
     return [refused] if refused else []
 
@@ -469,7 +462,6 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
             f"{', '.join(str(move.source) for _, move in group)} are clones of {group[0][0]}",
             "run `epc convert <path>... --dir <the workspace's folder>` with one checkout of "
             "each repo, then there `epc repo combine <each other clone> --repo <its repo's name>`",
-            user=True,
         )
         for group in groups
     ]
@@ -482,7 +474,6 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
             f"{' and '.join(map(str, found.values()))} have the origin {url}, "
             "another repo from each",
             "run `git -C <path> remote set-url origin <absolute path>`",
-            user=True,
         )
         for url, found in written.items()
         if len(found) > 1
@@ -493,7 +484,7 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
         if move.source not in cloned:
             targets.setdefault(move.target, []).append(str(move.source))
     twins = [
-        Refusal(f"{' and '.join(found)} each go to {target}", NAMES_FIX, True)
+        Refusal(f"{' and '.join(found)} each go to {target}", NAMES_FIX)
         for target, found in targets.items()
         if len(found) > 1
     ]
@@ -508,7 +499,6 @@ def move_refusals(moves: list[Move]) -> list[Refusal]:
             Refusal(
                 f"{move.source} is in the middle of {name}",
                 f"finish or abort the {name[2:]}, then convert",
-                user=True,
             )
             for name in (in_progress(gitdir) if gitdir else [])
         ]
@@ -528,7 +518,7 @@ def parked_refusal(move: Move) -> Refusal | None:
         and move.source in move.target.parents
         and (parked.exists() or parked.is_symlink())
     ):
-        return Refusal(f"{parked} exists", "move it aside, then convert", user=True)
+        return Refusal(f"{parked} exists", "move it aside, then convert")
     return None
 
 
@@ -538,7 +528,6 @@ def filesystem_refusal(path: Path, move: Move) -> Refusal | None:
         return Refusal(
             f"{path} sits on another filesystem than {move.target}",
             f"move it to {existing}'s filesystem, or pick a --dir on its own, then convert",
-            user=True,
         )
     return None
 
@@ -549,20 +538,16 @@ def placement_refusals(move: Move, moves: list[Move]) -> list[Refusal]:
     its own epicycle.json or a hook of its own refused."""
     out = []
     if move.moves and taken(move.target, moves):
-        out.append(Refusal(f"{move.target} exists", "move it aside, then convert", user=True))
+        out.append(Refusal(f"{move.target} exists", "move it aside, then convert"))
     if (move.source / CONFIG).is_file():
         try:
             config.load(move.source)
             own = hooks.own_hook(move.source)
         except config.ConfigError as error:
             fix = f"edit {move.source / CONFIG}, then convert"
-            return out + [Refusal(str(error), fix, user=True)]
+            return out + [Refusal(str(error), fix)]
         if own:
-            out.append(
-                Refusal(
-                    f"{own} is a hook of the repo's own", "move it aside, then convert", user=True
-                )
-            )
+            out.append(Refusal(f"{own} is a hook of the repo's own", "move it aside, then convert"))
     return out
 
 
@@ -692,7 +677,6 @@ def worktree_refusals(
                     f"the worktree {tree.path} is missing",
                     f"bring it back, or run `git -C {shlex.quote(str(tree.home))} worktree remove "
                     f"{force}{shlex.quote(str(tree.path))}`; then convert",
-                    user=True,
                 )
             )
         elif tree.outside and tree.branch is None:
@@ -700,7 +684,6 @@ def worktree_refusals(
                 Refusal(
                     f"the worktree {tree.path} is detached, and a branch names its folder",
                     f"run `git -C {shlex.quote(str(tree.path))} switch -c <branch>`; then convert",
-                    user=True,
                 )
             )
         elif tree.outside and not tree.moves:
@@ -709,7 +692,6 @@ def worktree_refusals(
                     f"the branch {tree.branch} of the worktree {tree.path} takes a folder the layout "
                     "keeps",
                     f"run `git -C {shlex.quote(str(tree.path))} branch -m <type>/<slug>`; then convert",
-                    user=True,
                 )
             )
         if tree.missing or not tree.shifts:
@@ -726,7 +708,6 @@ def worktree_refusals(
             Refusal(
                 f"the worktree {tree.path} is in the middle of {name}",
                 f"finish or abort the {name[2:]}, then convert",
-                user=True,
             )
             for name in (in_progress(gitdir) if gitdir else [])
         ]
@@ -741,7 +722,6 @@ def worktree_refusals(
                 Refusal(
                     f"the worktrees {paths} hold the one branch {branch}",
                     "run `git -C <worktree> switch -c <type>/<slug>` for one; then convert",
-                    user=True,
                 )
             )
     carried = [move.source for move in moves if move.moves] + [tree.source for tree in worktrees]
@@ -758,7 +738,6 @@ def worktree_refusals(
             Refusal(
                 f"the worktree {other.path} sits in the worktree {tree.path}, which moves, while it stays",
                 by_hand(other, worktrees),
-                user=True,
             )
             for other in worktrees
             if other is not tree and not other.moves and tree.path in other.path.parents
@@ -774,7 +753,6 @@ def worktree_refusals(
                     f"the folder of the branch {tree.branch} of the worktree {tree.path} clashes "
                     f"with {clash}",
                     f"{'move it aside, or ' if on_disk else ''}{rename}; then convert",
-                    user=True,
                 )
             )
         holder = next(
@@ -792,11 +770,10 @@ def worktree_refusals(
                 Refusal(
                     f"{tree.target} lies in the worktree {holder.path}",
                     by_hand(holder, worktrees),
-                    user=True,
                 )
             )
         elif tree.source not in tree.target.parents and taken(tree.target, moves):
-            out.append(Refusal(f"{tree.target} exists", "move it aside, then convert", user=True))
+            out.append(Refusal(f"{tree.target} exists", "move it aside, then convert"))
         out += [
             refusal
             for refusal in (parked_refusal(tree), filesystem_refusal(tree.path, tree))
@@ -1130,10 +1107,7 @@ def submodule_git_dirs(primary: Path) -> Generator[Path]:
     for primary and its linked worktrees."""
     common = (primary / ".git").resolve()
     for holder in (common, *(common / "worktrees").glob("*")):
-        for folder, subfolders, files in os.walk(holder / "modules"):
-            if "HEAD" in files:
-                yield Path(folder)
-                subfolders[:] = [name for name in subfolders if name == "modules"]
+        yield from layout.submodule_repos(holder)
 
 
 def submodule_at(git_dir: Path) -> Submodule | None:
@@ -1164,7 +1138,6 @@ def submodule_refusals(primaries: Iterable[Move], moves: list[Move]) -> list[Ref
             "and convert moves one of them",
             f"run `git -C {shlex.quote(str(path))} worktree remove {shlex.quote(str(path))}`; "
             "then convert",
-            user=True,
         )
         for primary in primaries
         for git_dir in submodule_git_dirs(primary.source)
@@ -1269,7 +1242,6 @@ def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
     return Refusal(
         f"{top} is another clone of {repo}",
         f"run `epc repo combine {shlex.quote(str(top))} --repo {repo}` in {workspace.root}",
-        user=True,
     )
 
 
@@ -1300,7 +1272,6 @@ def joined(
                 Refusal(
                     f"the checkouts sit in {', '.join(map(str, parents))}",
                     "name the workspace's folder: --dir <dir>",
-                    user=True,
                 )
             )
         if len(parents) != 1:
@@ -1328,7 +1299,7 @@ def joined(
         )
     elif root.exists() and not root.is_dir():
         refusals.append(
-            Refusal(f"{root} exists and is no folder", "name another folder: --dir <dir>", True)
+            Refusal(f"{root} exists and is no folder", "name another folder: --dir <dir>")
         )
     moves = []
     for top, item in found.items():
@@ -1354,7 +1325,6 @@ def joined(
                     f"run `epc repo combine {shlex.quote(str(top))} --repo {name}` in {root} "
                     f"if it is a clone of {name}; else name the checkout: "
                     f"<name>={shlex.quote(str(top))}",
-                    user=True,
                 )
             )
         elif inside:
@@ -1381,9 +1351,7 @@ def joined(
             else "move it aside, then convert"
         )
         refusals.append(
-            Refusal(
-                f"{main} exists, where the workspace holds its primary checkouts", fix, user=True
-            )
+            Refusal(f"{main} exists, where the workspace holds its primary checkouts", fix)
         )
     return root, workspace, first_into_main(moves, main), refusals
 
@@ -1444,7 +1412,6 @@ class Plan:
                 Refusal(
                     f"{root / CONFIG} holds no repos",
                     "move it aside, then convert",
-                    user=True,
                 )
             )
         self.remotes = {}
@@ -1457,7 +1424,7 @@ class Plan:
         repos.update({name: entry for name, entry in held.items()})
         # Only the checkouts' names break this config, and the shared origins refused above.
         self.refusals += [
-            Refusal(problem, NAMES_FIX, True)
+            Refusal(problem, NAMES_FIX)
             for problem in ([] if shared else config.workspace_problems({"repos": repos}))
         ]
         self.linked = self.place_worktrees(root) if root is not None else {}
@@ -1738,7 +1705,6 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
                 f"{found} sits in the workspace {root} and is no checkout of the workspace",
                 "move it out of the workspace, then run "
                 f"`epc convert <its new path> --dir {shlex.quote(str(root))}`",
-                user=True,
             )
         )
     return out

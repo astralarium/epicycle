@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1360,17 +1361,7 @@ class FeaturePullTest(HostCase):
             "- Closes #12\n- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
         )
 
-    def test_a_features_pr_in_a_public_repo_whose_epic_is_private_holds_no_epic_line(self) -> None:
-        self.host.repo(LIB, private=True)
-        self.workspace("repo")
-        self.epic_of_12(LIB)
-        self.finish_task(number=12)
-        self.assertEqual(
-            self.made()["body"],
-            "- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working",
-        )
-
-    def test_a_features_pr_names_a_public_epic_of_another_repo_by_its_owner_and_repo(self) -> None:
+    def test_a_features_pr_names_an_epic_of_another_repo_by_its_owner_and_repo(self) -> None:
         self.workspace("repo")
         self.epic_of_12(LIB)
         self.finish_task(number=12)
@@ -2728,7 +2719,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def raced(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = data["body"].replace(NAME, "third[bot]")
+            self.host.patch(ISSUE, data)
+            body = data["body"].replace(NAME, "third[bot]")
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = raced
@@ -2965,7 +2958,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def dropped(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.patch(ISSUE, data)
+            body = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = dropped
@@ -3127,23 +3122,96 @@ class BodyCheckTest(HostCase):
         run = self.epc(
             "task", "edit", "repo#18.1", "--title", "Renamed", ok=False, env=self.host.app_env()
         )
-        self.assertEqual(
-            (run.returncode, run.stderr),
-            (
-                1,
-                "epc task edit: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
-            ),
-        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("feat/x is owned by other[bot]", run.stderr)
         self.assertIn(
             f"epc: {REPO}#18: another writer's change stands overwritten: its write-back failed: ",
-            run.stdout,
+            run.stderr,
         )
-        self.assertIn(f"; check {REPO}#18\n", run.stdout)
+        self.assertIn(f"edit history of {REPO}#18\n", run.stderr)
         self.assertEqual(self.body_writes()[-1], OwnerLineTest.OWNED)
         self.assertEqual(
             self.body(), f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` Renamed: Planned"
         )
+
+    def test_epc_worktree_remove_fails_where_the_write_back_of_another_bots_take_fails(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", NAME))
+        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
+        self.epc("task", "start", "repo#18.1", "feat/x", env=self.host.app_env())
+
+        def take() -> None:
+            self.host.edit(REPO, 18, editor="other[bot]", body=OwnerLineTest.OWNED)
+            self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 502))
+
+        self.host.between(ISSUE, take)
+        run = self.epc("worktree", "remove", "repo#18.1", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f"edit history of {REPO}#18", run.stderr)
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_a_failed_body_write_that_leaves_another_writers_change_overwritten_fails_the_command(
+        self,
+    ) -> None:
+        def answered(data: Json) -> Reply:
+            self.host.patch(ISSUE, data)
+            return 502, {"message": "Bad Gateway"}
+
+        def peer() -> None:
+            body = "## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Theirs: Planned"
+            self.host.edit(REPO, 18, editor="other[bot]", body=body)
+
+        def refused() -> None:
+            peer()
+            self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 422))
+
+        for name, between, patches, lost in (
+            ("took effect over a change", peer, answered, True),
+            ("took effect alone", lambda: None, answered, False),
+            ("its repair refused", refused, None, True),
+            ("its history refused", peer, answered, True),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.feature_issue()
+                self.epc("worktree", "add", "feat/x")
+                self.host.between(ISSUE, between)
+                if patches:
+                    self.host.server.patches[ISSUE] = patches
+                if name == "its history refused":
+                    self.host.refuse("/graphql", 403)
+                run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
+                self.assertEqual(run.returncode, int(lost), run.stdout + run.stderr)
+                self.assertEqual(f"edit history of {REPO}#18" in run.stderr, lost, run.stderr)
+                self.assertIn("`#18.1` First: In progress", self.body())
+
+    def test_the_late_commit_of_a_finished_task_reaches_a_new_task_of_its_issue(self) -> None:
+        self.feature_issue()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        late = "echo late >late.txt; git add late.txt; git commit -qm late"
+        config["repos"]["repo"]["checkout"] = {"teardown": f"[ -e late.txt ] || ({late})"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        checkout = self.task()
+        finish = ("task", "finish", "repo#18.1", "feat/x")
+        self.assertEqual(self.epc(*finish, "-m", "feat: first", ok=False).returncode, 1)
+        stderr = self.epc(*finish, ok=False).stderr
+        add, start, _, merge, last = (
+            shlex.split(command.replace("<title>", "Late").replace("<k>", "2"))
+            for command in re.findall("`([^`]+)`", stderr)
+        )
+        self.epc(*add[1:])
+        self.assertIn("`#18.2` Late: Planned", self.body())
+        self.epc(*start[1:])
+        new = self.ws / ".tasks" / "feat/x" / "repo-18.2" / "repo"
+        git(*merge[1:], cwd=new)
+        self.assertEqual((new / "late.txt").read_text(), "late\n")
+        config["repos"]["repo"].pop("checkout")
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.epc(*last[1:])
+        self.assertFalse(checkout.parent.exists())
 
 
 if __name__ == "__main__":

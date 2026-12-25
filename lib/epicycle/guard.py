@@ -18,16 +18,14 @@ from typing import Union
 from . import layout
 
 EVERY = "every checkout"
-# Every checkout of the workspace and an unresolved target; a folder holding none passes.
-HOOKED = "every checkout of the workspace"
+# Wherever the command runs: the rule's match decides.
+ANYWHERE = "any folder"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # Target kinds beside the layout's primary, feature, peer and task:
 # a linked worktree of a workspace repo outside the workspace folder,
-# a workspace directory holding no checkout of the workspace,
-# and a target the guard cannot resolve.
+# and a workspace directory holding no checkout of the workspace.
 OTHER = "other"
 OUTSIDE = "outside"
-UNRESOLVED = "unresolved"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
 KIND_NAMES = {
@@ -36,8 +34,6 @@ KIND_NAMES = {
     "peer": "a peer",
     "task": "a task worktree",
     OTHER: "a folder outside the layout's checkouts",
-    OUTSIDE: "a folder outside the layout's checkouts",
-    UNRESOLVED: "a checkout the guard cannot resolve",
 }
 # The fix key for every kind not named.
 OTHERWISE = ""
@@ -174,20 +170,10 @@ CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
-SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run `epc agent setup`"
-FORK_BLOCK = (
-    "{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
-    "to run `{0}`"
-)
-DOCTOR_FIX_BLOCK = (
-    "epc doctor --fix changes the user's repository settings on the host; for the local fixes run "
-    "`epc sync`, and for the settings ask the user to run `epc doctor --fix` in a terminal outside "
-    "the agent session"
-)
 
 RULES = (
-    Rule("git commit", ("-n", "--no-verify"), HOOKED, SKIPS_HOOKS, HOOK_FIX),
-    Rule("git push", ("--no-verify",), HOOKED, SKIPS_HOOKS, HOOK_FIX),
+    Rule("git commit", ("-n", "--no-verify"), EVERY, SKIPS_HOOKS, HOOK_FIX),
+    Rule("git push", ("--no-verify",), EVERY, SKIPS_HOOKS, HOOK_FIX),
     Rule(
         "git stash",
         (),
@@ -236,7 +222,7 @@ RULES = (
     Rule(
         "git worktree remove",
         (),
-        EVERY,
+        ANYWHERE,
         "discards the removed checkout's uncommitted work",
         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
         match=removes_checkout,
@@ -365,6 +351,12 @@ SUBCOMMAND_OPTIONS = {
         short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})
     ),
     "git checkout": Options(short="bB", long=frozenset({"--orphan", "--pathspec-from-file"})),
+    "git clone": Options(
+        short="bcjou",
+        long=frozenset(
+            {"--branch", "--config", "--depth", "--jobs", "--origin", "--reference", "--template"}
+        ),
+    ),
     "git init": Options(
         short="b",
         long=frozenset(
@@ -423,6 +415,8 @@ GH_WRITES = {
     "merge",
     "update-branch",
     "delete",
+    "delete-asset",
+    "revert",
     "rerun",
     "cancel",
     "lock",
@@ -440,6 +434,8 @@ GH_WRITES = {
     "upload",
 }
 WORKFLOW_WRITES = {"run", "enable", "disable"}
+# The gh commands switching the checkout they run in.
+GH_CHECKOUTS = {"gh pr checkout", "gh co"}
 # gh groups acting only on local config.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
 
@@ -810,10 +806,16 @@ def resolve(directory: str, base: str | None) -> str | None:
     return os.path.normpath(os.path.join(base or "", directory))
 
 
+# Words the shell expands to the folder the command runs in, or to its checkout.
+RUNS_IN = {"$PWD", "${PWD}", "$(git rev-parse --show-toplevel)"}
+
+
 def cd_target(args: list[str], here: str | None) -> str | None:
     args = [word for word in args if word not in ("-L", "-P", "-e", "-@", "--")]
     if not args:
         return os.path.expanduser("~")
+    if args[0] in RUNS_IN:
+        return here
     return None if args[0] == "-" else resolve(args[0], here)
 
 
@@ -850,11 +852,11 @@ def invocation(
     if any(option in HELP for option, _ in found):
         return None
     target = here
-    for option, value in found:
-        if name == "git" and option == "-C":
-            target = resolve(value, target)
-        elif name == "git" and option in ("--git-dir", "--work-tree"):
-            target = None
+    # git reads --git-dir, which names the repo, from the folder every -C leads to.
+    for placing in ("-C", "--git-dir") if name == "git" else ():
+        for option, value in found:
+            if option == placing:
+                target = here if value in RUNS_IN else resolve(value, target)
     if not arguments:
         return None
     command, rest = f"{name} {arguments[0]}", arguments[1:]
@@ -864,35 +866,6 @@ def invocation(
         command, rest = f"{command} {action[0]}", rest[: len(rest) - len(action)] + action[1:]
     found, arguments = read_options(rest, SUBCOMMAND_OPTIONS.get(command, Options()))
     return command, found, arguments, rest[0] if rest else None, target
-
-
-def epc_command(args: list[str]) -> list[str]:
-    words = iter(args)
-    for word in words:
-        if word == "--kit":
-            next(words, None)
-        elif not word.startswith("--kit="):
-            return [word, *words]
-    return []
-
-
-def agent_setup(args: list[str]) -> bool:
-    return epc_command(args)[:2] == ["agent", "setup"]
-
-
-def doctor_fix(args: list[str]) -> bool:
-    words = epc_command(args)
-    return words[:1] == ["doctor"] and "--fix" in words[1:]
-
-
-def user_fork(args: list[str]) -> str | None:
-    """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
-    words = epc_command(args)
-    options = words[: words.index("--")] if "--" in words else words
-    for command in (["repo", "add"], ["clone"]):
-        if words[: len(command)] == command and "--fork" in options:
-            return " ".join(["epc", *command, "--fork"])
-    return None
 
 
 def sets_hooks_path(args: list[str]) -> bool:
@@ -905,12 +878,12 @@ def sets_hooks_path(args: list[str]) -> bool:
 
 def gh_help(args: list[str]) -> set[str]:
     """The options asking `gh <args>` for help: HELP,
-    but only --help for gh repo edit and gh repo create (or new), whose -h is --homepage."""
+    but only --help for gh repo edit and gh repo create (or new), whose -h is --homepage,
+    and for gh auth, whose -h is --hostname."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
-    return (
-        {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
-    )
+    homepage = words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"])
+    return {"--help"} if homepage or words[:1] == ["auth"] else HELP
 
 
 def api_fields(found: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -971,28 +944,27 @@ class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
     OTHER for a linked worktree of a workspace repo outside the workspace folder;
     OUTSIDE for another workspace directory;
-    UNRESOLVED for an unknown directory;
-    None elsewhere: in and below a new repo a `git init` of the command makes,
+    None elsewhere: for an unknown directory,
+    in and below a new repo a `git init` or `git clone` of the command makes,
     and for a workspace whose epicycle.json is invalid, its error kept in warnings.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes its nearest existing ancestor's kind,
-    UNRESOLVED below one that is OUTSIDE: the command may create a checkout there."""
+    A directory not yet created takes its nearest existing ancestor's kind."""
 
     def __init__(self) -> None:
+        # The session's folder, None until the payload is read.
+        self.session: str | None = None
         self.cache = {}
         self.warnings = []
-        # Directories made repos by an earlier `git init` in the command.
+        # Directories made repos by an earlier `git init` or `git clone` in the command.
         self.initialized = []
         # Directory -> whether its workspace's agents have an app.
         self.apps = {}
 
     def __call__(self, directory: str | None) -> str | None:
         if directory is None:
-            return UNRESOLVED
+            return None
         directory = os.path.abspath(directory)
-        found = Path(directory)
-        while not found.is_dir() and found != found.parent:
-            found = found.parent
+        found = self.existing(directory)
         made = [
             repo
             for repo in self.initialized
@@ -1003,6 +975,20 @@ class Checkouts:
             root = layout.checkout_root(found)
             if root is None or any(root in Path(os.path.realpath(repo)).parents for repo in made):
                 return None
+        return self.kind(found)
+
+    def of_session(self) -> str | None:
+        """The kind of the session's folder, whatever the command makes there."""
+        return self.kind(self.existing(self.session)) if self.session else None
+
+    @staticmethod
+    def existing(directory: str) -> Path:
+        found = Path(directory)
+        while not found.is_dir() and found != found.parent:
+            found = found.parent
+        return found
+
+    def kind(self, found: Path) -> str | None:
         if str(found) not in self.cache:
             try:
                 self.cache[str(found)] = self.read(found)
@@ -1010,8 +996,7 @@ class Checkouts:
                 if str(error) not in self.warnings:
                     self.warnings.append(str(error))
                 self.cache[str(found)] = None
-        kind = self.cache[str(found)]
-        return UNRESOLVED if kind == OUTSIDE and found != Path(directory) else kind
+        return self.cache[str(found)]
 
     def app(self, directory: str) -> bool:
         if directory not in self.apps:
@@ -1053,12 +1038,6 @@ def judge(
             return None, None, ()
         return (None, stack[-1], stack[:-1]) if stack else (None, here, stack)
     runs_in = None if placed else here
-    if name == "epc" and agent_setup(words[1:]) and not HELP.intersection(words[1:]):
-        return SETUP_BLOCK, here, stack
-    if name == "epc" and user_fork(words[1:]) and not HELP.intersection(words[1:]):
-        return FORK_BLOCK.format(user_fork(words[1:])), here, stack
-    if name == "epc" and doctor_fix(words[1:]) and not HELP.intersection(words[1:]):
-        return DOCTOR_FIX_BLOCK, here, stack
     if name in SHELLS:
         script = shell_script(words[1:])
         return (None if script is None else check(script, runs_in, checkouts)), here, stack
@@ -1066,16 +1045,28 @@ def judge(
     if parsed is None:
         return None, here, stack
     command, found, arguments, following, target = parsed
+
+    def place() -> str | None:
+        """The kind of checkout the rules hold in, None where they pass:
+        the target's, and for a gh command that acts on the host the session's first."""
+        kind = checkouts(target)
+        if name == "gh" and command not in GH_CHECKOUTS:
+            return checkouts.of_session() or kind
+        return None if kind == OUTSIDE else kind
+
     options = {option for option, _ in found}
     if options & (gh_help(words[1:]) if name == "gh" else HELP):
         return None, here, stack
-    if command == "git init" and target is not None:
-        initialized = resolve(arguments[0], target) if arguments else target
+    if command in ("git init", "git clone") and target is not None:
+        made = arguments[-1] if arguments else "."
+        if command == "git clone" and len(arguments) == 1:
+            made = re.split("[/:]", made.rstrip("/"))[-1].removesuffix(".git")
+        initialized = resolve(made, target)
         if initialized is not None:
             checkouts.initialized.append(initialized)
     if command in HOOK_COMMANDS and sets_hooks_path(words[1:]):
-        kind = checkouts(target)
-        if kind not in (None, OUTSIDE):
+        kind = place()
+        if kind:
             named = f"git -c core.hooksPath {SKIPS_HOOKS} in {KIND_NAMES[kind]}"
             return f"{named}; {HOOK_FIX}", here, stack
     for rule in RULES:
@@ -1099,13 +1090,9 @@ def judge(
                 if rule.allow and following and not following.startswith("-")
                 else command
             )
-        kind = checkouts(target)
-        if (
-            not kind
-            or rule.where == HOOKED
-            and kind == OUTSIDE
-            or rule.where == FAST_FORWARD
-            and kind not in FAST_FORWARD_KINDS
+        kind = place()
+        if rule.where != ANYWHERE and (
+            not kind or rule.where == FAST_FORWARD and kind not in FAST_FORWARD_KINDS
         ):
             continue
         if rule.match:
@@ -1114,27 +1101,27 @@ def judge(
                 continue
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
-        return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
-    # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
-    form = gh_write(words[1:]) if name == "gh" and target is not None else None
-    if target is not None and form and (kind := checkouts(target)) and not checkouts.app(target):
+        if rule.match is changes_branch and not named.startswith("git checkout -"):
+            fix += "; for a path, add `--`"
+        where = (
+            f" in {KIND_NAMES[kind]}" if kind and name == "git" and rule.where != ANYWHERE else ""
+        )
+        return f"{named} {rule.reason}{where}; {fix}", here, stack
+    form = gh_write(words[1:]) if name == "gh" else None
+    folder = target if checkouts(target) else checkouts.session
+    if form and folder and place() and not checkouts.app(folder):
         from . import agent
 
-        return (
-            f"gh {form} {NO_APP_REASON} in {KIND_NAMES[kind]}; {agent.SETUP}",
-            here,
-            stack,
-        )
+        return f"gh {form} {NO_APP_REASON}; {agent.SETUP}", here, stack
     return None, here, stack
 
 
-def check(command: str, cwd: str | None, checkouts: Checkouts | None = None) -> str | None:
+def check(command: str, cwd: str | None, checkouts: Checkouts) -> str | None:
     """The reason to block `command` run in `cwd` (None when unknown), or None.
     Text the shell refuses to run passes.
     Commands written to evade the guard are out of scope;
     the remote's ruleset and PR review are the backstop.
     """
-    checkouts = checkouts or Checkouts()
     commands = []
     try:
         tokens = scan(command, commands=commands)[0]
@@ -1197,7 +1184,8 @@ def main(args: list[str], stdin: BinaryIO) -> int:
     checkouts = Checkouts()
     try:
         cwd, command = read_payload(args, stdin)
-        reason = check(command, os.path.abspath(cwd), checkouts)
+        checkouts.session = os.path.abspath(cwd)
+        reason = check(command, checkouts.session, checkouts)
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:

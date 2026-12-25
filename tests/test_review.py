@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from typing import cast
 
+from hoststub import NAME
+from hoststub import orchestrator
 from test_tracking import ENV
 from test_tracking import LIB
 from test_tracking import REPO
@@ -47,7 +49,7 @@ class ReviewCase(HostCase):
 
     def epc(self, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         """Adds to a round without --commit the head its item's reviewers would read."""
-        if args[:2] == ("review", "record") and {"--xl", "--lg", "--md", "--check"} & set(args):
+        if args[:2] == ("review", "record") and {"--xl", "--lg", "--md"} & set(args):
             if "--commit" not in args:
                 args = (*args, *(arg for sha in self.read(args[2]) for arg in ("--commit", sha)))
         return super().epc(*args, **kwargs)
@@ -59,6 +61,11 @@ class ReviewCase(HostCase):
         ref = f"task/feat/x/repo-{task[1]}" if task else "main" if item.endswith("33") else "feat/x"
         found = git("for-each-ref", "--format=%(objectname)", f"refs/heads/{ref}", cwd=self.primary)
         return [found or self.head("main")]
+
+    def rule(self, item: str, lines: str, **kwargs: Any) -> None:
+        """Records the rulings of lines on item's round 1."""
+        path = self.file("rulings", lines)
+        self.epc("review", "record", item, "--round", "1", "--file", path, **kwargs)
 
     def file(self, name: str, text: str) -> str:
         path = self.ws / name
@@ -359,13 +366,22 @@ class ReviewRecordTest(ReviewCase):
         self.feature_pull()
         path = self.file("f", FINDINGS)
         self.epc("review", "record", "12", "--md", path)
+        self.rule("12", "1. fixed\n")
         comment = self.comments(13)[0]
         first = comment["body"]
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.epc("review", "record", "12", "--md", path)
         second, comment["body"] = comment["body"], first
         run = overtaken(
-            ("review", "record", "12", "--round", "1", "--file", self.file("r", "1. fixed\n")),
+            (
+                "review",
+                "record",
+                "12",
+                "--round",
+                "1",
+                "--file",
+                self.file("r", "1. confirmed: test_x\n"),
+            ),
             {**ENV, **self.host.env()},
             self.ws,
             "item",
@@ -375,7 +391,7 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         rounds = self.record(13, "feature")[1]["rounds"]
         self.assertEqual(
-            [held["findings"][0].get("ruling") for held in rounds], ["fixed", None], rounds
+            [held["findings"][0].get("ruling") for held in rounds], ["confirmed", None], rounds
         )
 
     def test_a_workspace_naming_the_repo_otherwise_adds_a_round_to_the_task_record(
@@ -383,6 +399,7 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         self.task_review()
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. fixed\n")
         self.second_workspace()
         self.epc("worktree", "add", "feat/x")
         self.epc("task", "start", "kit#12.2")
@@ -433,6 +450,7 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         checkout = self.task_review()
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. fixed\n")
         first = self.head("task/feat/x/repo-12.2")
         self.commit(checkout, "fix: x", name="fix.txt")
         run = self.epc(
@@ -743,29 +761,6 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
-    def test_epc_review_record_of_an_epic_reads_a_merged_patch_its_features_list_holds_as_finished(
-        self,
-    ) -> None:
-        before = self.head("main")
-        git("checkout", "-q", "-b", "fix/b", cwd=self.primary)
-        sha = self.commit(self.primary, "fix: patch", name="patch.txt")
-        git("checkout", "-q", "main", cwd=self.primary)
-        git("merge", "-q", "--no-ff", "-m", "Merge fix/b", "fix/b", cwd=self.primary)
-        git("push", "-q", "origin", "main", cwd=self.primary)
-        self.host.pull(
-            REPO, 14, "alice", head="fix/b", base="main", merged=True, body="- Epic: #33", sha=sha
-        )
-        self.epic()
-        listed = self.host.answers[f"/repos/{REPO}/issues/33"]
-        listed["body"] += (
-            "\n\n<!-- epc-lists -->\n## Features\n\n1. `fix/b`\n   - #14\n<!-- epc-lists -->"
-        )
-        self.epc("epic", "refresh", f"{REPO}#33")
-        self.assertIn("<summary>Finished: 2</summary>", listed["body"])
-        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
-        _, data = self.record(33, "epic")
-        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
-
     def test_epc_review_record_of_an_epic_records_the_whole_range_of_a_stacked_child_merged_through_its_parents_merge(
         self,
     ) -> None:
@@ -815,6 +810,27 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
+
+    def test_epc_review_record_33_refuses_where_another_orchestrator_led_or_took_the_epic(
+        self,
+    ) -> None:
+        self.epic()
+        self.host.app(installed=True)
+        path = self.file("f", FINDINGS)
+        own, led = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
+        orchestrator(self.ws, "22222222")
+        for when, text in (("before the command", led), ("after its first read", own)):
+            with self.subTest(when):
+                self.host.edit(REPO, 33, body=text)
+                if text == own:
+                    self.host.after_read(
+                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=led)
+                    )
+                env = self.host.app_env()
+                run = self.epc("review", "record", "33", "--md", path, ok=False, env=env)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(f"led by {NAME},", run.stderr)
+                self.assertEqual(self.comments(33), [])
 
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -1190,6 +1206,7 @@ class ReviewRecordTest(ReviewCase):
     def test_a_recorded_round_keeps_each_earlier_findings_location(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.rule("12", "1. fixed\n")
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.epc("review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"))
         self.commit(self.ws / "feat/x" / "repo", "fix: y", name="fix2.txt")
@@ -1198,9 +1215,11 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             [found["at"] for found in data["rounds"][0]["findings"]], ["lib/x.py:3", "lib/y.py:1"]
         )
-        self.assertIn("1. **defect** lib/x.py:3\n2. **suggestion** lib/y.py:1\n", comment["body"])
         self.assertIn(
-            "  1. defect lib/x.py:3\n  2. suggestion lib/y.py:1\n",
+            "1. **defect** lib/x.py:3: fixed\n2. **suggestion** lib/y.py:1\n", comment["body"]
+        )
+        self.assertIn(
+            "  1. defect lib/x.py:3: fixed\n  2. suggestion lib/y.py:1\n",
             self.epc("review", "view", "12").stdout,
         )
 
@@ -1566,6 +1585,7 @@ class TaskRecordTest(ReviewCase):
         self.assertIn("Claim: w breaks.", first["body"])
         self.assertIn("### Task review of #12.2", second["body"])
         self.assertIn("Claim: x breaks.", second["body"])
+        self.rule("repo#12.2", "1. fixed\n")
         head = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
         self.round("2", name="again")
@@ -1601,7 +1621,7 @@ class TaskTakeRecordTest(ReviewCase):
         """Returns the task branch's start."""
         self.host.app(installed=True)
         self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
         start = self.head("feat/x")
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary)
@@ -1632,6 +1652,7 @@ class TaskTakeRecordTest(ReviewCase):
     ) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
         """Returns the recorded range of round 2 and the range it should hold."""
         start = self.taken(off_branch)
+        self.rule("repo#12.2", "1. fixed\n", env=self.host.app_env())
         head = self.commit(self.ws / ".tasks" / "feat/x" / "repo-12.2" / "repo", "wip")
         self.epc(
             "review",
@@ -1657,14 +1678,12 @@ class TaskTakeRecordTest(ReviewCase):
     def test_epc_review_record_of_an_output_without_commit_refuses_writing_nothing(self) -> None:
         self.task_review()
         writes = len(self.host.writes)
-        for flag, text in (("--md", FINDINGS), ("--check", "make check\nOK\n")):
-            with self.subTest(flag=flag):
-                # HostCase.epc adds no --commit.
-                run = HostCase.epc(
-                    self, "review", "record", "repo#12.2", flag, self.file("f", text), ok=False
-                )
-                self.assertEqual(run.returncode, 1)
-                self.assertIn("--commit <sha>", run.stderr)
+        # HostCase.epc adds no --commit.
+        run = HostCase.epc(
+            self, "review", "record", "repo#12.2", "--md", self.file("f", FINDINGS), ok=False
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("--commit <sha>", run.stderr)
         self.assertEqual(len(self.host.writes), writes)
 
     def test_epc_review_record_refuses_a_commit_outside_the_tasks_range_leaving_the_record(
@@ -1772,6 +1791,7 @@ class EpicReposTest(ReviewCase):
                 f"range of owner/lib: {lib[1][:12]}..{lib[1][:12]}",
             ],
         )
+        self.rule("owner/repo#33", "1. fixed\n")
         primary = self.ws / "main" / "lib"
         fix = self.commit(primary, "fix: x", name="fix.txt")
         git("push", "-q", "origin", "main", cwd=primary)
@@ -1876,6 +1896,66 @@ class EpicReposTest(ReviewCase):
             said=f"{lib} holds no merge of owner/lib#6, its head {sha[:12]}, into origin/main; run "
             "`epc sync`",
         )
+        self.assertEqual(self.host.writes, [])
+
+    def patched(self, squashed: bool, epic: str = f"{REPO}#33") -> tuple[str, str, str]:
+        """An epic with a feature merged in repo and a patch alone, naming epic, merged into lib.
+        Returns (repo's main after the feature's merge,
+        lib's main before the patch's merge, lib's main after it)."""
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        _, merged = self.merged(REPO, 12, 13, "feat/x")
+        primary = self.ws / "main" / "lib"
+        before = self.head("main", primary)
+        git("checkout", "-q", "-b", "fix/b", cwd=primary)
+        sha = self.commit(primary, "fix: patch", name="patch.txt")
+        git("checkout", "-q", "main", cwd=primary)
+        merge = ("--squash",) if squashed else ("--no-ff", "-m", "Merge fix/b")
+        git("merge", "-q", *merge, "fix/b", cwd=primary)
+        if squashed:
+            git("commit", "-qm", "fix: patch (#6)", cwd=primary)
+        git("push", "-q", "origin", "main", cwd=primary)
+        after = self.head("main", primary)
+        self.host.pull(
+            LIB,
+            6,
+            "alice",
+            head="fix/b",
+            merged=True,
+            body=f"- Epic: {epic}",
+            sha=sha,
+            merge_commit=after,
+        )
+        return merged, before, after
+
+    def lib_spans(self, *commits: str) -> list[tuple[str, str]]:
+        """lib's ranges of a round recorded on commits."""
+        read = [arg for commit in commits for arg in ("--commit", commit)]
+        self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS), *read)
+        ranges = self.record(33, "epic")[1]["rounds"][0]["ranges"]
+        return [(span["from"], span["to"]) for span in ranges if span["repo"] == LIB]
+
+    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_a_merge_commit(self) -> None:
+        merged, before, after = self.patched(squashed=False)
+        self.assertEqual(self.lib_spans(merged, after), [(before, after)])
+
+    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_squash(self) -> None:
+        merged, before, after = self.patched(squashed=True)
+        self.assertEqual(self.lib_spans(merged, after), [(before, after)])
+
+    def test_an_epic_review_leaves_out_a_patch_naming_another_epic(self) -> None:
+        self.patched(squashed=False, epic=f"{REPO}#34")
+        self.assertEqual(self.lib_spans(), [])
+
+    def test_an_epic_review_refuses_merged_prs_that_go_unread_naming_its_rerun(self) -> None:
+        self.patched(squashed=False)
+        self.host.deny(f"/repos/{LIB}/pulls", 500)
+        run = self.epc(
+            "review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS), ok=False
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("run `epc review record 'owner/repo#33'", run.stderr)
         self.assertEqual(self.host.writes, [])
 
 
@@ -2029,6 +2109,25 @@ class SizesKindsAndRulingsTest(ReviewCase):
             "documented, answered or confirmed",
         )
 
+    def test_a_ruling_confirmed_that_names_no_test_or_command_is_refused(self) -> None:
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        before = self.comments(13)[0]["body"]
+        path = self.file("r", "1. confirmed\n")
+        run = self.epc("review", "record", "12", "--round", "1", "--file", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("confirms finding 1", run.stderr)
+        self.assertEqual(self.comments(13)[0]["body"], before)
+        self.epc(
+            "review",
+            "record",
+            "12",
+            "--round",
+            "1",
+            "--file",
+            self.file("ok", "1. confirmed: test_x\n"),
+        )
+
 
 class FixFlagsTest(ReviewCase):
     def test_a_core_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(
@@ -2067,118 +2166,7 @@ class FixFlagsTest(ReviewCase):
         self.assertIn("epc review record 12 --commit <sha> --lg <file>", self.fix_flags())
 
 
-CHECK = "python3 -m unittest\nRan 3 tests in 0.1s\n\nOK\n"
 CLEAN = "Defects: 0, suggestions: 0\n"
-
-
-class CheckRoundTest(ReviewCase):
-    def test_epc_review_record_with_check_records_a_round_on_the_tasks_head_that_holds_no_finding(
-        self,
-    ) -> None:
-        self.task_review()
-        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
-        start, head = self.head("feat/x"), self.head("task/feat/x/repo-12.2")
-        self.assertIn(
-            f"task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): 0 defect, 0 suggestion",
-            run.stdout,
-        )
-        with self.subTest("the record holds the round"):
-            comment, data = self.record(12, "#12.2")
-            self.assertEqual(self.spans(data), [((start, head),)])
-            held = data["rounds"][0]
-            self.assertEqual((held["findings"], held["check"]), ([], "python3 -m unittest"))
-            self.assertIn("Check `python3 -m unittest`:", comment["body"])
-            self.assertIn("Ran 3 tests", comment["body"])
-        with self.subTest("epc task view prints the round's command"):
-            view = self.epc("task", "view", "repo#12.2").stdout
-            self.assertIn("check `python3 -m unittest`", view)
-
-    def test_a_round_of_the_check_sets_the_tasks_line_to_review_n_as_a_reviewers_round_does(
-        self,
-    ) -> None:
-        checkout = self.task_review()
-        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
-        self.commit(checkout, "fix: x", name="fix.txt")
-        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
-        self.assertIn(
-            "- [ ] `#12.2` Second: Review 2",
-            self.body(f"/repos/{REPO}/issues/12"),
-        )
-
-    def test_epc_review_record_check_refuses_a_task_whose_record_holds_a_reviewers_round(
-        self,
-    ) -> None:
-        checkout = self.task_review()
-        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
-        self.commit(checkout, "fix: x", name="fix.txt")
-        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK), ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("epc review record repo#12.2 --commit <sha> --md <file>", run.stderr)
-        self.assertEqual(len(self.record(12, "#12.2")[1]["rounds"]), 1)
-
-    def test_epc_review_record_check_names_the_check_file_where_the_record_would_pass_the_hosts_limit(
-        self,
-    ) -> None:
-        self.task_review()
-        path = self.file("c", "make check\n" + "x" * 70000)
-        run = self.epc("review", "record", "repo#12.2", "--check", path, ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn(f"shorten {path}", run.stderr)
-
-    def test_epc_review_record_check_keeps_the_output_in_the_record_once(self) -> None:
-        self.task_review()
-        self.epc(
-            "review", "record", "repo#12.2", "--check", self.file("c", "make check\n" + "x" * 40000)
-        )
-        comment, data = self.record(12, "#12.2")
-        self.assertNotIn("output", data["rounds"][0])
-        self.assertEqual(comment["body"].count("x" * 100), 400)
-
-    def test_epc_review_record_refuses_check_beside_a_reviewers_output(self) -> None:
-        self.task_review()
-        run = self.epc(
-            "review",
-            "record",
-            "repo#12.2",
-            "--check",
-            self.file("c", CHECK),
-            "--md",
-            self.file("f", FINDINGS),
-            ok=False,
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertEqual(len(self.comments(12)), 0)
-
-    def test_epc_review_record_refuses_check_on_a_pr_and_on_an_epic(self) -> None:
-        self.epic()
-        for item in ("13", "33"):
-            with self.subTest(item=item):
-                run = self.epc("review", "record", item, "--check", self.file("c", CHECK), ok=False)
-                self.assertEqual(run.returncode, 1)
-                self.assertIn("--check", run.stderr)
-        self.assertEqual(
-            self.comments(33) if f"/repos/{REPO}/issues/33/comments" in self.host.answers else [],
-            [],
-        )
-
-    def test_a_ruling_confirmed_that_names_no_test_or_command_is_refused(self) -> None:
-        self.feature_pull()
-        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
-        before = self.comments(13)[0]["body"]
-        path = self.file("r", "1. confirmed\n")
-        run = self.epc("review", "record", "12", "--round", "1", "--file", path, ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("confirms finding 1", run.stderr)
-        self.assertEqual(self.comments(13)[0]["body"], before)
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("ok", "1. confirmed: test_x\n"),
-        )
 
 
 class ReadyChecksTest(ReviewCase):
@@ -2234,12 +2222,9 @@ class ReadyChecksTest(ReviewCase):
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         return self.head("feat/x")
 
-    def finish_checked_task(self, k: int | str, output: str | None = None) -> None:
+    def finish_reviewed_task(self, k: int | str) -> None:
         self.task(k, number=12)
-        if output is not None:
-            self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", output))
-        else:
-            self.epc("review", "record", f"repo#12.{k}", "--check", self.file(f"check-{k}", CHECK))
+        self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", CLEAN))
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
 
     def test_two_records_of_one_review_are_refused_naming_both_and_shown_both_by_the_views(
@@ -2312,7 +2297,7 @@ class ReadyChecksTest(ReviewCase):
         self.round()
         self.task("2", number=12)
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", CLEAN))
-        self.finish_checked_task("3")
+        self.finish_reviewed_task("3")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
         self.checked()
         self.ready()
@@ -2379,15 +2364,6 @@ class ReadyChecksTest(ReviewCase):
         self.round(("md", "Defects: 0, suggestions: 0\n"))
         self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
 
-    def test_epc_pr_ready_passes_a_finished_task_past_the_feature_review_whose_record_is_a_round_of_the_check(
-        self,
-    ) -> None:
-        self.round()
-        self.finish_checked_task("2")
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
     def test_epc_pr_ready_names_confirmed_for_a_finished_task_holding_a_defect_ruled_fixed(
         self,
     ) -> None:
@@ -2400,3 +2376,74 @@ class ReadyChecksTest(ReviewCase):
         )
         self.checked()
         self.assertIn("`<n>. confirmed: <test or command>`", self.ready_refused())
+
+    def test_epc_pr_ready_refuses_a_task_changed_past_a_round_until_a_ruling_names_the_change(
+        self,
+    ) -> None:
+        self.round()
+        checkout = self.task("2", number=12)
+        suggested = "1. suggestion lib/y.py:1\nClaim: a name.\n\nDefects: 0, suggestions: 1\n"
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", suggested))
+        read = self.head("task/feat/x/repo-12.2")
+        self.commit(checkout, "feat: later", name="later.txt")
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
+        self.checked()
+        refused = self.ready_refused()
+        ruling = "`epc review record repo#12.2 --round 1 --file <rulings>`"
+        for value in (self.head("feat/x")[:12], read[:12], ruling):
+            self.assertIn(value, refused)
+        self.rule("repo#12.2", "1. fixed\n")
+        self.ready()
+
+    def test_a_round_is_refused_until_the_last_rounds_defect_is_ruled(self) -> None:
+        self.round(("lg", FINDINGS))
+        self.commit(self.ws / "feat/x" / "repo", "feat: unrelated", name="unrelated.txt")
+        writes = len(self.host.writes)
+        again = ("review", "record", "12", "--md", self.file("c", CLEAN))
+        run = self.epc(*again, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("finding 1 unruled", run.stderr)
+        self.assertIn("epc review record 13 --round 1 --file <rulings>", run.stderr)
+        self.assertEqual(len(self.host.writes), writes)
+        self.rule("12", "1. fixed\n")
+        self.epc(*again)
+        self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
+
+    def test_epc_pr_ready_refuses_a_merge_of_a_branch_other_than_the_base(self) -> None:
+        self.round()
+        checkout = self.ws / "feat/x" / "repo"
+        tree = git("rev-parse", "main^{tree}", cwd=checkout)
+        other = git("commit-tree", "-p", "main", "-m", "feat: unread", tree, cwd=checkout)
+        git("merge", "-q", "--no-ff", "-m", "Merge other", other, cwd=checkout)
+        self.checked()
+        self.assertIn(f"{self.head('feat/x')[:12]} (a merge of", self.ready_refused())
+
+    def test_epc_pr_ready_refuses_a_finished_task_of_another_feature(self) -> None:
+        self.round()
+        self.finish_reviewed_task("2")
+        self.checked()
+        self.host.edit(REPO, 12, title="`feat/z`: another feature")
+        self.host.issue(REPO, 14, "alice", title="`feat/x`: a feature", body=TASKS)
+        self.host.edit(REPO, 13, body="- Closes #14\n")
+        self.assertIn("a task of feat/z", self.ready_refused())
+
+    def test_epc_pr_ready_refuses_a_head_that_lacks_the_last_rounds_commit(self) -> None:
+        checkout = self.ws / "feat/x" / "repo"
+        start = self.head("feat/x")
+        self.commit(checkout, "feat: read", name="read.txt")
+        self.round()
+        git("reset", "-q", "--hard", start, cwd=checkout)
+        self.checked()
+        self.assertIn(f"the head {start[:12]} holds none of round 1", self.ready_refused())
+
+    def test_epc_pr_ready_names_the_hosts_error_where_a_tasks_feature_issue_goes_unread(
+        self,
+    ) -> None:
+        self.round()
+        self.finish_reviewed_task("2")
+        self.checked()
+        self.host.edit(REPO, 13, body="A change.\n")
+        self.host.deny(f"/repos/{REPO}/issues/12", 403)
+        refused = self.ready_refused()
+        self.assertIn("repo#12.2", refused)
+        self.assertIn("403 Forbidden", refused)
