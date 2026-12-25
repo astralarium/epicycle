@@ -608,13 +608,14 @@ class PlanCancelTest(InProcessCase):
         self.assertEqual(self.epic_writes(), [])
         self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
 
-    def test_epc_plan_cancel_by_another_than_the_lead_closes_where_the_open_prs_go_unread(
+    def test_epc_plan_cancel_by_another_than_the_lead_closes_where_the_reads_of_its_lists_fail(
         self,
     ) -> None:
         self.host.app(installed=True)
         orchestrator(self.ws, "22222222")
         self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nOne.")
         self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
         run = self.epc("plan", "cancel", "13", "--reason", "x", env=self.host.app_env())
         self.assertEqual(self.entry(13)["state"], "closed")
         self.assertIn(NAME, run.stdout)

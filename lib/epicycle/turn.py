@@ -296,13 +296,15 @@ def refused(what: str, line: str, seen: bool) -> TurnRefused:
     return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
 
 
-def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
+def check_in_turn(command: str, checkout: str | Path, kind: str, managed: bool) -> None:
     """Runs command, the check of kind "feature" or "pr".
+    managed: whether checkout is one of a managed repo.
     A failing check raises CheckFailed.
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
     argv = ["sh", "-c", CHECK_SHELL, "sh", command]
     status, line, seen = workspace.run_keeping_shims(
         checkout,
+        managed,
         lambda: run_passing(argv, checkout, check_env(kind, checkout)),
         lambda ran: ran[0] == 0,
     )
@@ -313,6 +315,10 @@ def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
 
 
 def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Config:
+    """The commands whose checks a pass stands on; refuses an epicycle.json left unread."""
+    unread = config.unread(ws, repo, checkout)
+    if unread:
+        raise Failure(unread)
     try:
         return config.checkout_commands(ws, repo, checkout)
     except config.ConfigError as error:
@@ -325,11 +331,12 @@ def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feat
     A failing check raises CheckFailed."""
     commands = commands_at(ws, repo, checkout)
     command = commands.check_pr if kind == "pr" else commands.check_feature
+    managed = config.managed(ws, repo)
     if command is None:
         if not commands.holds_check:
-            config.warn_no_check("epc", repo, checkout)
+            config.warn_no_check("epc", repo, managed)
         elif kind == "pr":
             print(f"epc: {config.lacks_check(repo, kind)}")
         return
     print(f"epc: running the check `{command}` in {checkout}")
-    check_in_turn(command, checkout, kind)
+    check_in_turn(command, checkout, kind, managed)

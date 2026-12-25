@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import re
@@ -576,7 +577,9 @@ def refresh(
         epic = epic_issue(session, repo, number)
         refusal = None if take else unled(session, epic)
         if refusal:
-            own_milestones(session, epic, counted(epic.repo, repos))
+            # An issue that is no epic refuses as one; an unread host leaves the lead's refusal.
+            with contextlib.suppress(provider.HostError):
+                own_milestones(session, epic, counted(epic.repo, repos))
             raise tracking.Owned(refusal)
         lists = Refresh.read(session, epic, repos)
         former = take_lead(session, epic, out) if take and session.app() else None

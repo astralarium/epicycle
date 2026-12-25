@@ -449,13 +449,14 @@ class PlanAddTest(unittest.TestCase):
                 self.assertEqual(self.entry(33)["body"], held)
                 self.assertIn(said, out)
 
-    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_open_prs_go_unread(
+    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_reads_of_its_lists_fail(
         self,
     ) -> None:
         self.host.app(installed=True)
         orchestrator(self.scratch, "22222222")
         self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim.")
         self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
         file = self.file("a.md", "`feat/a`: one")
         run = self.epc("plan", "add", EPIC, file, env=self.host.app_env())
         self.assertIn(34, self.subs())

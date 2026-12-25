@@ -22,7 +22,6 @@ from . import commit_message
 from . import config
 from . import epic
 from . import fields
-from . import harness
 from . import items
 from . import layout
 from . import lock
@@ -1435,7 +1434,10 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
     with its fix.
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
-    A head primary lacks passes here; ready_gates names that head."""
+    A head primary lacks passes here; ready_gates names that head.
+    An unmanaged repo's blocks are its own."""
+    if not config.managed(ws, repo_of(ws, pull.repo)):
+        return []
     if not pull.sha or not has_commit(primary, pull.sha):
         return []
     try:
@@ -1519,7 +1521,7 @@ def message_gates(
     closes an issue by words outside a Closes line,
     or its title lacks the `!` of a breaking commit; each names the edit.
     None for an unmanaged repo, whose titles are its own."""
-    if harness.unmanaged(primary):
+    if not config.managed(ws, repo_of(ws, pull.repo)):
         return []
     header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     description = body.with_section(pull.body, body.NEEDS_ATTENTION, [])

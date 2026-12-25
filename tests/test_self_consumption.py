@@ -266,7 +266,7 @@ class SelfConsumptionTest(unittest.TestCase):
         git("push", "-q", "origin", "main", cwd=ahead)
         config = json.loads((ws / "epicycle.json").read_text())
         for name, url in {"kit": str(origin), **(repos or {})}.items():
-            config["repos"][name] = {"remotes": {"origin": url}}
+            config["repos"][name] = {"remotes": {"origin": url}, "managed": True}
         (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         return ws
 
@@ -488,7 +488,7 @@ class SelfConsumptionTest(unittest.TestCase):
         ws = self.dir / "both"
         (ws / "main").mkdir(parents=True)
         repos = {
-            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
+            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}, "managed": True}
             for name in ("kit", "app")
         }
         (ws / "epicycle.json").write_text(
@@ -523,6 +523,22 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn(
             "pins main, which runs the kit's primary checkout for every command", refused.stderr
         )
+
+    def test_epc_repo_manage_runs_where_no_managed_repo_holds_the_kit_and_every_other_command_names_it(
+        self,
+    ) -> None:
+        ws = self.kit.parent.parent
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["kit"]["managed"] = False
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        refused = self.installed_epc(ws, "sync")
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("`epc repo manage ", refused.stderr)
+        self.assert_ok(self.installed_epc(ws, "repo", "manage", "kit"))
+        self.assertIs(
+            json.loads((ws / "epicycle.json").read_text())["repos"]["kit"]["managed"], True
+        )
+        self.assert_ok(self.installed_epc(ws, "doctor"))
 
     def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
         consumer = self.consumer(verify=False)

@@ -56,6 +56,8 @@ LOCK_UNKNOWN = (
 )
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
+# The command that gives the user's answer, which runs where no kit may.
+MANAGE = "repo manage"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
 NEWEST = ("setup", "init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -394,17 +396,36 @@ def same_kit(tree: str | Path, kit: str | Path) -> bool:
     return sources(tree) == sources(kit)
 
 
+def address(url: str) -> str:
+    """The host and path of url, equal for the https, ssh and scp-like forms of one repo."""
+    rest = re.sub(r"^(?:[a-z+]+://)?(?:[^/@]+@)?", "", url.lower()).replace(":", "/", 1)
+    return rest.rstrip("/").removesuffix(".git")
+
+
+def from_kit(entry: object) -> bool:
+    """Whether the origin that a repo's workspace entry names is the kit's."""
+    remotes = entry.get("remotes") if isinstance(entry, dict) else None
+    origin = remotes.get("origin") if isinstance(remotes, dict) else None
+    return isinstance(origin, str) and address(origin) == address(environment.REMOTE.read())
+
+
 def kit_primary(workspace: layout.Workspace) -> Path:
-    """The first listed primary checkout of the kit;
+    """The first primary checkout of the kit among the managed repos,
+    then among the repos of the kit's origin that await the user's answer;
     one whose epicycle.json wrongly pins a version counts only where no other is there."""
-    held = [layout.path(workspace, repo) for repo in workspace.repos]
+    entries = workspace.repos.items()
+    kits = [repo for repo, entry in entries if from_kit(entry)]
+    awaiting = [repo for repo in kits if layout.MANAGED not in workspace.repos[repo]]
+    repos = [repo for repo in workspace.repos if layout.managed(workspace, repo)] + awaiting
+    held = [layout.path(workspace, repo) for repo in repos]
     held = [
         root for root in held if all((root / name).is_file() for name in (COMMAND, layout.CONFIG))
     ]
     if not held:
         raise Failure(
-            f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds "
-            f"{COMMAND} and {layout.CONFIG}"
+            f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no managed repo's primary "
+            f"checkout holds {COMMAND} and {layout.CONFIG}; the user runs "
+            f"`epc {MANAGE} {kits[0] if kits else '<repo>'}`, naming the kit's folder"
         )
     return next(filter(is_own_kit, held), held[0])
 
@@ -492,11 +513,18 @@ def hook_place(directory: str | Path) -> layout.Place | None:
     return layout.Place(workspace, checkout, layout.repo_of(workspace, admin))
 
 
+def running_tree(releases: Releases | None = None) -> Path:
+    """The tree this launcher runs from; for one installed as a package, the newest release's."""
+    own = Path(__file__).resolve().parents[2]
+    return own if (own / COMMAND).is_file() else cached_release(releases=releases)
+
+
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
     Outside a workspace, a command that pins nothing runs the newest cached release
     where the fetch fails.
-    A checkout's own tree runs only a hook of the kit's repo in a workspace that pins main."""
+    Only a managed repo's checkout picks it, by its pin,
+    or in a workspace that pins main, for a hook of the kit's repo, as its own tree."""
     directory = Path(directory).resolve()
     found = hook_place(directory) if command == HOOK else None
     if command == HOOK and found is None:
@@ -514,16 +542,22 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
             print(f"epc: {line}; running the newest cached release", file=sys.stderr)
             return newest
     workspace = layout.read_workspace(root)
+    picking = found.root if found and layout.managed(workspace, found.repo) else None
     if workspace.commit is not None and not workspace.version:
         raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
-        primary = kit_primary(workspace)
-        own = found.root if found and found.repo == primary.name else None
+        try:
+            primary = kit_primary(workspace)
+        except Failure:
+            if command != MANAGE:
+                raise
+            return running_tree(releases)
+        own = picking if found and found.repo == primary.name else None
         return own if own and is_own_kit(own) else primary
     if command in NEWEST:
         return cached_release(releases=releases)
-    if found and found.root:
-        pinned = read_pin(found.root)
+    if picking:
+        pinned = read_pin(picking)
         if pinned[0]:
             return workspace_release(workspace, *pinned, releases)
     if not workspace.version:
@@ -607,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
         if version:
             tree = cached_release(version)
         else:
-            tree = kit_tree(Path.cwd(), arguments[0] if arguments else None)
+            managing = " ".join(arguments[:2]) == MANAGE
+            tree = kit_tree(Path.cwd(), MANAGE if managing else arguments[0] if arguments else None)
         command = tree / COMMAND
         if guarding:
             return run_guard(command, arguments)
