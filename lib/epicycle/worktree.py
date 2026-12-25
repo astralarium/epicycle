@@ -2582,7 +2582,9 @@ class Writer:
     author   [name, email] of the agents' bot, the commits' author; the name is the bot's login
     url      the HTTPS URL on GitHub the push goes to with token; None for none
     token    function that reads the app's installation token of the repo, called at each push
-    waiting  the line shown where the push and host steps wait: no app in an agent session
+    waiting  why the push and host steps wait: no app, or no token for the account,
+             in an agent session
+    outside  whether only a run outside the agent's session ends the wait
     at_work  the check of the feature's PRs (check_at_work), called directly ahead of the push;
              set by the steps that push
     """
@@ -2593,9 +2595,19 @@ class Writer:
         url: str | None = None,
         token: Callable[[], str] | None = None,
         waiting: str | None = None,
+        outside: bool = False,
     ) -> None:
         self.author, self.url, self.token, self.waiting = author, url, token, waiting
+        self.outside = outside
         self.at_work: Callable[[], object] | None = None
+
+    def waits(self, held: str, rerun: str, again: str = "") -> str:
+        """The line that held waits, with the run of rerun that ends the wait."""
+        if self.outside:
+            step = f"the user runs `{rerun}` in a terminal outside the agent's session"
+        else:
+            step = f"then run `{rerun}`{again}"
+        return f"{held}: {self.waiting}; {step}"
 
     def author_env(self) -> dict[str, str]:
         return (
@@ -2694,6 +2706,10 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
         return Writer()
     try:
         token = agent.token(served, ws.root)
+    except agent.NamesAccount as error:
+        if environment.agent_session():
+            return Writer(waiting=error.reason, outside=True)
+        return Writer()
     except agent.NoApp as error:
         return Writer(waiting=str(error)) if environment.agent_session() else Writer()
     except agent.Missing as error:
@@ -3316,7 +3332,7 @@ def after_squash(
             if pushing
             else f"the task's line and PR of {feature} wait"
         )
-        failed = [f"{held}: {writer.waiting}; then run `{rerun}` again"]
+        failed = [writer.waits(held, rerun, " again")]
     elif pushing:
         failed = push(
             ws,
@@ -4153,7 +4169,7 @@ def push_merged(
     Returns the failures, each naming the epc worktree merge that pushes it."""
     rerun = shlex.join(["epc", "worktree", "merge", feature, base, "--repo", repo])
     if writer.waiting:
-        return [f"{feature} stays unpushed: {writer.waiting}; then run `{rerun}`"]
+        return [writer.waits(f"{feature} stays unpushed", rerun)]
     return push(ws, repo, feature, f"run `{rerun}`", writer)
 
 

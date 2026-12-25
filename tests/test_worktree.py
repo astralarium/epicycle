@@ -8317,6 +8317,25 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
         self.assertEqual(self.host.git_requests, [])
 
+    def test_epc_task_finish_in_an_agent_session_with_an_account_leaves_the_rerun_to_the_user_outside_it(
+        self,
+    ) -> None:
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["agent"] = {"account": "octo-agent"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.task()
+        run = self.finish(ok=False, env={"EPICYCLE_AGENT": "1"})
+        [line] = run.stderr.splitlines()
+        for value in (
+            "octo-agent",
+            "`epc task finish repo#18.1 feat/x",
+            "outside the agent's session",
+        ):
+            self.assertIn(value, line)
+        for value in ("then run", "epc agent setup"):
+            self.assertNotIn(value, line)
+        self.assertIsNone(self.pushed())
+
     def test_epc_task_finish_in_an_agent_session_without_the_app_commits_locally_and_names_agent_setup(
         self,
     ) -> None:

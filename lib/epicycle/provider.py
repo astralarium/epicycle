@@ -184,7 +184,7 @@ class Settings:
     # A name ending in * is that of each setting beginning so.
     standing: tuple[tuple[str, str | None], ...] = ()
     barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
-    strangers: tuple[str, ...] = ()  # the listed accounts that are no GitHub users
+    strangers: tuple[str, ...] = ()  # the agent accounts that are no GitHub users
 
 
 @dataclass(frozen=True)
@@ -2253,7 +2253,7 @@ class Session:
     ) -> Settings:
         """Reads only: the agent accounts' roles on repo, and for an organization's repo
         the team approval its default branch asks.
-        agents: the machine accounts the workspace lists.
+        agents: the machine account the workspace names, if any.
         app: the agents' app's bot login where the app is installed on repo.
         team: the team the user chose to approve where repo asks none."""
         data = self.repo(repo)
@@ -2266,7 +2266,7 @@ class Session:
         org, organization = owner
         differs, unreads, changes, standing, strangers = [], [], [], [], []
         page = self.host.access_page(repo)
-        writers, writes = [app] if app else [], app is not None
+        writes = app is not None
         for account in agents:
             if organization and self.membership(org, account) == "owner":
                 standing.append((f"{repo} role of {account}", None))
@@ -2288,7 +2288,6 @@ class Session:
             if not can_write:
                 continue
             writes = True
-            writers.append(account)
             if name == "write":
                 continue
             kept = self.kept(account) if organization else ""
@@ -2308,12 +2307,6 @@ class Session:
                         ("PUT", self.host.collaborator_url(repo, account), {"permission": "push"}),
                     )
                 )
-        if not organization and len(writers) > 1:
-            differs.append(
-                f"{repo} is a person's repo with {len(writers)} agent accounts, {', '.join(writers)}; "
-                "it takes one: move it to an organization, or take a listed account's access away in "
-                f"Settings > Collaborators, {page}"
-            )
         found = Settings((), ())
         if organization and writes:
             found = self.team_approval(repo, data.get("default_branch"), org, agents, team)
@@ -2535,12 +2528,14 @@ class Session:
             differs.append(f"your own login is unread, so no team {name} is made for you")
         elif own in lowered:
             differs.append(
-                f"the team {name} would hold you, {own}, whom the workspace lists in accounts"
+                f"the team {name} would hold you, {own}, whom the workspace names as agent.account"
             )
         for member in members:
             found = self.lookup(self.host.membership_url(org, member))
             if member.lower() in lowered:
-                differs.append(f"{member} is an agent account that the workspace lists in accounts")
+                differs.append(
+                    f"{member} is the agent account that the workspace names as agent.account"
+                )
             elif isinstance(found, Unread) and not isinstance(found, Absent):
                 differs.append(f"{member}'s membership of {org} is unread: {found.reason}")
             elif not isinstance(found, dict) or found.get("state") != "active":

@@ -1,4 +1,4 @@
-"""epc doctor's checks of the agents' accounts, the team and the organization."""
+"""epc doctor's checks of the agents' account, the team and the organization."""
 
 from __future__ import annotations
 
@@ -115,8 +115,8 @@ class TeamApprovalTest(AccessCase):
     ) -> None:
         for name, role, asked, unruled in (
             ("the app alone", "read", {"agents": (), "app": APP}, True),
-            ("a listed account", "write", {}, True),
-            ("a listed account without write", "read", {}, False),
+            ("the machine account", "write", {}, True),
+            ("the machine account without write", "read", {}, False),
             ("no agent account", "write", {"agents": ()}, False),
         ):
             with self.subTest(name):
@@ -270,17 +270,10 @@ class AccountTest(AccessCase):
                     [(role, "write")] if lowered else [],
                 )
 
-    def test_a_persons_repo_takes_one_agent_account_that_can_write_and_no_role_change(self) -> None:
+    def test_a_persons_repo_gets_no_role_change(self) -> None:
         self.host.answers[f"/repos/{REPO}"]["owner"]["type"] = "User"
         self.host.permission(REPO, AGENT, "admin")
         self.assertEqual(self.found().changes, ())
-        self.host.permission(REPO, AGENT, "write")
-        self.host.permission(REPO, "octo-other", "read")
-        both = (AGENT, "octo-other")
-        self.assertEqual(self.found(agents=both), provider.Settings((), ()))
-        holds(self.found(app=APP).differs, REPO, APP, AGENT, ACCESS)
-        self.host.permission(REPO, "octo-other", "write")
-        holds(self.found(agents=both).differs, REPO, *both, ACCESS)
 
     def test_the_login_that_runs_it_is_never_lowered_or_removed(self) -> None:
         self.host.permission(REPO, AGENT, "admin")
@@ -918,21 +911,27 @@ class ScopeFixTest(unittest.TestCase):
         self.assertIsNone(self.fix(403, "", "admin:org"))
 
 
-class AccountsFieldTest(unittest.TestCase):
-    def test_accounts_that_is_no_list_of_logins_is_refused_with_its_form(self) -> None:
-        for value, refused in (
-            ([AGENT, "Octo_Agent2"], False),
-            ([], False),
-            (AGENT, True),
-            ([1], True),
-            (["agents[bot]"], True),
-            (["a/b"], True),
-            (None, True),
+class AgentFieldTest(unittest.TestCase):
+    def test_an_agent_field_holds_an_app_and_its_key_or_an_account_never_both(self) -> None:
+        app = {"app": 2, "key": "app.pem"}
+        for value, named in (
+            ({"account": "Octo-Agent2"}, ()),
+            (app, ()),
+            ({**app, "account": AGENT}, ("remove account", "remove app and key")),
+            ({"key": "app.pem", "account": AGENT}, ("remove account", "remove key")),
+            ({"account": AGENT, "other": 1}, ("agent.other",)),
+            ({"account": "agents[bot]"}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": [AGENT]}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": None}, ("agent.account", config.ACCOUNT_SHAPE)),
+            (AGENT, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({}, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({"acount": AGENT}, ("agent.acount", config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
         ):
             with self.subTest(value=value):
-                expected = [f"accounts must be a list of GitHub logins: {config.ACCOUNTS_SHAPE}"]
-                found = config.workspace_problems({"repos": {}, "accounts": value})
-                self.assertEqual(found, expected if refused else [])
+                found = config.workspace_problems({"repos": {}, "agent": value})
+                self.assertEqual(len(found), 1 if named else 0, found)
+                for word in named:
+                    self.assertIn(word, found[0])
 
 
 class AppPermissionsTest(unittest.TestCase):
@@ -968,7 +967,7 @@ class DoctorCase(HostCase):
         self.host.app(installed=list(installed))
 
     def organization(self, ruled: bool = True, **fields: object) -> None:
-        """REPO in an organization, AGENT listed; ruled: its rules ask the team captains."""
+        """REPO in an organization, AGENT named; ruled: its rules ask the team captains."""
         self.host.settings(REPO, reported=["test"])
         self.host.organization(ORG, **fields)
         self.host.member(ORG, AGENT)
@@ -976,10 +975,20 @@ class DoctorCase(HostCase):
         self.host.team(REPO, 1, "captains")
         if ruled:
             self.host.team_approval(REPO, 1)
-        self.edit_config(self.ws, accounts=[AGENT])
+        self.name_account(AGENT)
+
+    def name_account(self, login: object) -> None:
+        self.edit_config(self.ws, agent={"account": login})
+
+    def no_account(self) -> None:
+        """The workspace names no identity, so the machine's agent.json holds it."""
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        del data["agent"]
+        path.write_text(json.dumps(data))
 
     def second_repo(self) -> None:
-        """Adds the repo other to the workspace, which lists AGENT."""
+        """Adds the repo other to the workspace, which names AGENT."""
         other = self.ws / "main" / "other"
         test_epicycle.copy_tree(self.primary, other)
         workspace = json.loads((self.ws / "epicycle.json").read_text())
@@ -989,7 +998,7 @@ class DoctorCase(HostCase):
         self.host.repo(OTHER)
         self.host.settings(OTHER, reported=["test"])
         self.host.permission(OTHER, AGENT, "write")
-        self.edit_config(self.ws, accounts=[AGENT])
+        self.name_account(AGENT)
 
     def found(self, ok: bool = True) -> list[str]:
         """doctor's lines naming the organization, the app or one of its repos.
@@ -1006,9 +1015,8 @@ class DoctorCase(HostCase):
 
 class DoctorAccessTest(DoctorCase):
     def test_epc_doctor_prints_no_line_where_every_setting_is_right(self) -> None:
-        self.app()
         self.organization()
-        self.edit_config(self.ws, accounts=["Octo-Agent"])
+        self.name_account("Octo-Agent")
         self.host.permission(REPO, "Octo-Agent", "write")
         self.host.member(ORG, "Octo-Agent")
         self.assertEqual(self.found(), [])
@@ -1035,7 +1043,9 @@ class DoctorAccessTest(DoctorCase):
                 held = [line for line in lines if all(value in line for value in values)]
                 self.assertEqual(len(held), count, lines)
 
-    def test_epc_doctor_judges_a_listed_account_on_each_repo_it_can_write_to(self) -> None:
+    def test_epc_doctor_checks_the_role_of_the_account_agent_account_names_on_each_repo(
+        self,
+    ) -> None:
         self.second_repo()
         self.organization()
         self.host.permission(OTHER, AGENT, "none")
@@ -1052,33 +1062,31 @@ class DoctorAccessTest(DoctorCase):
         self.organization()
         self.host.team_approval(OTHER, 1)
         self.host.team_repo(OTHER, "captains", "write")
-        self.edit_config(self.ws, accounts=[AGENT, "octo-gone"])
+        self.name_account("octo-gone")
         for repo in (REPO, OTHER):
             path = f"/repos/{repo}/collaborators/octo-gone/permission"
             self.host.deny(path, 404, "octo-gone is not a user")
         run = self.epc(self.ws, "doctor")
         lines = [line for line in run.stdout.splitlines() if "octo-gone" in line]
-        holds(lines, "workspace", "epicycle.json", "accounts")
+        holds(lines, "workspace", "epicycle.json", "agent.account")
 
-    def test_epc_doctor_asks_no_team_while_the_accounts_do_not_read(self) -> None:
+    def test_epc_doctor_asks_no_team_while_the_account_does_not_read(self) -> None:
         self.app()
         self.organization(ruled=False, default_repository_permission="admin")
-        self.edit_config(self.ws, accounts=AGENT)
+        self.name_account([AGENT])
         self.assertEqual(self.found(ok=False), [])
-        holds(self.epc(self.ws, "doctor", ok=False).stderr.splitlines(), "accounts")
+        self.assertIn("agent.account", self.epc(self.ws, "doctor", ok=False).stderr)
 
     def test_epc_doctor_asks_a_repo_of_a_person_and_a_fork_for_no_team(self) -> None:
         self.host.permission(REPO, AGENT, "write")
-        self.edit_config(self.ws, accounts=[AGENT])
+        self.name_account(AGENT)
         self.assertEqual(self.found(), [])
-        self.app()
-        holds(self.found(), APP, AGENT, ACCESS)
         self.host.answers[f"/repos/{REPO}"]["fork"] = True
         self.assertEqual(self.found(), [])
 
     def test_epc_doctor_counts_the_app_only_where_it_is_installed(self) -> None:
         self.organization(ruled=False)
-        self.edit_config(self.ws, accounts=[])
+        self.no_account()
         self.app(installed=())
         self.assertEqual([line for line in self.found() if RULES in line], [])
         self.app()
@@ -1089,7 +1097,7 @@ class DoctorAccessTest(DoctorCase):
     ) -> None:
         self.second_repo()
         self.app(installed=(REPO, OTHER))
-        self.edit_config(self.ws, accounts=[])
+        self.no_account()
         self.host.answers["/app"]["permissions"]["administration"] = "write"
         del self.host.answers["/app"]["permissions"]["statuses"]
         for name in ("checks", "statuses"):
@@ -1298,13 +1306,6 @@ class DoctorFixTest(DoctorCase):
         self.host.child_member(ORG, "captains", AGENT)
         shown = self.fix("captains")
         self.assertEqual(self.written(), [])
-        self.assertIn(f"{TEAM_PAGE}/teams", shown)
-        self.unruled("carol", "octo-other")
-        self.edit_config(self.ws, accounts=[AGENT, "octo-other"])
-        self.host.permission(REPO, "octo-other", "write")
-        self.host.child_member(ORG, "captains", AGENT)
-        shown = self.fix("captains", "y")
-        self.assertEqual(len(self.written()), 1)
         self.assertIn(f"{TEAM_PAGE}/teams", shown)
 
     def test_epc_doctor_fix_corrects_the_ruleset_and_adds_the_team_in_one_run(self) -> None:

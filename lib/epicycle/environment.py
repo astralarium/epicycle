@@ -40,7 +40,7 @@ AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
 APP = Variable(
     "EPICYCLE_APP",
     "the agents' app ID, with EPICYCLE_APP_KEY; default: the workspace's agent, "
-    "else the user's agent.json",
+    "else the user's agent.json; unused where the workspace names an account",
 )
 APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
 GH_TOKEN = Variable(

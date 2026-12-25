@@ -105,8 +105,14 @@ A repo's checkouts share its hooks:
 the kit's shims are on while any of them holds `epicycle.json`,
 and pass a commit in one without the file.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
-`accounts` of the workspace's `epicycle.json` lists the GitHub logins
-of the machine accounts the agents use, if any.
+`agent` of the workspace's `epicycle.json` names the agents' one identity:
+an app, as `app` and `key`, over the machine's `agent.json`,
+or `account`, the GitHub login of a machine account.
+With an `account` the workspace uses no app.
+`epc` holds no token for the account: in an agent session its writes wait for the user.
+Where a repo's default branch holds `epicycle.json`,
+only branches without the file still use the check and checkout commands of its entry:
+`epc doctor` names them, and `epc doctor --fix` removes them.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
 then each repo's `AGENTS.md`, else its `CLAUDE.md`.
@@ -317,18 +323,20 @@ and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
-An agent account is the agents' app, where installed on the repo,
-or a machine account that `accounts` of the workspace's `epicycle.json` lists.
+The agent account is the identity `agent` of the workspace's `epicycle.json` names:
+the agents' app, where installed on the repo, or the machine account.
 On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
-| A listed account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
+| A machine account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
 | On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
 | That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
-| Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
-| At most one agent account can write to a person's repo | it has no teams to ask a person's approval of |
+| Where the machine account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
+
+A repo owned by a person takes one agents' identity over all workspaces,
+which `epc doctor` cannot check, as it knows only its own workspace's.
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
 An account without write access to a repo gives no line there.
@@ -339,18 +347,20 @@ expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does, then changes the host:
+and deletes the unused version folders, as `epc sync` does.
+It then removes the unused check and checkout commands of the workspace's entries,
+which only `--fix` does, and changes the host:
 
 - First, where an organization's repos ask no team's approval, which team approves:
   one of the organization's teams, or a new name, an empty answer skipping it.
   A new team holds you and the members you name, is visible to the organization's members
   and is made once you agree.
 - Then each organization change, after a question of its own:
-  a listed account out of the required team, the base permission to Write,
-  members creating no repos, and a listed account from owner to member.
+  the machine account out of the required team, the base permission to Write,
+  members creating no repos, and the machine account from owner to member.
 - Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
   the first table's settings, the required team's role up to Write,
-  and a listed account's role down to Write from Admin, Maintain or a custom role that can write.
+  and the machine account's role down to Write from Admin, Maintain or a custom role that can write.
   Where you named a team, its approval of every file joins `agent limits`,
   once the team has Write, holds a person and no agent account.
   Where the team cannot approve, a line says why.

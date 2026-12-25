@@ -50,6 +50,7 @@ USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
+NO_ACCOUNT_TOKEN = "the workspace's agents write as {}, for which epc holds no token"
 READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
@@ -104,6 +105,15 @@ class Failure(config.ConfigError):
 
 class NoApp(Failure):
     """No source names the agents' app."""
+
+
+class NamesAccount(NoApp):
+    """The workspace names a machine account as its agents' identity, and so uses no app.
+    reason: the message without its fix."""
+
+    def __init__(self, account: str) -> None:
+        self.reason = NO_ACCOUNT_TOKEN.format(account)
+        super().__init__(f"{self.reason}; the user makes this write")
 
 
 class NotInstalled(Failure):
@@ -168,7 +178,7 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
         data = config.read_object(root)
     except config.ConfigError:
         return root, {}
-    problems = config.agent_problems(data["agent"]) if "agent" in data else []
+    problems = config.agent_field_problems(data["agent"]) if "agent" in data else []
     if problems:
         raise Failure(f"{Path(root) / config.CONFIG}: " + "; ".join(problems))
     return root, data
@@ -176,7 +186,11 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
 
 def find_app(root: Path | None, data: dict[str, Any]) -> App:
     """The App the environment names, else the workspace's agent field, else the user's config;
-    refuses where none does."""
+    refuses where none does.
+    A workspace naming an account raises NamesAccount, whatever the other two hold."""
+    account = config.agent_account(data)
+    if account:
+        raise NamesAccount(account)
     app, text = environment.APP.read().strip(), environment.APP_KEY.read()
     if app or text.strip():
         if not app.isdigit() or not text.strip():
@@ -582,13 +596,14 @@ class Tokens:
         self.held = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
+        self.no_app = NO_APP
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
             self.root, data = workspace_agent(self.cwd)
             self.app = find_app(self.root, data)
             check_key(self.app)
-        except NoApp:
-            self.app = None
+        except NoApp as error:
+            self.app, self.no_app = None, str(error)
         except Failure as error:
             raise host_error(error) from None
         if self.app is None:
@@ -606,7 +621,7 @@ class Tokens:
                     str(held)
                     if isinstance(held, NotInstalled)
                     else NO_APP
-                    if self.app is None
+                    if self.app is None and self.no_app == NO_APP
                     else None
                 )
                 raise provider.HostError(
@@ -638,7 +653,7 @@ class Tokens:
     def resolve(self, repo: str | None, write: bool) -> str:
         if self.app is None:
             if write and environment.agent_session():
-                raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
+                raise self.refused(f"writes nothing to {repo or 'the host'}: {self.no_app}")
             return self.user_token()
         if repo is None:
             return self.user_token()
@@ -728,10 +743,24 @@ def has_app(cwd: str | Path) -> bool:
     return True
 
 
+def account_refusal(cwd: str | Path) -> str | None:
+    """Why the agents of a workspace naming an account write nothing; None for another folder."""
+    try:
+        find_app(*workspace_agent(cwd))
+    except NamesAccount as error:
+        return str(error)
+    except Failure:
+        pass
+    return None
+
+
 def app_problem(cwd: str | Path) -> str | None:
-    """The failure of the workspace's app with its fix; None for a sound app."""
+    """The failure of the workspace's app with its fix;
+    None for a sound app, and for a workspace naming an account."""
     try:
         check_key(find_app(*workspace_agent(cwd)))
+    except NamesAccount:
+        return None
     except Failure as error:
         return str(error)
     return None
@@ -806,10 +835,13 @@ def doctor(
     """(problems, notices, where the app is installed) of the agents' app of the workspace
     holding cwd; the last is None where the app is unread.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
+    A workspace naming an account gives none of these.
     Notices: no app; a repo the installation leaves out or the host leaves unread;
     the permissions of the app or of an installation that differ."""
     try:
         app = find_app(*workspace_agent(cwd))
+    except NamesAccount:
+        return [], [], None
     except NoApp:
         return [], [(style.NEEDS, NO_APP)], None
     except Failure as error:
