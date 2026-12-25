@@ -102,9 +102,7 @@ A task section holds the template's fields:
   Prose and the absence of something removed take no test;
   user data a command now keeps does.
   Prefer a structural guarantee, such as a type, to a test.
-- **Verified by** is `agent`, `user`,
-  or `check: <command>` where the command's result leaves nothing to judge,
-  as for a formatter's output.
+- **Verified by** is `agent` or `user`.
 
 ## Posting
 

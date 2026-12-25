@@ -20,6 +20,7 @@ from functools import partial
 from epicycle import environment
 from epicycle import lock
 from epicycle.body import normalised
+from epicycle.git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -2996,9 +2997,13 @@ class Session:
             return True
         return False
 
-    def ready(self, repo: str, number: int) -> bool:
-        """Whether the title lost the prefix."""
+    def ready(self, repo: str, number: int, sha: str | None) -> bool:
+        """Marks the PR ready, refusing a head other than sha.
+        Returns whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
+        head = data["head"]["sha"]
+        if head != sha:
+            raise HostError(f"the head of {repo}#{number} moved to {head[:12]}")
         if data.get("draft"):
             self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):
@@ -3399,10 +3404,7 @@ def user_session(host: GitHub) -> Session:
 
 
 def origin_url(root: str | Path) -> str:
-    run = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True
-    )
-    return run.stdout.strip() if run.returncode == 0 else ""
+    return read_git("remote", "get-url", "origin", cwd=root) or ""
 
 
 def provider(url: str) -> tuple[GitHub, str] | tuple[None, None]:

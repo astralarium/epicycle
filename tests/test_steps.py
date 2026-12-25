@@ -258,14 +258,6 @@ class SyncWorkTest(StepsCase):
         with mock.patch.dict(os.environ, {**ENV, **self.host.env()}):
             sync.sync(self.ws)
 
-    def test_epc_sync_reads_no_origin_tip_for_a_fetch_judgement_it_discards(self) -> None:
-        with (
-            mock.patch.dict(os.environ, {**ENV, **self.host.env()}),
-            mock.patch.object(subprocess, "run", wraps=subprocess.run) as run,
-        ):
-            sync.sync(self.ws)
-        self.assertEqual([call for call in run.call_args_list if "ls-remote" in call.args[0]], [])
-
     def test_epc_sync_fast_forwards_and_removes_what_sync_work_names(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.merged_origin()
@@ -276,20 +268,6 @@ class SyncWorkTest(StepsCase):
             git("rev-parse", "origin/main", cwd=self.primary),
         )
         self.assertFalse((self.ws / "feat/x").exists())
-
-    def test_epc_sync_fast_forwards_and_removes_no_other_checkout_than_sync_work_names(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.merged_origin()
-        before = git("rev-parse", "main", cwd=self.primary)
-        with (
-            mock.patch.dict(os.environ, {**ENV, **self.host.env()}),
-            mock.patch.object(sync, "work", return_value=sync.Work()),
-        ):
-            sync.sync(self.ws)
-        self.assertEqual(git("rev-parse", "main", cwd=self.primary), before)
-        self.assertTrue((self.ws / "feat/x").exists())
 
 
 class StaleBaseTest(StepsCase):

@@ -961,10 +961,13 @@ def finish(
         if patch
         else None
     )
-    if commit is not None:
-        return worktree.finish_squashed(ws, repo, task, branch, commit, found)
-    assert message is not None  # refused above where the task is unfinished
-    return worktree.squash_task(ws, task, message, branch, found)
+    if commit is None:
+        rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
+    with worktree.finishing(ws, repo, branch, task, rerun):
+        if commit is not None:
+            return worktree.finish_squashed(ws, repo, task, branch, commit, found)
+        assert message is not None  # refused above where the task is unfinished
+        return worktree.squash_task(ws, task, message, branch, found)
 
 
 def opening(

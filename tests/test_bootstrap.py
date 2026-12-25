@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
@@ -288,6 +289,41 @@ class BootstrapTest(unittest.TestCase):
         self.offline()
         self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
 
+    def test_the_epc_command_fetches_again_over_a_version_folder_that_lacks_bin_epc(self) -> None:
+        linked = self.dir / "linked"
+        (linked / "lib").mkdir(parents=True)
+        for name, damage in (
+            ("a folder of lib/ alone", lambda folder: (folder / "lib").mkdir(parents=True)),
+            ("a file", lambda folder: folder.write_text("")),
+            ("a dangling link", lambda folder: folder.symlink_to(self.dir / "absent")),
+            ("a link", lambda folder: folder.symlink_to(linked)),
+        ):
+            with self.subTest(name):
+                ws = workspace(self.dir / name, "v0.9.0")
+                folder = ws / ".epicycle" / "v0.9.0"
+                folder.parent.mkdir()
+                damage(folder)
+                self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
+                self.assertTrue((folder / "bin" / "epc").is_file())
+                self.assertEqual(self.versions(ws), ["v0.9.0"])
+        self.assertTrue((linked / "lib").is_dir())
+
+    def test_a_fetch_keeps_the_version_folder_a_concurrent_run_placed_meanwhile(self) -> None:
+        folder = self.dir / "v0.9.0"
+        (folder / "lib").mkdir(parents=True)
+
+        def placed(tree: Path) -> None:
+            shutil.copytree(tree / "bin", folder / "bin")
+            (folder / "theirs").touch()
+
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(launcher, "compile_library", placed),
+        ):
+            launcher.version_folder(folder, "v0.9.0")
+        self.assertTrue((folder / "theirs").is_file())
+        self.assertEqual([p.name for p in self.dir.glob("*v0.9.0*")], ["v0.9.0"])
+
     def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(
         self,
     ) -> None:
@@ -347,14 +383,14 @@ class BootstrapTest(unittest.TestCase):
         )
         self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
 
-    def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(
+    def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_setup(
         self,
     ) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
         self.offline()
         self.assertEqual(
             self.refused("hook", "pre-commit", cwd=project / "src"),
-            "epc: runs inside a workspace; run `epc convert`\n",
+            "epc: runs inside a workspace; run `epc setup`\n",
         )
 
     def test_epc_hook_in_a_linked_worktree_outside_the_workspace_runs_the_version_it_pins_else_the_workspaces(
@@ -416,7 +452,7 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(folder.name):
                 self.assertEqual(
                     self.refused("hook", "pre-commit", cwd=folder),
-                    "epc: runs inside a workspace; run `epc convert`\n",
+                    "epc: runs inside a workspace; run `epc setup`\n",
                 )
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self) -> None:
@@ -516,7 +552,7 @@ class BootstrapTest(unittest.TestCase):
         ):
             with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
                 self.assertEqual(self.epc(command, cwd=folder / "src"), f"{tree} {command}\n")
-        self.assertIn("run `epc convert`", self.refused("hook", cwd=lone))
+        self.assertIn("run `epc setup`", self.refused("hook", cwd=lone))
 
     def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
@@ -527,6 +563,33 @@ class BootstrapTest(unittest.TestCase):
         # The release folder is cached; a later run reads the remote's tags only.
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
+
+    def test_outside_a_workspace_with_the_remote_unreachable_the_newest_cached_release_runs_except_for_a_command_that_pins(
+        self,
+    ) -> None:
+        remote = self.dir / "remote.git"
+        self.env["EPICYCLE_REMOTE"] = str(remote)
+        self.assertIn(str(remote), self.refused("-h", cwd=self.outside))
+        shutil.copytree(REMOTE, remote)
+        self.epc("doctor", cwd=self.outside)
+        shutil.rmtree(remote)
+        result = self.run_epc("-h", cwd=self.outside)
+        self.assertEqual((result.returncode, result.stdout), (0, "v0.10.0 -h\n"), result.stderr)
+        (line,) = result.stderr.splitlines()
+        self.assertIn(str(remote), line)
+        for command in launcher.NEWEST:
+            with self.subTest(command=command):
+                self.assertIn(str(remote), self.refused(command, cwd=self.outside))
+
+    def test_epc_version_prints_the_installed_version_and_the_workspaces_pin_without_the_network(
+        self,
+    ) -> None:
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        self.offline()
+        installed, pin = self.epc("--version", cwd=ws / "main" / "app").splitlines()
+        self.assertRegex(installed, r"\Aepc( \S+|, from .+)\Z")
+        self.assertEqual(pin, f"{ws} pins v0.9.0")
+        self.assertEqual(self.epc("--version", cwd=self.outside), f"{installed}\n")
 
     def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -635,6 +698,7 @@ class BootstrapTest(unittest.TestCase):
             self.refused("doctor", cwd=ws),
             f"epc: cannot run {ws / 'main' / 'app' / 'bin' / 'epc'}: Permission denied\n",
         )
+        self.assertEqual(self.run_epc("guard", cwd=ws).returncode, 2)
 
 
 class ReleaseBytecodeTest(unittest.TestCase):
@@ -948,6 +1012,8 @@ class PackageTest(unittest.TestCase):
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
+        result = run(venv / "bin" / "epc", "--version", cwd=ws, env=ENV)
+        self.assertEqual(result.stdout.splitlines()[0], f"epc {self.VERSION}")
 
     def editable(self) -> tuple[Path, Path]:
         type(self).venvs += 1

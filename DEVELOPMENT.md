@@ -369,7 +369,7 @@ each with its value and its page.
 and the `verify` skill names the changes that run it here.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
-a lint job runs `tests/lint` with the pinned tools,
+a lint job runs `tests/lint` and the lint's tests with the pinned tools,
 and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.
 Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
 The 3.9 job holds what ruff and ty pass:
@@ -397,9 +397,6 @@ a module-level `ENV` names one of its own,
 an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
 Tests that run fixture hooks put `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
-
-`tests/test-distribution` builds a fixture consumer workspace
-and asserts that each checkout runs the hooks of the kit version it pins.
 
 The package tests in `tests/test_bootstrap.py` need `build`,
 `setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;

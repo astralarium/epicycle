@@ -508,11 +508,11 @@ class TaskTextTest(unittest.TestCase):
         )
 
     def test_an_edit_leaves_every_other_section_and_closes_a_block_left_open(self) -> None:
-        topic = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>"
+        group = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>"
         fenced = (
             "```\n## not a section\n<details><summary><b><code>#12.2</code> No</b></summary>\n```"
         )
-        decisions = block("Decisions", *topic.split("\n"))
+        decisions = block("Decisions", *group.split("\n"))
         first = block("`#12.1` First", *fenced.split("\n"), "<details>", "more", "</details>")
         open_second = block("`#12.2` Second", "Old.").replace("\n\n</details>", "")
         later = "## Later\n\nA note.\n"

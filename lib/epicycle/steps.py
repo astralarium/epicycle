@@ -24,7 +24,7 @@ from .git import Failure
 from .git import git
 from .git import has_commit
 from .git import is_ancestor
-from .git import steps_clean
+from .git import merge_tree
 from .git import uncommitted_lines
 
 if TYPE_CHECKING:
@@ -383,7 +383,7 @@ def moves(
         with worktree.replacing(primary, squashes) as env:
             if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
                 continue
-            paths = steps_clean(primary, local, worktree.merge_steps(ref), env)
+            paths = merge_tree(primary, local, ref, env=env)[1]
         found.append(Move(name, argument, git("rev-parse", ref, cwd=primary), paths))
     return found
 
@@ -702,7 +702,7 @@ def plan(
 def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     for step in due(config.load_workspace(root)):
         print(step.line(), file=out)
     return 0

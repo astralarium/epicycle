@@ -40,11 +40,14 @@ Each session:
 2. Note the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Read the epic's Decisions and open items, your features' task lists and items,
    and `epc worktree list`.
+   Read each open PR of your features with `epc pr view`:
+   the autopilot shows nothing the user wrote before the time of step 2.
 4. Run the first step `epc next` prints, and repeat until it prints no command.
 5. Run `epc autopilot --since <time>` in the background, and keep it running.
 
 The autopilot exits when it needs you.
-Act on its lines, then start it again with the time on its last line.
+Act on its lines, run `epc next` until it prints no command,
+then start it again with the time on its last line.
 If another session of the workspace already runs it, run `epc watch` instead.
 If the harness has no background commands, run `epc next` after each change,
 and the steps it prints.
@@ -96,14 +99,14 @@ and run the tests it touches.
 3. **Review.** Brief a fresh reviewer, the range in shas.
    Record its output: `epc review record <task> --commit <sha> --md <output>`.
    `<sha>` is the end of the range in the brief.
-   If the task's Verified by is `check: <command>`, run the command instead of a review
-   and record it: `epc review record <task> --commit <sha> --check <file>`.
-   If it is `user`, also raise an item that says what to test.
+   If the task's Verified by is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
    Record a ruling for each defect and each suggestion you take:
    `epc review record <task> --round <n> --file <rulings>`.
+   Rule after the last commit of the fix.
 5. **Finish.** Run `epc task finish <task> -m <message>`.
-   After a review without findings, a further commit takes another round first.
+   A commit past the one the reviewer read takes a ruling that names the change,
+   `fixed`, `confirmed` or `documented`, or another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
 A fix brief lists a round's findings as a numbered list, its numbers the findings'.

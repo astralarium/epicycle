@@ -192,10 +192,12 @@ It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
 Print `ran <command>: <what held>` for each step it ran,
-the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
+the steps it leaves as epc next prints them,
+`failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
 It plans again too once a pending check of a default branch finishes.
-Exit 0 once one prints past the first pass, with `since <time>` last.
+A line past the first pass ends the run with exit 0, `since <time>` last.
+A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
@@ -203,14 +205,13 @@ team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
-or --done <name>, with an <answer> as <text> and a --topic.
+or --done <name>, with an <answer> as <text>.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
 and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
-DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
-in the <details> group --topic names where the Decisions hold some."""
+DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
 Ready fetches origin first.
@@ -233,9 +234,11 @@ a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head holding files that check.pr passed on in no finish, resolved merge or epc worktree check,
 a head commit with a marked block that differs from the pinned kit's,
-no feature review, or a last round with a defect not ruled
-refuted, documented, answered or confirmed,
-and a later commit other than a task its review clears or a clean base merge.
+no feature review,
+a last round with a defect not ruled refuted, documented, answered or confirmed,
+and a commit, other than a clean base merge, that no recorded round read
+and no ruling of its round names;
+a task whose reviewed commit this checkout lacks passes.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 Needs attention returns, ending with `- Nothing: agents are working`,
@@ -263,14 +266,13 @@ BODY = """Write the PR's sections: Decisions by name as decide does, keeping the
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
-Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
+Takes reviewer outputs (--xl, --lg, --md), each repeatable,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
 --round <n> --file <rulings> rules on a round by lines `<n>. <ruling>[: <reason>]`,
 numbered as the round's findings.
 A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
---check records a task's round of a tool's check on --commit, holding no finding;
-it takes no reviewer output and refuses a task whose record holds a reviewer's round.
+A round refuses while a defect of the last one has no ruling.
 A reviewer output is a numbered list of findings,
 each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
@@ -430,10 +432,11 @@ Commands that change a workspace need git @git@+.""",
     )
 ).replace("@git@", ".".join(map(str, config.GIT_FLOOR)))
 
-USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]"
+USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]\n       epc --version"
 USAGE_NOTE = (
     "  Bare epc lists the commands; epc <command> -h, its usage and description;"
-    " --kit runs that release."
+    " --kit runs that release;\n"
+    "  --version prints the installed version and the workspace's pin."
 )
 
 
@@ -822,7 +825,6 @@ def parser() -> Root:
         command.argument("--ask", metavar="<name>", help="the item to list under Needs attention")
         command.argument("--done", metavar="<name>", help="the item to check")
         command.argument("--assign", action="store_true", help="assign the user")
-        command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
         repo_option(command, f"the {kind}'s repo")
     command = add_command(issue, "decide", "Record a Decision", DECIDE)
     command.argument("item", metavar="<issue>", help="the issue")
@@ -830,7 +832,6 @@ def parser() -> Root:
     command.argument(
         "--file", required=True, metavar="<file>", help="a file with the Decision's text"
     )
-    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the issue's repo")
     command = add_command(issue, "edit", "Replace a passage of an issue's body", EDIT)
     command.argument("item", metavar="<issue>", help="the issue")
@@ -846,7 +847,6 @@ def parser() -> Root:
     command.argument(
         "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
     )
-    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY)
     command.argument("item", metavar="<pr>", help="the PR")
@@ -895,11 +895,6 @@ def parser() -> Root:
         help="a file of rulings on the round",
     )
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
-    command.argument(
-        "--check",
-        metavar="<file>",
-        help="a file with the check's command on its first line and its output below",
-    )
     add_command(actions, "view", "View a review's context", REVIEW_VIEW).argument(
         "item", metavar="<pr>|<epic>", help="the PR, epic or feature issue"
     )

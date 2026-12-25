@@ -1102,6 +1102,8 @@ class RuleTest(unittest.TestCase):
     ) -> None:
         for command, named in (
             ("gh pr comment 3 -b hi", "gh pr comment"),
+            ("gh pr revert 1", "gh pr revert"),
+            ("gh release delete-asset v1 a.zip", "gh release delete-asset"),
             ("gh issue edit 3 --title x", "gh issue edit"),
             ("gh -R o/r issue close 3", "gh issue close"),
             ("gh api -X POST repos/o/r/issues", "gh api -X POST"),
