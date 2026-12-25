@@ -25,6 +25,7 @@ from . import harness
 from . import hooks
 from . import launcher
 from . import layout
+from . import lock
 from .git import Failure
 from .git import git
 from .git import has_ref
@@ -176,6 +177,7 @@ def run_checkout(
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key)
     if command:
+        assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
