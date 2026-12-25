@@ -6002,13 +6002,11 @@ class WorktreeListTest(WorktreeTestCase):
         ws, feature = self.feature()
         for branch in others:
             self.epc("worktree", "add", branch, cwd=ws)
-        git(
-            "remote",
-            "set-url",
-            "origin",
-            "https://github.com/example/app.git",
-            cwd=ws / "main" / "app",
-        )
+        url = "https://github.com/example/app.git"
+        git("remote", "set-url", "origin", url, cwd=ws / "main" / "app")
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = url
+        (ws / "epicycle.json").write_text(json.dumps(data))
         host = HostStub().__enter__()
         self.addCleanup(host.__exit__)
         host.repo("example/app")

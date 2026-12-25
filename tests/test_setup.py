@@ -1810,11 +1810,13 @@ class WorkspaceTestCase(KitTest):
     def questions(self, out: str) -> list[str]:
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
-    def adoption(self, name: str, number: int = 5, status: str = "Planned") -> None:
+    def adoption(
+        self, name: str, number: int = 5, status: str = "Planned", author: str = "alice"
+    ) -> None:
         self.host.issue(
             f"alice/{name}",
             number,
-            "alice",
+            author,
             title=setup.ISSUE_TITLE,
             body=f"## Needs attention\n\n## Tasks\n\n- [ ] `#{number}.1` {setup.TASK_TITLE}: {status}\n",
         )
@@ -1873,6 +1875,14 @@ class WorkspaceTemplateTest(WorkspaceTestCase):
 
 
 class WorkspaceSetupTest(WorkspaceTestCase):
+    def test_epc_setup_takes_the_adoption_issue_the_apps_bot_opened_where_the_apps_owner_has_no_role(
+        self,
+    ) -> None:
+        self.unmanaged("lib")
+        self.host.app(owner="dana", installed=True)
+        self.adoption("lib", author="agents[bot]")
+        self.assertIn("adoption issue https://github.com/alice/lib/issues/5", self.setup())
+
     def test_epc_setup_in_a_task_worktree_examines_the_whole_workspace_and_names_its_folder(
         self,
     ) -> None:
@@ -2926,7 +2936,8 @@ class AdoptTest(AdoptTestCase):
         self,
     ) -> None:
         self.host.repo("alice/lib")
-        self.adoption("lib")
+        self.host.permission("alice/lib", "bob", "write")
+        self.adoption("lib", author="bob")
         for args in (["--plan"], ["--apply"]):
             for adopt in (False, {}):
                 with self.subTest(args=args, adopt=adopt):

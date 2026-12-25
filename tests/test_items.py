@@ -62,6 +62,7 @@ class HostCase(unittest.TestCase):
             self.host.permission(REPO, login, "write")
         self.host.permission(REPO, "carol", "maintain")
         self.host.permission(REPO, "mallory", "read")
+        self.workspace("repo", "second")
 
     def epc(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
@@ -89,13 +90,18 @@ class HostCase(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
-    def workspace(self, *names: str) -> None:
+    def workspace(self, *repos: str) -> None:
+        """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's."""
         (self.scratch / "epicycle.json").write_text(
             json.dumps(
                 {
                     "repos": {
-                        name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
-                        for name in names
+                        repo.split("/")[-1]: {
+                            "remotes": {
+                                "origin": f"https://github.com/{repo if '/' in repo else f'owner/{repo}'}.git"
+                            }
+                        }
+                        for repo in repos
                     }
                 }
             )
@@ -3618,7 +3624,7 @@ class AppTest(WriteCase):
         self.host.permission(OTHER, "alice", "write")
         self.host.app(installed=[REPO, OTHER])
         self.host.pull(OTHER, 8, "alice", title="feat: x")
-        self.workspace("repo")
+        self.workspace("repo", OTHER)
         self.run_epc("pr", "draft", f"{OTHER}#8")
         graphql = [
             auth.removeprefix("Bearer ")
@@ -3676,6 +3682,16 @@ class AppTest(WriteCase):
         )
         self.assertEqual(set(self.tokens()), {"Bearer token"})
         self.assertEqual(self.host.minted, [])
+
+    def test_epc_labels_the_user_alone_core_in_a_repo_the_workspace_does_not_list(self) -> None:
+        self.host.app(installed=[OTHER])
+        self.host.permission(OTHER, "carol", "write")
+        self.host.issue(OTHER, 7, "carol", title="The title")
+        self.host.comment(OTHER, 7, "alice", "The user's note.", T1)
+        out = self.run_epc("issue", "view", f"{OTHER}#7").stdout
+        self.assertIn("author: carol (community)", out)
+        self.assertIn(f"comment by alice (core) at {T1}", out)
+        self.assertEqual(set(self.tokens()), {"Bearer token"})
 
     def test_epc_reads_a_repo_the_installation_leaves_out_with_ghs_stored_login_in_an_agent_session_whose_gh_token_holds_another_token(
         self,

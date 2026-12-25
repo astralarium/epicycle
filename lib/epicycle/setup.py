@@ -418,7 +418,8 @@ class Host:
     A Session where a token is at hand: the agents' app's, else the user's for a broken app,
     which the prerequisites name.
     user_session is the user's Session; it reads a repo's write access,
-    which an installation token's answer leaves false."""
+    which an installation token's answer leaves false,
+    and the trust levels in a repo the workspace is yet to list."""
 
     def __init__(self) -> None:
         self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
@@ -467,13 +468,16 @@ class Host:
         host, name = provider.provider(url or "")
         if host is None:
             return None, None, ()
-        assert name is not None and self.session is not None
+        assert name is not None and self.session is not None and self.user_session is not None
         try:
             found = [
                 item
                 for item in self.session.open_issues(name)
                 if tracking.title_branch(item.title) == FEATURE
-                and self.session.trusted(name, item.author)
+                and (
+                    self.session.trusted(name, item.author)
+                    or self.user_session.trusted(name, item.author)
+                )
             ]
         except provider.HostError as error:
             if error.status != 404:
