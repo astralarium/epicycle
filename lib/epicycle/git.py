@@ -107,6 +107,16 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
     return run.stdout.strip() if run.returncode == 0 else None
 
 
+def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
+    """What checkout holds uncommitted, ignored files aside: a line of git status for each file,
+    whatever the user's status.showUntrackedFiles hides."""
+    args = ("status", "--porcelain", "--untracked-files=all")
+    run = run_git(args, checkout)
+    if run.returncode != 0:
+        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+    return tuple(run.stdout.splitlines())
+
+
 def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
     """Whether checked is head or a commit holding its files; False where git lacks checked."""
     if not checked:

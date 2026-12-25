@@ -53,7 +53,8 @@ from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
-TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
+# Runs KIT_TEST_TEARDOWN, a shell command a test sets, after logging the teardown.
+TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"; eval "${KIT_TEST_TEARDOWN:-}"'
 # Runs KIT_TEST_STOP, a shell command a test sets, then logs the setup.
 STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
@@ -1257,7 +1258,7 @@ class WorktreeTakeTest(WorktreeTestCase):
         (feature / "draft.txt").write_text("draft\n")
         self.assertEqual(
             self.refused("feat/x", "--take", cwd=ws),
-            f"epc worktree add: {feature} holds uncommitted changes; the user moves or discards the changes\n",
+            f"epc worktree add: {feature} holds uncommitted changes; the user moves or discards the changes: draft.txt\n",
         )
         self.assertEqual(self.head("HEAD", feature), head)
 
@@ -1629,7 +1630,7 @@ class PeerTest(WorktreeTestCase):
         (lib / "draft.txt").write_text("draft\n")
         self.assertEqual(
             self.refused("feat/x", "--repo", "lib", cwd=ws),
-            f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards the changes\n",
+            f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards the changes: draft.txt\n",
         )
         (lib / "draft.txt").unlink()
         out = self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws).stdout
@@ -1652,7 +1653,7 @@ class PeerTest(WorktreeTestCase):
 
         with self.subTest("uncommitted changes, which the user discards"):
             (lib / "draft.txt").write_text("draft\n")
-            refusal = f"the peer {lib} holds uncommitted changes; the user discards the changes\n"
+            refusal = f"the peer {lib} holds uncommitted changes; the user discards the changes: draft.txt\n"
             self.assertIn(refusal, self.refused("feat/x", cwd=ws, action="remove"))
             self.assertEqual(
                 self.refused("feat/x", "--repo", "lib", cwd=ws), f"epc worktree add: {refusal}"
@@ -1829,6 +1830,85 @@ class WorktreeRemoveTest(WorktreeTestCase):
         )
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
+    def test_a_commit_made_during_the_teardown_keeps_the_worktree_and_its_branch(self) -> None:
+        hookless = "git -c core.hooksPath=/dev/null"
+        late = f"echo late >late.txt; git add late.txt; {hookless} commit -qm 'feat: late'"
+        for command in (
+            ("sync",),
+            ("worktree", "remove", "feat/x"),
+            ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work"),
+        ):
+            with self.subTest(command=command):
+                self.setUp()
+                if command[0] == "task":
+                    ws, _, checkout = self.task()
+                    branch, tip = "task/feat/x/app-1.1", self.head("HEAD", checkout)
+                else:
+                    ws, checkout = self.feature()
+                    self.commit(checkout)
+                    git("push", "-q", "-u", "origin", "feat/x", cwd=checkout)
+                    self.publish(checkout, "HEAD:main")
+                    branch, tip = "feat/x", None
+                self.env["KIT_TEST_TEARDOWN"] = late
+                result = self.epc(*command, cwd=ws, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                head = self.head("HEAD", checkout)
+                self.assertEqual(git("log", "-1", "--format=%s", cwd=checkout), "feat: late")
+                self.assertEqual(self.head(branch, checkout), tip or head)
+                again = re.escape(" ".join(["epc", *command[:3]]))
+                self.assertRegex(
+                    result.stderr, rf"{checkout} .*{branch}.*{head[:12]}.*`{again}.*` again"
+                )
+
+    def test_an_uncommitted_file_the_teardown_leaves_keeps_the_worktree_and_an_ignored_one_does_not(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.env["KIT_TEST_TEARDOWN"] = "echo late >late.txt"
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertRegex(stderr, rf"{feature} .*late\.txt.*`epc worktree remove feat/x` again")
+        self.assertIn("feat/x", self.branches(ws))
+        (feature / "late.txt").unlink()
+        self.env["KIT_TEST_TEARDOWN"] = "echo late >late.log"
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        self.assertFalse(feature.exists())
+
+    def test_epc_worktree_remove_keeps_untracked_files_that_the_users_git_status_hides(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        git("config", "status.showUntrackedFiles", "no", cwd=feature)
+        (feature / "draft.txt").write_text("draft\n")
+        self.assertRegex(
+            self.refused("feat/x", cwd=ws, action="remove"), f"{feature} holds .*draft.txt"
+        )
+        self.assertTrue((feature / "draft.txt").exists())
+
+    def test_the_rerun_epc_worktree_remove_names_removes_the_one_folder_it_kept(self) -> None:
+        ws, first = self.feature("feat/a")
+        ws, second = self.feature("feat/b")
+        self.env["KIT_TEST_TEARDOWN"] = 'case "$PWD" in */feat/b/*) echo late >late.txt;; esac'
+        stderr = self.refused("feat/a", "feat/b", cwd=ws, action="remove")
+        self.assertFalse(first.exists())
+        (second / "late.txt").unlink()
+        del self.env["KIT_TEST_TEARDOWN"]
+        self.epc(*shlex.split(re.findall("`([^`]+)`", stderr)[-1])[1:], cwd=ws)
+        self.assertFalse(second.exists())
+
+    def test_a_branch_another_worktree_has_checked_out_stays_with_that_worktree(self) -> None:
+        ws, feature, task = self.task()
+        branch, other = "task/feat/x/app-1.1", self.dir / "other"
+        git("merge", "-q", "--ff-only", branch, cwd=feature)
+        git("switch", "-q", "--detach", cwd=task)
+        git("worktree", "add", "-q", other, branch, cwd=feature)
+        stderr = self.refused("app#1.1", cwd=ws, action="remove")
+        self.assertRegex(
+            stderr, f"{branch} .*{other}.*`git -C {ws / 'main' / 'app'} branch -D {branch}`"
+        )
+        self.assertFalse(task.exists())
+        self.assertIn(branch, self.branches(ws))
+        self.assertEqual(self.head("HEAD", other), self.head(branch, feature))
+
     def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_naming_the_user_as_moving_or_discarding_them(
         self,
     ) -> None:
@@ -1839,7 +1919,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(
             self.refused("feat/x", cwd=ws, action="remove"),
             f"epc worktree remove: {feature} holds uncommitted changes; the user moves or discards "
-            f"the changes\n",
+            f"the changes: README.md, draft.txt\n",
         )
         self.assertTrue((feature / "draft.txt").exists())
         self.assertFalse(self.log.exists())
@@ -1920,7 +2000,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
             (task / "draft.txt").write_text("draft\n")
             self.assertEqual(
                 self.refused("app#1.1", cwd=ws, action="remove"),
-                f"epc worktree remove: {task} holds uncommitted changes; commit or discard the changes\n",
+                f"epc worktree remove: {task} holds uncommitted changes; commit or discard the changes: draft.txt\n",
             )
             self.assertTrue((task / "draft.txt").exists())
             kept()
@@ -2138,7 +2218,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.log.unlink()
         self.assertEqual(
             self.refused("feat/x", "feat/y", cwd=ws, action="remove"),
-            f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards the changes\n",
+            f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards the changes: scratch.txt\n",
         )
         self.assertFalse(self.log.exists())
         self.assertTrue((feature / ".git").exists())
@@ -2843,6 +2923,21 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature)
         )
 
+    def test_epc_task_finish_keeps_a_task_branch_that_moved_after_its_commit_was_built(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        branch, later = "task/feat/x/app-1.1", self.dir / "later"
+        self.checking(checkout, f"git update-ref refs/heads/{branch} $(cat {later})")
+        self.commit(checkout, "late.txt")
+        moved = self.head("HEAD", checkout)
+        later.write_text(moved)
+        git("reset", "-q", "--hard", "HEAD~", cwd=checkout)
+        result = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
+        self.assertIn(f"{branch} holds changes outside feat/x", result.stderr)
+        self.assertEqual(self.head(branch, checkout), moved)
+        self.assertFalse((feature / "late.txt").exists())
+
     def test_epc_task_finish_removes_the_task_folders_locked_peers(self) -> None:
         self.workspace("app", "lib")
         ws, feature = self.feature("feat/x", "--repo", "app")
@@ -2863,6 +2958,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature, checkout = self.task()
+        tip = self.head("HEAD", checkout)
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout.splitlines()
         primary, commit = ws / "main" / "app", self.head("HEAD", feature)
         built = self.built(out)
@@ -2875,7 +2971,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
                 f"git -C {primary} worktree remove {checkout}",
-                f"git -C {primary} branch -q -D task/feat/x/app-1.1",
+                f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.1 {tip}",
             ],
         )
         (feature / "lines.txt").write_text("".join(f"line {n}\n" for n in range(1, 11)))
@@ -2885,6 +2981,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
         self.edit(checkout, 5, "task")
         self.edit(feature, 3, "rewritten", amend=True)
+        tip = self.head("HEAD", checkout)
         out = self.finish("app#1.2", "feat/x", "-m", "feat: land more work").stdout.splitlines()
         commit, built = self.head("HEAD", feature), self.built(out)
         self.assertEqual(
@@ -2896,7 +2993,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
                 f"git -C {primary} worktree remove {checkout}",
-                f"git -C {primary} branch -q -D task/feat/x/app-1.2",
+                f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.2 {tip}",
             ],
         )
 
@@ -5046,7 +5143,7 @@ class WorktreeCheckTest(WorktreeTestCase):
             self.assertEqual(
                 refused(),
                 f"epc worktree check: {feature} holds uncommitted changes; the user moves or "
-                "discards the changes\n",
+                "discards the changes: loose.txt\n",
             )
             kept()
         (feature / "loose.txt").unlink()

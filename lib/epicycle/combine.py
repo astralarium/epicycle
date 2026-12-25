@@ -184,11 +184,6 @@ def holds(cwd: Path, commit: str, *refs: str) -> bool:
     return read_git("rev-list", "-n1", commit, "--not", *refs, cwd=cwd) == ""
 
 
-def some(names: list[str]) -> str:
-    more = len(names) - 8
-    return ", ".join(names[:8]) + (f" and {more} more" if more > 0 else "")
-
-
 def status(folder: Path, inside: list[Path]) -> tuple[list[str], list[str]]:
     """(the uncommitted and untracked paths, the ignored ones) of the checkout folder,
     the worktrees at inside aside."""
@@ -234,9 +229,13 @@ def checkout_work(
     left = unpushed_lines(folder) if submodule else []
     if dirty:
         left.append(
-            f"{folder} holds uncommitted files ({some(dirty)}); commit them on a new branch there"
+            f"{folder} holds uncommitted files ({worktree.some(dirty)}); commit them on a new branch there"
         )
-    noted = [f"{folder} holds ignored files, which go with it: {some(ignored)}"] if ignored else []
+    noted = (
+        [f"{folder} holds ignored files, which go with it: {worktree.some(ignored)}"]
+        if ignored
+        else []
+    )
     for path in dict.fromkeys(worktree.checked_out_submodules(folder)):
         inner_left, inner_noted = checkout_work(folder / path, [], submodule=True)
         left, noted = left + inner_left, noted + inner_noted
@@ -275,7 +274,7 @@ def clone_work(
         ]
         if others:
             left.append(
-                f"{clone.top} holds what is neither git's nor a worktree of it ({some(others)}); "
+                f"{clone.top} holds what is neither git's nor a worktree of it ({worktree.some(others)}); "
                 "move each out of it"
             )
     # (commit, what holds it there, what brings it back)

@@ -2155,7 +2155,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     assert session is not None and state.workspace is not None
     rerun = end_command(name)
     try:
-        folders = worktree.ending(state.workspace, name, FEATURE, rerun) if repo.local else []
+        dropping = worktree.ending(state.workspace, name, FEATURE, rerun) if repo.local else None
     except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
     pull = repo.pull
@@ -2180,7 +2180,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
             else ""
         )
         print(f"struck {lines} on {web_url(issue)}: {ENDED}", flush=True)
-    failed = worktree.end(state.workspace, name, FEATURE, folders, rerun) if repo.local else []
+    failed = worktree.end(state.workspace, name, FEATURE, dropping, rerun) if dropping else []
     if failed:
         raise Failure("; ".join(failed))
     if repo.local and repo.primary and has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
