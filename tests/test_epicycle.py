@@ -716,7 +716,9 @@ class EpicycleTest(KitTest):
         self.edit_config(path, checkout={"setup": ""})
         result = self.epc(path, "doctor", ok=False)
         for named in (
+            "AGENTS.md:",
             "block block-one differs from",
+            "task worktree of consumer",
             "epicycle.json: checkout.setup must be a non-empty string",
         ):
             self.assertIn(named, result.stderr)
@@ -727,7 +729,10 @@ class EpicycleTest(KitTest):
         for text, named in (
             ("{", "epicycle.json is not valid JSON"),
             ('{"version": 1}', "epicycle.json: version must be a string"),
-            ('{"check": "true"}', "epicycle.json: version is required; run `epc install`"),
+            (
+                '{"check": "true"}',
+                "epicycle.json: version is required; run `epc install` in a task worktree of consumer",
+            ),
         ):
             with self.subTest(text=text):
                 (path / "epicycle.json").write_text(text)
@@ -755,7 +760,7 @@ class EpicycleTest(KitTest):
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
             f"AGENTS.md:{line}: block block-one differs from kit commit {KIT_FIRST[:12]} at word 16: "
-            '"second" in the kit, "third" here',
+            '"second" in the kit, "third" here; run `epc install` in a task worktree of consumer',
             result.stderr,
         )
 
@@ -944,7 +949,7 @@ class ConfigProblemsTest(unittest.TestCase):
             ({"version": 1, "commit": held}, "version must be a string"),
             (
                 {"version": "v0.9.0", "commit": "abc"},
-                "commit must be a full 40-character commit id",
+                "commit must be a full 40-character commit id; delete commit, then run `epc install`",
             ),
         )
         for data, problem in cases:
@@ -967,6 +972,43 @@ class DefaultVersionTest(KitTest):
         )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
+    def test_doctor_names_epc_update_for_a_version_that_is_no_release_without_a_commit_and_it_pins(
+        self,
+    ) -> None:
+        path = self.consumer()
+        config = json.loads((path / "epicycle.json").read_text())
+        del config["commit"]
+        config["version"] = "1.0"
+        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        stderr = self.epc(path, "doctor", ok=False).stderr
+        self.assertIn(
+            "epicycle.json: 1.0 is not a release version (vMAJOR.MINOR.PATCH); run `epc update <version>` "
+            "in a task worktree of consumer\n",
+            stderr,
+        )
+        self.assertEqual(stderr.count("epc doctor: failed: "), 1)
+        commit(path, "chore: pin no release")
+        updated = update_worktree(path)
+        self.epc(updated, "update", "v0.9.0")
+        self.assertEqual(self.pin(updated), ("v0.9.0", KIT_FIRST))
+
+    def test_doctor_names_a_command_for_a_wrong_and_a_malformed_commit(self) -> None:
+        path = self.consumer()
+        for held, named in (
+            ("0" * 40, "run `epc update v0.9.0` in a task worktree of consumer"),
+            ("abc", "in a task worktree of consumer, delete commit, then run `epc install`"),
+        ):
+            with self.subTest(commit=held):
+                self.edit_config(path, commit=held)
+                self.assertIn(named, self.epc(path, "doctor", ok=False).stderr)
+
+    def test_doctor_names_an_unpaired_marker_once_with_a_fix(self) -> None:
+        path = self.consumer()
+        with open(path / "AGENTS.md", "a") as f:
+            f.write("\n<!-- epicycle:style -->\n")
+        stderr = self.epc(path, "doctor", ok=False).stderr
+        self.assertEqual(stderr.count("block style has no closing marker; add it"), 1, stderr)
+
     def test_a_pin_whose_version_is_no_release_is_named_with_epc_update_version(self) -> None:
         path = self.consumer()
         self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
@@ -975,8 +1017,11 @@ class DefaultVersionTest(KitTest):
         fix = "run `epc update <version>` in a task worktree of consumer\n"
         with self.subTest("doctor names it"):
             result = self.epc(path, "doctor", ok=False)
-            self.assertIn(f"main/consumer: epicycle.json: {KIT_FIRST} ", result.stderr)
-            self.assertIn(fix, result.stderr)
+            self.assertIn(
+                f"epc doctor: failed: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
+                f"(vMAJOR.MINOR.PATCH); {fix}",
+                result.stderr,
+            )
             self.assertEqual(tree(path.parent.parent), before)
         for command in ("update", "install"):
             with self.subTest(f"{command} without a version refuses it"):

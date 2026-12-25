@@ -162,7 +162,7 @@ class SyncTest(BlockCase):
             result.stderr,
         )
         self.assertIn(
-            '"changed" here: run `epc install` in a task worktree of consumer', result.stderr
+            '"changed" here; run `epc install` in a task worktree of consumer', result.stderr
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
@@ -274,7 +274,7 @@ class ReadyTest(BlockCase):
     def assert_gate(self, result: subprocess.CompletedProcess[str], sha: str, version: str) -> None:
         opening, fix = self.gate_line(sha, version)
         self.assertIn(opening, result.stderr)
-        self.assertIn(f"here: {fix}", result.stderr)
+        self.assertIn(f"here; {fix}", result.stderr)
 
     def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(
         self,
@@ -439,8 +439,8 @@ class PlainRepoTest(HostedCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(
             f"the head {sha[:12]} holds AGENTS.md:3: block rule differs from the blocks/ of commit "
-            f'{sha[:12]} at word 2: "text," in the kit, "text." here: copy the block\'s text from '
-            "blocks/ between its markers",
+            f'{sha[:12]} at word 2: "text," in the kit, "text." here; copy the block\'s text from '
+            "the kit's blocks/",
             result.stderr,
         )
 

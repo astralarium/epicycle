@@ -113,6 +113,11 @@ imports the kit's `core` block where no managed repo's `AGENTS.md` holds it,
 then each managed repo's `AGENTS.md`
 and each unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
 which the deliver skill writes.
+With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
+which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
+Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+A copy of a workspace that holds the file is the same orchestrator:
+delete the file in a copy that runs beside its original.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
 An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
 (`skills/deliver/adopt.md`).
@@ -235,6 +240,18 @@ The launcher's own, free to change with the launcher:
   files a later launcher adds to `lock/` and locks taken after `lock/check`.
 
 v0.2.0's launcher holds one turn at a time per user and machine.
+
+A kit hands work to another release by running that release's `bin/epc`
+with `EPICYCLE_INSTALLER=1`:
+
+- for a checkout, `install` and `update <version>`, run by the release the checkout takes,
+  and `doctor`, run by the release it pins;
+- for the workspace root, `install` alone, run by the release the workspace takes,
+  which writes the harness.
+
+A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
+and prints a line on stderr for each problem, with `failed: ` before it.
+This holds for every release from v0.2.0.
 
 ## Git hooks and agent guard
 

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 from test_epicycle import EPC
@@ -116,6 +117,66 @@ class ClaudeImportTest(unittest.TestCase):
     def test_a_claude_md_linked_to_agents_md_needs_no_import(self) -> None:
         (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
         self.assertEqual(doctor.check_claude_import(self.root), [])
+
+
+class BlockFixTest(unittest.TestCase):
+    def test_each_line_for_a_block_or_claude_md_names_a_fix_its_checkout_takes(self) -> None:
+        rel = ".claude/skills/verify/SKILL.md"
+        task = "run `epc install` in a task worktree of repo"
+        hand = "from the kit's blocks/"
+        core, claude = "blocks/core.md", "add CLAUDE.md with the line @AGENTS.md"
+        rows = (
+            # checkout, its kit version or None for a consumer, git-ignored, then the commands of a
+            # differing block, a lacked one, a missing AGENTS.md and a missing CLAUDE.md
+            ("consumer", None, False, (task, "delete its markers in a task worktree", task, task)),
+            ("kit", "", False, (hand, "delete its markers", core, claude)),
+            ("kit with a version", "v0.1.0", False, (hand, "delete its markers", core, claude)),
+            (
+                "ignored skill",
+                None,
+                True,
+                (hand, "delete its markers in a task worktree", task, task),
+            ),
+        )
+        for checkout, version, ignored, commands in rows:
+            with self.subTest(checkout=checkout):
+                root = Path(tempfile.mkdtemp(dir=TMP)) / "repo"
+                git("init", "-q", root, cwd=TMP)
+                if ignored:
+                    (root / ".gitignore").write_text(".claude/\n")
+                if version is not None:
+                    (root / "bin").mkdir()
+                    (root / "bin" / "epc").write_text("")
+                    (root / "lib" / "epicycle").mkdir(parents=True)
+                    (root / "epicycle.json").write_text(json.dumps({"version": version}))
+                lines = [
+                    "<!-- epicycle:verify -->\n",
+                    "old\n",
+                    "<!-- epicycle:verify -->\n",
+                    "<!-- epicycle:gone -->\n",
+                    "<!-- epicycle:gone -->\n",
+                ]
+                differs, lacked = check.block_problems(
+                    rel,
+                    lines,
+                    check.find_blocks(rel, lines),
+                    {"verify": "new"},
+                    "the kit",
+                    partial(check.block_fix, root),
+                )
+                (missing,) = doctor.check_core(root, {"core": CORE})
+                (unimported,) = doctor.check_claude_file(root)
+                named = (
+                    (differs, rel, "verify"),
+                    (lacked, rel, "gone"),
+                    (missing, "AGENTS.md", "AGENTS.md"),
+                    (unimported, "CLAUDE.md", "CLAUDE.md"),
+                )
+                for (line, file, name), command in zip(named, commands):
+                    for value in (file, name, command):
+                        self.assertIn(value, line)
+                    if version is not None or command == hand:
+                        self.assertNotIn("epc install", line)
 
 
 class CoreBlockTest(unittest.TestCase):
@@ -239,7 +300,8 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: main/{path.name}: AGENTS.md holds no core block; run `epc install`",
+            f"epc doctor: failed: main/{path.name}: AGENTS.md holds no core block; "
+            f"run `epc install` in a task worktree of {path.name}",
             result.stderr,
         )
         self.assertIn(
@@ -249,7 +311,10 @@ class CoreBlockTest(unittest.TestCase):
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn("AGENTS.md is missing; run `epc install`", result.stderr)
+        self.assertIn(
+            f"AGENTS.md is missing; run `epc install` in a task worktree of {path.name}",
+            result.stderr,
+        )
 
     def test_epc_doctor_and_epc_install_name_a_marker_of_a_block_the_kit_lacks(self) -> None:
         path = self.installed()
@@ -260,6 +325,7 @@ class CoreBlockTest(unittest.TestCase):
         )
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"AGENTS.md:{line}: block unheard-of is not in ", result.stderr)
+        self.assertIn(f"delete its markers in a task worktree of {path.name}\n", result.stderr)
         result = self.epc(path, "install", "v0.1.0", ok=False)
         self.assertIn("epc install: AGENTS.md: kit v0.1.0 has no block unheard-of\n", result.stderr)
 

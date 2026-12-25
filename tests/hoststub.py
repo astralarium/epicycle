@@ -64,6 +64,9 @@ REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
 
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
+# The workspace ID that orchestrator writes, and the name it gives the agents' bot of app.
+ID = "7f3a9c21"
+NAME = f"agents[bot]/{ID}"
 
 
 def app_key() -> str:
@@ -79,6 +82,12 @@ def app_key() -> str:
     return KEY[0]
 
 
+def orchestrator(ws: Path, held: str = ID) -> None:
+    """Puts the workspace past its first claim, with the ID held."""
+    (ws / ".epicycle").mkdir(exist_ok=True)
+    (ws / ".epicycle" / "orchestrator").write_text(f"{held}\n")
+
+
 def pushed(data: Json) -> str:
     """The role of a write's permission, which names Write push."""
     return "write" if data["permission"] == "push" else data["permission"]
@@ -86,7 +95,7 @@ def pushed(data: Json) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     """Serves the stub's tables; a list answer pages by per_page with a Link header.
-    server.after[path] runs once after the next GET of path.
+    server.after[path] runs once, after the next GET of path took its answer.
     server.between[path] runs once before the next PATCH of path.
     server.denied[path] answers each GET past its first ones.
     server.unserved[path] answers its first GETs 404.
@@ -162,11 +171,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if link:
             self.send_header("Link", link)
-        self.end_headers()
-        if self.send_body(body):
-            return
-        for action in self.server.after.pop(path, ()):
+        # Ahead of the send, so that the answer's reader finds them done.
+        for action in () if self.server.cut else self.server.after.pop(path, ()):
             action()
+        self.end_headers()
+        self.send_body(body)
 
     def unauthorized(self) -> bool:
         """Returns whether it answered 401 for a revoked token."""
@@ -262,13 +271,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.send_body(body)
 
-    def send_body(self, body: bytes) -> bool:
-        """Returns True where server.cut closed the connection halfway."""
+    def send_body(self, body: bytes) -> None:
+        """Closes the connection halfway where server.cut says so."""
         cut = self.server.cut and self.command == "GET"
         self.wfile.write(body[: len(body) // 2] if cut else body)
         if cut:
             self.close_connection = True
-        return cut
 
     def log_message(self, format: str, *args: object) -> None:
         pass

@@ -30,9 +30,11 @@ from .check import AGENTS_MD
 from .check import AGENTS_MD_BLOCKS
 from .check import CLAUDE_MD
 from .check import CORE
+from .check import block_fix
 from .check import block_problems
 from .check import find_blocks
 from .check import first_difference
+from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
@@ -44,7 +46,6 @@ from .install import RELEASE
 from .install import Releases
 from .install import config_problems
 from .install import git
-from .install import is_kit
 from .install import marked_files
 from .install import project_blocks
 from .install import release_pin
@@ -88,15 +89,18 @@ def check_verify_skill(root: Path, texts: dict[str, str], at: str) -> list[str]:
             lines = f.readlines()
         found = [b for b in find_blocks(VERIFY_SKILL, lines) if b.name == "verify"]
         compared = {(root / rel).resolve() for rel in marked_files(root)}
-    except (UnicodeDecodeError, Failure) as error:
+    except UnicodeDecodeError as error:
         return [f"{VERIFY_SKILL}: {error}"]
+    except Failure as error:
+        return [str(error)]
     if not found:
         return [f"{VERIFY_SKILL} holds no verify block; open the skill with the kit's verify block"]
     if path.resolve() in compared or "verify" not in texts:
         return []
     kit = words(texts["verify"])
     return [
-        f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}"
+        f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}; "
+        f"{kit_check.COPY_BLOCK}"
         for b in found
         for here in [words("".join(lines[b.start + 1 : b.end]))]
         if here != kit
@@ -116,22 +120,27 @@ def check_blocks(root: Path, texts: dict[str, str], at: str) -> list[str]:
                     f"{rel}:{block.start + 1}: block {block.name} belongs only in {AGENTS_MD}, "
                     "which every agent loads"
                 )
-        problems += block_problems(rel, lines, found, texts, at)
+        problems += block_problems(rel, lines, found, texts, at, partial(block_fix, root))
     return problems
 
 
 def check_core(root: Path, texts: dict[str, str]) -> list[str]:
     if CORE not in texts:
         return []
+    # epc install refuses in the kit's own checkout.
+    if is_kit(root):
+        fix = f"add blocks/{CORE}.md to it between two lines <!-- epicycle:{CORE} -->"
+    else:
+        fix = block_fix(root, AGENTS_MD, False)
     if not (root / AGENTS_MD).is_file():
-        return [f"{AGENTS_MD} is missing; run `epc install`"]
+        return [f"{AGENTS_MD} is missing; {fix}"]
     try:
         found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
     except Failure as error:
         return [str(error)]
     if any(b.name == CORE for b in found):
         return []
-    return [f"{AGENTS_MD} holds no core block; run `epc install`"]
+    return [f"{AGENTS_MD} holds no core block; {fix}"]
 
 
 def check_claude_import(root: Path) -> list[str]:
@@ -148,11 +157,39 @@ def check_claude_import(root: Path) -> list[str]:
     return [f"{CLAUDE_MD} imports no {AGENTS_MD}; add the line @{AGENTS_MD}"]
 
 
-def pin_problems(releases: Releases, config: dict[str, Any]) -> list[str]:
-    """config_problems reports a version that is not a non-empty string."""
-    version, commit = config.get("version"), config["commit"]
+def check_claude_file(root: Path) -> list[str]:
+    claude = root / CLAUDE_MD
+    # epc install refuses in the kit's own checkout.
+    if is_kit(root):
+        where, add = "", f"add {CLAUDE_MD} with the line @{AGENTS_MD}"
+        again = add
+    else:
+        where, again = f"in a task worktree of {root.name}, ", "run `epc install`"
+        add = f"{again} in a task worktree of {root.name}"
+    if claude.is_symlink() and not claude.exists():
+        return [
+            f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; "
+            f"{where}delete the link, then {again}"
+        ]
+    if not claude.exists():
+        return [f"{CLAUDE_MD} is missing; {add}"]
+    if not claude.is_file():
+        return [f"{CLAUDE_MD} is no file; {where}delete {CLAUDE_MD}, then {again}"]
+    return []
+
+
+def pin_problems(releases: Releases, config: dict[str, Any], where: str) -> list[str]:
+    """where says where `epc update` runs; config_problems reports a version that is not a non-empty
+    string."""
+    version = config.get("version")
     if not isinstance(version, str) or not version:
         return []
+    if not RELEASE.fullmatch(version):
+        return [
+            f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); "
+            f"run `epc update <version>` {where}"
+        ]
+    commit = config["commit"]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:
@@ -160,7 +197,10 @@ def pin_problems(releases: Releases, config: dict[str, Any]) -> list[str]:
     return (
         []
         if resolved == commit
-        else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
+        else [
+            f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}; "
+            f"run `epc update {version}` {where}"
+        ]
     )
 
 
@@ -176,15 +216,10 @@ def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | Non
 
 
 def pinned_blocks(
-    workspace: layout.Workspace, config: dict[str, Any], repo: str
+    workspace: layout.Workspace, root: Path, config: dict[str, Any]
 ) -> tuple[dict[str, str] | None, list[str]]:
-    """(the blocks of the version folder that repo's checkout pins, the problems reading them)."""
-    if not RELEASE.fullmatch(config["version"]):
-        return None, [
-            f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` in a task worktree of {repo}"
-        ]
-    problems = pin_problems(Releases(), config)
+    """(the blocks of the version folder the checkout pins, the problems reading them)."""
+    problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
     if problems:
         return None, problems
     folder, problems = placed_folder(workspace, config["version"])
@@ -202,11 +237,21 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     primary = launcher.kit_primary(workspace) if workspace.version == layout.MAIN else None
     problems = []
     config = None
+    pinned, unreleased = not kit and primary is None, False
     try:
         _, config = kit_config.read(root)
-        problems += [
-            f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit and primary is None)
-        ]
+        version = config.get("version") if isinstance(config, dict) else None
+        # Only epc update replaces such a version, with or without a commit.
+        unreleased = (
+            pinned and isinstance(version, str) and bool(version) and not RELEASE.fullmatch(version)
+        )
+        # The kit sets no pin, so its pin fields take the line below alone.
+        found = (
+            kit_config.problems(config)
+            if kit and isinstance(config, dict)
+            else config_problems(config, pinned and not unreleased, root.name)
+        )
+        problems += [f"{CONFIG}: {p}" for p in found]
         config = config if isinstance(config, dict) else None
     except Failure as error:
         problems.append(str(error))
@@ -220,12 +265,12 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
         texts, at = kit_check.kit_blocks(root), "the kit's working tree"
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
+    elif config is not None and unreleased:
+        problems += pin_problems(Releases(), config, f"in a task worktree of {root.name}")
     elif config is not None and pins_commit(config) and release_pin(config.get("version"), None)[0]:
-        texts, found = pinned_blocks(workspace, config, root.name)
+        texts, found = pinned_blocks(workspace, root, config)
         problems += found
         at = f"kit commit {short(config['commit'])}"
-    elif config is not None:
-        problems.append(f"blocks unchecked until {CONFIG} pins a release and its commit")
     if texts is not None:
         assert at
         problems += check_verify_skill(root, texts, at)
@@ -234,26 +279,15 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
         except Failure as error:
             problems.append(str(error))
         problems += check_core(root, texts)
-    claude = root / CLAUDE_MD
-    if claude.is_symlink() and not claude.exists():
-        problems.append(
-            f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; delete the link, then run "
-            "`epc install`"
-        )
-    elif not claude.exists():
-        problems.append(f"{CLAUDE_MD} is missing; run `epc install`")
-    elif not claude.is_file():
-        problems.append(f"{CLAUDE_MD} is no file; delete {CLAUDE_MD}, then run `epc install`")
+    problems += check_claude_file(root)
     problems += check_claude_import(root)
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 # A repo's line: (the repo's folder, what holds).
 OF_REPO = re.compile(rf"({layout.PRIMARY}/[^ :]+): (.*)", re.DOTALL)
 # The command a line says to run.
 RUN = re.compile(r"run `([^`]+)`")
-# A summary line of a handed-off doctor.
-FAILED = re.compile(r"[0-9]+ failed")
 
 
 def handed_off(folder: Path, root: Path) -> list[str]:
@@ -266,13 +300,12 @@ def handed_off(folder: Path, root: Path) -> list[str]:
     except OSError as error:
         return [f"cannot run {command}: {error.strerror}"]
     prefix = "epc doctor: "
-    word = f"{style.FAILED}: "  # a release before the words prints none
+    word = f"{style.FAILED}: "
     found = [
         line[len(prefix) :].removeprefix(word)
         for line in run.stderr.splitlines()
         if line.startswith(prefix)
     ]
-    found = [problem for problem in found if not FAILED.fullmatch(problem)]
     if run.returncode != 0 and not found:
         found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
     return found if run.returncode != 0 else []
@@ -292,7 +325,7 @@ def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]
         and isinstance(config.get("version"), str)
         and RELEASE.fullmatch(config["version"])
     ):
-        problems = pin_problems(Releases(), config)
+        problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
         if problems:
             return problems
         folder, problems = placed_folder(workspace, config["version"])
@@ -328,7 +361,9 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
             f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"
         ], None
     if isinstance(commit, str) and commit:
-        found = pin_problems(Releases(), {"version": version, "commit": commit})
+        found = pin_problems(
+            Releases(), {"version": version, "commit": commit}, "at the workspace root"
+        )
         if found:
             return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
     folder, found = placed_folder(workspace, version)
