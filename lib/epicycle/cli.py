@@ -16,27 +16,9 @@ from . import environment
 from . import launcher
 from . import style
 
-SETUP = """Print the folder's state and the questions, each with its default and JSON key.
---plan and --apply read JSON on stdin:
-{"dir": <dir>, "move": {<entry>: <path>}, "repos": {<name>: {"url": <url>,
-"adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here,
-adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
-Plain setup and --plan write nothing and stop on a missing prerequisite.
-In a workspace they run `epc doctor`, and --apply runs `epc doctor --fix`.
---apply builds the workspace, adds and moves what the answers name,
-then names the session's restart.
-In the workspace it opens each adopted repo's issue, commits its task,
-then prints the action items and the next step.
-A rerun resumes.
-It stops with one line at a failing checkout setup, check or commit,
-or at origin's chore/epicycle from a past adoption.
-It refuses empty stdin and stale answers, naming --plan.
-Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
-It refuses an adopted repo outside the app's installation.
-Each mode stops at a repo with several open adoption issues,
-a repo GitHub leaves unread,
-or an open adoption issue in a repo it converts or adds by URL.
---end refuses a repo whose PR merged and a repo with no open adoption issue."""
+SETUP = """Print what holds in this folder and the next step, with who takes it.
+Setup changes nothing: run it again after each step.
+In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace pinned at the newest release."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
@@ -49,7 +31,7 @@ waits up to five minutes for GitHub to serve each fork, then turns its issues on
 all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
-The user runs --fork; the guard blocks agents."""
+Refuses --fork in an agent session."""
 REPO_MANAGE = """Record that the user accepts each repo's `epicycle.json`, hooks, skills and `AGENTS.md`,
 then write their hook shims and the harness and run the setups.
 Where one of the repos cannot be managed, it records none.
@@ -350,7 +332,7 @@ The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of m
 Where no agent.json exists, setup writes it, naming the app;
 else setup prints its ID and key path for a workspace's agent field.
 Setup opens the app's install page last: install the app on the workspace's repos.
-The user runs it; the guard blocks agents."""
+Refused in an agent session."""
 AGENT_ENV = """Print an agent session's exports, which the workspace's Claude settings load at its start:
 EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder.
 The shim runs gh with the app's token for the command's repo.
@@ -372,10 +354,12 @@ HOOK = """Run the kit's git hook; the hook shims call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
 on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
 With --cwd, pass `-- <command>`, the command one quoted argument; split words block.
-A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory.
-A target outside every workspace passes, except a linked worktree of a workspace's repo;
-an unresolved target is guarded.
-Skipping the hooks passes in a workspace folder holding none of its checkouts.
+A git command is judged by its target:
+a literal cd, pushd or git -C ahead of it, else the session's directory.
+It passes unless its target is a checkout of a workspace's repo;
+a target the guard cannot resolve passes.
+The gh rules hold where the session's directory or the target is in a workspace;
+`gh pr checkout` is judged as a git command.
 A workspace whose epicycle.json or pin fails passes every command with a warning;
 a guard that fails to run blocks."""
 
@@ -574,15 +558,7 @@ def parser() -> Root:
         dest="command", required=True, metavar="<command>", parser_class=Parser
     )
     root.children = top.choices
-    command = add_command(top, "setup", "Set up a folder as an epicycle workspace", SETUP)
-    mode = command.exclusive()
-    mode.argument("--plan", action="store_true", help="print the steps and command --apply runs")
-    mode.argument(
-        "--apply", action="store_true", help="build the workspace from the answers on stdin"
-    )
-    mode.argument(
-        "--end", metavar="<repo>", help="end the repo's adoption and close its issue as not planned"
-    )
+    add_command(top, "setup", "Print the next step in setting up a folder", SETUP)
     add_command(top, "init", "Initialize an empty workspace", INIT).argument(
         "dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here"
     )

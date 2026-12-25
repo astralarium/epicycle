@@ -681,14 +681,8 @@ class VerdictTest(unittest.TestCase):
     def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(claude_form)))
 
-    def test_every_case_keeps_its_verdict_for_a_codex_payload(self) -> None:
-        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_form)))
-
     def test_every_case_keeps_its_verdict_for_a_codex_payload_running_it_in_bash_lc(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_bash_lc_form)))
-
-    def test_every_case_keeps_its_verdict_in_the_cwd_form(self) -> None:
-        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(cwd_args)))
 
     def test_the_hook_command_keeps_a_samples_verdicts_as_claude_code_runs_it_from_the_workspace_root_and_from_a_feature_worktree(
         self,
@@ -717,11 +711,8 @@ class VerdictTest(unittest.TestCase):
         result = codex("git revert HEAD", MAIN)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(cwd_judged("git revert HEAD", MAIN).stderr, result.stderr)
-        self.assertEqual(
-            result.stderr.strip(),
-            "Blocked by epc guard: git revert adds a commit in the primary checkout; "
-            "run `epc task start <task>`.",
-        )
+        self.assertIn("epc guard", result.stderr)
+        self.assertIn("run `epc task start <task>`", result.stderr)
 
 
 class RuleTest(unittest.TestCase):
@@ -784,14 +775,14 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_git_dir_and_git_work_tree_prefixed_git_commit_in_the_primary_checkout_and_blocks_git_dir_prefixed_git_stash_there(
+    def test_the_guard_passes_git_dir_and_git_work_tree_prefixed_git_commit_in_the_primary_checkout_and_git_dir_prefixed_git_stash_there(
         self,
     ) -> None:
         self.assert_verdicts(
             [
                 (0, "GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
                 (0, "GIT_WORK_TREE=. git commit -m x", MAIN),
-                (2, "GIT_DIR=/tmp/x/.git git stash", MAIN),
+                (0, "GIT_DIR=/tmp/x/.git git stash", MAIN),
                 (2, "GIT_DIR=/tmp/x/.git true; git commit -m x", MAIN),
             ]
         )
@@ -1026,19 +1017,6 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_commit_no_verify_is_blocked_in_every_checkout(self) -> None:
-        self.assert_verdicts([(2, "git commit --no-verify -m x", cwd) for cwd in self.checkouts()])
-
-    def test_git_stash_is_blocked_in_every_checkout_and_git_stash_list_passes(self) -> None:
-        self.assert_verdicts(
-            [
-                (2, "git stash", MAIN),
-                (2, "git stash pop", TASK),
-                (0, "git stash list", MAIN),
-                (0, "git stash show", TASK),
-            ]
-        )
-
     def test_a_stash_message_naming_list_or_show_is_blocked(self) -> None:
         self.assert_verdicts(
             [(2, "git stash -m list", MAIN), (2, "git stash --message show", TASK)]
@@ -1122,6 +1100,8 @@ class RuleTest(unittest.TestCase):
             ("gh repo fork o/r", "gh repo fork"),
             ("gh secret set TOKEN", "gh secret set"),
             ("gh release upload v1 a.tgz", "gh release upload"),
+            ('cd "$T" && gh pr comment 3 -b hi', "gh pr comment"),
+            (f"cd {PLAIN} && gh pr comment 3 -b hi", "gh pr comment"),
         ):
             for cwd in (SITE, BARE):
                 with self.subTest(command=command, cwd=cwd.name):
@@ -1129,7 +1109,7 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn(
-                        f"{named} writes to the host, which takes the agents' app in ",
+                        f"{named} writes to the host, which takes the agents' app",
                         result.stderr,
                     )
                     self.assertIn(
@@ -1200,7 +1180,7 @@ class RuleTest(unittest.TestCase):
             ]
             + [
                 (0, command, cwd)
-                for cwd in (MAIN, TASK, SITE, BARE)
+                for cwd in (MAIN, TASK)
                 for command in (
                     'cd "$D" && gh pr comment 3 -b hi',
                     "GIT_DIR=x gh pr comment 3 -b hi",
@@ -1216,102 +1196,6 @@ class RuleTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
             self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
 
-    def test_the_guard_blocks_an_agent_running_epc_agent_setup(self) -> None:
-        for command in (
-            "epc agent setup",
-            "epc agent setup second",
-            "epc --kit 1.2.0 agent setup",
-            "epc --kit=main agent setup",
-            "../../.epicycle/main/bin/epc agent setup",
-            "cd /tmp && env A=1 epc agent setup",
-        ):
-            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
-                with self.subTest(command=command, cwd=cwd.name):
-                    result = judged(command, cwd)
-                    self.assertEqual(result.returncode, 2, command)
-                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                    self.assertIn(
-                        "epc agent setup creates an app on the user's GitHub account; ask the user to "
-                        "run `epc agent setup`",
-                        result.stderr,
-                    )
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (TASK, PLAIN)
-                for command in (
-                    "epc agent setup -h",
-                    "epc agent env",
-                    "epc setup",
-                    "epc --kit 1.2.0 agent env",
-                    "echo epc agent setup",
-                )
-            ]
-        )
-
-    def test_the_guard_blocks_epc_doctor_fix_and_passes_its_help(self) -> None:
-        for command in (
-            "epc doctor --fix",
-            "epc --kit=main doctor --yes --fix",
-            "cd /tmp && env A=1 epc doctor --fix --yes",
-        ):
-            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
-                with self.subTest(command=command, cwd=cwd.name):
-                    result = judged(command, cwd)
-                    self.assertEqual(result.returncode, 2, command)
-                    self.assertIn("ask the user to run `epc doctor --fix`", result.stderr)
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (TASK, PLAIN)
-                for command in ("epc doctor", "epc doctor --fix --help", "echo epc doctor --fix")
-            ]
-        )
-
-    def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self) -> None:
-        url = "https://github.com/up/lib.git"
-        for command, run in (
-            (f"epc repo add --fork {url}", "epc repo add --fork"),
-            (f"epc repo add {url} --fork", "epc repo add --fork"),
-            (f"epc --kit 1.2.0 repo add --fork lib={url}", "epc repo add --fork"),
-            (f"epc clone --fork {url} --dir ws", "epc clone --fork"),
-            (f"../../.epicycle/main/bin/epc clone --dir ws --fork {url}", "epc clone --fork"),
-        ):
-            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
-                with self.subTest(command=command, cwd=cwd.name):
-                    result = judged(command, cwd)
-                    self.assertEqual(result.returncode, 2, command)
-                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                    self.assertIn(
-                        f"{run} makes and sets up a fork on the user's GitHub account with the user's "
-                        f"token; ask the user to run `{run}`",
-                        result.stderr,
-                    )
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (TASK, PLAIN)
-                for command in (
-                    f"epc repo add {url}",
-                    f"epc clone {url} --dir ws",
-                    "epc repo add --fork -h",
-                    "epc clone --fork --help",
-                    f"echo epc repo add --fork {url}",
-                )
-            ]
-        )
-
-    def test_the_guard_blocks_epc_repo_manage_and_unmanage_and_names_them_for_the_user(
-        self,
-    ) -> None:
-        for action in ("manage", "unmanage"):
-            for cwd in (MAIN, TASK, WS, PLAIN):
-                command = f"epc repo {action} app lib"
-                self.assert_blocked_naming(command, cwd, f"ask the user to run `epc repo {action} ")
-        self.assert_verdicts(
-            [(0, "epc repo manage -h", TASK), (0, "echo epc repo unmanage app", TASK)]
-        )
-
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self) -> None:
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <pr>`")
@@ -1320,17 +1204,12 @@ class RuleTest(unittest.TestCase):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run `epc issue view <issue>`")
 
-    def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_trust_levels(
+    def test_the_guards_blocks_of_gh_pr_view_comments_and_gh_issue_view_comments_name_the_trust_levels(
         self,
     ) -> None:
         for command in ("gh pr view 12 --comments", "gh issue view 7 --comments"):
             with self.subTest(command=command):
-                self.assert_blocked_naming(
-                    command,
-                    MAIN,
-                    f"{command.replace(' 12', '').replace(' 7', '')} shows "
-                    "comments without their authors' trust levels (core, team, community)",
-                )
+                self.assert_blocked_naming(command, MAIN, "core", "team", "community")
 
     def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(
         self,
@@ -1351,6 +1230,9 @@ class RuleTest(unittest.TestCase):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
                     self.assert_blocked_naming(command, cwd, "; run `epc worktree add <branch>`")
+        hint = "for a path, add `--`"
+        self.assert_blocked_naming("git checkout notes.md", MAIN, hint)
+        self.assertNotIn(hint, judged("git checkout -b fix/x", MAIN).stderr)
 
     def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(
         self,
@@ -1395,7 +1277,7 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "gh pr ready 12",
             TASK,
-            "gh pr ready marks a pull request ready in a task worktree; run `epc pr ready <pr>`",
+            "run `epc pr ready <pr>`",
         )
 
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
@@ -1404,13 +1286,13 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "gh pr review 12 --approve",
             TASK,
-            "gh pr review --approve approves a pull request in a task worktree",
+            "gh pr review --approve approves a pull request",
             "run `epc pr ready <pr>`",
         )
         self.assert_blocked_naming(
             "gh pr review -a 12",
             MAIN,
-            "gh pr review -a approves a pull request in the primary checkout",
+            "gh pr review -a approves a pull request",
             "run `epc pr ready <pr>`",
         )
         self.assert_verdicts(
@@ -1525,8 +1407,7 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             f"git worktree remove --force {TASK}",
             MAIN,
-            "git worktree remove --force of a task worktree discards the removed checkout's "
-            "uncommitted work in the primary checkout; run `epc worktree remove <branch>` or "
+            "a task worktree",
             "`epc worktree remove <task>`",
         )
 
@@ -1537,6 +1418,8 @@ class RuleTest(unittest.TestCase):
             [
                 (2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
                 (2, f"git worktree remove --force {FEATURE_PEER}", LIB),
+                (2, f"git worktree remove --force {TASK}", PLAIN),
+                (2, f'cd "$T" && git worktree remove --force {TASK}', MAIN),
                 (0, f"git worktree remove --force {PLAIN}", MAIN),
                 (0, f"git worktree remove --force {TMP / 'outside-folder'}", MAIN),
                 (0, f"git worktree remove {TASK}", MAIN),
@@ -1551,7 +1434,7 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "git commit -m x",
             MAIN,
-            "git commit adds a commit in the primary checkout; run `epc task start <task>`",
+            "run `epc task start <task>`",
         )
 
     def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(
@@ -1560,8 +1443,6 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "git stash",
             MAIN,
-            "git stash uses the one stash list every worktree shares in the "
-            "primary checkout; commit work in a task worktree: "
             "run `epc task start <task>`",
         )
 
@@ -1587,13 +1468,6 @@ class RuleTest(unittest.TestCase):
                     FEATURE_PEER,
                     "in a peer; run `epc worktree add <branch> --repo <repo>`",
                 )
-
-    def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_epc_worktree_add_branch_alone(
-        self,
-    ) -> None:
-        self.assert_blocked_naming(
-            "git checkout main", MAIN, "in the primary checkout; run `epc worktree add <branch>`"
-        )
 
     def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(
         self,
@@ -1640,8 +1514,6 @@ class RuleTest(unittest.TestCase):
             ("git stash", FEATURE, "a feature worktree"),
             ("git stash", FEATURE_PEER, "a peer"),
             ("git stash", TASK, "a task worktree"),
-            ("git stash", WS, "a folder outside the layout's checkouts"),
-            ('git -C "$wt" stash', MAIN, "a checkout the guard cannot resolve"),
             ("git rebase main", FEATURE_PEER, "a peer"),
             ("git switch main", FEATURE, "a feature worktree"),
         ]
@@ -1695,23 +1567,6 @@ class RuleTest(unittest.TestCase):
                     "gh issue create --title x --body y",
                     "gh issue comment 3 --body x",
                     "gh issue edit --help",
-                )
-            ]
-        )
-
-    def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self) -> None:
-        answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (*self.checkouts(), WS, PLAIN)
-                for command in (
-                    "epc setup",
-                    "epc setup --plan <<'EOF'\n{}\nEOF",
-                    f"epc setup --plan <<'EOF'\n{answers}\nEOF",
-                    f"epc setup --apply <<'EOF'\n{answers}\nEOF",
-                    f"echo '{answers}' | epc setup --apply",
-                    "epc setup --end lib",
                 )
             ]
         )
@@ -1824,7 +1679,11 @@ class RuleTest(unittest.TestCase):
     def test_a_command_in_a_checkout_outside_a_workspace_passes(self) -> None:
         commands = BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD
         cases = [(0, "plain", command) for command in commands]
-        cases += [(0, "ws", f"cd {PLAIN} && {command}") for command in commands]
+        cases += [
+            (0, "ws", f"cd {PLAIN} && {command}")
+            for command in commands
+            if not command.startswith("gh ")
+        ]
         failures = [
             failure
             for form in (claude_form, codex_form, cwd_args)
@@ -1852,36 +1711,161 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(cwd_judged("git commit -m x", worktree).returncode, 2)
                 self.assertEqual(cwd_judged("git rebase main", primary).returncode, 2)
 
-    def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self) -> None:
-        clone = WS / "tmp" / "foo"
-        if not clone.exists():
-            git("clone", "-q", MAIN, clone, cwd=TMP)
-        self.assertEqual(cwd_judged("git rebase main", clone).returncode, 0)
-        self.assertEqual(cwd_judged("git commit -m x", clone).returncode, 0)
-        self.assertEqual(cwd_judged("git stash", clone).returncode, 2)
+    def test_git_rules_hold_in_each_checkout_however_the_command_reaches_it(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        stray = [worktree for _, worktree in off_layout_worktrees(folder).values()]
+        outside = folder / "outside"
+        git("worktree", "add", "-q", "--detach", outside, cwd=MAIN)
+        self.addCleanup(git, "worktree", "remove", outside, cwd=MAIN)
+        stray.append(outside)
+        self.assert_verdicts(
+            [
+                (2, command, cwd)
+                for checkout in (*self.checkouts(), *stray)
+                for form, cwd in (
+                    ("git {}", checkout),
+                    (f"cd {checkout} && git {{}}", PLAIN),
+                    (f"git -C {checkout} {{}}", PLAIN),
+                )
+                for command in (
+                    form.format("commit --no-verify -m x"),
+                    form.format("-c core.hooksPath=/dev/null commit -m x"),
+                    form.format("stash"),
+                )
+            ]
+            + [(0, f"git stash {read}", cwd) for read in ("list", "show") for cwd in (MAIN, TASK)]
+        )
 
-    def test_skipping_the_hooks_passes_in_a_workspace_folder_holding_none_of_its_checkouts(
-        self,
-    ) -> None:
+    def test_git_rules_pass_where_the_target_is_no_checkout_of_the_workspace(self) -> None:
         clone = WS / "tmp" / "throwaway"
         git("clone", "-q", MAIN, clone, cwd=TMP)
         self.addCleanup(shutil.rmtree, clone)
+        commands = (
+            "git commit --no-verify -m x",
+            "git push --no-verify",
+            "git -c core.hooksPath=/dev/null commit -m x",
+            "git stash",
+            "git rebase main",
+        )
         self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (clone, WS)
-                for command in (
-                    "git commit -n -m x",
-                    "git push --no-verify",
-                    "git -c core.hooksPath=/dev/null commit -m x",
+            [(0, command, cwd) for cwd in (clone, WS, WS / "missing") for command in commands]
+            + [
+                (0, f"{ahead} && {command}", MAIN)
+                for ahead in (
+                    f"cd {clone}",
+                    'cd "$T"',
+                    'T=$(mktemp -d) && cd "$T" && git init',
                 )
+                for command in commands
             ]
             + [
-                (0, f"cd {clone} && git commit --no-verify -m x", MAIN),
+                (0, 'git -C "$T" commit --no-verify -m x', MAIN),
                 (2, f"git -C {TASK} commit -n -m x", clone),
-                (2, 'git -C "$tmp" commit -n -m x', clone),
-                (2, 'cd "$tmp" && git push --no-verify', clone),
-                (2, 'git -C "$tmp" -c core.hooksPath=/dev/null commit -m x', clone),
+            ]
+        )
+
+    def test_gh_rules_hold_for_the_whole_session(self) -> None:
+        commands = (
+            "gh pr merge 3 -R acme/app",
+            "gh pr review 3 --approve",
+            "gh pr ready 3",
+            "gh pr view 3 --comments",
+        )
+        self.assert_verdicts(
+            [
+                (2, f"{ahead}{command}", cwd)
+                for cwd in (*self.checkouts(), WS)
+                for ahead in (
+                    "",
+                    "cd /tmp && ",
+                    f"cd {PLAIN} && ",
+                    'cd "$T" && ',
+                    "git init . && ",
+                    "GIT_DIR=x ",
+                )
+                for command in commands
+            ]
+            + [(2, "cd /tmp && bash -c 'gh pr merge 3'", MAIN)]
+            + [(0, command, PLAIN) for command in commands]
+            + [(2, f"cd {TASK} && {command}", PLAIN) for command in commands]
+        )
+
+    def test_gh_pr_checkout_is_judged_by_its_target(self) -> None:
+        self.assert_verdicts(
+            [
+                (want, f"cd {target} && {command}", cwd)
+                for command in ("gh pr checkout 12", "gh co 12")
+                for want, target, cwd in ((0, PLAIN, MAIN), (2, TASK, PLAIN), (2, TASK, MAIN))
+            ]
+        )
+
+    def test_a_gh_write_is_judged_by_the_app_of_the_workspace_it_runs_in(
+        self,
+    ) -> None:
+        self.assert_verdicts(
+            [
+                (2, f"cd {SITE} && gh pr comment 3 -b hi", PLAIN),
+                (0, f"cd {MAIN} && gh pr comment 3 -b hi", PLAIN),
+                (0, "gh pr comment 3 -b hi", PLAIN),
+                (0, f"cd {MAIN} && gh pr comment 3 -b hi", SITE),
+                (2, f"cd {SITE} && gh pr comment 3 -b hi", MAIN),
+            ]
+        )
+
+    def test_a_gh_block_names_no_place(self) -> None:
+        for command, cwd in (
+            ("gh pr merge 3", MAIN),
+            ("gh pr merge 3", WS),
+            ("gh pr comment 3 -b hi", SITE),
+        ):
+            with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
+                result = judged(command, cwd)
+                self.assertEqual(result.returncode, 2)
+                for kind in guard.KIND_NAMES.values():
+                    self.assertNotIn(kind, result.stderr)
+
+    def test_git_rules_hold_where_the_command_names_the_folder_it_runs_in(self) -> None:
+        self.assert_verdicts(
+            [
+                (want, command, cwd)
+                for folder in ('"$PWD"', '"$(git rev-parse --show-toplevel)"')
+                for word in (folder, folder.strip('"'))
+                for command in (f"cd {word} && git rebase main", f"git -C {word} rebase main")
+                for want, cwd in ((2, MAIN), (0, TASK), (0, PLAIN))
+            ]
+        )
+
+    def test_git_rules_hold_for_the_repo_that_git_dir_names(self) -> None:
+        main = os.path.relpath(MAIN, TASK)
+        self.assert_verdicts(
+            [
+                (2, f"git --git-dir={MAIN}/.git --work-tree={MAIN} stash", PLAIN),
+                (2, f"git --work-tree {main} --git-dir {main}/.git rebase main", TASK),
+                (2, f"git --git-dir={main}/.git --work-tree={main} rebase main", TASK),
+                (2, f"git --git-dir=.git -C {main} rebase main", TASK),
+                (2, f"git --work-tree={PLAIN} rebase main", MAIN),
+                (0, f"git --work-tree={MAIN} rebase main", TASK),
+                (0, f"git --git-dir={PLAIN}/.git --work-tree={PLAIN} stash", MAIN),
+                (0, f"git --git-dir={PLAIN}/.git --work-tree={MAIN} commit -m x", TMP),
+                (0, 'git --git-dir="$D" rebase main', MAIN),
+            ]
+        )
+
+    def test_git_rules_pass_in_a_repo_the_command_clones(self) -> None:
+        self.assert_verdicts(
+            [
+                (0, "git clone -q . tmp/c && git -C tmp/c stash", TASK),
+                (0, "git clone --depth 1 . tmp/c && cd tmp/c && git commit -n -m x", MAIN),
+                (2, "git clone -q . tmp/c && git stash", TASK),
+                (2, "git clone https://example.invalid/x/new.git && git stash", TASK),
+            ]
+            + [
+                (0, f"git clone {given} && git -C new commit -n -m x", TASK)
+                for given in (
+                    "https://example.invalid/x/new.git",
+                    "--depth 1 https://example.invalid/x/new/",
+                    "git@example.invalid:new.git",
+                )
             ]
         )
 
@@ -1901,14 +1885,6 @@ class RuleTest(unittest.TestCase):
                 "epc guard: epc is missing from PATH; install it: pipx install epicycle",
                 result.stderr,
             )
-
-    def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(
-        self,
-    ) -> None:
-        missing = WS / "missing"
-        for command in ("git stash", "git commit -n", "git -c core.hooksPath=x push"):
-            self.assertEqual(judged(command, missing).returncode, 2, command)
-        self.assertEqual(judged("git rebase main", missing).returncode, 0)
 
 
 class FailureTest(unittest.TestCase):

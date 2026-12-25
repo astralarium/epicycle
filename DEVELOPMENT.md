@@ -97,7 +97,7 @@ since a launcher writes only the entries it knows.
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
 The workspace records which repos it manages: `"managed": true` in the repo's entry.
-The user sets it with `epc repo manage <repo>...`; `epc setup --apply` sets it for an adopted repo.
+The user sets it with `epc repo manage <repo>...`.
 No file in the repo changes it.
 A managed repo's `epicycle.json`, hooks, skills, agents and `AGENTS.md` are in use.
 On a branch without `epicycle.json`, the workspace's entry holds its check and checkout commands,
@@ -118,11 +118,9 @@ which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
 A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
-`epc setup` makes the current folder the workspace by default
-and adopts the repos the user picks.
-Per repo, it opens an adoption issue
-and commits an adoption task on the feature `chore/epicycle`,
-holding `epc install`'s files and the repo's check; the deliver skill takes the feature from there.
+`epc setup` names each step from a folder to a set-up workspace, and changes nothing.
+An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
+(`skills/deliver/adopt.md`).
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
@@ -269,8 +267,10 @@ The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
-`$1` the command about to run.
-To see it at work, ask an agent to run `git stash drop 'stash@{9999}'`:
+`$1` the command about to run;
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
+which makes the commands only the user runs refuse.
+To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
 ## Repository settings

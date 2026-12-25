@@ -24,7 +24,7 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 These rules hold in every repo.
 A repo is managed once its entry in the workspace's `epicycle.json` holds `"managed": true`,
-which an agent never sets, except by the user's answer to `epc setup`:
+which an agent never sets:
 the user runs `epc repo manage <repo>...`.
 Any other repo is unmanaged
 and also keeps its own commit, PR and merge conventions and its own hooks:

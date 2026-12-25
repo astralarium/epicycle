@@ -295,3 +295,4 @@ Without the agents' app no Owner line is written, and you lead each epic.
 Edit an issue's text with `epc issue edit` and a PR's with `epc pr body`.
 Use plain `gh` for everything `epc` does not cover.
 For an unmanaged repo, read `unmanaged.md` beside this file before each feature.
+To adopt the workflow in a repo, the patch `chore/epicycle`, read `adopt.md` beside this file.
