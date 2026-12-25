@@ -885,7 +885,8 @@ class DoctorFixTest(FixLines, HostCase):
         self.differing()
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
-        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=self.host.cli(self.dir))
+        self.host.cli(self.dir)
+        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=f"{self.dir}:{self.env['PATH']}")
         for name, fix in (
             ("at a terminal", self.fix),
             ("--yes", lambda: self.fix("--yes")),

@@ -1165,7 +1165,8 @@ class DoctorFixTest(DoctorCase):
     def test_epc_doctor_fix_in_an_agent_session_or_piped_without_yes_writes_nothing(self) -> None:
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
-        env = dict(self.env, PATH=self.host.cli(self.dir))
+        self.host.cli(self.dir)
+        env = dict(self.env, PATH=f"{self.dir}:{self.env['PATH']}")
         for arrange in (self.wrong, self.unruled):
             for name, args, agent_session in (
                 ("piped", (), False),
