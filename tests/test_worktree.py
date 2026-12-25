@@ -32,7 +32,10 @@ from test_epicycle import git_reporting
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import ID  # noqa: E402
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
 from test_tracking import LIB  # noqa: E402
@@ -2828,6 +2831,7 @@ class TaskRemoveLineTest(HostCase):
     def test_epc_worktree_remove_of_an_unfinished_task_sets_its_line_back_to_planned(self) -> None:
         self.host.app(installed=True)
         app = self.host.app_env()
+        self.epc("worktree", "add", "feat/x", env=app)
         self.epc("task", "start", "repo#18.1", env=app)
         self.assertTrue(self.body(self.ISSUE).endswith(self.STARTED), self.body(self.ISSUE))
         run = self.epc("worktree", "remove", "repo#18.1", env=app)
@@ -7524,6 +7528,7 @@ class AgentCommitTest(HostCase):
         key.chmod(0o600)
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
         self.host.app(installed=list(installed), expires=expires)
+        orchestrator(self.ws)
 
     def user_config(self, text: str) -> Path:
         user = self.ws / ".scratch" / "gitconfig"
@@ -7668,7 +7673,7 @@ class AgentCommitTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", draft=True)
         pulls = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
         self.finish(ok=False)
-        self.assertEqual(self.host.requests[-1], pulls)
+        self.assertEqual(self.host.requests[-2:], [f"/repos/{REPO}/issues/18", pulls])
         self.epc("worktree", "remove", "repo#18.1", ok=None)
         self.moved_main()
         self.assertIn("pre-receive", self.epc("worktree", "merge", "feat/x", ok=False).stderr)
@@ -7759,23 +7764,13 @@ class AgentCommitTest(HostCase):
         self.assertIsNone(self.pushed())
         self.assertTrue(checkout.is_dir())
 
-    def test_epc_task_finish_whose_config_breaks_mid_check_warns_of_the_unread_owner_and_names_the_fix(
-        self,
-    ) -> None:
+    def test_epc_task_finish_whose_config_breaks_mid_check_names_the_fix(self) -> None:
         self.app()
         self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.checked(f"printf '{{{{nope' >{shlex.quote(str(self.ws / 'epicycle.json'))}\n")
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        warning = [
-            line
-            for line in run.stdout.splitlines()
-            if line.startswith("epc: the Owner line of feat/x ")
-        ]
-        self.assertEqual(len(warning), 1, run.stdout)
-        self.assertIn("epc: the Owner line of feat/x went unread: ", warning[0])
-        self.assertNotIn("going on as its owner", warning[0])
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("the app's token for the push went unread: ", run.stderr)
         self.assertTrue(
@@ -8188,7 +8183,7 @@ class AgentCommitTest(HostCase):
     ) -> None:
         self.app()
         self.task()
-        taken = self.body().replace("agents[bot]", "other[bot]")
+        taken = self.body().replace(NAME, "other[bot]")
         self.assertNotEqual(taken, self.body())
         self.host.between(
             f"/repos/{REPO}/issues/18",
@@ -8215,12 +8210,12 @@ class AgentCommitTest(HostCase):
         self.assertIn("; going on as its owner\n", run.stdout)
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_bot_in_another_case(
+    def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_workspace_in_another_case(
         self,
     ) -> None:
         self.app()
         self.feature_issue(
-            body="- Owner: `Agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
+            body=f"- Owner: `Agents[bot]/{ID.upper()}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
         self.task()
         self.finish()

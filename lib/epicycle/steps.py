@@ -14,6 +14,7 @@ from . import epic
 from . import items
 from . import launcher
 from . import layout
+from . import orchestrator
 from . import provider
 from . import sync
 from . import tracking
@@ -226,7 +227,7 @@ class Reading:
 
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
-        With the agents' app, a feature issue's Owner line names the bot,
+        With the agents' app, a feature issue's Owner line names its orchestrator,
         and only an open PR holds a patch;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
@@ -242,9 +243,8 @@ class Reading:
             elif feature.issue is None:
                 feature.owned = feature.pull is not None
             else:
-                held = tracking.owner_of(feature.issue.body)
-                feature.owned = (
-                    held is not None and held.lower() == tracking.app_bot(session).lower()
+                feature.owned = orchestrator.same(
+                    tracking.owner_of(feature.issue.body), tracking.own_name(session)
                 )
 
     def milestones(self, session: provider.Session, repo: str) -> list[provider.Milestone]:
@@ -315,29 +315,34 @@ class Reading:
             for sub in subs
         }
         claimed = {pull.key for pulls in found.values() for pull in pulls}
-        named = [repo, *(other for other in repos if other.lower() != repo.lower())]
+        counted = epic.counted(repo, repos)
         patches = [
             pull
-            for name in named
+            for name in counted
             for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)
         ]
         others = epic.other_issues(
             issue,
             subs,
-            named,
-            lambda name: self.milestones(session, name),
+            epic.milestones_of(issue, counted, lambda name: self.milestones(session, name)),
             lambda name, milestone: self.milestone_issues(session, name, milestone),
         )
         return Epic(session, issue, subs, found, patches, others)
 
 
-def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
-    """A step for each epic whose refresh would change its text, close it or reopen it."""
+def refreshes(ws: layout.Workspace, epics: list[Epic], falls: list[str]) -> list[Step]:
+    """A step for each epic this orchestrator may refresh
+    whose refresh would change its text, close it or reopen it.
+    falls gets the next time a feature of each falls quiet, where one does."""
     out = []
     for held in epics:
+        if epic.unled(held.session, held.issue) is not None:
+            continue
         args = ["epic", "refresh", items.fix_item(held.issue, ws.root)]
         try:
-            if held.lists.differs():
+            differs, fall = held.lists.differs(), held.lists.judged[1]
+            falls += [fall] if fall else []
+            if differs:
                 why = "its lists differ from the host's issues and PRs"
             elif epic.state_due(held.issue, held.subs, held.patches, held.others):
                 why = "its features and milestones call for another state"
@@ -606,16 +611,17 @@ def merges(
 def due(
     ws: layout.Workspace,
     unpassed: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
+    falls: list[str] | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their numbers.
     Reads the host and origin, fetching the PR heads a squashed parent needs;
     a host or an origin left unread raises Failure.
-    unpassed is broken's.
+    unpassed is broken's, falls refreshes'.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
     try:
-        return plan(ws, [] if unpassed is None else unpassed)
+        return plan(ws, [] if unpassed is None else unpassed, [] if falls is None else falls)
     except provider.HostError as error:
         raise Unread(
             f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
@@ -623,7 +629,9 @@ def due(
 
 
 def plan(
-    ws: layout.Workspace, unpassed: list[tuple[provider.Session, str, str, provider.Checks]]
+    ws: layout.Workspace,
+    unpassed: list[tuple[provider.Session, str, str, provider.Checks]],
+    falls: list[str],
 ) -> list[Step]:
     reading = Reading(ws)
     features = reading.features()
@@ -686,7 +694,7 @@ def plan(
             )
         )
     steps += broken(ws, reading, unpassed)
-    steps += refreshes(ws, epics)
+    steps += refreshes(ws, epics, falls)
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:

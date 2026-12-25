@@ -55,6 +55,9 @@ A fork's refused sync prints one note.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
+A feature another orchestrator owns gets one line, its owner, in place of its fixes.
+An epic no orchestrator leads gets one line, its take,
+and so does another's epic whose Needs attention lacks a feature quiet for two days.
 It names each task in progress in the workspace.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
@@ -83,9 +86,12 @@ A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
 --take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
 It refuses a local branch diverged from origin's.
-With the agents' app, the feature issue's Owner line names the bot that owns the feature.
-Add writes the line where the issue has none and refuses another bot's feature;
---take rewrites it."""
+With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
+the sessions of one workspace, as `<login>/<id>`.
+Before it adds a worktree, add writes the line where the issue has none
+and refuses another orchestrator's feature; --take rewrites the line.
+For a feature the workspace owns, add does with the branch what --take does.
+Where the line goes unread or unwritten, it refuses and names the rerun."""
 WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
 A clean merge runs no check.feature; --continue runs it.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
@@ -121,7 +127,8 @@ TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<r
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
-With the agents' app, start refuses a feature whose Owner line names another bot
+With the agents' app, start refuses a feature whose Owner line names another orchestrator,
+one whose issue holds no Owner line
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
@@ -132,7 +139,7 @@ then writes the commit into the task's line, opens the feature's draft PR and re
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
-A branch diverged from origin's, an issue's Owner line naming another bot
+A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
@@ -151,7 +158,9 @@ For a finished task, print its commit.
 For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
-commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
+commits ahead of its base and open PR by a core author; then the checkouts in trouble.
+With the agents' app, the name this workspace takes in an Owner line comes first,
+and each open issue another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
@@ -167,6 +176,12 @@ name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
+With the agents' app, and --pr PRs aside:
+This workspace's issues and PRs show what others change.
+What one of its features builds on shows every change.
+Another orchestrator's shows only a PR's merge or close.
+A patch held elsewhere shows its merge or close and the user's comments and reviews.
+`owner <name>` says an Owner line stopped naming this workspace.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
@@ -174,7 +189,8 @@ Print `ran <command>: <what held>` for each step it ran,
 the steps it leaves as epc next prints them,
 `failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
-It plans again too once a pending check of a default branch finishes.
+It plans again too once a pending check of a default branch finishes
+and once a feature of an epic you lead falls quiet.
 A line past the first pass ends the run with exit 0, `since <time>` last.
 A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
@@ -226,7 +242,7 @@ the user is unassigned, the user's review request is removed where the host allo
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
 A draft PR loses its `Ready once` lines;
-a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+a merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.
 Takes the reply's <text> or --file <file>.
@@ -257,7 +273,8 @@ A reviewer output is a numbered list of findings,
 each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
-confirms the fixes."""
+confirms the fixes.
+With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
@@ -273,31 +290,42 @@ in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
+Where another orchestrator leads the epic, or none does, add names the lead
+and leaves the epic's lists as they are.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
 its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
-its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins.
+its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
+that this workspace leads, and name the lead of any other.
 Within its own epic a status of In progress or In review stays.
 Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
 A move keeps each feature after the feature its Base names.
-The move refuses a local worktree or an open PR where the Base or the epic changes."""
+The move refuses a local worktree or an open PR where the Base or the epic changes.
+With the agents' app it refuses another orchestrator's feature,
+and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
-It refuses an open PR."""
+It refuses an open PR and, with the agents' app, another orchestrator's feature."""
 EPIC_REFRESH = """Rewrite the epic's lists
 (Open PRs, Needs attention and its milestones' other open issues)
-and its status: In progress at a first task, Backlog features Todo.
+and its status.
+Needs attention names a quiet feature with its owner and the date of its last change:
+another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
+Status: In progress at a first task, Backlog features Todo.
 Done, closing it, once each feature is done or dropped, one merged and no patch open,
 its milestones hold no other open issue and its Needs attention no unchecked item.
-A close or reopen the host refuses exits 1."""
+A close or reopen the host refuses exits 1.
+It refuses an issue no milestone names as its epic.
+With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
+--take, at the user's word, writes this workspace's name into the line first."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
@@ -889,6 +917,9 @@ def parser() -> Root:
     actions = add_group(top, "epic", "Epics")
     command = add_command(actions, "refresh", "Update epic status", EPIC_REFRESH)
     command.argument("item", metavar="<epic>", help="the epic issue")
+    command.argument(
+        "--take", action="store_true", help="make this workspace's orchestrator the epic's lead"
+    )
     repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
     add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(

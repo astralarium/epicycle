@@ -533,7 +533,8 @@ class DoctorTest(KitTest):
         (path / "CLAUDE.md").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
-            "epc doctor: failed: main/consumer: CLAUDE.md is missing; run `epc install`\n",
+            "epc doctor: failed: main/consumer: CLAUDE.md is missing; run `epc install` in a task "
+            "worktree of consumer\n",
             result.stderr,
         )
 
@@ -543,7 +544,8 @@ class DoctorTest(KitTest):
         (path / "CLAUDE.md").mkdir()
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
-            "epc doctor: failed: main/consumer: CLAUDE.md is no file; delete CLAUDE.md, then run `epc install`\n",
+            "epc doctor: failed: main/consumer: CLAUDE.md is no file; in a task worktree of consumer, "
+            "delete CLAUDE.md, then run `epc install`\n",
             result.stderr,
         )
 
@@ -553,8 +555,8 @@ class DoctorTest(KitTest):
         (path / "CLAUDE.md").symlink_to("GONE.md")
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
-            "epc doctor: failed: main/consumer: link CLAUDE.md is broken, pointing at GONE.md; delete the link, then run "
-            "`epc install`\n",
+            "epc doctor: failed: main/consumer: link CLAUDE.md is broken, pointing at GONE.md; in a task worktree of consumer, "
+            "delete the link, then run `epc install`\n",
             result.stderr,
         )
         self.assertNotIn("CLAUDE.md is missing", result.stderr)

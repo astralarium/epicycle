@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -960,6 +961,11 @@ def record(
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
+            # Another command may have changed the item since its first read.
+            holder = review.session.details(review.holder.repo, review.holder.number)
+            refusal = tracking.owned_body(review.session, holder)
+            if refusal:
+                raise Failure(refusal)
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
@@ -1442,15 +1448,11 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
             if own
             else (lambda: check.pinned_blocks(ws, version))
         )
-        problems = check.verification(primary, kit, pull.sha)
+        fix = partial(check.block_fix, primary, of=pull.head, own=own)
+        problems = check.verification(primary, kit, pull.sha, fix)
     except config.ConfigError as error:
         return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
-    fix = (
-        "copy the block's text from blocks/ between its markers"
-        if own
-        else f"run `epc install` in a task worktree of {pull.head}"
-    )
-    return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
+    return [f"the head {short(pull.sha)} holds {problem}" for problem in problems]
 
 
 def breaking_commits(

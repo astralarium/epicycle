@@ -321,7 +321,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import items
 
             try:
-                return epic.main(args.item, args.repo)
+                return epic.main(args.item, args.repo, args.take)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "agent":

@@ -108,13 +108,14 @@ A task section holds the template's fields:
 
 1. Make a new epic's issue and its milestones with `gh`.
    The issue's type is Epic; where the host offers no types, its title opens with `Epic <nn>:`.
+   At the user's word, run `epc epic refresh <epic> --take`: you lead the epic.
    Post each question with `gh issue create`.
 2. Post the features in merge order with `epc plan add`,
    which collapses each issue's Decisions and task sections.
    Outside a checkout of the feature's repo, in a workspace of several repos,
    open its tasks with `## <owner>/<repo>#N.<k> <title>`.
 3. `epc plan move` re-places a feature and `epc plan cancel` ends one.
-   Edit the epic's prose that names the feature yourself, with `epc issue edit`.
+   If you lead the epic, edit its prose that names the feature, with `epc issue edit`.
 
 ## Plan review
 
