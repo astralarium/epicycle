@@ -963,6 +963,7 @@ def names_key(path: Path, key: Path) -> bool:
 def setup(name: str | None) -> int:
     """Creates the agents' app through GitHub's manifest flow, stores its key and,
     if none exists, agent.json, then opens the install page."""
+    harness.user_only("epc agent setup" + (f" {name}" if name else ""))
     host = provider.PROVIDERS[0]
     user = host.token()
     if user is None:

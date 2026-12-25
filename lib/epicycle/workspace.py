@@ -402,8 +402,11 @@ def clone(
     cwd = Path(cwd or Path.cwd())
     given = " ".join(urls)
     add = f"epc repo add {'--fork ' if fork else ''}{given}"
+    rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
     if layout.find_workspace(cwd):
         raise Failure(f"runs outside a workspace; run `{add}` in this workspace")
+    if fork:
+        harness.user_only(rerun)
     specs = [spec(url) for url in urls]
     twin = twin_specs(specs)
     if twin:
@@ -435,7 +438,6 @@ def clone(
         raise Failure(f"{root} exists and is no empty folder")
     upstreams = {}
     if fork:
-        rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
         specs, upstreams = take_forks(specs, cwd, rerun)
     made = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
@@ -1111,15 +1113,17 @@ def repo_add(
     cwd = Path(cwd or Path.cwd())
     given = " ".join(urls)
     flag = "--fork " if fork else ""
+    rerun = f"epc repo add {flag}{given}"
     root = layout.find_workspace(cwd)
     if root is None:
         raise Failure(f"runs inside a workspace; run `epc clone {flag}{given}`")
+    if fork:
+        harness.user_only(rerun)
     specs = [spec(url) for url in urls]
     twin = twin_specs(specs)
     if twin:
         raise Failure(twin)
     workspace = config.load_workspace(root)
-    rerun = f"epc repo add {flag}{given}"
     # The listed repos: name -> the origin keeping its checkout.
     new, listed = [], {}
     # With fork, the listed repos to give an upstream, and those that need a fork as origin too.

@@ -51,9 +51,13 @@ def session_harness(env: dict[str, str] | None = None) -> str | None:
     return None
 
 
+def in_agent_session() -> bool:
+    return environment.agent_session() or session_harness() is not None
+
+
 def user_only(command: str) -> None:
     """Refuses command in an agent's session."""
-    if environment.agent_session() or session_harness():
+    if in_agent_session():
         raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
 
 
@@ -95,12 +99,8 @@ from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
 """
-# Required Claude permissions: deny skipping the commit hooks; ask before edits to
+# Required Claude permissions: ask before edits to
 # .epicycle/, the kit config, the agent settings and the gh shim.
-DENY = (
-    "Bash(git commit --no-verify:*)",
-    "Bash(git commit -n:*)",
-)
 ASK = tuple(
     f"{tool}({path})"
     for path in (
@@ -244,7 +244,7 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
     """data, an agent settings object, with the guard hook beside its other hooks;
-    Claude's settings also get the SessionStart hook and the deny and ask entries."""
+    Claude's settings also get the SessionStart hook and the ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
     if not has_hook(data, GUARD):
@@ -255,24 +255,23 @@ def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
         )
     if claude:
         allowed = member(data, "permissions", dict, rel, {})
-        for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
-            present = member(allowed, kind, list, f"{rel}: permissions", [])
-            present += [entry for entry in wanted if entry not in present]
+        present = member(allowed, "ask", list, f"{rel}: permissions", [])
+        present += [entry for entry in WORKSPACE_ASK if entry not in present]
     return data
 
 
 def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
     """Each way the agent settings data differ from with_guard's: a missing guard hook;
-    for Claude's settings, a missing SessionStart hook and each missing deny and ask entry."""
+    for Claude's settings, a missing SessionStart hook and each missing ask entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
     if claude and not has_env_hook(data):
         gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
-    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
-    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
-        present = allowed[kind] if isinstance(allowed.get(kind), list) else []
+    if claude:
+        allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
+        present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
         gaps += [
-            f"lacks the permissions.{kind} entry {entry}"
-            for entry in wanted
+            f"lacks the permissions.ask entry {entry}"
+            for entry in WORKSPACE_ASK
             if entry not in present
         ]
     return gaps
