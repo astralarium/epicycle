@@ -192,8 +192,8 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(
             rerun,
             [
-                f"rerun: (cd {self.suite} && {shlex.quote(sys.executable)} -B -m unittest "
-                "test_failing.Failing.test_fails test_failing.Failing.test_passes)"
+                f"rerun: {shlex.quote(str(self.suite / 'run-tests'))} "
+                "test_failing.Failing.test_fails test_failing.Failing.test_passes"
             ],
         )
         self.assertRegex(result.stdout.splitlines()[-1], r"^ran 2 tests, 0 skipped, in .*: FAILED$")
@@ -203,7 +203,9 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertRegex(result.stdout, r"(?m)^FAIL  test_broken ")
         self.assertIn("a_module_that_is_missing", result.stdout)
-        self.assertIn(f"{shlex.quote(sys.executable)} -B -m unittest test_broken)", result.stdout)
+        self.assertIn(
+            f"rerun: {shlex.quote(str(self.suite / 'run-tests'))} test_broken\n", result.stdout
+        )
 
     def test_run_tests_fails_a_job_that_exits_before_its_tests_ran(self) -> None:
         result = self.run_tests("exits")
@@ -246,6 +248,22 @@ class RunTestsTest(unittest.TestCase):
         unknown = self.run_tests("passing", "test_missing")
         self.assertEqual(unknown.returncode, 1)
         self.assertIn("run-tests: no tests named test_missing", unknown.stderr)
+
+    def test_run_tests_given_a_test_id_runs_that_test_alone(self) -> None:
+        result = self.run_tests("passing", "test_small.Small.test_logs")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([label for _, label in self.logged()], ["test_small.Small.test_logs"])
+        unknown = self.run_tests("passing", "test_small.Small.test_missing")
+        self.assertEqual(unknown.returncode, 1)
+        self.assertIn("run-tests: no tests named test_small.Small.test_missing", unknown.stderr)
+
+    def test_run_tests_asked_for_help_prints_its_usage_and_runs_nothing(self) -> None:
+        for option in ("-h", "--help"):
+            with self.subTest(option):
+                result = self.run_tests("passing", option)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("module.Class.test", result.stdout)
+                self.assertEqual(self.log.read_text(), "")
 
     def test_run_tests_refuses_a_kit_test_jobs_that_is_no_positive_number(self) -> None:
         for jobs in ("0", "-2", "many", "1.5", "\u00b2"):

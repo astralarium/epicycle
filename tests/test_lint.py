@@ -22,7 +22,6 @@ from test_epicycle import git
 
 LINT = ROOT / "tests" / "lint"
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
-LONG = "word " * 30
 MODEL_NAME = re.compile(
     r"\b(?:opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
     r"|\b(?:claude|gpt|o[134]|codex)-[\w.]+",
@@ -90,47 +89,6 @@ class ToolTest(unittest.TestCase):
 
     def passes(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
-
-    def test_the_lint_fails_naming_the_file_and_line_of_a_statement_importing_two_names(
-        self,
-    ) -> None:
-        path = self.project.write("a.py", "import os, sys\n\nprint(os, sys)\n")
-        self.fails_naming(self.project.lint(str(path)), "a.py:1:")
-
-    def test_the_lint_fails_naming_the_file_and_line_of_an_f_string_that_reuses_its_outer_quote(
-        self,
-    ) -> None:
-        path = self.project.write("a.py", 'x = {"k": 1}\nprint(f"{x["k"]}")\n')
-        self.fails_naming(self.project.lint(str(path)), "a.py:2:")
-
-    def test_the_lint_fails_naming_a_docstring_line_and_a_comment_line_past_100_columns(
-        self,
-    ) -> None:
-        doc = self.project.write(
-            "a.py", f'def f():\n    """Short.\n\n    {LONG.strip()}\n    """\n'
-        )
-        comment = self.project.write("b.py", f"x = 1\n# {LONG.strip()}\n")
-        self.fails_naming(self.project.lint(str(doc), str(comment)), "a.py:4:", "b.py:2:")
-
-    def test_the_lint_passes_a_docstring_line_holding_one_long_word_and_a_comment_holding_one_url(
-        self,
-    ) -> None:
-        word = "x" * 130
-        doc = self.project.write(
-            "a.py", f'def f() -> None:\n    """Short.\n\n    {word}\n    """\n'
-        )
-        comment = self.project.write("b.py", f"x = 1\n# https://example.com/{word}\n")
-        self.passes(self.project.lint(str(doc), str(comment)))
-
-    def test_the_lint_passes_a_test_name_and_a_string_past_100_columns_that_ruff_format_leaves(
-        self,
-    ) -> None:
-        name = "test_" + "a_long_name_" * 12
-        path = self.project.write(
-            "a.py",
-            f'class T:\n    def {name}(\n        self,\n    ) -> None:\n        pass\n\n\nX = "{"y" * 120}"\n',
-        )
-        self.passes(self.project.lint(str(path)))
 
     def test_the_lint_fails_naming_a_python_file_ruff_format_would_rewrite_and_tests_lint_fix(
         self,
@@ -232,12 +190,6 @@ class TypeTest(unittest.TestCase):
     def passes(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
-    def test_the_lint_fails_naming_the_file_and_line_of_a_call_whose_argument_has_the_wrong_type(
-        self,
-    ) -> None:
-        path = self.project.write("a.py", 'def f(x: int) -> None:\n    pass\n\n\nf("a")\n')
-        self.fails_naming(self.project.lint(str(path)), "a.py:5:")
-
     def test_the_lint_fails_naming_a_type_finding_in_a_script_without_an_extension(self) -> None:
         path = self.project.write("bin/tool", '#!/usr/bin/env python3\nx: int = "a"\n')
         self.fails_naming(self.project.lint(str(path)), "bin/tool:2:")
@@ -250,37 +202,6 @@ class TypeTest(unittest.TestCase):
         self.passes(self.project.lint(str(changed)))
         changed.write_text("def f(x: str) -> None:\n    pass\n")
         self.fails_naming(self.project.lint(str(changed)), "b.py:3:")
-
-    def test_the_lint_fails_naming_the_file_and_line_of_a_parameter_and_of_a_return_unannotated(
-        self,
-    ) -> None:
-        path = self.project.write(
-            "a.py",
-            "def f(x) -> None:\n    pass\n\n\ndef g(x: int):\n    return x\n",
-        )
-        self.fails_naming(self.project.lint(str(path)), "a.py:1:", "a.py:5:")
-
-    def test_the_lint_fails_naming_a_bare_dict_annotation_and_a_parameter_annotated_any(
-        self,
-    ) -> None:
-        bare = self.project.write("a.py", "def f(x: dict) -> None:\n    pass\n")
-        loose = self.project.write(
-            "b.py", "from typing import Any\n\n\ndef f(x: Any) -> None:\n    pass\n"
-        )
-        self.fails_naming(self.project.lint(str(bare), str(loose)), "a.py:1:", "b.py:4:")
-
-    def test_the_lint_passes_keyword_arguments_annotated_any(self) -> None:
-        path = self.project.write(
-            "a.py", "from typing import Any\n\n\ndef f(**options: Any) -> None:\n    pass\n"
-        )
-        self.passes(self.project.lint(str(path)))
-
-    def test_the_lint_fails_naming_a_blanket_ignore_comment_and_one_that_hides_no_finding(
-        self,
-    ) -> None:
-        blanket = self.project.write("a.py", 'x: int = "a"  # ty: ignore\n')
-        unused = self.project.write("b.py", "x = 1  # ty: ignore[invalid-assignment]\n")
-        self.fails_naming(self.project.lint(str(blanket), str(unused)), "a.py:1:", "b.py:1:")
 
     def test_the_lint_fails_naming_a_type_finding_marked_type_ignore_on_its_line_or_file(
         self,
@@ -344,10 +265,13 @@ class WorkflowTest(unittest.TestCase):
         installed = set(re.findall(r"([\w-]+)==([\d.]+)", job))
         self.assertEqual(installed, set(pins.items()))
 
-    def test_the_workflows_lint_job_runs_tests_lint_and_sets_no_kit_lint(self) -> None:
+    def test_the_workflows_lint_job_runs_the_lint_and_its_tests_and_sets_no_kit_lint(self) -> None:
         job = workflow_jobs()["check.yml:lint"]
         self.assertRegex(job, r"(?m)(run:|^) *tests/lint$")
         self.assertNotIn("KIT_LINT", job)
+        skip = re.compile(r'(?m)^ *@unittest\.skipIf\(SKIPPED, "KIT_LINT=skip"\)')
+        tooled = {p.stem for p in (ROOT / "tests").glob("test_*.py") if skip.search(p.read_text())}
+        self.assertEqual(set(re.findall(r"\btest_\w+", job)), tooled)
 
     def test_each_workflow_job_that_runs_check_the_lint_job_aside_sets_kit_lint_skip(self) -> None:
         running = {

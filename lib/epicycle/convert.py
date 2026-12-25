@@ -1130,10 +1130,7 @@ def submodule_git_dirs(primary: Path) -> Generator[Path]:
     for primary and its linked worktrees."""
     common = (primary / ".git").resolve()
     for holder in (common, *(common / "worktrees").glob("*")):
-        for folder, subfolders, files in os.walk(holder / "modules"):
-            if "HEAD" in files:
-                yield Path(folder)
-                subfolders[:] = [name for name in subfolders if name == "modules"]
+        yield from layout.submodule_repos(holder)
 
 
 def submodule_at(git_dir: Path) -> Submodule | None:

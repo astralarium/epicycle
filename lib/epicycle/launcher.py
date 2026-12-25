@@ -2,6 +2,7 @@
 
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
+       epc --version
 
 Environment: `epc -h` lists each variable.
 """
@@ -67,7 +68,7 @@ INSTALLER = environment.INSTALLER.name
 REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
-CONVERT = "runs inside a workspace; run `epc convert`"
+OUTSIDE = "runs inside a workspace; run `epc setup`"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -106,6 +107,11 @@ class Releases:
         self.archive = archive or environment.ARCHIVE.read()
         self.cache = Path(cache) if cache else layout.cache_folder()
 
+    @property
+    def shown(self) -> str:
+        """The remote as messages print it."""
+        return layout.bare_url(self.remote)
+
     def tags(self, *patterns: str) -> dict[str, str]:
         try:
             run = subprocess.run(
@@ -116,7 +122,8 @@ class Releases:
         except OSError as error:
             raise Failure(f"cannot run git: {error.strerror}")
         if run.returncode != 0:
-            raise Failure(f"cannot list the tags of {self.remote}: {run.stderr.strip()}")
+            said = layout.bare_text(run.stderr.strip())
+            raise Failure(f"cannot list the tags of {self.shown}: {said}")
         refs = {
             ref: sha
             for sha, ref in (line.split("\t") for line in run.stdout.splitlines() if "\t" in line)
@@ -135,7 +142,7 @@ class Releases:
         """(version, commit) of the newest release."""
         tags = self.tags("refs/tags/v*")
         if not tags:
-            raise Failure(f"{self.remote} has no release (vMAJOR.MINOR.PATCH tag)")
+            raise Failure(f"{self.shown} has no release (vMAJOR.MINOR.PATCH tag)")
         version = max(tags, key=lambda tag: release_key(tag) or ())
         self.store(self.tag_entry(version), tags[version].encode())
         return version, tags[version]
@@ -152,7 +159,7 @@ class Releases:
         tag = f"refs/tags/{version}"
         commit = self.tags(tag, f"{tag}^{{}}").get(version)
         if not commit:
-            raise PinFailure(f"{self.remote} has no tag {version}")
+            raise PinFailure(f"{self.shown} has no tag {version}")
         self.store(name, commit.encode())
         return commit
 
@@ -294,11 +301,11 @@ def compile_library(tree: Path) -> None:
 def version_folder(
     folder: str | Path, version: str, commit: str | None = None, releases: Releases | None = None
 ) -> Path:
-    """Returns folder where it exists.
-    Fetches a missing one under a temporary name, compiles its lib/ and renames it into place;
+    """Returns folder where it holds bin/epc.
+    Else fetches the release under a temporary name, compiles its lib/ and renames it into place;
     refuses a release whose commit differs from commit."""
     folder = Path(folder)
-    if folder.is_dir():
+    if (folder / COMMAND).is_file():
         return folder
     releases = releases or Releases()
     resolved = releases.resolve(version)
@@ -308,20 +315,27 @@ def version_folder(
         )
     folder.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
+    aside = None
     try:
         umask = os.umask(0)
         os.umask(umask)
         tmp.chmod(0o777 & ~umask)
         fill(tmp, resolved, releases)
         compile_library(tmp)
+        if not (folder / COMMAND).is_file():
+            aside = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
+            with contextlib.suppress(FileNotFoundError):
+                os.rename(folder, aside / folder.name)
         try:
             os.rename(tmp, folder)
         except OSError:
-            if not folder.is_dir():  # a concurrent run placed it first
+            if not (folder / COMMAND).is_file():  # a concurrent run placed it first
                 raise
     finally:
         if tmp.exists():
             shutil.rmtree(tmp, ignore_errors=True)
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
     return folder
 
 
@@ -507,15 +521,26 @@ def running_tree(releases: Releases | None = None) -> Path:
 
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
+    Outside a workspace, a command that pins nothing runs the newest cached release
+    where the fetch fails.
     Only a managed repo's checkout picks it, by its pin,
     or in a workspace that pins main, for a hook of the kit's repo, as its own tree."""
     directory = Path(directory).resolve()
     found = hook_place(directory) if command == HOOK else None
     if command == HOOK and found is None:
-        raise Failure(CONVERT)
+        raise Failure(OUTSIDE)
     root = found.workspace.root if found else layout.find_workspace(directory)
     if root is None:
-        return cached_release(releases=releases)
+        releases = releases or Releases()
+        try:
+            return cached_release(releases=releases)
+        except Failure as error:
+            newest = None if command in NEWEST else releases.newest_cached()
+            if newest is None:
+                raise
+            line = " ".join(str(error).split())
+            print(f"epc: {line}; running the newest cached release", file=sys.stderr)
+            return newest
     workspace = layout.read_workspace(root)
     picking = found.root if found and layout.managed(workspace, found.repo) else None
     if workspace.commit is not None and not workspace.version:
@@ -550,7 +575,7 @@ def serve_lock(arguments: list[str]) -> int:
     split = arguments.index("--") if "--" in arguments else len(arguments)
     options, command = arguments[:split], arguments[split + 1 :]
     first = options[0] if options else None
-    if first == "-h":
+    if first in ("-h", "--help"):
         print(LOCK_USAGE)
         return 0
     if first is None and command and command[0]:
@@ -558,6 +583,20 @@ def serve_lock(arguments: list[str]) -> int:
     unknown_option = first is not None and first.startswith("-") and first != "-"
     print(LOCK_UNKNOWN.format(option=first) if unknown_option else LOCK_TAKES, file=sys.stderr)
     return lock.REFUSED
+
+
+def print_version() -> int:
+    """Reads only from disk."""
+    import importlib.metadata
+
+    try:
+        print(f"epc {importlib.metadata.version('epicycle')}")
+    except importlib.metadata.PackageNotFoundError:
+        print(f"epc, from {Path(__file__).resolve().parent}")
+    root = layout.find_workspace(Path.cwd())
+    if root is not None:
+        print(f"{root} pins {layout.read_workspace(root).version or 'nothing'}")
+    return 0
 
 
 def split_kit(argv: list[str]) -> tuple[str | None, list[str]]:
@@ -590,6 +629,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     guarding = False
     try:
+        if argv == ["--version"]:
+            return print_version()
         version, arguments = split_kit(argv)
         if arguments[:1] == [LOCK]:
             return serve_lock(arguments[1:])

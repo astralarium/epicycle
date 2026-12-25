@@ -61,7 +61,6 @@ if TYPE_CHECKING:
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-CONVERT = launcher.CONVERT
 
 
 def pins_commit(config: dict[str, Any]) -> bool:
@@ -593,7 +592,7 @@ def fix(directory: Path, yes: bool) -> int:
     Returns 1 where a fix failed or a problem remains."""
     place = layout.locate(directory)
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     try:
         workspace = kit_config.load_workspace(place.workspace.root)
     except Failure:
@@ -1030,7 +1029,7 @@ def doctor(
     offer names epc doctor --fix for the settings it can change."""
     place = layout.locate(directory)
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     workspace = place.workspace
     if checkout_alone:
         if place.root is None:

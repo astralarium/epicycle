@@ -1251,6 +1251,15 @@ class PlanAddPullTest(HostCase):
                 ),
             )
             self.assertEqual(self.body(PULL), self.pulled)
+        with self.subTest("the issue's Decisions hold a numbered line"):
+            held = self.host.issues[REPO][41]["body"]
+            self.host.edit(REPO, 41, body=held.replace("- **one.**", "1. **one.**"))
+            run = self.add(ok=False)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn(f"epc plan add: {REPO}#41: ", run.stderr)
+            self.assertIn("'1. **one.** A Decision.'", run.stderr)
+            self.assertIn("then run `epc plan add 33 --pr 40` again\n", run.stderr)
+            self.host.edit(REPO, 41, body=held)
         with self.subTest("the PR gained an unnamed one"):
             self.pulled = PULL_BODY.replace("\n\n## Notes", "\n- An unnamed note.\n\n## Notes")
             self.host.edit(REPO, 40, body=self.pulled)

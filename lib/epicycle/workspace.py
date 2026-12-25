@@ -187,7 +187,8 @@ def run_checkout(
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
-            return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+            # epc's stdout holds its own lines alone, which the autopilot reads.
+            return subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
 
         if key == "setup":
             managed = config.managed(workspace, repo)
@@ -335,6 +336,18 @@ class Named(Spec):
     name: str
 
 
+def stored_url(name: str, url: str) -> str:
+    """The URL epc keeps of url, given for the repo name:
+    without its user part, whose loss a line on stderr names."""
+    bare = layout.bare_url(url)
+    if bare != url:
+        print(
+            f"epc: dropped the credentials in the URL of {name}; git asks its credential helper",
+            file=sys.stderr,
+        )
+    return bare
+
+
 @overload
 def spec(given: str, url: Literal[True] = True) -> Named: ...
 @overload
@@ -344,8 +357,13 @@ def spec(given: str, url: bool = True) -> Spec:
     if equals and head and "/" not in head and ":" not in head:
         if not config.names_repo_folder(head):
             raise Failure(f"{head!r} names no repo folder: {config.REPO_NAME_RULE}")
-        return Named(given, head, rest)
-    return Named(given, repo_name(given), given) if url else Spec(given, None, given)
+        value = stored_url(head, rest)
+        return Named(f"{head}={value}", head, value)
+    bare = layout.bare_url(given)
+    if not url:
+        return Spec(bare, None, bare)
+    name = repo_name(bare)
+    return Named(bare, name, stored_url(name, given))
 
 
 def twin_specs(specs: list[Named]) -> str | None:
@@ -400,14 +418,14 @@ def clone(
     A workspace already holding each repo keeps its checkouts and config.
     With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
-    given = " ".join(urls)
+    specs = [spec(url) for url in urls]
+    given = " ".join(found.given for found in specs)
     add = f"epc repo add {'--fork ' if fork else ''}{given}"
     rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
     if layout.find_workspace(cwd):
         raise Failure(f"runs outside a workspace; run `{add}` in this workspace")
     if fork:
         harness.user_only(rerun)
-    specs = [spec(url) for url in urls]
     twin = twin_specs(specs)
     if twin:
         raise Failure(twin)
@@ -1005,7 +1023,7 @@ def manage(repos: Sequence[str], managed: bool, cwd: str | Path | None = None) -
     harness.user_only(command.format(repo=" ".join(repos)))
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     with harness.alone(root):
         workspace, refused = config.load_workspace(root), []
         for name in repos:
@@ -1111,7 +1129,8 @@ def repo_add(
     With fork, each URL is an upstream and the clone is the user's fork of it (take_forks);
     a listed repo of that URL or of a fork of it (listed_fork) gets the two remotes."""
     cwd = Path(cwd or Path.cwd())
-    given = " ".join(urls)
+    specs = [spec(url) for url in urls]
+    given = " ".join(found.given for found in specs)
     flag = "--fork " if fork else ""
     rerun = f"epc repo add {flag}{given}"
     root = layout.find_workspace(cwd)
@@ -1119,7 +1138,6 @@ def repo_add(
         raise Failure(f"runs inside a workspace; run `epc clone {flag}{given}`")
     if fork:
         harness.user_only(rerun)
-    specs = [spec(url) for url in urls]
     twin = twin_specs(specs)
     if twin:
         raise Failure(twin)

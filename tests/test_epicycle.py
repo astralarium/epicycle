@@ -506,10 +506,14 @@ class EpicycleTest(KitTest):
                 (folders / "v0.10.0" / "blocks" / "block-one.md").read_text(),
                 (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
             )
+        with self.subTest("changes the blocks and the pin alone"):
+            self.assertEqual(
+                git("status", "--porcelain", cwd=path), "M AGENTS.md\n M epicycle.json"
+            )
         with self.subTest("leaves a checkout doctor passes"):
             self.epc(path, "doctor")
 
-    def test_epc_install_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_install_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         path = self.dir / "plain"
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         shutil.copytree(FIXTURES / "consumers" / "consumer", path, dirs_exist_ok=True)
@@ -520,7 +524,7 @@ class EpicycleTest(KitTest):
                 word = "failed: " if command == "doctor" else ""
                 self.assertEqual(
                     result.stderr,
-                    f"epc {command}: {word}runs inside a workspace; run `epc convert`\n",
+                    f"epc {command}: {word}runs inside a workspace; run `epc setup`\n",
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
         self.assertEqual(
@@ -795,6 +799,7 @@ class EpicycleTest(KitTest):
         self.epc(feature, "update", "v0.10.0")
         self.assertEqual(self.pin(feature), ("v0.10.0", KIT_SECOND))
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
+        self.epc(feature, "doctor")
 
 
 class BlockComparisonTest(unittest.TestCase):
