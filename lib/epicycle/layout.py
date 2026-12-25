@@ -34,6 +34,8 @@ TYPED_TASK = re.compile(
 )
 TASK_FORM = "<repo>#<n>.<k>"
 VERSIONS = ".epicycle"
+# The field of a repo's entry that holds the user's answer on the repo's own files.
+MANAGED = "managed"
 # The lock reason of a peer.
 PEER_LOCK = "epicycle peer"
 # The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.
@@ -125,6 +127,13 @@ class Workspace:
         commit: str | None = None,
     ) -> None:
         self.root, self.repos, self.version, self.commit = Path(root), repos, version, commit
+
+
+def managed(workspace: Workspace, repo: str | None) -> bool:
+    """Whether the user accepted repo's own files, by the workspace's entry alone:
+    no file in a checkout changes the answer. False for None and for a repo the workspace omits."""
+    entry = workspace.repos.get(repo)
+    return isinstance(entry, dict) and entry.get(MANAGED) is True
 
 
 def refuse_read_only(path: Path) -> None:

@@ -35,6 +35,7 @@ from . import launcher
 from . import layout
 from . import provider
 from . import style
+from . import sync
 from . import tracking
 from . import workspace
 from . import worktree
@@ -1724,6 +1725,22 @@ def resume_line(env: dict[str, str] | None, root: Path, folder: Path, answers: A
     return style.Marked(style.NEEDS, text)
 
 
+def refuse_left_alone(state: State, answers: Answers) -> None:
+    """Refuses to adopt a repo the user left alone: only their own command takes that back."""
+    ws = state.workspace
+    assert ws is not None
+    left = [
+        name
+        for name in answers.adopted
+        if config.answered(ws, name) and not config.managed(ws, name)
+    ]
+    if left:
+        command = config.MANAGE.format(repo=" ".join(left))
+        raise Failure(
+            f"the user left {', '.join(left)} alone; the user runs `{command}`, then run {AGAIN}"
+        )
+
+
 def apply_workspace(
     held: Path, state: State, repos: list[Repo], given: Answers, host: Host
 ) -> list[str]:
@@ -1733,6 +1750,7 @@ def apply_workspace(
     Each re-read stops where stop_at_issues does."""
     answers = replace(given, dir=None)
     check_answers(state, answers, repos, APPLY)
+    refuse_left_alone(state, answers)
     check_installed(state, repos, answers)
     moves, elsewhere = moves_of(state, answers, APPLY)
     add_and_move(state.folder, answers, moves, AGAIN)
@@ -1913,7 +1931,7 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
     try:
         code = (
             workspace.run_keeping_shims(
-                path, lambda: run_shell(setup, path), lambda status: status == 0
+                path, True, lambda: run_shell(setup, path), lambda status: status == 0
             )
             if setup
             else 0
@@ -1942,6 +1960,14 @@ def commit(path: Path, message: str, rerun: str, *paths: str, refuse: bool = Tru
     return code
 
 
+def record_managed(ws: layout.Workspace, names: list[str]) -> None:
+    """workspace.set_managed, then the harness, which loads a managed repo's files alone."""
+    workspace.set_managed(ws.root, names, True)
+    failed = sync.write_harness(config.load_workspace(ws.root))
+    if failed:
+        raise Failure("; ".join(failed))
+
+
 def adopt(state: State, repos: list[Repo], answers: Answers, host: Host, rerun: str) -> None:
     """Runs the adoption's steps for each repo answers adopt,
     each step for every repo before the next: the issue, the feature worktrees, the task worktrees,
@@ -1957,6 +1983,7 @@ def adopt(state: State, repos: list[Repo], answers: Answers, host: Host, rerun: 
         if not (repo.task_worktree / ".git").exists():
             assert repo.task
             run_epc(["task", "start", repo.task, FEATURE], root, rerun)
+    record_managed(ws, [repo.name for repo in built])
     for repo in built:
         if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = repo.task_worktree
@@ -2187,6 +2214,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     failed = worktree.end(state.workspace, name, FEATURE, dropping, rerun) if dropping else []
     if failed:
         raise Failure("; ".join(failed))
+    workspace.leave_alone(state.workspace.root, [name])
     if repo.local and repo.primary and has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
         run_step(
             ["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"],

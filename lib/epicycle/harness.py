@@ -18,7 +18,6 @@ from . import launcher
 from . import layout
 from . import lock
 from . import style
-from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -50,6 +49,12 @@ def session_harness(env: dict[str, str] | None = None) -> str | None:
     if environment.CODEX_SESSION_ID.read(env) or environment.CODEX_THREAD_ID.read(env):
         return "codex"
     return None
+
+
+def user_only(command: str) -> None:
+    """Refuses command in an agent's session."""
+    if environment.agent_session() or session_harness():
+        raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -114,14 +119,6 @@ CONVENTIONS_NOTES = ".notes/unmanaged"
 
 class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
-
-
-def unmanaged(primary: Path) -> bool:
-    """The repo of the primary checkout primary is unmanaged: its default branch,
-    the primary's HEAD, holds no epicycle.json."""
-    return (primary / ".git").exists() and read_git(
-        "cat-file", "-e", f"HEAD:{layout.CONFIG}", cwd=primary
-    ) is None
 
 
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
@@ -343,6 +340,11 @@ class Harness:
             if (primary / ".git").exists():
                 yield repo, primary
 
+    def managed_primaries(self) -> Iterator[tuple[str, Path]]:
+        for repo, primary in self.primaries():
+            if config.managed(self.workspace, repo):
+                yield repo, primary
+
     def rel(self, path: str | Path) -> str:
         return Path(os.path.relpath(path, self.root)).as_posix()
 
@@ -438,11 +440,11 @@ class Harness:
         kit: Container[str],
         keep: Callable[[Path], bool] = lambda entry: True,
     ) -> None:
-        """Adds to wanted a link to each repo's own entry in its primary's folder rel,
+        """Adds to wanted a link to each managed repo's own entry in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
         found = {}
-        for repo, primary in self.primaries():
+        for repo, primary in self.managed_primaries():
             folder = primary / rel
             if folder.is_dir() and not folder.is_symlink():
                 for entry in sorted(folder.iterdir()):
@@ -538,7 +540,8 @@ class Harness:
         self.place(CODEX_AGENTS, None, wanted)
 
     def holds_core(self) -> bool:
-        for _, primary in self.primaries():
+        """Whether an AGENTS.md the workspace imports holds the core block."""
+        for _, primary in self.managed_primaries():
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
             except config.ConfigError:
@@ -547,14 +550,12 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held: set[str], current: set[str]) -> str:
+    def block_text(self, held: set[str]) -> str:
         """The workspace block: the kit's text,
         then an import of the kit tree's core block
-        where no repo's primary AGENTS.md holds it, then an import of each repo's primary AGENTS.md,
-        present or not, each unmanaged repo's followed by its conventions note, present or not.
-        A repo whose primary checkout is missing keeps the note import the block holds;
-        imports already held, by the block or the user's text, are left out.
-        current: the lines the workspace block holds now."""
+        where no import holds it, then an import of each managed repo's primary AGENTS.md
+        and each other repo's conventions note, present or not.
+        Imports held, those the user's text has, are left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
             encoding="utf-8"
@@ -563,10 +564,9 @@ class Harness:
         imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            imports.append(f"@{self.rel(primary / AGENTS_MD)}")
-            note = f"@{self.rel(conventions_note(self.workspace, repo))}"
-            if unmanaged(primary) or not (primary / ".git").exists() and note in current:
-                imports.append(note)
+            own = config.managed(self.workspace, repo)
+            path = primary / AGENTS_MD if own else conventions_note(self.workspace, repo)
+            imports.append(f"@{self.rel(path)}")
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
@@ -583,7 +583,7 @@ class Harness:
             if i not in inside
             for word in line.split()
         }
-        text = self.block_text(held, {lines[i].strip() for i in inside})
+        text = self.block_text(held)
         if not found:
             lines = check.with_block(lines, BLOCK, text)
         else:

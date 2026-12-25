@@ -44,8 +44,9 @@ and pull requests merge by squash.
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
-Then run `epc clone <url>`.
-It makes a workspace and runs the setup command the repo names.
+Then run `epc clone <url>`, which makes a workspace, and in its folder `epc repo manage <repo>`.
+The second command accepts the repo's `epicycle.json`, hooks, skills and `AGENTS.md`,
+and runs the setup command the repo names.
 
 ## Usage
 
@@ -69,6 +70,8 @@ Fix the typo on the login page
 `epc update` in the workspace's folder takes a new release; then ask an agent to update the repos.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it,
 and `epc repo combine <path>` brings in another clone.
+Where an added repo holds `epicycle.json`, `epc repo manage <repo>` puts its own files to use,
+and `epc repo unmanage <repo>` leaves them unused.
 List commands with `epc`; print usage with `epc <command> -h`.
 
 ## Configure

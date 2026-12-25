@@ -15,6 +15,7 @@ import unittest
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
@@ -49,12 +50,16 @@ for folder in ("config", "cache"):
     (XDG / folder).mkdir()
 
 
+# What an agent's harness sets, by which a command the user alone runs refuses.
+AGENT_SESSION = ("CLAUDECODE", "CODEX_SESSION_ID", "CODEX_THREAD_ID")
+
+
 def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
         if not k.startswith(("GIT_", "EPICYCLE_"))
-        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
+        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", *AGENT_SESSION)
     }
     env.update(
         GIT_CONFIG_GLOBAL=str(GITCONFIG),
@@ -200,7 +205,8 @@ def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[
 
 def workspace(folder: Path, name: str, pin: tuple[str | None, str | None] | None = None) -> Path:
     """The workspace's pin as (version, commit)."""
-    config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
+    remotes = {"origin": f"https://example.invalid/{name}.git"}
+    config: dict[str, Any] = {"repos": {name: {"remotes": remotes, "managed": True}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
