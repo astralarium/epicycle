@@ -177,6 +177,12 @@ name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
+With the agents' app, and --pr PRs aside:
+This workspace's issues and PRs show what others change.
+What one of its features builds on shows every change.
+Another orchestrator's shows only a PR's merge or close.
+A patch held elsewhere shows its merge or close and the user's comments and reviews.
+`owner <name>` says an Owner line stopped naming this workspace.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.

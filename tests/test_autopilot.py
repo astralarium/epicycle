@@ -255,6 +255,20 @@ class ExitTest(PilotCase):
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
         self.assertRegex(run.lines[-1], r"^since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
+    def test_epc_autopilot_exits_0_after_another_orchestrator_takes_its_feature_printing_it_once(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        other = f"{BOT}/22222222"
+
+        def take() -> None:
+            body = self.host.issues[REPO][12]["body"].replace(NAME, other)
+            self.host.edit(REPO, 12, body=body, editor=BOT)
+
+        run = self.pilot(take)
+        line = f"owner/repo#12 issue open: owner {other}"
+        self.assertEqual((run.status, run.lines.count(line)), (0, 1), run.lines)
+
     def test_epc_autopilot_runs_the_sync_a_merge_calls_for_before_it_exits_with_the_merged_line(
         self,
     ) -> None:

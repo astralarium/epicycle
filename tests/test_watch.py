@@ -41,6 +41,8 @@ REPO, LIB = "owner/repo", "owner/lib"
 SETTLED = "## Needs attention\n\n- [x] A question, answered.\n"
 BOT = "agents[bot]"
 OTHER_BOT = "peer[bot]"
+# Two more workspaces of the agents' app, beside NAME's.
+SECOND, THIRD = f"{BOT}/22222222", f"{BOT}/33333333"
 T0 = "2026-03-01T12:00:00Z"
 
 
@@ -107,8 +109,10 @@ class WatchTest(unittest.TestCase):
         repo: str | None = None,
         since: str | None = None,
         polls: int = 3,
+        ws: Path | None = None,
     ) -> tuple[int | None, list[str] | None, str]:
-        """Returns (the status, stdout's lines or None for a watch still waiting, stderr).
+        """Runs in the workspace ws, else self.ws.
+        Returns (the status, stdout's lines or None for a watch still waiting, stderr).
         self.waits holds the seconds of each sleep."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
         self.waits = waits
@@ -124,14 +128,14 @@ class WatchTest(unittest.TestCase):
             self.host.now = at(len(waits), start)
 
         held = os.getcwd()
-        os.chdir(self.ws)
+        os.chdir(ws or self.ws)
         try:
             with mock.patch.dict(os.environ, self.host.env()):
                 status = watch.main(
                     list(prs),
                     repo,
                     since and watch.stamp(since),
-                    str(self.ws),
+                    str(ws or self.ws),
                     out=out,
                     err=err,
                     sleep=sleep,
@@ -1819,16 +1823,336 @@ class WatchTest(unittest.TestCase):
         with self.app():
             self.assertWaits(change)
 
-    def test_epc_watch_reports_the_users_change_on_a_feature_another_bot_owns(self) -> None:
-        self.other_bot()
+    def test_epc_watch_leaves_out_the_users_comment_on_a_feature_another_orchestrator_owns(
+        self,
+    ) -> None:
+        self.feature(1, SECOND)
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now))
+
+    def test_epc_watch_reports_the_users_comment_where_no_orchestrator_is_named_or_none_judges(
+        self,
+    ) -> None:
+        line = "owner/repo#1 issue open: comment by alice (core)"
+
+        def comment() -> None:
+            self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)
+
+        with self.subTest("an Owner line holding a login alone"):
+            self.feature(1, BOT)
+            with self.app():
+                self.assertEqual(self.changes(comment), [line])
+        with self.subTest("without the agents' app"):
+            self.feature(1, SECOND)
+            self.assertEqual(self.changes(comment), [line])
+        with self.subTest("a workspace without an ID owns nothing"):
+            (self.ws / ".epicycle" / "orchestrator").unlink()
+            self.feature(1, NAME)
+            with self.app():
+                self.assertWaits(comment)
+
+    def feature(
+        self, number: int, owner: str, pull: int | None = None, base: int | None = None
+    ) -> None:
+        """A feature issue of owner and, where pull is given, its draft PR."""
+        based = f"- Base: #{base}\n" if base else ""
         self.host.issue(
-            REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
+            REPO,
+            number,
+            "alice",
+            title=f"`fix/x{number}`: a feature",
+            body=based + owned(owner),
+            created=at(-60),
         )
+        if pull is not None:
+            body = f"- Closes #{number}\n"
+            self.host.pull(REPO, pull, BOT, draft=True, body=body, created=at(-60))
+
+    def other_workspace(self, name: str, branch: str | None = None) -> Path:
+        """A second workspace of the agents' app, named name, holding branch where given."""
+        ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(ws)])
+        (ws / "epicycle.json").write_text((self.ws / "epicycle.json").read_text())
+        orchestrator(ws, name.rsplit("/", 1)[1])
+        if branch:
+            self.checkout(ws, branch)
+        return ws
+
+    def checkout(self, ws: Path, branch: str) -> None:
+        primary = ws / "main" / "repo"
+        primary.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=primary)
+        git("commit", "-q", "--allow-empty", "-m", "chore: begin", cwd=primary)
+        git("branch", branch, cwd=primary)
+
+    def test_epc_watch_reports_once_the_take_of_a_feature_or_an_epic_and_a_removed_owner_line(
+        self,
+    ) -> None:
+        self.feature(1, NAME)
+        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
+        self.feature(5, NAME)
+        self.host.issue(REPO, 9, "alice", created=at(-60))
+
+        def change() -> None:
+            self.host.edit(REPO, 1, body=owned(SECOND), editor=BOT)
+            self.host.edit(REPO, 2, body=owned(SECOND), editor=BOT)
+            self.host.comment(REPO, 9, "alice", "Go on.", self.host.now)
+            # Dated in the last 15 seconds before the poll, whose window ends before it.
+            self.host.edit(REPO, 5, at(50 / 60), body="## Tasks\n", editor=BOT)
+
         with self.app():
             self.assertEqual(
-                self.changes(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)),
-                ["owner/repo#1 issue open: comment by alice (core)"],
+                self.changes(change),
+                [
+                    f"owner/repo#1 issue open: owner {SECOND}",
+                    f"owner/repo#2 issue open: owner {SECOND}",
+                    "owner/repo#9 issue open: comment by alice (core)",
+                ],
             )
+            self.assertEqual(self.changes(since=at(0.75)), ["owner/repo#5 issue open: owner none"])
+            self.assertWaits(since=at(1.75))
+
+    def test_epc_watch_leaves_another_orchestrators_checks_comment_and_review_to_it(
+        self,
+    ) -> None:
+        self.feature(1, NAME, pull=3)
+        self.feature(2, SECOND, pull=4)
+        for number in (3, 4):
+            self.host.edit(REPO, number, at(-60), draft=False)
+            self.host.check_run(REPO, f"{number:040x}", "build", status="in_progress")
+
+        def change() -> None:
+            for number in (3, 4):
+                self.host.check_run(REPO, f"{number:040x}", "build", conclusion="failure")
+                self.host.comment(REPO, number, "alice", "A question.", self.host.now)
+                self.host.review(REPO, number, "alice", "No.", self.host.now)
+
+        with self.app():
+            self.assertEqual(
+                self.changes(change),
+                [
+                    "owner/repo#3 pr open: comment by alice (core)",
+                    "owner/repo#3 pr open: review by alice (core)",
+                    "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
+                ],
+            )
+            self.assertEqual(
+                self.changes(since=T0, prs=("4",), repo=REPO),
+                [
+                    "owner/repo#4 pr open: checks failed (build failure); run `epc pr draft 4`",
+                    "owner/repo#4 pr open: comment by alice (core)",
+                    "owner/repo#4 pr open: review by alice (core)",
+                ],
+            )
+
+    def test_epc_watch_reports_to_the_taker_the_verdicts_the_host_reaches_on_a_head_without_runs(
+        self,
+    ) -> None:
+        for number in (1, 2):
+            self.feature(number, SECOND)
+            self.conflicted(number + 2, author=BOT, created=-60, body=f"- Closes #{number}\n")
+
+        def take() -> None:
+            for number in (1, 2):
+                self.host.edit(REPO, number, body=owned(NAME), editor=BOT)
+
+        def judge() -> None:
+            self.host.judge(REPO, 3, False)
+            self.host.judge(REPO, 4, True)
+
+        with self.app():
+            lines = self.changes(take, lambda: None, judge)
+        self.assertCountEqual(
+            [line.split(" (")[0] for line in lines],
+            [
+                "owner/repo#3 pr open: conflicts with main; run `epc pr draft 3`, then "
+                "`epc worktree merge feature`",
+                "owner/repo#4 pr open: checks passed",
+            ],
+        )
+
+    def test_epc_watch_pr_leaves_out_another_bots_comment_on_a_patch_whose_branch_is_held(
+        self,
+    ) -> None:
+        self.other_bot()
+        self.checkout(self.ws, "fix/y")
+        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
+        with self.app():
+            self.assertWaits(
+                lambda: self.host.comment(REPO, 3, OTHER_BOT, "Noted.", self.host.now),
+                prs=("3",),
+                repo=REPO,
+            )
+
+    def test_epc_watch_reports_another_orchestrators_ready_to_the_one_whose_feature_is_based_on_it(
+        self,
+    ) -> None:
+        self.feature(1, NAME, base=2)
+        self.feature(2, SECOND, pull=4)
+        third = self.other_workspace(THIRD)
+        self.host.check_run(REPO, f"{4:040x}", "build", status="in_progress")
+
+        def ready() -> None:
+            self.host.edit(REPO, 4, draft=False)
+            self.host.event(REPO, 4, "ready_for_review", actor=BOT)
+            self.host.check_run(REPO, f"{4:040x}", "build", conclusion="failure")
+
+        with self.app():
+            self.assertEqual(
+                self.changes(ready),
+                [
+                    "owner/repo#4 pr open: ready by agents[bot] (core)",
+                    "owner/repo#4 pr open: checks failed (build failure); run `epc pr draft 4`",
+                ],
+            )
+            self.assertWaits(since=T0, ws=third)
+
+    def test_epc_watch_leaves_out_its_own_writes_on_a_feature_taken_after_them(self) -> None:
+        self.feature(1, NAME, pull=3)
+        self.host.comment(REPO, 1, BOT, "Planned.", at(-9))
+        self.host.comment(REPO, 3, BOT, "Built.", at(-9))
+        self.host.edit(REPO, 3, at(-8), draft=False)
+        self.host.event(REPO, 3, "ready_for_review", at(-8), actor=BOT)
+        self.host.edit(REPO, 1, at(-1), body=owned(SECOND), editor=BOT)
+        with self.app():
+            self.assertEqual(
+                self.changes(since=at(-10)), [f"owner/repo#1 issue open: owner {SECOND}"]
+            )
+
+    def test_epc_watch_leaves_out_its_own_comment_after_a_take_the_issue_list_lags_behind(
+        self,
+    ) -> None:
+        self.feature(1, SECOND, pull=3)
+        path = f"/repos/{REPO}/issues"
+        listed = self.host.answers[path]
+
+        def lagging(params: dict[str, str]) -> list[dict[str, Any]]:
+            entries = listed(params)
+            if "since" in params:
+                return entries
+            return [
+                dict(entry, body=owned(SECOND)) if entry["number"] == 1 else entry
+                for entry in entries
+            ]
+
+        self.host.answers[path] = lagging
+
+        def take_and_comment() -> None:
+            self.host.edit(REPO, 1, at(0.1), body=owned(NAME), editor=BOT)
+            self.host.comment(REPO, 3, BOT, "Taken.", self.host.now)
+
+        with self.app():
+            self.assertWaits(take_and_comment)
+
+    def test_epc_watch_reports_to_the_former_owner_what_the_user_wrote_before_a_take(
+        self,
+    ) -> None:
+        self.feature(1, NAME)
+        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
+
+        def comment_and_take() -> None:
+            for number in (1, 2):
+                self.host.comment(REPO, number, "alice", "A question.", at(0.1))
+                self.host.edit(REPO, number, at(0.3), body=owned(SECOND), editor=BOT)
+
+        with self.app():
+            self.assertEqual(
+                self.changes(comment_and_take),
+                [
+                    f"owner/repo#{number} issue open: {what}"
+                    for number in (1, 2)
+                    for what in (f"owner {SECOND}", "comment by alice (core)")
+                ],
+            )
+
+    def test_epc_watch_reports_to_the_taker_the_failed_checks_of_a_pr_marked_ready_after_the_take(
+        self,
+    ) -> None:
+        self.feature(1, SECOND, pull=3)
+        self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-50))
+
+        def take_and_ready() -> None:
+            self.host.edit(REPO, 1, at(0.1), body=owned(NAME), editor=BOT)
+            self.host.edit(REPO, 3, draft=False)
+            self.host.event(REPO, 3, "ready_for_review", actor=BOT)
+
+        with self.app():
+            self.assertEqual(
+                self.changes(take_and_ready),
+                ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
+            )
+
+    def test_epc_watch_reports_the_close_of_a_patch_by_the_agents_login_where_its_branch_is_not_held(
+        self,
+    ) -> None:
+        self.checkout(self.ws, "fix/y")
+        second = self.other_workspace(SECOND)
+        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
+
+        def close() -> None:
+            self.host.edit(REPO, 3, state="closed")
+            self.host.event(REPO, 3, "closed", actor=BOT)
+
+        with self.app():
+            self.assertWaits(close)
+            self.assertEqual(
+                self.changes(since=T0, ws=second),
+                ["owner/repo#3 pr closed: closed by agents[bot] (core)"],
+            )
+
+    def test_epc_watch_reports_the_merge_and_the_close_of_another_orchestrators_pr_to_every_one(
+        self,
+    ) -> None:
+        self.feature(1, SECOND, pull=3)
+        self.feature(2, SECOND, pull=4)
+        third = self.other_workspace(THIRD)
+
+        def end() -> None:
+            self.host.edit(REPO, 3, merged=True)
+            self.host.event(REPO, 3, "merged", actor="alice")
+            self.host.edit(REPO, 4, state="closed")
+            self.host.event(REPO, 4, "closed", actor=BOT)
+
+        lines = [
+            "owner/repo#3 pr merged: merged",
+            "owner/repo#4 pr closed: closed by agents[bot] (core)",
+        ]
+        with self.app():
+            self.assertEqual(self.changes(end), lines)
+            self.assertEqual(self.changes(since=T0, ws=third), lines)
+
+    def test_epc_watch_leaves_out_the_users_comment_on_an_epic_another_orchestrator_leads(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(SECOND), created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now))
+
+    def test_epc_watch_keeps_a_patchs_checks_and_other_writes_to_the_workspace_holding_its_branch(
+        self,
+    ) -> None:
+        self.checkout(self.ws, "fix/y")
+        second = self.other_workspace(SECOND)
+        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
+        sha = f"{3:040x}"
+        self.host.check_run(REPO, sha, "build", status="in_progress")
+
+        def change() -> None:
+            self.host.check_run(REPO, sha, "build", conclusion="failure")
+            self.host.edit(REPO, 3, assignees=["alice"])
+            self.host.comment(REPO, 3, "alice", "A question.", self.host.now)
+
+        comment = "owner/repo#3 pr open: comment by alice (core)"
+        with self.app():
+            self.assertEqual(
+                self.changes(change),
+                [
+                    "owner/repo#3 pr open: assignees alice",
+                    comment,
+                    "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
+                ],
+            )
+            self.assertEqual(self.changes(since=T0, ws=second), [comment])
 
     def test_epc_watch_reports_an_owned_feature_issues_owner_line_naming_another_bot_as_owner_login(
         self,
@@ -2065,6 +2389,7 @@ class WatchTest(unittest.TestCase):
         )
 
     def test_epc_watch_reports_finished_checks_on_a_head_the_agents_bot_pushed(self) -> None:
+        self.checkout(self.ws, "feature")
         self.host.pull(REPO, 3, BOT, created=at(-60))
         sha = "a" * 40
 
@@ -2107,7 +2432,7 @@ class WatchTest(unittest.TestCase):
                 ["owner/repo#1 issue open: owner peer[bot]"],
             )
 
-    def test_epc_watch_pr_leaves_out_an_owner_line_the_agents_bot_wrote_on_the_feature_issue_the_pr_closes(
+    def test_epc_watch_pr_reports_an_owner_line_the_agents_bot_wrote_on_the_feature_issue_the_pr_closes(
         self,
     ) -> None:
         self.other_bot()
@@ -2116,10 +2441,13 @@ class WatchTest(unittest.TestCase):
         )
         self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n", created=at(-60))
         with self.app():
-            self.assertWaits(
-                lambda: self.host.edit(REPO, 1, body=owned(OTHER_BOT), editor=BOT),
-                prs=("3",),
-                repo=REPO,
+            self.assertEqual(
+                self.changes(
+                    lambda: self.host.edit(REPO, 1, body=owned(SECOND), editor=BOT),
+                    prs=("3",),
+                    repo=REPO,
+                ),
+                [f"owner/repo#1 issue open: owner {SECOND}"],
             )
 
     def other_bot_push(self, number: int, sha: str, author: str | None = OTHER_BOT) -> None:

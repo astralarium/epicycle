@@ -36,6 +36,12 @@ def same(held: str | None, own: str | None) -> bool:
     return held is not None and own is not None and held.lower() == own.lower()
 
 
+def names(held: str | None) -> bool:
+    """Whether held, the value of an Owner line, names an orchestrator: a login alone names none."""
+    login, _, held_id = (held or "").rpartition("/")
+    return bool(login) and ID.fullmatch(held_id.lower()) is not None
+
+
 def read_id(root: Path) -> str | None:
     path = root / FILE
     with refusing(path):
