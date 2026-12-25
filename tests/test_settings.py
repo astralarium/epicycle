@@ -891,13 +891,16 @@ class DoctorFixTest(FixLines, HostCase):
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
         self.host.cli(self.dir)
-        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=f"{self.dir}:{self.env['PATH']}")
-        for name, fix in (
-            ("at a terminal", self.fix),
-            ("--yes", lambda: self.fix("--yes")),
-            ("--yes piped", lambda: self.piped("--yes")),
+        env = dict(self.env, PATH=f"{self.dir}:{self.env['PATH']}")
+        for session, name, fix in (
+            ("EPICYCLE_AGENT", "at a terminal", self.fix),
+            ("EPICYCLE_AGENT", "--yes", lambda: self.fix("--yes")),
+            ("EPICYCLE_AGENT", "--yes piped", lambda: self.piped("--yes")),
+            ("CLAUDECODE", "--yes piped", lambda: self.piped("--yes")),
+            ("CODEX_THREAD_ID", "--yes piped", lambda: self.piped("--yes")),
         ):
-            with self.subTest(name):
+            with self.subTest(name, session=session):
+                self.env = {**env, session: "1"}
                 self.unlink()
                 run = fix()
                 self.assertTrue(self.link.is_symlink())

@@ -262,8 +262,10 @@ The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
-`$1` the command about to run.
-To see it at work, ask an agent to run `git stash drop 'stash@{9999}'`:
+`$1` the command about to run;
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
+which makes the commands only the user runs refuse.
+To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
 ## Repository settings

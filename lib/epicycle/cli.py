@@ -31,7 +31,7 @@ waits up to five minutes for GitHub to serve each fork, then turns its issues on
 all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
-The user runs --fork; the guard blocks agents."""
+Refuses --fork in an agent session."""
 REPO_MANAGE = """Record that the user accepts each repo's `epicycle.json`, hooks, skills and `AGENTS.md`,
 then write their hook shims and the harness and run the setups.
 Where one of the repos cannot be managed, it records none.
@@ -303,7 +303,7 @@ The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of m
 Where no agent.json exists, setup writes it, naming the app;
 else setup prints its ID and key path for a workspace's agent field.
 Setup opens the app's install page last: install the app on the workspace's repos.
-The user runs it; the guard blocks agents."""
+Refused in an agent session."""
 AGENT_ENV = """Print an agent session's exports, which the workspace's Claude settings load at its start:
 EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder.
 The shim runs gh with the app's token for the command's repo.
@@ -325,10 +325,12 @@ HOOK = """Run the kit's git hook; the hook shims call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
 on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
 With --cwd, pass `-- <command>`, the command one quoted argument; split words block.
-A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory.
-A target outside every workspace passes, except a linked worktree of a workspace's repo;
-an unresolved target is guarded.
-Skipping the hooks passes in a workspace folder holding none of its checkouts.
+A git command is judged by its target:
+a literal cd, pushd or git -C ahead of it, else the session's directory.
+It passes unless its target is a checkout of a workspace's repo;
+a target the guard cannot resolve passes.
+The gh rules hold where the session's directory or the target is in a workspace;
+`gh pr checkout` is judged as a git command.
 A workspace whose epicycle.json or pin fails passes every command with a warning;
 a guard that fails to run blocks."""
 
