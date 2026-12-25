@@ -573,6 +573,32 @@ class ForkTest(RepoAddCase):
         with self.subTest("epc sync names no remote of the new repo"):
             self.assertNotIn("the remote", self.epc("sync", cwd=self.ws).stdout)
 
+    def test_epc_repo_add_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        self.host.repo("alice/tool")
+        run(
+            "git",
+            "clone",
+            "-q",
+            "--bare",
+            self.read("up/lib"),
+            self.read("alice/tool"),
+            cwd=self.dir,
+        )
+        self.epc("repo", "add", "https://github.com/alice/tool.git", cwd=self.ws)
+        self.host.authorizations.clear()
+        before, env = self.contents(), self.env
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                self.env = {**env, name: "1"}
+                refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+                self.assertIn(f"the user runs `epc repo add --fork {UPSTREAM}`", refusal)
+                self.assertEqual(self.host.authorizations, [])
+                self.assertEqual(self.contents(), before)
+        self.assertIn(
+            f"run `epc clone --fork {UPSTREAM}`",
+            self.refused("--fork", UPSTREAM, cwd=self.outside),
+        )
+
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)
         out = self.add()

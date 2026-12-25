@@ -503,6 +503,25 @@ class ForkCloneTest(CloneCase):
             git("rev-parse", "HEAD", cwd=lib),
         )
 
+    def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        upstream, env = "https://github.com/up/lib.git", self.env
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                self.env = {**env, name: "1"}
+                self.assertIn(
+                    f"the user runs `epc clone --fork {upstream} --dir ws`",
+                    self.refused("--fork", upstream, "--dir", "ws"),
+                )
+                self.assertEqual(self.host.authorizations, [])
+                self.assertFalse((self.outside / "ws").exists())
+        self.env = env
+        self.clone("https://github.com/alice/lib.git", "--dir", "held")
+        self.env = {**env, "CLAUDECODE": "1"}
+        self.assertIn(
+            f"run `epc repo add --fork {upstream}` in this workspace",
+            self.refused("--fork", upstream, cwd=self.outside / "held"),
+        )
+
     def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_repo_add_fork(
         self,
     ) -> None:
