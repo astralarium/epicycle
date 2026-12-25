@@ -374,7 +374,7 @@ def add(
                 f"the origin of {repo} is on a host epc has no provider for; {tracking.NO_PROVIDER}"
             )
         try:
-            session = provider.session_of(host)
+            session = provider.session_of(host, ws.root)
             issue = tracking.Issues(session, [own]).feature(feature, own)
         except provider.HostError as error:
             raise Failure(
@@ -1003,7 +1003,7 @@ def opening(
         if named is None:
             raise Failure(f"--epic takes <n>, <owner>/<repo>#<n> or its URL: {epic_name!r}")
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         pulls = [
             pull
@@ -1147,7 +1147,7 @@ def patch_pull(
         else None
     )
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         pulls = [
             pull
@@ -1293,7 +1293,7 @@ def patch_view(ws: layout.Workspace, repo: str, task: str, branch: str | None) -
     host, own = tracking.served(ws, repo)
     pull = session = None
     if host is not None:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issue = tracking.Issues(session, [own]).feature(branch, own)
         if issue is not None:
             raise Failure(
