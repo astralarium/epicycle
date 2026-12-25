@@ -277,12 +277,11 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                         args.ask,
                         args.done,
                         args.text,
-                        args.topic,
                         args.repo,
                         args.assign,
                     )
                 if args.action == "decide":
-                    return items.decide(args.item, args.name, args.file, args.topic, args.repo)
+                    return items.decide(args.item, args.name, args.file, args.repo)
                 if args.action == "edit":
                     return items.edit(args.item, args.old, args.new, args.repo)
                 if args.action == "ready":
@@ -292,7 +291,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
                 if args.action == "draft":
                     return items.draft(args.item, args.repo)
                 if args.action == "body":
-                    return items.pr_body(args.item, args.file, args.topic, args.repo)
+                    return items.pr_body(args.item, args.file, args.repo)
                 return items.view(args.command, args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None

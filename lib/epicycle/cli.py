@@ -188,14 +188,13 @@ team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
-or --done <name>, with an <answer> as <text> and a --topic.
+or --done <name>, with an <answer> as <text>.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
 and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
-DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
-in the <details> group --topic names where the Decisions hold some."""
+DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
 Ready fetches origin first.
@@ -798,7 +797,6 @@ def parser() -> Root:
         command.argument("--ask", metavar="<name>", help="the item to list under Needs attention")
         command.argument("--done", metavar="<name>", help="the item to check")
         command.argument("--assign", action="store_true", help="assign the user")
-        command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
         repo_option(command, f"the {kind}'s repo")
     command = add_command(issue, "decide", "Record a Decision", DECIDE)
     command.argument("item", metavar="<issue>", help="the issue")
@@ -806,7 +804,6 @@ def parser() -> Root:
     command.argument(
         "--file", required=True, metavar="<file>", help="a file with the Decision's text"
     )
-    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the issue's repo")
     command = add_command(issue, "edit", "Replace a passage of an issue's body", EDIT)
     command.argument("item", metavar="<issue>", help="the issue")
@@ -822,7 +819,6 @@ def parser() -> Root:
     command.argument(
         "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
     )
-    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY)
     command.argument("item", metavar="<pr>", help="the PR")
