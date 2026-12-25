@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import unittest
 import urllib.parse
@@ -813,6 +814,19 @@ class SettleTest(AccessCase):
                 self.assertEqual(len(self.host.writes), 1)
                 holds(settled[outcome], change.line, why)
 
+    def test_a_refusal_for_a_scope_the_token_lacks_names_the_command_that_adds_it(self) -> None:
+        judge, _ = self.base()
+        [change] = judge(self.session).changes
+        headers = {"X-OAuth-Scopes": "read:org, repo", "X-Accepted-OAuth-Scopes": "admin:org"}
+        self.host.refuse(urllib.parse.urlsplit(change.request[1]).path, 403, headers)
+        # Without a token variable, the token stands for gh's stored login.
+        with mock.patch.dict(os.environ):
+            for name in provider.TOKEN_VARIABLES:
+                os.environ.pop(name, None)
+            _, [line], _ = self.session.settle(judge, [change])
+        holds([line], change.line, "`gh auth refresh -h github.com -s admin:org`")
+        self.assertNotIn("403", line)
+
     def test_the_entry_waits_for_the_teams_role(self) -> None:
         self.host.settings(REPO)
         self.team("carol", role="read")
@@ -848,6 +862,60 @@ class SettleTest(AccessCase):
         done, unmade, unread = self.session.settle(judge, changes)
         self.assertEqual((done, unread, self.host.writes), ([], [], []))
         holds(unmade, "not applied: ", AGENT, "500")
+
+
+class ScopeFixTest(unittest.TestCase):
+    def setUp(self) -> None:
+        kept = mock.patch.dict(os.environ)
+        kept.start()
+        self.addCleanup(kept.stop)
+        for name in provider.TOKEN_VARIABLES:
+            os.environ.pop(name, None)
+        session = mock.patch.object(provider.environment, "agent_session", return_value=False)
+        self.session = session.start()
+        self.addCleanup(session.stop)
+
+    def fix(self, status: int, held: str | None, accepted: str) -> str | None:
+        """scope_fix of an answer of status with the scopes held, None for no such header."""
+        headers = {"X-Accepted-OAuth-Scopes": accepted}
+        if held is not None:
+            headers["X-OAuth-Scopes"] = held
+        return provider.GitHub().scope_fix(provider.HostError("refused", status, headers=headers))
+
+    def test_a_command_is_named_only_where_the_token_holds_none_of_the_accepted_scopes(
+        self,
+    ) -> None:
+        for status, held, accepted, scope in (
+            (403, "repo, read:org", "admin:org", "admin:org"),
+            (404, "gist", "admin:org, write:org", "admin:org"),
+            (403, "admin:org", "write:org", None),
+            (403, "admin:org", "read:org", None),
+            (403, "write:org", "read:org", None),
+            (403, "repo", "public_repo", None),
+            (403, "repo", "repo:status", None),
+            (403, "user", "read:user", None),
+            (403, "gist", "admin:org, gist", None),
+            (403, "gist", "", None),
+            (403, None, "admin:org", None),
+            (422, "gist", "admin:org", None),
+        ):
+            with self.subTest(status=status, held=held, accepted=accepted):
+                found = self.fix(status, held, accepted)
+                if scope is None:
+                    self.assertIsNone(found)
+                else:
+                    command = f"`gh auth refresh -h github.com -s {scope}`"
+                    holds([found], command, "`epc doctor --fix`")
+
+    def test_a_token_from_a_variable_gets_no_command_outside_an_agent_session(self) -> None:
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            for session in (False, True):
+                with self.subTest(name, session=session), mock.patch.dict(os.environ, {name: "t"}):
+                    self.session.return_value = session
+                    self.assertEqual(self.fix(403, "gist", "repo") is not None, session)
+
+    def test_a_token_answered_with_empty_scopes_gets_no_command(self) -> None:
+        self.assertIsNone(self.fix(403, "", "admin:org"))
 
 
 class AccountsFieldTest(unittest.TestCase):
