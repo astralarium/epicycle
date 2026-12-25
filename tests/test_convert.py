@@ -1635,11 +1635,11 @@ class ConvertTest(unittest.TestCase):
         run("sh", "-c", fix, cwd=self.dir)
         git("fetch", "-q", "upstream", cwd=app / "main" / "app")
 
-    def test_epc_convert_records_each_remote_of_the_checkout(self) -> None:
+    def test_epc_convert_records_each_remote_of_the_checkout_without_a_user_part(self) -> None:
         remote, upstream = self.remote(), self.remote(name="upstream")
         app = self.checkout(remote, self.outside / "app")
         git("remote", "add", "upstream", upstream, cwd=app)
-        git("remote", "add", "mirror", "https://example.invalid/app.git", cwd=app)
+        git("remote", "add", "mirror", "https://alice:s3cret@example.invalid/app.git", cwd=app)
         self.convert(cwd=app)
         self.assertEqual(
             self.config(app)["repos"],

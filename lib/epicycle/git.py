@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import config
+from . import layout
 from .layout import task_folder
 
 TYPE_CHECKING = False
@@ -21,6 +22,9 @@ OURS = "ours"
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
 # git's words for a lock another process holds, with the path of the lock or of the config.
 HELD = re.compile(r"(?:Unable to create '(.*\.lock)'|could not lock config file (.*)): File exists")
+
+# The git commands that answer with a remote's URL.
+URL_READS = (("remote", "get-url"), ("ls-remote", "--get-url"))
 
 
 class Failure(Exception):
@@ -65,6 +69,7 @@ def run_git(
     env: variables added to git's environment; errors: as for open.
     A run that fails otherwise after a lock may only refuse what the run before it half did,
     so its stderr starts with that run's.
+    The URLs of its stderr, and one git was asked for, come without their user part.
     An interrupt waits for git, which clears a half-made worktree before it ends."""
     command, met = ["git", *args], ""
     env = english(dict(config.project_env(), **(env or {})))
@@ -90,7 +95,9 @@ def run_git(
         time.sleep(wait)
     if err and not locked:
         err = met + err
-    return subprocess.CompletedProcess(command, run.returncode, out, err)
+    if tuple(args[:2]) in URL_READS:
+        out = layout.bare_url(out)
+    return subprocess.CompletedProcess(command, run.returncode, out, layout.bare_text(err))
 
 
 def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
@@ -98,7 +105,8 @@ def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
     env: variables added to git's environment."""
     run = run_git(args, cwd, env)
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        command = " ".join(map(layout.bare_url, args))
+        raise Failure(f"git {command}: {run.stderr.strip()}")
     return run.stdout.strip()
 
 
