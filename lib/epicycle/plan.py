@@ -954,7 +954,7 @@ def moved(
         if given or loose:
             session.edit_body(issue.repo, issue.number, merged)
         step = f"{pull.reference}: its Closes line"
-        epic_lines = tracking.epic_line(session, pull.repo, place)
+        epic_lines = tracking.epic_line(pull.repo, place)
         wrote = session.edit_body(
             pull.repo, pull.number, lambda text: pull_lines(text, issue.number, epic_lines)
         )
