@@ -35,6 +35,8 @@ and prompt:
 Use `epc setup` to set up this folder
 ```
 
+The agent takes the steps and tells you each one that is yours.
+
 The folder becomes a workspace, and each repo joins through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
 It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
