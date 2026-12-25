@@ -202,12 +202,13 @@ A ready PR takes no commits.
 To change one, run `epc pr draft <pr>` first, then the steps from 2 that the change needs.
 If merges brought conflicts since the last review, one resolution review covers them all.
 
-When the epic's last feature has merged, `epc epic refresh` says that the epic is closed.
+The epic's features have merged once each is done or dropped and no patch of it is open.
 The lead then runs the epic review, before any release: one round, and one fix review.
 Brief it with the ranges `epc review view <epic>` prints, one for each repo.
 Record it: `epc review record <epic> --commit <sha> [--commit <sha>...] --xl <output> --lg <output>`,
 with the end of each range.
 Its defects become patches or features.
+`epc epic refresh` closes the epic once its milestones hold no other open issue.
 
 ## User items
 

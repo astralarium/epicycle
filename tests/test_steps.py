@@ -376,6 +376,36 @@ class EpicStepTest(StepsCase):
         self.epic(("repo", 12))
         self.assertEqual(self.next(), [])
 
+    def merged_epic(self) -> None:
+        """An epic whose one feature merged, its milestone holding another open issue."""
+        self.host.issue("owner/repo", 12, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.epic("owner/repo", 33, ("owner/repo", 12))
+        self.host.issue("owner/repo", 20, "alice", milestone="01 Kit")
+        self.host.set_status("owner/repo", 12, "Done")
+        self.host.set_status("owner/repo", 33, "In progress")
+        self.epc("epic", "refresh", "owner/repo#33")
+
+    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_milestones_last_issue_closes(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.assertEqual(self.next(), [])
+        self.host.edit("owner/repo", 20, state="closed")
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.assertEqual(self.host.answers["/repos/owner/repo/issues/33"]["state"], "closed")
+        self.assertEqual(self.next(), [])
+
+    def test_epc_next_names_the_refresh_of_an_epic_due_to_close_whose_lists_are_current(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.host.edit("owner/repo", 20, state="closed")
+        self.host.refuse("/repos/owner/repo/issues/33", 422)
+        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
+        self.host.edit("owner/repo", 33, body=body.replace("- #20", "Nothing open."))
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
 
 class EpicElsewhereTest(StepsCase):
     def elsewhere(self) -> None:

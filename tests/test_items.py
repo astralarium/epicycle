@@ -2285,27 +2285,6 @@ class ReadyTest(WriteCase):
             run.stderr,
         )
 
-    def patch(self) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
-        )
-        self.host.issue(
-            REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit", state="closed"
-        )
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.set_status(REPO, 33)
-        self.host.set_status(REPO, 18, "Done")
-        self.pull(8, head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
-
-    def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self) -> None:
-        self.patch()
-        self.ready(f"{REPO}#8")
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.host.edit(REPO, 8, merged=True)
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")

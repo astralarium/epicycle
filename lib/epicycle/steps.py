@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import TextIO
 
-from . import body
 from . import config
 from . import epic
 from . import items
@@ -134,7 +133,8 @@ class Feature:
 
 
 class Epic:
-    """An open epic: its issue and its open PRs in merge order."""
+    """An open milestone's epic: its issue, its open PRs in merge order
+    and what its refresh lists."""
 
     def __init__(
         self,
@@ -143,12 +143,14 @@ class Epic:
         subs: list[provider.Details],
         found: dict[tuple[str, int], list[provider.Details]],
         patches: list[provider.Details],
+        others: list[provider.Details],
     ) -> None:
         self.session, self.issue = session, issue
-        self.pulls = epic.ordered(session, found, subs, patches)
+        self.subs, self.patches, self.others = subs, patches, others
+        self.lists = epic.Refresh(session, issue, subs, found, patches, others)
 
     def contains(self, pull: provider.Details) -> bool:
-        return any(held.key == pull.key for held in self.pulls)
+        return any(held.key == pull.key for held in self.lists.open_prs)
 
 
 class Move:
@@ -245,6 +247,28 @@ class Reading:
                     held is not None and held.lower() == tracking.app_bot(session).lower()
                 )
 
+    def milestones(self, session: provider.Session, repo: str) -> list[provider.Milestone]:
+        """The milestones of repo, closed ones included; none for a repo the host cannot find."""
+        found = self.cache.get(("milestones", repo.lower()))
+        if found is None:
+            with unread(session.host, self.command):
+                try:
+                    found = session.milestones(repo)
+                except provider.HostError as error:
+                    if error.status not in epic.GONE:
+                        raise
+                    found = []
+            self.cache[("milestones", repo.lower())] = found
+        return found
+
+    def milestone_issues(
+        self, session: provider.Session, repo: str, milestone: provider.Milestone
+    ) -> list[provider.Details]:
+        """The open issues of repo in milestone, from the one list of its open issues."""
+        with unread(session.host, self.command):
+            opened = self.issues(session, repo).opened(repo)
+        return [issue for issue in opened if issue.milestone == milestone.title]
+
     def epics(self) -> list[Epic]:
         """Each epic of an open milestone of the workspace's repos, as epc sync reads them."""
         found = []
@@ -253,15 +277,9 @@ class Reading:
             if not repos:
                 continue
             session, named = self.session(host), []
-            with unread(host):
-                for repo in repos:
-                    try:
-                        milestones = session.milestones(repo, "open")
-                    except provider.HostError as error:
-                        if error.status not in epic.GONE:
-                            raise
-                        continue
-                    for milestone in milestones:
+            for repo in repos:
+                for milestone in self.milestones(session, repo):
+                    if not milestone.closed:
                         named += [
                             ref
                             for ref in epic.epics_named(milestone.description)
@@ -278,8 +296,8 @@ class Reading:
     ) -> Epic | None:
         """The epic's issue, sub-issues and open PRs; None for a PR,
         an issue of an author outside the core trust level or one the host lacks.
-        Reads two lists in place of one for each sub-issue:
-        the sub-issues and each repo's open PRs."""
+        Reads lists, none for an item:
+        the sub-issues, and each repo's milestones, open PRs and open issues."""
         try:
             with unread(session.host):
                 issue = epic.epic_issue(session, repo, number)
@@ -303,31 +321,33 @@ class Reading:
             for name in named
             for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)
         ]
-        return Epic(session, issue, subs, found, patches)
-
-
-def listed_pulls(text: str) -> list[str]:
-    """The entries of the Open PRs list in the lists of an epic's body."""
-    out, inside = [], False
-    for line in (body.marked(text, epic.MARKER) or "").replace("\r\n", "\n").split("\n"):
-        if body.HEADING.match(line):
-            inside = line.lstrip("#").strip() == "Open PRs"
-        elif inside and line.startswith("- "):
-            out.append(line[2:].strip())
-    return out
+        others = epic.other_issues(
+            issue,
+            subs,
+            named,
+            lambda name: self.milestones(session, name),
+            lambda name, milestone: self.milestone_issues(session, name, milestone),
+        )
+        return Epic(session, issue, subs, found, patches, others)
 
 
 def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
-    return [
-        Step(
-            REFRESH,
-            held.issue.reference,
-            "its Open PRs list differs from its open PRs",
-            ["epic", "refresh", items.fix_item(held.issue, ws.root)],
-        )
-        for held in epics
-        if listed_pulls(held.issue.body) != epic.open_pr_lines(held.session, held.issue, held.pulls)
-    ]
+    """A step for each epic whose refresh would change its text, close it or reopen it."""
+    out = []
+    for held in epics:
+        args = ["epic", "refresh", items.fix_item(held.issue, ws.root)]
+        try:
+            if held.lists.differs():
+                why = "its lists differ from the host's issues and PRs"
+            elif epic.state_due(held.issue, held.subs, held.patches, held.others):
+                why = "its features and milestones call for another state"
+            else:
+                continue
+        except items.Failure as error:
+            out.append(Step(REFRESH, held.issue.reference, str(error), [], True))
+            continue
+        out.append(Step(REFRESH, held.issue.reference, why, args))
+    return out
 
 
 def epic_of(epics: list[Epic], pull: provider.Details) -> Epic | None:
@@ -395,7 +415,7 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
         return True
     drafts = [
         pull
-        for pull in held.pulls
+        for pull in held.lists.open_prs
         if pull.state == "draft"
         and pull.repo.lower() == feature.own.lower()
         and (pull.key == feature.opened_pull.key or not items.awaited(pull.body))
