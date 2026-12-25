@@ -21,7 +21,16 @@ PRIMARY = "main"
 TASKS = ".tasks"
 # A repo name: letters, digits, `.`, `_` and `-`, not opening with `.` or `-`.
 REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
-TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})#(?P<number>[0-9]+\.[0-9]+)")
+OWNER_REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+# A task's name in the text of its own repo.
+NUMBERS = r"[0-9]+\.[0-9]+"
+NAME = rf"#{NUMBERS}"
+# A task as commands print it.
+TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})(?P<name>{NAME})")
+# A task as a user types it: the repo's folder, its owner/repo on the host or neither.
+TYPED_TASK = re.compile(
+    rf"(?:(?:(?P<own>{OWNER_REPO})|(?P<repo>{REPO_PATTERN}))?#)?(?P<digits>{NUMBERS})"
+)
 TASK_FORM = "<repo>#<n>.<k>"
 VERSIONS = ".epicycle"
 # The lock reason of a peer.
@@ -39,21 +48,46 @@ class LayoutError(Exception):
     """A layout refusal; the message says why."""
 
 
+class Task(str):
+    """A task's name as commands print it, <repo>#<n>.<k>.
+
+    repo    the repo's folder
+    number  the feature issue's number, n
+    k       the task's number in its issue
+    patch   whether it is a patch's task
+    name    #<n>.<k>, the name in the text of the task's own repo
+    """
+
+    repo: str
+    number: int
+    k: int
+    patch: bool
+    name: str
+
+    def __new__(cls, repo: str, name: str = "") -> Task:
+        text = repo + name
+        match = TASK.fullmatch(text)
+        assert match is not None, text
+        self = super().__new__(cls, text)
+        self.repo, self.name = match["repo"], match["name"]
+        self.number, self.k = map(int, self.name[1:].split("."))
+        self.patch = self.number == 0
+        return self
+
+
+def task(text: str) -> Task | None:
+    """None for text that is no <repo>#<n>.<k>."""
+    return Task(text) if TASK.fullmatch(text) else None
+
+
 def task_folder(task: str) -> str:
     return task.replace("#", "-")
 
 
-def task_issue(task: str) -> int:
-    match = TASK.fullmatch(task)
-    assert match is not None
-    return int(match["number"].partition(".")[0])
-
-
-def folder_task(folder: str) -> str | None:
+def folder_task(folder: str) -> Task | None:
     """None for a name outside the form."""
     repo, dash, number = folder.rpartition("-")
-    task = f"{repo}#{number}"
-    return task if dash and TASK.fullmatch(task) else None
+    return task(f"{repo}#{number}") if dash else None
 
 
 class Workspace:

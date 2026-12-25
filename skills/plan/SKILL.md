@@ -87,6 +87,7 @@ Where it builds on two unmerged stacks, base one stack on the other.
 A task section holds the template's fields:
 
 - **Waits for** lists each task whose work this one uses or would redo, in any feature.
+  A task of another repo reads `<owner>/<repo>#<n>.<k>`.
   A shared file is no reason for this line.
   A task that waits for none has no such line.
   A wait for a merge, or for a PR without an issue, is `epc task block`, once the task is posted.
@@ -112,6 +113,8 @@ A task section holds the template's fields:
    Post each question with `gh issue create`.
 2. Post the features in merge order with `epc plan add`,
    which collapses each issue's Decisions and task sections.
+   Outside a checkout of the feature's repo, in a workspace of several repos,
+   open its tasks with `## <owner>/<repo>#N.<k> <title>`.
 3. `epc plan move` re-places a feature and `epc plan cancel` ends one.
    Edit the epic's prose that names the feature yourself, with `epc issue edit`.
 

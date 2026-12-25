@@ -119,7 +119,7 @@ STALE_BRANCH = (
 ISSUES = "open adoption issues {refs}"
 UNTITLED = (
     '{name}\'s adoption issue {url} holds no task line titled "{title}"; retitle the line of '
-    "{name}#{number}.1 to it, then run {again}"
+    "#{number}.1 to it, then run {again}"
 )
 # {refs} names each open adoption issue.
 SEVERAL = (
@@ -532,23 +532,27 @@ def web_url(details: provider.Details) -> str:
 
 
 def adoption_task(text: str) -> tuple[str | None, str]:
-    """(task id, status) of the adoption task's line of an adoption issue's body,
+    """(task name, status) of the adoption task's line of an adoption issue's body,
     a struck line included; (None, "") without one."""
-    for task, (_, line) in tracking.task_lines(body.lines_of(text)[0]).items():
+    for name, (_, line) in tracking.named_lines(body.lines_of(text)[0]).items():
         if line.title == TASK_TITLE:
-            return task, line.status
+            return name, line.status
     return None, ""
 
 
 @dataclass
 class Adoption:
     issue: provider.Details
-    task: str | None  # its adoption task's id; None without its line
+    task: str | None  # its adoption task's name, #<n>.<k>; None without its line
     status: str
 
     @classmethod
     def of(cls, issue: provider.Details) -> Adoption:
         return cls(issue, *adoption_task(issue.body))
+
+    def task_of(self, repo: str) -> str | None:
+        """The adoption task as `epc` takes it, repo the workspace's name of the issue's repo."""
+        return None if self.task is None else layout.Task(repo, self.task)
 
     @property
     def url(self) -> str:
@@ -890,7 +894,7 @@ def workspace_repo(state: State, name: str, url: str | None, host: Host) -> Repo
         if repo.offered and repo.stage is None and remote_branch(repo):
             read_pull(repo, host)
         return repo
-    repo.task = adoption.task
+    repo.task = adoption.task_of(repo.name)
     read_pull(repo, host)
     if adoption.ended and repo.stage != MERGED:
         repo.stage = ENDING
@@ -1798,7 +1802,8 @@ def adoption_body(text: str, number: int, name: str) -> str:
     holding the Planned line of its adoption task <name>#<number>.1 where it lacks one."""
     if adoption_task(text)[0] is not None:
         return text
-    return tracking.put(text, f"{name}#{number}.1", fields.PLANNED_STATUS, title=TASK_TITLE)
+    task = layout.Task(name, f"#{number}.1")
+    return tracking.put(text, task, fields.PLANNED_STATUS, title=TASK_TITLE)
 
 
 def open_adoption(repos: list[Repo], session: provider.Session) -> None:
@@ -1818,7 +1823,7 @@ def open_adoption(repos: list[Repo], session: provider.Session) -> None:
                 issue.repo, issue.number, lambda text: adoption_body(text, issue.number, repo.name)
             )
         repo.adoption = Adoption.of(session.details(issue.repo, issue.number))
-        repo.task = repo.adoption.task
+        repo.task = repo.adoption.task_of(repo.name)
         if repo.task is None:
             raise Failure(
                 UNTITLED.format(
@@ -2112,28 +2117,28 @@ def settled(state: State, repos: list[Repo]) -> bool:
     )
 
 
-def ended_body(text: str, name: str) -> str:
-    """text, an adoption issue's body, with the task lines of the repo name marked as ENDED.
+def ended_body(text: str) -> str:
+    """text, an adoption issue's body, with its task lines marked as ENDED.
     The line of a cancelled task stays as it is."""
     lines, newline = body.lines_of(text)
-    for task, (index, line) in tracking.task_lines(lines).items():
-        if tracking.of_repo(task, name) and line.rank != fields.CANCELLED:
-            lines[index] = fields.TaskLine(task, line.title, ENDED).text()
+    for name, (index, line) in tracking.named_lines(lines).items():
+        if line.rank != fields.CANCELLED:
+            lines[index] = fields.TaskLine(name, line.title, ENDED).text()
     return newline.join(lines)
 
 
-def ended_fixes(text: str, name: str, adopted: str | None) -> list[str]:
-    """The fix tasks of name in text, an adoption issue's body, that ended_body ends:
-    each task whose id names name besides adopted, the adoption's task, a cancelled task's aside."""
+def ended_fixes(text: str, adopted: str | None) -> list[str]:
+    """The names of the fix tasks of text, an adoption issue's body, that ended_body ends:
+    each besides adopted, the adoption's task, a cancelled task's aside."""
     return [
         task
-        for task, (_, line) in tracking.task_lines(body.lines_of(text)[0]).items()
-        if tracking.of_repo(task, name) and task != adopted and line.rank != fields.CANCELLED
+        for task, (_, line) in tracking.named_lines(body.lines_of(text)[0]).items()
+        if task != adopted and line.rank != fields.CANCELLED
     ]
 
 
 def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list[str]:
-    """Ends name's adoption: its open PR closes, the line of each task whose id names it is struck,
+    """Ends name's adoption: its open PR closes, the task lines of its issue are struck,
     worktree.end removes its task and feature worktrees, their peers and its local branches,
     then its adoption issue closes as not planned.
     Returns the output lines: the ending, the issue's close,
@@ -2161,8 +2166,8 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     fixes = []
 
     def ended(text: str) -> str:
-        fixes[:] = ended_fixes(text, name, adoption.task)
-        return ended_body(text, name)
+        fixes[:] = [layout.Task(name, task) for task in ended_fixes(text, adoption.task)]
+        return ended_body(text)
 
     with writing(f"the striking of {name}'s task line on {web_url(issue)}"):
         wrote = session.edit_body(issue.repo, issue.number, ended)

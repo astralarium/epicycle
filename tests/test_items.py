@@ -34,6 +34,7 @@ from test_tracking import git  # noqa: E402
 from epicycle import body  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 
@@ -937,7 +938,7 @@ class NeedsTest(WriteCase):
             18,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n## repo#18.1 First\n\nText.",
+            body="## Tasks\n\n- [ ] `#18.1` First: Planned\n\n## `#18.1` First\n\nText.",
         )
         self.host.pull(
             REPO,
@@ -950,9 +951,9 @@ class NeedsTest(WriteCase):
         self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2")
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/18"),
-            "## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n"
+            "## Tasks\n\n- [ ] `#18.1` First: Planned\n\n"
             "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>\n\n"
-            "## repo#18.1 First\n\nText.",
+            "## `#18.1` First\n\nText.",
         )
         self.assertEqual(
             self.body(), f"- Closes #18\n\n{NEEDS}- [x] **release.** Which version ships?\n"
@@ -1196,7 +1197,7 @@ class BodyCheckTest(WriteCase):
             18,
             "alice",
             title="`feat/x`: a feature",
-            body=f"{lines}## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned",
+            body=f"{lines}## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned",
         )
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Closes #18\n\n{needs}")
 
@@ -1238,7 +1239,7 @@ class BodyCheckTest(WriteCase):
         self.other_writes(
             self.FEATURE,
             lambda held: held.replace(
-                "- [ ] repo#18.1 First: Planned", "- [x] repo#18.1 First: 0123456789ab"
+                "- [ ] `#18.1` First: Planned", "- [x] `#18.1` First: 0123456789ab"
             ),
         )
         run = self.epc(
@@ -1247,7 +1248,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(
             self.body(self.FEATURE),
-            "## Tasks\n\n- [x] repo#18.1 First: 0123456789ab\n- [ ] repo#18.2 Second: Planned\n\n"
+            "## Tasks\n\n- [x] `#18.1` First: 0123456789ab\n- [ ] `#18.2` Second: Planned\n\n"
             "<details><summary><b>Decisions</b></summary>\n\n- **release.** Ship 0.2\n\n</details>",
         )
 
@@ -1488,31 +1489,33 @@ class DecideTest(WriteCase):
             REPO,
             7,
             "alice",
-            body="- Epic: #33\n\n## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
-            "## repo#7.1 First\n\nText.\n",
+            body="- Epic: #33\n\n## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
+            "## `#7.1` First\n\nText.\n",
         )
         run = self.decide(
             "7", "Budgets", "Each task grows the header by its allotment.\n", "-R", REPO
         )
         self.assertEqual(
             self.body(ISSUE),
-            "- Epic: #33\n\n## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
+            "- Epic: #33\n\n## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
             "## Decisions\n\n- **Budgets.** Each task grows the header by its allotment."
-            "\n\n## repo#7.1 First\n\nText.\n",
+            "\n\n## `#7.1` First\n\nText.\n",
         )
         self.assertEqual(run.stdout, "owner/repo#7 decided: Budgets\n")
         self.decide("7", "Names", "Natural keys.", "-R", REPO)
         self.assertIn(
             "## Decisions\n\n- **Budgets.** Each task grows the header by its allotment.\n"
-            "- **Names.** Natural keys.\n\n## repo#7.1 First",
+            "- **Names.** Natural keys.\n\n## `#7.1` First",
             self.body(ISSUE),
         )
 
     def test_epc_issue_decide_on_a_feature_issue_opens_decisions_collapsed_and_adds_inside(
         self,
     ) -> None:
-        tasks = "## Tasks\n\n- [ ] repo#7.1 First: Planned\n\n"
-        section = "<details><summary><b>repo#7.1 First</b></summary>\n\nText.\n\n</details>\n"
+        tasks = "## Tasks\n\n- [ ] `#7.1` First: Planned\n\n"
+        section = (
+            "<details><summary><b><code>#7.1</code> First</b></summary>\n\nText.\n\n</details>\n"
+        )
         self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body=tasks + section)
         self.decide("7", "Budgets", "One.", "-R", REPO)
         self.decide("7", "Names", "Two.", "-R", REPO)
@@ -2744,7 +2747,7 @@ class ReadyRecordsTest(ReviewCase):
             12,
             "alice",
             title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] repo#12.2 Second: Planned\n- [ ] repo#12.3 Third: Planned\n",
+            body="## Tasks\n\n- [ ] `#12.2` Second: Planned\n- [ ] `#12.3` Third: Planned\n",
         )
         self.host.pull(
             REPO,
@@ -2849,6 +2852,27 @@ class ReadyRecordsTest(ReviewCase):
             self.assertIn(part, refused)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
+        self.managed()
+        closes = "- Closes #12\n- Closes #14\n\n## Delivers\n\n"
+        self.titled(
+            "feat: a thing, fixes #3",
+            f"{closes}- It fixes #2.1.\n- It resolves owner/repo#2.\n- Closes #3\n",
+        )
+        self.round()
+        self.checked()
+        refused = self.ready_refused()
+        for part in (
+            '"fixes #3"',
+            "`gh pr edit 13 -R owner/repo --title <title>`",
+            '"fixes #2.1", "resolves owner/repo#2", "Closes #3"',
+            "`epc pr body 13 --file <sections>`",
+            "`gh pr edit 13 -R owner/repo --body-file <file>`",
+        ):
+            self.assertIn(part, refused)
+        self.titled("feat: a thing", f"{closes}- It follows #2.1.\n")
+        self.ready()
+
     def breaking(self, task: str) -> str:
         """Commits a breaking change of task on the feature; returns its short hash."""
         message = f"feat!: change of {task}\n\nBREAKING CHANGE: gone.\n\nTask: {task}"
@@ -2859,21 +2883,34 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.managed()
         self.titled("feat: child")
-        parent = self.breaking("repo#7.1")
-        own = self.breaking("repo#12.2")
+        parent = self.breaking("#7.1")
+        own = self.breaking("#12.2")
         self.round()
         self.checked()
         refused = self.ready_refused()
-        for part in (f"{own} `feat!: change of repo#12.2`", "--title 'feat!: child'`"):
+        for part in (f"{own} `feat!: change of #12.2`", "--title 'feat!: child'`"):
             self.assertIn(part, refused)
         self.assertNotIn(parent, refused)
+
+    def test_epc_pr_ready_asks_the_mark_for_a_breaking_patch_commit_a_task_line_of_the_feature_names(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat: child")
+        patch = self.breaking("#0.1")
+        issue = self.host.issues[REPO][12]["body"]
+        line = f"- [x] `#12.9` Adopted: {patch}"
+        self.host.edit(REPO, 12, body=issue.replace("## Tasks\n\n", f"## Tasks\n\n{line}\n"))
+        self.round()
+        self.checked()
+        self.assertIn(f"{patch} `feat!: change of #0.1`", self.ready_refused())
 
     def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
         self,
     ) -> None:
         self.managed()
         self.titled("feat(a b)!: child")
-        own = self.breaking("repo#12.2")
+        own = self.breaking("#12.2")
         self.round()
         self.checked()
         refused = self.ready_refused()
@@ -2885,7 +2922,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.managed()
         self.titled("feat: child")
-        self.breaking("repo#7.1")
+        self.breaking("#7.1")
         self.round()
         self.checked()
         self.ready()
@@ -3079,7 +3116,7 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            "round 1 of the feature review holds defects F1 unruled",
+            "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
             "`epc review record 13 --commit <sha> --lg <file>`",
             "`epc review record 13 --round 1 --file <rulings>`",
         ):
@@ -3090,13 +3127,13 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round(("lg", FINDINGS))
         self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n")
+            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
         )
         self.checked()
         refused = self.ready_refused()
         with self.subTest("the round and the commands that settle it"):
             for part in (
-                "round 1 of the feature review holds defects F1 ruled fixed",
+                "round 1 of the feature review holds unpassed defects (finding 1 ruled fixed)",
                 "`epc review record 13 --commit <sha> --lg <file>`",
                 "`epc review record 13 --round 1 --file <rulings>`",
             ):
@@ -3106,14 +3143,14 @@ class ReadyRecordsTest(ReviewCase):
                 len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1
             )
         with self.subTest("the confirmed ruling"):
-            self.assertIn("F<n> confirmed:", refused)
+            self.assertIn("<n>. confirmed:", refused)
 
     def test_epc_pr_ready_passes_a_round_on_the_same_head_confirming_each_defect_ruled_fixed(
         self,
     ) -> None:
         self.round(("lg", FINDINGS))
         self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n")
+            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
         )
         self.round(("lg", "Defects: 0, suggestions: 0\n"))
         self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
@@ -3149,7 +3186,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 refuted: moot\n"),
+            self.file("rulings", "1. refuted: moot\n"),
         )
         self.checked()
         self.ready()
@@ -3165,7 +3202,7 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         for part in (
             f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled",
+            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 unruled",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 13 --commit <sha> --md <file>`",
         ):
@@ -3254,12 +3291,20 @@ class ReadyRecordsTest(ReviewCase):
             self.ready_refused(),
         )
 
+    def test_epc_pr_ready_reads_a_trailer_naming_the_repos_folder_as_no_task_commit(
+        self,
+    ) -> None:
+        self.round()
+        head = self.commit(self.feature, "feat: more\n\nTask: repo#12.2", name="more.txt")
+        self.checked()
+        self.assertIn(f"{head[:12]} (neither a task commit nor a merge of ", self.ready_refused())
+
     def test_epc_pr_ready_marks_the_pr_ready_where_defects_are_refuted_or_answered_and_every_item_is_checked(
         self,
     ) -> None:
         self.round(
             ("lg", FINDINGS),
-            ("md", "F1 defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n"),
+            ("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n"),
         )
         self.epc(
             "review",
@@ -3268,7 +3313,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 refuted: out of scope\nF3 answered: kept\n"),
+            self.file("rulings", "1. refuted: out of scope\n3. answered: kept\n"),
         )
         self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}- [x] **name.** Choose the name\n")
         self.checked()
@@ -3286,7 +3331,7 @@ class ReadyRecordsTest(ReviewCase):
             "--round",
             "1",
             "--file",
-            self.file("rulings", "F1 documented: the README states it\n"),
+            self.file("rulings", "1. documented: the README states it\n"),
         )
         self.checked()
         self.ready()
@@ -3779,7 +3824,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_patchs_task_commit_past_the_feature_review_is_named_as_one(self) -> None:
         self.assertEqual(
-            review.finished_task(mock.Mock(), mock.Mock(), "repo#0.1", Path(), "", ""),
+            review.finished_task(mock.Mock(), mock.Mock(), layout.Task("repo#0.1"), Path(), "", ""),
             "repo#0.1, a patch's task commit past the feature review",
         )
 

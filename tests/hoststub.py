@@ -1405,7 +1405,7 @@ sys.exit(answer["status"])
             number,
             author,
             title=f"`{branch}`: a feature",
-            body=f"{owned}## Tasks\n\n- [ ] repo#{number}.1 First: Planned\n- [ ] repo#{number}.2 Second: Planned",
+            body=f"{owned}## Tasks\n\n- [ ] `#{number}.1` First: Planned\n- [ ] `#{number}.2` Second: Planned",
         )
         if pull is not None:
             self.pull(

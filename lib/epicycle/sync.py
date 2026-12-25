@@ -749,7 +749,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
             ]
             view = ["epc", "task", "view", task]
             # A patch's task id repeats across branches.
-            if layout.task_issue(task) == 0:
+            if task.patch:
                 view.append(feature)
             print(f"{task} in progress: {', '.join(state)}; run `{shlex.join(view)}`")
     return failed

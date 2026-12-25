@@ -100,7 +100,7 @@ class InstallScaffoldTest(unittest.TestCase):
         self.epc("task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)
         feature = self.ws / "feat/x" / "plain"
         self.assertEqual(
-            git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1"
+            git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: #1.1"
         )
         self.assertEqual(
             git("show", "--name-only", "--format=", "HEAD", cwd=feature).split(),

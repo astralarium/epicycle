@@ -55,7 +55,6 @@ from .git import same_files
 from .git import stale_base
 from .git import steps_clean
 from .git import task_branch
-from .layout import TASK
 from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
@@ -228,6 +227,11 @@ class Plan:
         self.held, self.source = False, source
 
 
+def current_repo(ws: layout.Workspace, cwd: str | Path) -> str | None:
+    """The repo of the checkout holding cwd, else the one repo of ws."""
+    return layout.place(ws, cwd).repo or (next(iter(ws.repos)) if len(ws.repos) == 1 else None)
+
+
 def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) -> list[str]:
     """The repos named; none named gives the repo holding cwd, else the one repo of ws."""
     repos = [name.strip() for value in repos for name in value.split(",")]
@@ -236,16 +240,13 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             f"--repo takes repo names separated by commas; it holds an empty one: {','.join(repos)}"
         )
     if not repos:
-        held = layout.place(ws, cwd).repo
-        if held:
-            repos = [held]
-        elif len(ws.repos) == 1:
-            repos = list(ws.repos)
-        else:
+        held = current_repo(ws, cwd)
+        if held is None:
             raise Failure(
                 f"takes --repo <name> outside a checkout of a workspace of several repos: "
                 f"{', '.join(ws.repos) or 'none listed'}"
             )
+        repos = [held]
     out = []
     for repo in dict.fromkeys(repos):
         if repo not in ws.repos:
@@ -1302,7 +1303,8 @@ def task_fixes(task: str, feature: str) -> str:
         return (
             f"run `epc worktree merge --continue {shlex.quote(feature)}`, or `{abort_fix(feature)}`"
         )
-    patch = layout.task_issue(task) == 0
+    found = layout.task(task)
+    patch = found is not None and found.patch
     named = f"{task} {shlex.quote(feature)}" if patch else task
     return (
         f"run `{tracking.finish_command(task, feature if patch else None, tracking.MESSAGE)}`, or "
@@ -1582,15 +1584,29 @@ def remove_empty(folder: Path, root: Path) -> None:
             return
 
 
+def branch_held(ws: layout.Workspace, name: str) -> bool:
+    primaries = (layout.path(ws, repo) for repo in ws.repos)
+    return any(
+        (primary / ".git").is_dir() and has_ref(primary, f"refs/heads/{name}")
+        for primary in primaries
+    )
+
+
+def removes_task(ws: layout.Workspace, name: str) -> bool:
+    """Whether `epc worktree remove` reads name as a task: a typed task holding `#`
+    that no repo has as a branch. <n>.<k> alone names a branch."""
+    return "#" in name and bool(layout.TYPED_TASK.fullmatch(name)) and not branch_held(ws, name)
+
+
 def remove(names: list[str], cwd: str | Path | None = None) -> int:
     """Every refusal, of every branch, comes before any worktree is removed;
     a failing teardown keeps its worktree and exits 1.
     A task not yet finished has its line set back to Planned (replan)."""
     ws = load(cwd)
-    task = names[0] if TASK.fullmatch(names[0]) else None
-    patch = task is not None and layout.task_issue(task) == 0
+    task = task_named(ws, names[0], cwd) if removes_task(ws, names[0]) else None
+    patch = task is not None and task.patch
     if (
-        any(TASK.fullmatch(name) for name in names[1:])
+        any(removes_task(ws, name) for name in names[1:])
         or task is not None
         and len(names) > (2 if patch else 1)
     ):
@@ -1599,8 +1615,14 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
             "`epc worktree remove <task>`, a patch's <repo>#0.1 followed by its branch"
         )
     if task is None:
+        for name in names:
+            if layout.TYPED_TASK.fullmatch(name) and not branch_held(ws, name):
+                raise Failure(
+                    f"{name} names no branch; to remove the task's folder, run "
+                    f"`epc worktree remove {task_named(ws, name, cwd)}`"
+                )
         return remove_folders(ws, names, closed=True)
-    repo = task_repo_named(ws, task)
+    repo = task.repo
     if len(names) > 1:
         return remove_folders(ws, names[1:], task)
     if patch:
@@ -1629,24 +1651,24 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
     return 0
 
 
-def replan(ws: layout.Workspace, repo: str, feature: str, task: str) -> None:
+def replan(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> None:
     """A Blocked line stays, and so does the line of a feature another bot owns.
     A failure warns; tracking.Owned warns with its own message."""
     if tracking.served(ws, repo)[0] is None:
         return
-    reference, owner = f"{repo}#{layout.task_issue(task)}", []
+    reference, owner = f"{repo}#{task.number}", []
 
     def planned(text: str) -> str:
         lines, newline = body.lines_of(text)
-        held = tracking.task_lines(lines).get(task)
+        held = tracking.task_lines(lines, repo).get(task)
         owner[:] = [tracking.other_owner(session, text)]
         if held is None or held[1].rank != fields.STARTED or held[1].blocked or owner[0]:
             return text
-        lines[held[0]] = fields.TaskLine(task, held[1].title, fields.PLANNED_STATUS).text()
+        lines[held[0]] = fields.TaskLine(task.name, held[1].title, fields.PLANNED_STATUS).text()
         return newline.join(lines)
 
     try:
-        session, issue, _ = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+        session, issue, _ = tracking.feature_issue(ws, repo, task.number, command=None)
         reference = issue.reference
         if session.edit_body(issue.repo, issue.number, planned):
             print(f"{reference} task {task}: {fields.PLANNED_STATUS}", flush=True)
@@ -1782,17 +1804,37 @@ def remove_folders(
     return 0
 
 
-def task_repo_named(ws: layout.Workspace, task: str) -> str:
-    match = TASK.fullmatch(task)
+# A task named by an owner/repo that is no repo's origin, and the fix.
+NO_ORIGIN = "the workspace holds no repo whose origin is {own}"
+ADD_REPO = "run `epc repo add <url>`"
+
+
+def origin_repo(ws: layout.Workspace, own: str) -> str | None:
+    """The workspace's repo whose origin is own, an owner/repo on the host."""
+    return next(
+        (name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()), None
+    )
+
+
+def task_named(ws: layout.Workspace, text: str, cwd: str | Path | None) -> layout.Task:
+    """The task a user typed as text: <repo>#<n>.<k>, <owner>/<repo>#<n>.<k>, #<n>.<k> or <n>.<k>.
+    A name without a repo takes the repo of the checkout holding cwd, else the one repo of ws."""
+    match = layout.TYPED_TASK.fullmatch(text)
     if match is None:
-        raise Failure(
-            f"the task {task} is outside the form {TASK_FORM}; write it like {next(iter(ws.repos), 'lib')}#1.1"
-        )
-    if match["repo"] not in ws.repos:
-        raise Failure(
-            f"the task {task} names no repo of the workspace; it holds {', '.join(ws.repos) or 'none'}"
-        )
-    return chosen_repos(ws, [match["repo"]], ws.root)[0]
+        raise Failure(f"{text} names no task; write {TASK_FORM}")
+    own, repo, digits = match["own"], match["repo"], match["digits"]
+    if own is not None:
+        repo = origin_repo(ws, own)
+        if repo is None:
+            raise Failure(f"{NO_ORIGIN.format(own=own)}; {ADD_REPO}")
+    elif repo is None:
+        repo = current_repo(ws, cwd or Path.cwd())
+        if repo is None:
+            raise Failure(
+                f"{text} names no repo, and the current directory is in none; write <repo>#{digits}, "
+                f"<repo> one of {', '.join(ws.repos) or 'none'}"
+            )
+    return layout.Task(f"{chosen_repos(ws, [repo], ws.root)[0]}#{digits}")
 
 
 def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
@@ -1800,7 +1842,7 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     the repo the id task names,
     or for the merge task the folder's one checkout other than a peer."""
     if task != MERGE_TASK:
-        repo = task_repo_named(ws, task)
+        repo = chosen_repos(ws, [layout.Task(task).repo], ws.root)[0]
         if not (layout.path(ws, repo, feature, task) / ".git").exists():
             raise Failure(
                 f"{layout.path(ws, repo, feature, task).parent} holds no task worktree of {repo}"
@@ -2423,9 +2465,11 @@ def unpushed(primary: Path, feature: str) -> bool:
     )
 
 
-def task_commit(ws: layout.Workspace, repo: str, feature: str, task: str, rerun: str) -> str | None:
+def task_commit(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
+) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
-    past the branch it merges into and its base (holding_refs), holding the trailer Task: <task>,
+    past the branch it merges into and its base (holding_refs), holding task's Task: trailer,
     a squash-merged PR's commits left out; unread merged PRs refuse, naming rerun.
     Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
     (same_change): this workspace's task commit whose local move failed.
@@ -2475,12 +2519,12 @@ def same_change(primary: Path, feature: str, branch: str, commit: str) -> bool:
 
 def squash_task(
     ws: layout.Workspace,
-    task: str,
+    task: layout.Task,
     message: str,
     feature: str,
     opening: tracking.Opening | None = None,
 ) -> int:
-    """Commits task on its feature branch as one commit with the trailer Task: <task>.
+    """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
     Refuses a feature another bot owns (check_owner).
     Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
@@ -2500,7 +2544,7 @@ def squash_task(
         tracking.SECTIONS if opening else None,
         opening.given if opening else None,
     )
-    paragraphs = [message, f"Task: {task}"]
+    paragraphs = [message, f"Task: {task.name}"]
     errors = (
         commit_message.check("\n\n".join(paragraphs))
         if (checkout / layout.CONFIG).is_file()
@@ -2572,6 +2616,8 @@ def finish_steps(
     takes one rebuild onto its new head.
     A failure leaves the task worktree as it is, for the caller to restore:
     report holds dirty once the worktree changed, and the commit once built."""
+    # A check turn runs these steps in another process, which gets task as plain JSON text.
+    task = layout.Task(task)
     primary = layout.path(ws, repo)
     checkout, feature_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
     branch = task_branch(feature, task)
@@ -2623,7 +2669,7 @@ def settle(
     ws: layout.Workspace,
     repo: str,
     feature: str,
-    task: str,
+    task: layout.Task,
     head: str,
     commit: str,
     remote: bool,
@@ -2684,7 +2730,7 @@ def check_private(
 def finish_squashed(
     ws: layout.Workspace,
     repo: str,
-    task: str,
+    task: layout.Task,
     feature: str,
     commit: str,
     opening: tracking.Opening | None = None,
@@ -2724,7 +2770,7 @@ def after_squash(
     ws: layout.Workspace,
     repo: str,
     feature: str,
-    task: str,
+    task: layout.Task,
     commit: str,
     title: str,
     opening: tracking.Opening | None,

@@ -97,8 +97,11 @@ also keeps its own commit, PR and merge conventions and its own hooks:
 read `<ws>/.notes/unmanaged/<repo>.md`.
 
 - A feature is a branch `<type>/<slug>` with an issue `<n>` and a PR.
-- A task, `<repo>#<n>.<k>`, reaches its feature as one commit.
-- A patch is a feature of one task, `<repo>#0.1`, without an issue.
+- A task reaches its feature as one commit.
+  In issues, PRs, comments and commit messages write it `#<n>.<k>`,
+  from another repo `<owner>/<repo>#<n>.<k>`;
+  `<repo>#<n>.<k>`, `<repo>` the repo's folder in this workspace, is for `epc` commands.
+- A patch is a feature of one task, `#0.1`, without an issue.
 
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.

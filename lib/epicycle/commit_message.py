@@ -6,9 +6,6 @@ import re
 import sys
 from pathlib import Path
 
-from .layout import TASK
-from .layout import TASK_FORM
-
 TYPES = (
     "feat",
     "fix",
@@ -37,7 +34,6 @@ LOOSE_HEADER = re.compile(
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
-TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
 NEEDS_FOOTER = (
     "`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
     "its text on that line or the next"
@@ -117,22 +113,7 @@ def check(message: str) -> list[str]:
     if len(lines) > 1 and lines[1].strip():
         errors.append("second line must be blank")
     errors += breaking_change(lines)[1]
-    errors += task_trailers(lines)
     return errors
-
-
-def task_trailers(lines: list[str]) -> list[str]:
-    blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
-    values = [
-        match[1].strip()
-        for match in map(TASK_TRAILER.fullmatch, lines[blank + 1 :] if blank else [])
-        if match
-    ]
-    return [
-        f"the `Task:` trailer `{value}` names no task; write `Task: {TASK_FORM}`"
-        for value in values
-        if not TASK.fullmatch(value)
-    ]
 
 
 def main(argv: list[str]) -> int:

@@ -109,13 +109,16 @@ recording its head.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
 from this command, a finish or epc worktree merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
+A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
 A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
 TASK_ADD = """Add a Planned task after the --after task, else last.
-A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
+A `- **Waits for**:` line of the section names each task it waits for as `#<n>.<k>`,
+or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
 TASK_EDIT = """Rewrite the task's title and section.
-A `- **Waits for**:` line of the section names each task it waits for as `<repo>#<n>.<k>`."""
+A `- **Waits for**:` line of the section names each task it waits for as `#<n>.<k>`,
+or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
 TASK_BLOCK = """Set the task's `Blocked by` line to the issue or PR."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
@@ -126,7 +129,7 @@ With the agents' app, start refuses a feature whose Owner line names another bot
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
-as one checked commit with `Task: <task>`.
+as one checked commit with `Task: #<n>.<k>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
 Finish pushes the commit to origin's branch before the local branch moves,
 then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
@@ -200,6 +203,7 @@ Ready refuses
 in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
 there, a title without `!` where a commit of the feature is breaking,
+there, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,
@@ -243,31 +247,35 @@ A feature's goes on its PR; an epic's on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
---round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
+--round <n> --file <rulings> rules on a round by lines `<n>. <ruling>[: <reason>]`,
+numbered as the round's findings.
 A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
 --check records a task's round of a tool's check on --commit, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.
-A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
-and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
+A reviewer output is a numbered list of findings,
+each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
+and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
-as a feature issue of the repo its task ids <repo>#N.<k> name,
+as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
+else of the repo a bare issue number would name,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
-A body holds its Base line, its Decisions and a section ## <repo>#N.<k> <title> for each task;
+A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
 Takes an <epic> or --backlog, and files or --pr.
-The issue's number fills its task ids and the Base of a later file naming its branch in that repo.
+The issue's number fills its task ids #N.<k> and the Base of a later file naming its branch
+in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
-its task `<repo>#<n>.1` finished at the PR's commit, holding the PR's Decisions;
+its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
@@ -377,6 +385,11 @@ CLOSING = "\n\n".join(
     (
         """An <issue>, a <pr> or an <epic> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
+It also reads `<owner>/<repo>#<n>.<k>`, `#<n>.<k>` and `<n>.<k>`;
+without a repo it is of the current checkout's repo, else of the workspace's only one.
+Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
+Issues, PRs, comments and commit messages hold `#<n>.<k>`, from another repo
+`<owner>/<repo>#<n>.<k>`; `<repo>#<n>.<k>`, with the repo's folder, is for `epc` commands.
 A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",

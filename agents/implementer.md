@@ -37,9 +37,9 @@ Where the repo names no check, report that under Open.
   Before the commit, run the verify skill's Quick runs, else the tests the change touches,
   and any check of the task that `epc task finish` does not run.
 - Return with each step committed and the runs above passed.
-- Answer each finding by its ID: `F<n>`,
-  or `<task> R<n>F<n>`, `<pr> R<n>F<n>` or `<epic> R<n>F<n>`
-  for a brief's findings from another review.
+- Answer your own brief's round as a numbered list, its numbers the findings'.
+  Name a finding of another review `<reference> R<n>F<n>`,
+  `<reference>` the reviewed item: `#12 R1F3`, `#12.2 R1F3` or `<owner>/<repo>#12 R1F3`.
   Mark a defect *fixed* (what changed) or *refuted* with spec text, a test or a measurement.
   Mark a suggestion *fixed* or *refuted* with a reason.
   Change only what the findings require.
@@ -50,6 +50,8 @@ Return:
 Summary: <what now works, by acceptance test>
 Commits: <hash and header of each>
 Check: <commands run and result>
-Findings: <F1 fixed: … / F2 refuted: …>   (fix rounds only)
+Findings:   (fix rounds only)
+1. fixed: <what changed>
+2. refuted: <evidence>
 Open: <anything blocked or out of scope>
 ```

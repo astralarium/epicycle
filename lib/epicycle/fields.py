@@ -5,38 +5,49 @@ from __future__ import annotations
 import html
 import re
 
+from .layout import NAME
+from .layout import OWNER_REPO
+
 # A task line's rank, which its status gives.
 PLANNED, STARTED, DONE, CANCELLED = range(4)
 PLANNED_STATUS = "Planned"
 BLOCKED = "Blocked by "
 CANCELLED_WORD = "Cancelled"
 COMMIT = "[0-9a-f]{12}"
-OPENINGS = f"In progress|Review [0-9]+|{BLOCKED}"
+STARTED_STATUS = "In progress"
+OPENINGS = f"{STARTED_STATUS}|Review [0-9]+|{BLOCKED}"
 
-# A task line: task name up to a space or colon, rest.
-BOXED = re.compile(r"- \[[ xX]\] ([^\s:]+)(.*)")
+NAME_FORM = "#<n>.<k>"
+OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
+# A Waits for entry: own is None for a task of the entry's repo.
+WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?(?P<name>{NAME})")
+
+# A task line holds its name as code: the name, rest.
+BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(.*)")
+# A list item that opens with a task's name outside code: box, strike, name, rest.
+UNCODED = re.compile(rf"- (\[[ xX]\] )?(~~)?({NAME})(.*)")
 # A struck task line: task name, title, status.
-STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
+STRUCK = re.compile(rf"- ~~`({NAME})`\s*(.*?)~~:\s*(.*)")
 # A title may hold `: `, and so may a note after a started status, which is read first.
 EXACT = re.compile(rf"(.*): +({PLANNED_STATUS}|{COMMIT})")
 NOTED = re.compile(rf"(.*): +((?:{OPENINGS}).*)")
-HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s.*)?")
+HEADING = re.compile(rf"##\s+`({NAME})`(?:\s.*)?")
 DECISIONS = "Decisions"
 # The opening line of a collapsed section, Decisions or a task's: its name, then the task.
 COLLAPSED = re.compile(
-    rf"<details><summary><b>({DECISIONS}|([^\s:<]+#\d+\.\d+)(?:\s.*)?)</b></summary>\s*"
+    rf"<details><summary><b>({DECISIONS}|<code>({NAME})</code>(?:\s.*)?)</b></summary>\s*"
 )
+# A task line and a section's opening as posted from a feature file,
+# the issue's number still standing as N.
+UNFILLED_LINE = re.compile(r"(- \[[ xX]\] `#)N(?=\.[0-9]+`)")
+UNFILLED_OPENING = re.compile(r"(<details><summary><b><code>#)N(?=\.[0-9]+</code>)")
 BACKTICKED = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
 CODE = re.compile(r"<code>(.*?)</code>")
 CODE_SPAN = re.compile(r"(<code>.*?</code>)")
 
 
-def started_status(task_branch: str) -> str:
-    return f"In progress (`{task_branch}`)"
-
-
-def review_status(number: int, task_branch: str) -> str:
-    return f"Review {number} (`{task_branch}`)"
+def review_status(number: int) -> str:
+    return f"Review {number}"
 
 
 def blocked_status(item: str) -> str:
@@ -48,8 +59,10 @@ def cancelled_status(reason: str) -> str:
 
 
 class TaskLine:
-    def __init__(self, task: str, title: str, status: str) -> None:
-        self.task, self.title, self.status = task, title, status
+    """name: the task's name as the line holds it, #<n>.<k>."""
+
+    def __init__(self, name: str, title: str, status: str) -> None:
+        self.name, self.title, self.status = name, title, status
 
     @property
     def rank(self) -> int:
@@ -64,10 +77,15 @@ class TaskLine:
         return self.status.startswith(BLOCKED)
 
     def text(self) -> str:
-        named = f"{self.task} {self.title}" if self.title else self.task
+        named = section_name(self.name, self.title) if self.title else f"`{self.name}`"
         if self.rank == CANCELLED:
             return f"- ~~{named}~~: {self.status}"
         return f"- [{'x' if self.rank == DONE else ' '}] {named}: {self.status}"
+
+
+def section_name(name: str, title: str) -> str:
+    """The name of a task's section, as collapsed takes it."""
+    return f"`{name}` {title}"
 
 
 def title_status(rest: str) -> tuple[str, str]:
@@ -88,10 +106,10 @@ def task_line(line: str) -> TaskLine | None:
     A struck line's status opens with Cancelled, whatever the line holds."""
     struck = STRUCK.fullmatch(line)
     if struck:
-        task, title, status = (part.strip() for part in struck.groups())
+        name, title, status = (part.strip() for part in struck.groups())
         if not status.startswith(CANCELLED_WORD):
             status = cancelled_status(status) if status else CANCELLED_WORD
-        return TaskLine(task, title, status)
+        return TaskLine(name, title, status)
     boxed = BOXED.fullmatch(line)
     if not boxed:
         return None
@@ -101,9 +119,23 @@ def task_line(line: str) -> TaskLine | None:
     return found
 
 
+def coded_line(line: str) -> str:
+    """line, which UNCODED matches, as task_line reads it: a box it has stays."""
+    found = UNCODED.match(line)
+    assert found, line
+    box, struck, name, rest = found.groups()
+    if not struck:
+        return f"- {box or '[ ] '}`{name}`{rest}"
+    title, _, status = rest.partition("~~")
+    status = status.lstrip(": ")
+    if not status.startswith(CANCELLED_WORD):
+        status = cancelled_status(status) if status else CANCELLED_WORD
+    return TaskLine(name, title.strip(), status).text()
+
+
 def holds_status(title: str) -> bool:
     """Whether a Planned line of the title reads back with another title or status."""
-    found = task_line(TaskLine("repo#1.1", title, PLANNED_STATUS).text())
+    found = task_line(TaskLine("#1.1", title, PLANNED_STATUS).text())
     return found is None or (found.title, found.status) != (title, PLANNED_STATUS)
 
 
@@ -122,7 +154,7 @@ def collapsed_name(line: str) -> str | None:
 
 
 def heading_task(line: str) -> str | None:
-    """Returns the task a section's opening names."""
+    """Returns the name of the task a section's opening names."""
     found = HEADING.fullmatch(line)
     if found:
         return found[1]

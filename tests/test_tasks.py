@@ -23,6 +23,7 @@ from test_tracking import git
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body  # noqa: E402
 from epicycle import fields  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tasks  # noqa: E402
 
@@ -31,8 +32,8 @@ if TYPE_CHECKING:
 
 ISSUE = f"/repos/{REPO}/issues/12"
 COMMIT = "0123456789ab"
-LINES = f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: Planned"
-SECTIONS = "## repo#12.1 First\n\nThe first.\n\n## repo#12.2 Second\n\nThe second.\n"
+LINES = f"- [x] `#12.1` First: {COMMIT}\n- [ ] `#12.2` Second: Planned"
+SECTIONS = "## `#12.1` First\n\nThe first.\n\n## `#12.2` Second\n\nThe second.\n"
 BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n"
 PATCH_FIX = (
@@ -84,13 +85,23 @@ class TaskCase(HostCase):
 
 
 class TaskAddTest(TaskCase):
+    def test_epc_task_finish_refuses_a_task_whose_line_holds_its_name_outside_code_writing_nothing(
+        self,
+    ) -> None:
+        self.feature()
+        self.host.edit(REPO, 12, body=BODY.replace("- [ ] `#12.2`", "- [ ] #12.2"))
+        self.host.writes.clear()
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: b", ok=False)
+        self.assertIn('"- [ ] `#12.2`', run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_task_add_writes_the_planned_line_and_places_an_after_task_with_its_file(
         self,
     ) -> None:
         self.feature()
         run = self.epc("task", "add", "12", "--title", "Fix x")
         self.assertEqual(run.stdout, "repo#12.3\n")
-        added = BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+        added = BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix x: Planned")
         self.assertEqual(self.body(ISSUE), added)
         path = self.section("fix.md", "Fix the y.\n")
         run = self.epc(
@@ -99,8 +110,8 @@ class TaskAddTest(TaskCase):
         self.assertEqual(run.stdout, "repo#12.4\n")
         self.assertEqual(
             self.body(ISSUE),
-            added.replace(f"{COMMIT}\n", f"{COMMIT}\n- [ ] repo#12.4 Fix y: Planned\n").replace(
-                "The first.\n", "The first.\n\n" + block("repo#12.4 Fix y", "Fix the y.")
+            added.replace(f"{COMMIT}\n", f"{COMMIT}\n- [ ] `#12.4` Fix y: Planned\n").replace(
+                "The first.\n", "The first.\n\n" + block("`#12.4` Fix y", "Fix the y.")
             ),
         )
 
@@ -116,7 +127,7 @@ class TaskAddTest(TaskCase):
             "`epc task edit repo#12.3 --file <section>`, or pass another title",
         )
         self.assertEqual(
-            self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+            self.body(ISSUE), BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix x: Planned")
         )
 
     def test_the_task_commands_refuse_an_origin_on_a_host_epc_has_no_provider_for(self) -> None:
@@ -170,11 +181,11 @@ class TaskAddTest(TaskCase):
 
     def test_epc_task_add_and_edit_refuse_a_file_whose_waits_for_names_no_task_id(self) -> None:
         self.feature()
-        for value, entry in (("none", "none"), ("`repo#12.1`", "`repo#12.1`"), ("", "")):
+        for value, entry in (("none", "none"), ("repo#12.1", "repo#12.1"), ("", "")):
             path = self.section("fix.md", f"The x.\n\n- **Waits for**: {value}\n")
             said = (
-                f"--file {path} has the Waits for entry {entry!r}; name each task by its id "
-                "<repo>#<n>.<k>, and drop the line for a task that waits for none"
+                f"--file {path} has the Waits for entry {entry!r}; name each task #<n>.<k>, "
+                "or <owner>/<repo>#<n>.<k> in another repo, and drop the line for a task that waits for none"
             )
             for args in (("add", "12", "--title", "Fix x"), ("edit", "repo#12.2")):
                 with self.subTest(value=value, command=args[0]):
@@ -213,23 +224,23 @@ class TaskEditTest(TaskCase):
         self,
     ) -> None:
         self.feature(
-            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
-            + "\n## repo#12.3 Fix x\n\nOld.\n"
+            BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix x: Planned")
+            + "\n## `#12.3` Fix x\n\nOld.\n"
         )
         run = self.epc("task", "edit", "repo#12.3", "--title", "Fix y")
         self.assertEqual(run.stdout, "owner/repo#12 task repo#12.3: edited\n")
         self.assertEqual(
             self.body(ISSUE),
-            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix y: Planned")
             + "\n"
-            + block("repo#12.3 Fix y", "Old."),
+            + block("`#12.3` Fix y", "Old."),
         )
         self.epc("task", "edit", "repo#12.3", "--file", self.section("new.md", "New.\n\nMore.\n"))
         self.assertEqual(
             self.body(ISSUE),
-            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix y: Planned")
             + "\n"
-            + block("repo#12.3 Fix y", "New.", "", "More."),
+            + block("`#12.3` Fix y", "New.", "", "More."),
         )
 
     def test_epc_task_edit_in_a_workspace_of_several_repos_names_the_issue_by_its_owner_and_repo(
@@ -256,7 +267,7 @@ class TaskBlockTest(TaskCase):
         self.epc("task", "start", "repo#12.2")
         run = self.epc("task", "block", "repo#12.2", "30")
         self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Blocked by #30\n")
-        blocked = BODY.replace("repo#12.2 Second: Planned", "repo#12.2 Second: Blocked by #30")
+        blocked = BODY.replace("`#12.2` Second: Planned", "`#12.2` Second: Blocked by #30")
         self.assertEqual(self.body(ISSUE), blocked)
         self.epc("sync")
         self.assertEqual(self.body(ISSUE), blocked)
@@ -264,7 +275,7 @@ class TaskBlockTest(TaskCase):
     def test_epc_task_block_refuses_a_checked_task_naming_its_commit_a_cancelled_task_and_a_patchs_task_naming_epc_plan_add(
         self,
     ) -> None:
-        self.feature(BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered"))
+        self.feature(BODY.replace(LINES, LINES + "\n- ~~`#12.3` Third~~: Cancelled: covered"))
         self.refused(
             "block",
             "repo#12.1",
@@ -316,7 +327,7 @@ class TaskUnblockTest(TaskCase):
         self.epc("task", "unblock", "repo#12.2")
         self.assertEqual(
             self.body(ISSUE),
-            BODY.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+            BODY.replace("Second: Planned", "Second: In progress"),
         )
 
     def test_epc_task_unblock_refuses_a_task_that_is_not_blocked(self) -> None:
@@ -329,7 +340,7 @@ class TaskUnblockTest(TaskCase):
         self.unwritten()
 
 
-STARTED = BODY.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)")
+STARTED = BODY.replace("Second: Planned", "Second: In progress")
 DOWN = {"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"}
 
 
@@ -341,12 +352,13 @@ class TaskTextTest(unittest.TestCase):
         section: list[str] | None = None,
         after: str | None = None,
     ) -> tuple[str, str]:
-        return tasks.added(text, "owner/repo#12", "repo", 12, title, section, after)
+        ahead = None if after is None else layout.Task(after)
+        return tasks.added(text, "owner/repo#12", "repo", 12, title, section, ahead)
 
     def edited(
         self, text: str, task: str, title: str | None = None, section: list[str] | None = None
     ) -> str:
-        return tasks.edited(text, "owner/repo#12", task, "12", title, section)
+        return tasks.edited(text, "owner/repo#12", layout.Task(task), "12", title, section)
 
     def refused(self, call: Callable[[], object], said: str) -> None:
         with self.assertRaises(ValueError) as raised:
@@ -360,8 +372,8 @@ class TaskTextTest(unittest.TestCase):
         self.assertEqual(
             self.added(noted, section=["Fix the x."], after="repo#12.1"),
             (
-                noted.replace("first\n", "first\n- [ ] repo#12.3 Fix x: Planned\n").replace(
-                    "The first.\n", "The first.\n\n" + block("repo#12.3 Fix x", "Fix the x.")
+                noted.replace("first\n", "first\n- [ ] `#12.3` Fix x: Planned\n").replace(
+                    "The first.\n", "The first.\n\n" + block("`#12.3` Fix x", "Fix the x.")
                 ),
                 "repo#12.3",
             ),
@@ -375,30 +387,23 @@ class TaskTextTest(unittest.TestCase):
         text, _ = self.added(BODY + "\n## Notes\n\nA note.\n", section=section)
         self.assertEqual(
             text,
-            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix x: Planned")
+            BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix x: Planned")
             + "\n"
-            + block("repo#12.3 Fix x", "Fix the x:", "", "- in a.", "", "```", "# a comment", "```")
+            + block("`#12.3` Fix x", "Fix the x:", "", "- in a.", "", "```", "# a comment", "```")
             + "\n## Notes\n\nA note.\n",
         )
 
     def test_added_to_a_body_without_tasks_keeps_its_final_line_end(self) -> None:
         self.assertEqual(
             self.added("- Epic: #33\n"),
-            ("- Epic: #33\n\n## Tasks\n\n- [ ] repo#12.1 Fix x: Planned\n", "repo#12.1"),
-        )
-
-    def test_added_takes_a_title_an_open_task_of_another_repo_holds(self) -> None:
-        lines = LINES + "\n- [ ] lib#12.1 Fix x: Planned"
-        self.assertEqual(
-            self.added(BODY.replace(LINES, lines)),
-            (BODY.replace(LINES, lines + "\n- [ ] repo#12.3 Fix x: Planned"), "repo#12.3"),
+            ("- Epic: #33\n\n## Tasks\n\n- [ ] `#12.1` Fix x: Planned\n", "repo#12.1"),
         )
 
     def test_added_numbers_past_a_section_without_its_line_and_keeps_its_text(self) -> None:
-        orphan = BODY + "\n## repo#12.3 Third\n\nThe third.\n"
+        orphan = BODY + "\n## `#12.3` Third\n\nThe third.\n"
         text, task = self.added(orphan, section=["Fix the x."])
         self.assertEqual(task, "repo#12.4")
-        self.assertIn("## repo#12.3 Third\n\nThe third.\n", text)
+        self.assertIn("## `#12.3` Third\n\nThe third.\n", text)
 
     def test_added_refuses_an_after_task_the_body_lacks(self) -> None:
         self.refused(
@@ -407,24 +412,52 @@ class TaskTextTest(unittest.TestCase):
             "pass one of its tasks",
         )
 
+    def test_added_numbers_past_a_line_holding_its_name_outside_code(self) -> None:
+        for line in ("- [ ] #12.3 Third: Planned", "- ~~#12.3 Third~~: Cancelled", "- #12.3"):
+            with self.subTest(line=line):
+                held = BODY.replace(LINES, f"{LINES}\n{line}")
+                self.assertEqual(self.added(held)[1], "repo#12.4")
+
+    def test_the_line_entry_names_in_place_of_one_holding_the_name_outside_code_reads(
+        self,
+    ) -> None:
+        task = layout.Task("repo#12.3")
+        for line, form in (
+            ("- [ ] #12.3 Third: Planned", "- [ ] `#12.3` Third: Planned"),
+            ("- [x] #12.3 Third", "- [x] `#12.3` Third"),
+            ("- #12.3 Third: Planned", "- [ ] `#12.3` Third: Planned"),
+            ("- #12.3", "- [ ] `#12.3`"),
+            ("- ~~#12.3 Third~~: Cancelled", "- ~~`#12.3` Third~~: Cancelled"),
+            ("- [ ] ~~#12.3 Third~~", "- ~~`#12.3` Third~~: Cancelled"),
+        ):
+            with self.subTest(line=line):
+                held = BODY.replace(LINES, f"{LINES}\n{line}")
+                with self.assertRaises(ValueError) as caught:
+                    tasks.entry(held, "owner/repo#12", task, "12")
+                self.assertIn(f'"{line}"', str(caught.exception))
+                self.assertIn(f'"{form}"', str(caught.exception))
+                fixed = held.replace(line, form)
+                tasks.entry(fixed, "owner/repo#12", task, "12")
+                self.assertEqual(self.added(fixed)[1], "repo#12.4")
+
     def test_added_numbers_past_a_cancelled_task(self) -> None:
-        lines = LINES + "\n- ~~repo#12.3 Third~~: Cancelled: the second covers it"
+        lines = LINES + "\n- ~~`#12.3` Third~~: Cancelled: the second covers it"
         self.assertEqual(
             self.added(BODY.replace(LINES, lines)),
-            (BODY.replace(LINES, lines + "\n- [ ] repo#12.4 Fix x: Planned"), "repo#12.4"),
+            (BODY.replace(LINES, lines + "\n- [ ] `#12.4` Fix x: Planned"), "repo#12.4"),
         )
 
     def test_edited_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(self) -> None:
         self.assertEqual(
             self.edited(STARTED, "repo#12.2", section=["The second, rescoped."]),
             STARTED.replace(
-                "## repo#12.2 Second\n\nThe second.\n",
-                block("repo#12.2 Second", "The second, rescoped."),
+                "## `#12.2` Second\n\nThe second.\n",
+                block("`#12.2` Second", "The second, rescoped."),
             ),
         )
 
     def test_edited_refuses_a_checked_task_and_a_cancelled_one(self) -> None:
-        text = BODY.replace(LINES, LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered")
+        text = BODY.replace(LINES, LINES + "\n- ~~`#12.3` Third~~: Cancelled: covered")
         self.refused(
             lambda: self.edited(text, "repo#12.1", "Other"),
             f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
@@ -439,29 +472,31 @@ class TaskTextTest(unittest.TestCase):
     def test_edited_names_the_section_by_its_lines_title_and_a_title_renders_the_line_planned(
         self,
     ) -> None:
-        lines = LINES + "\n- [ ] repo#12.3 Fix x"
+        lines = LINES + "\n- [ ] `#12.3` Fix x"
         text = self.edited(
-            BODY.replace(LINES, lines) + "\n## repo#12.3 Fix the x\n\nOld.\n",
+            BODY.replace(LINES, lines) + "\n## `#12.3` Fix the x\n\nOld.\n",
             "repo#12.3",
             section=["New."],
         )
-        self.assertEqual(text, BODY.replace(LINES, lines) + "\n" + block("repo#12.3 Fix x", "New."))
+        self.assertEqual(text, BODY.replace(LINES, lines) + "\n" + block("`#12.3` Fix x", "New."))
         self.assertEqual(
             self.edited(text, "repo#12.3", "Fix y"),
-            BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Fix y: Planned")
+            BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix y: Planned")
             + "\n"
-            + block("repo#12.3 Fix y", "New."),
+            + block("`#12.3` Fix y", "New."),
         )
 
     def test_an_edit_leaves_every_other_section_and_closes_a_block_left_open(self) -> None:
         topic = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>"
-        fenced = "```\n## not a section\n<details><summary><b>repo#12.2 No</b></summary>\n```"
+        fenced = (
+            "```\n## not a section\n<details><summary><b><code>#12.2</code> No</b></summary>\n```"
+        )
         decisions = block("Decisions", *topic.split("\n"))
-        first = block("repo#12.1 First", *fenced.split("\n"), "<details>", "more", "</details>")
-        open_second = block("repo#12.2 Second", "Old.").replace("\n\n</details>", "")
+        first = block("`#12.1` First", *fenced.split("\n"), "<details>", "more", "</details>")
+        open_second = block("`#12.2` Second", "Old.").replace("\n\n</details>", "")
         later = "## Later\n\nA note.\n"
         head = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n{decisions}\n{first}\n"
-        closed = block("repo#12.2 Second", "New.")
+        closed = block("`#12.2` Second", "New.")
         for second in (open_second, closed.replace("New.", "Old.")):
             with self.subTest(second=second):
                 text = f"{head}{second}\n{later}"
@@ -469,10 +504,10 @@ class TaskTextTest(unittest.TestCase):
                     self.edited(text, "repo#12.2", section=["New."]), f"{head}{closed}\n{later}"
                 )
                 added, task = self.added(text, section=["Third."])
-                lines = LINES + f"\n- [ ] {task} Fix x: Planned"
+                lines = LINES + f"\n- [ ] `{layout.Task(task).name}` Fix x: Planned"
                 self.assertEqual(
                     added,
-                    f"{head}{second}\n{block(f'{task} Fix x', 'Third.')}\n{later}".replace(
+                    f"{head}{second}\n{block(f'`{layout.Task(task).name}` Fix x', 'Third.')}\n{later}".replace(
                         LINES, lines
                     ),
                 )
@@ -485,16 +520,16 @@ class TaskTextTest(unittest.TestCase):
         self.assertEqual(self.edited(text + later, task, section=["New."]), plain)
         lines = plain.split("\n")
         self.assertEqual(
-            body.content(lines, tasks.task_sections(lines)[task]),
+            body.content(lines, tasks.task_sections(lines)[layout.Task(task).name]),
             ["New.", "", "Typed under the block."],
         )
         cancelled = {
-            tasks.struck(held, "owner/repo#12", task, "12", "Cancelled: covered")
+            tasks.struck(held, "owner/repo#12", layout.Task(task), "12", "Cancelled: covered")
             for held in (text + later, plain)
         }
         self.assertEqual(len(cancelled), 1, cancelled)
         cancelled_body = cancelled.pop()
-        self.assertNotIn(f"<b>{task} ", cancelled_body)
+        self.assertNotIn(f"<b><code>{layout.Task(task).name}</code> ", cancelled_body)
         self.assertIn(later, cancelled_body)
 
     def test_added_refuses_a_section_it_cannot_close_naming_what_is_open(self) -> None:
@@ -513,7 +548,7 @@ class TaskTextTest(unittest.TestCase):
             tasks.with_status(
                 BODY.replace("Second: Planned", "Second: Blocked by #30"),
                 "owner/repo#12",
-                "repo#12.2",
+                layout.Task("repo#12.2"),
                 "12",
                 "Blocked by #31",
                 "block",
@@ -609,9 +644,9 @@ class TaskStartTest(TaskStartCase):
             )
         lines = BODY.replace(
             LINES,
-            LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
-            "- [ ] repo#12.4 Fourth: Blocked by #30\n"
-            "- [ ] repo#12.5 Fifth: Blocked by the user",
+            LINES + "\n- ~~`#12.3` Third~~: Cancelled: covered\n"
+            "- [ ] `#12.4` Fourth: Blocked by #30\n"
+            "- [ ] `#12.5` Fifth: Blocked by the user",
         )
         holding(lines)
         with self.subTest("a checked task"):
@@ -640,7 +675,7 @@ class TaskStartTest(TaskStartCase):
                 "repo#12.5",
                 said="repo#12.5 is Blocked by the user; once it clears, run `epc task unblock repo#12.5`",
             )
-        patch = BODY.replace(LINES, LINES + "\n- [ ] repo#12.3 Third: Blocked by #30")
+        patch = BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Third: Blocked by #30")
         holding(patch)
         with self.subTest("a patch's task on a branch with a feature issue"):
             refused(
@@ -800,7 +835,7 @@ class TaskStartTest(TaskStartCase):
 
 OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
 ELSEWHERE = (
-    "repo#12.2 is In progress (`task/feat/x/repo-12.2`) and this workspace lacks its task branch; leave the task, "
+    "repo#12.2 is In progress and this workspace lacks its task branch; leave the task, "
     "or at the user's word run `epc task start repo#12.2 --take` from the head of feat/x"
 )
 OWNED_ELSEWHERE = (
@@ -823,6 +858,20 @@ class TaskTakeTest(TaskStartCase):
         feature = self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
         return feature
+
+    def test_a_workspace_naming_the_repo_otherwise_shares_its_tasks_and_refuses_a_started_one(
+        self,
+    ) -> None:
+        self.held(BODY)
+        self.start("repo#12.2")
+        self.second_workspace()
+        self.assertIn(
+            "- [ ] `#12.2` Second: In progress", self.epc("task", "view", "kit#12.2").stdout
+        )
+        self.assertEqual(self.epc("task", "add", "12", "--title", "Third").stdout, "kit#12.3\n")
+        run = self.start("kit#12.2", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("`epc task start kit#12.2 --take`", run.stderr)
 
     def test_epc_task_start_refuses_a_feature_whose_owner_line_names_another_bot_naming_epc_worktree_add_branch_take_adding_no_worktree(
         self,
@@ -863,7 +912,7 @@ class TaskTakeTest(TaskStartCase):
         self.unwritten()
 
     def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self) -> None:
-        self.held(OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+        self.held(OWNED.replace("Second: Planned", "Second: In progress"))
         run = self.start("repo#12.2", "--take", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.no_task()
@@ -879,7 +928,7 @@ class TaskTakeTest(TaskStartCase):
         )
         self.assertEqual(
             self.body(ISSUE),
-            owned.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+            owned.replace("Second: Planned", "Second: In progress"),
         )
 
     def test_epc_task_start_without_an_app_starts_a_task_whose_features_owner_line_names_a_bot(
@@ -892,7 +941,7 @@ class TaskTakeTest(TaskStartCase):
         )
         self.assertEqual(
             self.body(ISSUE),
-            OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"),
+            OWNED.replace("Second: Planned", "Second: In progress"),
         )
 
     def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self) -> None:
@@ -945,7 +994,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(
         self,
     ) -> None:
-        body = BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
+        body = BODY.replace("Second: Planned", "Second: Review 1")
         feature = self.held(body)
         head = self.commit(feature, "feat: earlier work")
         self.start("repo#12.2", "--take")
@@ -969,9 +1018,7 @@ class TaskTakeTest(TaskStartCase):
 
     def taken(self, off_branch: bool) -> tuple[str, str]:
         """Returns (its task branch's start, its head)."""
-        feature = self.held(
-            BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
-        )
+        feature = self.held(BODY.replace("Second: Planned", "Second: Review 1"))
         start = git("rev-parse", "feat/x", cwd=feature)
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature)
@@ -988,10 +1035,10 @@ class TaskTakeTest(TaskStartCase):
             REPO,
             12,
             "alice",
-            f"<!-- epc-review {json.dumps({'review': 'repo#12.2', 'rounds': rounds})}"
-            " -->\n### Task review of repo#12.2\n\nRound 1, "
-            f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
-            "F1)\n\n```\nClaim: x breaks.\n```\n",
+            f"<!-- epc-review {json.dumps({'review': '#12.2', 'rounds': rounds})}"
+            " -->\n### Task review of #12.2\n\nRound 1, "
+            f"`{start[:12]}..{reviewed[:12]}`:\n\n1. **defect** lib/x.py:3 (md's "
+            "finding 1)\n\n   ```\n   Claim: x breaks.\n   ```\n",
             "2026-01-01T00:00:00Z",
         )
         self.start("repo#12.2", "--take")
@@ -1020,11 +1067,11 @@ class TaskFinishTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
         commit = git("rev-parse", "HEAD", cwd=feature)[:12]
         self.assertEqual(
             self.body(ISSUE),
-            BODY.replace("- [ ] repo#12.2 Second: Planned", f"- [x] repo#12.2 Second: {commit}"),
+            BODY.replace("- [ ] `#12.2` Second: Planned", f"- [x] `#12.2` Second: {commit}"),
         )
         self.assertFalse((self.ws / ".tasks").exists())
 
@@ -1033,7 +1080,19 @@ class TaskFinishTest(TaskStartCase):
         self.host.edit(REPO, 12, body=self.body(ISSUE).replace("- [ ]", "- [x]"))
         self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         commit = git("rev-parse", "HEAD", cwd=feature)[:12]
-        self.assertIn(f"- [x] repo#12.2 Second: {commit}", self.body(ISSUE))
+        self.assertIn(f"- [x] `#12.2` Second: {commit}", self.body(ISSUE))
+
+    def test_a_task_committed_in_one_workspace_counts_as_finished_in_one_naming_the_folder_otherwise(
+        self,
+    ) -> None:
+        feature = self.committed_task()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        commit = git("rev-parse", "HEAD", cwd=feature)[:12]
+        self.host.edit(REPO, 12, body=BODY)
+        self.second_workspace()
+        self.epc("worktree", "add", "feat/x", "--take")
+        self.epc("task", "finish", "kit#12.2", "-m", "feat: x")
+        self.assertIn(f"- [x] `#12.2` Second: {commit}", self.body(ISSUE))
 
     def committed_task(self) -> Path:
         feature = self.started()
@@ -1057,15 +1116,15 @@ class TaskFinishTest(TaskStartCase):
             self.assertEqual(git("ls-remote", "origin", cwd=feature), remote)
             self.assertTrue((self.checkout() / ".git").exists())
             self.assertEqual(self.host.writes[writes:], [])
-            self.assertIn("[ ] repo#12.2", self.body(ISSUE))
+            self.assertIn("[ ] `#12.2`", self.body(ISSUE))
 
         with self.subTest("a message holding the Task trailer"):
             self.refused(
                 "finish",
                 "repo#12.2",
                 "-m",
-                "feat: x\n\nTask: repo#12.2",
-                said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+                "feat: x\n\nTask: #12.2",
+                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 -m 'feat: x'`",
             )
             self.refused(
@@ -1073,8 +1132,8 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "feat/x",
                 "-m",
-                "feat: x\n\nWhy.\n\nTask: repo#12.2\nRefs: #9",
-                said="the message holds the trailer `Task: repo#12.2`, which epc adds; run "
+                "feat: x\n\nWhy.\n\nTask: #12.2\nRefs: #9",
+                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 feat/x -m <the message without it>`",
             )
             unfinished()
@@ -1130,7 +1189,7 @@ class TaskFinishTest(TaskStartCase):
         self.assertIn(
             "epc: task repo#12.2 is on feat/x as ", self.epc("task", "finish", "repo#12.2").stdout
         )
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(
         self,
@@ -1139,7 +1198,7 @@ class TaskFinishTest(TaskStartCase):
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
         self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: repo#12.2")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
         self,
@@ -1147,8 +1206,8 @@ class TaskFinishTest(TaskStartCase):
         self.started(
             BODY.replace(
                 LINES,
-                LINES + "\n- ~~repo#12.3 Third~~: Cancelled: covered\n"
-                "- [ ] repo#12.4 Fourth: Blocked by #30",
+                LINES + "\n- ~~`#12.3` Third~~: Cancelled: covered\n"
+                "- [ ] `#12.4` Fourth: Blocked by #30",
             )
         )
         self.refused(
@@ -1263,8 +1322,8 @@ class PatchFeatureTest(TaskStartCase):
             self.assertEqual(tuple(self.host.pulls.get(REPO, {})), pulls)
 
         with self.subTest("a message holding the Task trailer"):
-            lead = "the message holds the trailer `Task: repo#0.1`, which epc adds; run "
-            trailed = ("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: repo#0.1")
+            lead = "the message holds the trailer `Task: #0.1`, which epc adds; run "
+            trailed = ("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: #0.1")
             self.refused(
                 *trailed,
                 "--file",
@@ -1364,14 +1423,12 @@ class PatchFeatureTest(TaskStartCase):
             "repo#0.1",
             "<b>",
             "-m",
-            "fix: b\n\nTask: repo#0.1",
+            "fix: b\n\nTask: #0.1",
             "--file",
             path,
             "--epic",
             "33",
-            said="the message holds the trailer `Task: repo#0.1`, which epc adds; run `"
-            + fix
-            + "`",
+            said="the message holds the trailer `Task: #0.1`, which epc adds; run `" + fix + "`",
         )
         run = subprocess.run(
             ["sh", "-c", f'epc() {{ "$EPC_PYTHON" -B "$EPC_BIN" "$@"; }}; {fix}'],
@@ -1527,8 +1584,8 @@ class PatchFeatureTest(TaskStartCase):
 
 
 CANCELLED = BODY.replace(
-    "- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3"
-).replace("\n## repo#12.2 Second\n\nThe second.\n", "")
+    "- [ ] `#12.2` Second: Planned", "- ~~`#12.2` Second~~: Cancelled: covered by repo#12.3"
+).replace("\n## `#12.2` Second\n\nThe second.\n", "")
 
 
 class TaskCancelTest(TaskStartCase):
@@ -1557,7 +1614,7 @@ class TaskCancelTest(TaskStartCase):
         run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.no_task()
         self.assertEqual(self.body(ISSUE), CANCELLED)
-        self.assertIn("- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3\n", self.body(ISSUE))
+        self.assertIn("- ~~`#12.2` Second~~: Cancelled: covered by repo#12.3\n", self.body(ISSUE))
         self.assertTrue(
             run.stdout.endswith("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"),
             run.stdout,
@@ -1893,14 +1950,14 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(
             lines[:8],
             [
-                "- [ ] repo#12.2 Second: In progress (`task/feat/x/repo-12.2`)",
+                "- [ ] `#12.2` Second: In progress",
                 "feature: owner/repo#12, feat/x",
                 "base: main",
                 f"worktree: {self.checkout()}",
                 "branch: task/feat/x/repo-12.2",
                 f"range: {self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}",
                 "",
-                "## repo#12.2 Second",
+                "## `#12.2` Second",
             ],
         )
         self.assertEqual(lines[9:12], ["The second.", "", "task review: 0 rounds recorded"])
@@ -1912,13 +1969,13 @@ class TaskViewTest(TaskStartCase):
         self.workspace("repo")
         self.feature_issue(
             body=f"## Tasks\n\n{LINES}\n\n{block('Decisions', '- **one.** A Decision.')}\n"
-            f"{block('repo#12.2 `second` <n>', 'The second.')}",
+            f"{block('`#12.2` `second` <n>', 'The second.')}",
             number=12,
         )
         self.epc("worktree", "add", "feat/x")
         self.epc("task", "start", "repo#12.2")
         lines = self.view("repo#12.2")
-        section = lines.index("## repo#12.2 `second` <n>")
+        section = lines.index("## `#12.2` `second` <n>")
         self.assertEqual(lines[section + 1 : section + 4], ["", "The second.", ""])
         self.assertEqual(lines[-2:], ["Decisions of owner/repo#12:", "- **one.** A Decision."])
 
@@ -1946,7 +2003,7 @@ class TaskViewTest(TaskStartCase):
     ) -> None:
         self.feature("- Base: #17\n\n" + BODY)
         self.feature_issue(
-            body="## Tasks\n\n- [ ] repo#17.1 First: Planned", number=17, branch="feat/w"
+            body="## Tasks\n\n- [ ] `#17.1` First: Planned", number=17, branch="feat/w"
         )
         self.assertEqual(self.view("repo#12.2")[2], "base: feat/w, owner/repo#17")
 
@@ -1965,7 +2022,7 @@ class TaskViewTest(TaskStartCase):
             "--round",
             "1",
             "--file",
-            self.file("r", "F1 fixed\nF2 refuted: no\n"),
+            self.file("r", "1. fixed\n2. refuted: no\n"),
         )
         reviewed = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkout(), "fix: x", name="fix.txt")
@@ -1976,12 +2033,12 @@ class TaskViewTest(TaskStartCase):
             lines[at + 1 : at + 8],
             [
                 f"round 1 ({self.head('feat/x')}..{reviewed}):",
-                "  F1 defect lib/x.py:3: fixed",
-                "    Claim: x breaks.",
-                "    Evidence: a test.",
-                "  F2 suggestion lib/y.py:1: refuted: no",
-                "    Claim: a name.",
-                "    Evidence: the line.",
+                "  1. defect lib/x.py:3: fixed",
+                "     Claim: x breaks.",
+                "     Evidence: a test.",
+                "  2. suggestion lib/y.py:1: refuted: no",
+                "     Claim: a name.",
+                "     Evidence: the line.",
             ],
         )
 
@@ -1994,7 +2051,7 @@ class TaskViewTest(TaskStartCase):
             REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
         )
         forged = {
-            "review": "repo#12.2",
+            "review": "#12.2",
             "rounds": [{"ranges": [], "findings": [{"kind": "defect", "at": "forged"}]}],
         }
         self.host.comment(
@@ -2020,7 +2077,7 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(
             lines[:4],
             [
-                f"- [x] repo#12.1 First: {COMMIT}",
+                f"- [x] `#12.1` First: {COMMIT}",
                 "feature: owner/repo#12, feat/x",
                 "base: main",
                 f"commit: {COMMIT}",
@@ -2035,10 +2092,18 @@ class TaskViewTest(TaskStartCase):
         lines = self.view("repo#12.2")
         self.assertEqual(lines[3:5], ["worktree: none; run `epc task start repo#12.2`", ""])
 
+    def test_epc_task_view_of_a_bare_name_prints_the_task_naming_its_repo_in_each_command(
+        self,
+    ) -> None:
+        self.feature()
+        lines = self.view("12.2")
+        self.assertEqual(lines[0], "- [ ] `#12.2` Second: Planned")
+        self.assertEqual(lines[3], "worktree: none; run `epc task start repo#12.2`")
+
     def test_epc_task_view_of_a_blocked_task_without_a_worktree_names_epc_task_unblock(
         self,
     ) -> None:
-        self.feature(BODY.replace("repo#12.2 Second: Planned", "repo#12.2 Second: Blocked by #30"))
+        self.feature(BODY.replace("`#12.2` Second: Planned", "`#12.2` Second: Blocked by #30"))
         self.assertEqual(
             self.view("repo#12.2")[3],
             "worktree: none; once it clears, run `epc task unblock repo#12.2`",
@@ -2050,7 +2115,7 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(
             self.view("repo#12.1")[:4],
             [
-                f"- [x] repo#12.1 First: {COMMIT}",
+                f"- [x] `#12.1` First: {COMMIT}",
                 "feature: owner/repo#12, feat/x",
                 "base: main",
                 f"commit: {COMMIT}",
