@@ -6763,6 +6763,14 @@ class SyncTest(WorktreeTestCase):
             [f"teardown {feature}", f"prune {self.ws / 'main' / 'app'} app"],
         )
 
+    def test_epc_sync_prints_the_output_of_a_repos_prune_on_stderr(self) -> None:
+        line = "docs/site: run `x`"
+        app = self.remote("app", prune=f"echo '{line}'")
+        self.epc("clone", app, "--dir", "ws", cwd=self.outside)
+        result = self.sync()
+        self.assertNotIn(line, result.stdout)
+        self.assertIn(line, result.stderr.splitlines())
+
     def moved(self) -> Path:
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)

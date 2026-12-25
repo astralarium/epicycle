@@ -180,7 +180,8 @@ def run_checkout(
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
-            return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+            # epc's stdout holds its own lines alone, which the autopilot reads.
+            return subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
 
         if key == "setup":
             run = run_keeping_shims(root, start, lambda ran: ran.returncode == 0)

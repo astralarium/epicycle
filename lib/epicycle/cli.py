@@ -180,10 +180,12 @@ It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
 Print `ran <command>: <what held>` for each step it ran,
-the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
+the steps it leaves as epc next prints them,
+`failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
 It plans again too once a pending check of a default branch finishes.
-Exit 0 once one prints past the first pass, with `since <time>` last.
+A line past the first pass ends the run with exit 0, `since <time>` last.
+A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
