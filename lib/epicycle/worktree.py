@@ -704,8 +704,9 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
                 f"{error}; the worktree stays: fix the failure, then run the setup there again"
             )
         else:
-            if plan.branch is not None and not commands.holds_check:
-                config.warn_no_check("epc", plan.repo, plan.target)
+            unread = config.unread(ws, plan.repo, plan.target)
+            if plan.branch is not None and not commands.holds_check and not unread:
+                config.warn_no_check("epc", plan.repo, config.managed(ws, plan.repo))
         if plan.branch is None:
             relock(plan.target, layout.PEER_LOCK)
     else:
@@ -2851,11 +2852,7 @@ def squash_task(
         opening.given if opening else None,
     )
     paragraphs = [message, f"Task: {task.name}"]
-    errors = (
-        commit_message.check("\n\n".join(paragraphs))
-        if (checkout / layout.CONFIG).is_file()
-        else []
-    )
+    errors = commit_message.check("\n\n".join(paragraphs)) if config.managed(ws, repo) else []
     if errors:
         raise Failure(f"the commit message fails its check: {'; '.join(errors)}")
     if not has_ref(primary, f"refs/heads/{branch}"):
@@ -4022,8 +4019,9 @@ def record_checked(ws: layout.Workspace, repo: str, feature: str, commit: str) -
 
 
 def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
-    """check.pr where checkout's own epicycle.json names it, so that its files hold the command."""
-    if not (checkout / layout.CONFIG).is_file():
+    """check.pr where a managed repo's own epicycle.json at checkout names it,
+    so that its files hold the command."""
+    if not (config.managed(ws, repo) and (checkout / layout.CONFIG).is_file()):
         return None
     return commands_at(ws, repo, checkout).check_pr
 
@@ -4044,7 +4042,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
     Where the repo's own epicycle.json names check.pr and the record holds the head's files,
     records the head and runs nothing.
     Refuses, before any check runs, a worktree missing, detached,
-    off feature or holding uncommitted changes.
+    off feature or holding uncommitted changes, and a config commands_at refuses.
     A repo without check.pr says so and records its head.
     Returns the exit status."""
     ws = load(cwd)
@@ -4064,6 +4062,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         if not has_ref(layout.path(ws, repo), f"refs/heads/{feature}"):
             raise Failure(f"{repo} holds no branch {feature}; run `{fix}`")
         check_feature_worktree(ws, repo, feature)
+        commands_at(ws, repo, layout.path(ws, repo, feature))
     for repo in chosen:
         primary, at = layout.path(ws, repo), layout.path(ws, repo, feature)
         head = git("rev-parse", "HEAD", cwd=at)

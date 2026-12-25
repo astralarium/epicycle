@@ -148,8 +148,11 @@ def write_config(
     return True
 
 
-def run_keeping_shims(root: str | Path, run: Callable[[], R], passed: Callable[[R], bool]) -> R:
+def run_keeping_shims(
+    root: str | Path, managed: bool, run: Callable[[], R], passed: Callable[[R], bool]
+) -> R:
     """The result of run, a command of the repo's in root, followed by hooks.keep_shims.
+    managed: whether root is a checkout of a managed repo.
     A failure of keep_shims raises Failure where passed holds for the result;
     else it is printed, and the command's own failure stands."""
     good = False
@@ -159,7 +162,7 @@ def run_keeping_shims(root: str | Path, run: Callable[[], R], passed: Callable[[
         return result
     finally:
         try:
-            hooks.keep_shims(root)
+            hooks.keep_shims(root, managed)
         except config.ConfigError as error:
             if good:
                 raise Failure(str(error)) from None
@@ -170,11 +173,15 @@ def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
     """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read.
+    A setup prints the line of config.unread.
     A non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
     try:
         commands = config.checkout_commands(workspace, repo, root)
     except config.ConfigError as error:
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
+    unread = config.unread(workspace, repo, root)
+    if unread and key == "setup":
+        print(f"epc: {unread}", file=sys.stderr, flush=True)
     command = commands.checkout.get(key)
     if command:
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
@@ -183,7 +190,8 @@ def run_checkout(
             return subprocess.run(command, shell=True, cwd=root, env=config.project_env())
 
         if key == "setup":
-            run = run_keeping_shims(root, start, lambda ran: ran.returncode == 0)
+            managed = config.managed(workspace, repo)
+            run = run_keeping_shims(root, managed, start, lambda ran: ran.returncode == 0)
         else:
             run = start()
         if run.returncode != 0:
@@ -253,10 +261,24 @@ def gh_default_problem(checkout: str | Path) -> str | None:
     )
 
 
+def write_shims(workspace: layout.Workspace) -> list[str]:
+    """Writes the hook shims of each managed repo's present primary checkout;
+    returns the failures."""
+    failed = []
+    for repo in workspace.repos:
+        primary = layout.path(workspace, repo)
+        if config.managed(workspace, repo) and (primary / ".git").exists():
+            try:
+                hooks.write_shims(primary)
+            except config.ConfigError as error:
+                failed.append(str(error))
+    return failed
+
+
 def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
     """Completes the workspace at root around its primary checkouts:
     places the version folder its config pins,
-    writes the shims of each present primary holding its own epicycle.json and the harness,
+    writes the shims of each managed repo's present primary and the harness,
     then runs each present primary's setup and makes origin gh's default repo;
     a failing setup raises Failure once every setup has run.
     Returns the workspace."""
@@ -268,11 +290,8 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
         for repo in workspace.repos
         if (layout.path(workspace, repo) / ".git").exists()
     }
-    for primary in primaries.values():
-        if (primary / CONFIG).is_file():
-            hooks.write_shims(primary)
+    failed = write_shims(workspace)
     harness.write(workspace.root)
-    failed = []
     for repo, primary in primaries.items():
         try:
             setup(workspace, repo, primary)
@@ -377,7 +396,7 @@ def clone(
 ) -> int:
     """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add.
     path defaults to the repo's name with one URL.
-    The pin: the newest release a repo pins, else the newest release.
+    The pin: the newest release a repo pins, else, and with fork, the newest release.
     A workspace already holding each repo keeps its checkouts and config.
     With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
@@ -422,7 +441,8 @@ def clone(
     root.mkdir(parents=True, exist_ok=True)
     try:
         added = clone_all(specs, root, cwd, {}, upstreams)
-        pinned = pin([root / layout.PRIMARY / found.name for found in specs], releases)
+        pinning = [] if fork else [root / layout.PRIMARY / found.name for found in specs]
+        pinned = pin(pinning, releases)
     except BaseException:
         shutil.rmtree(root if made else root / layout.PRIMARY, ignore_errors=True)
         raise
@@ -934,6 +954,92 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
         layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
 
 
+def set_managed(root: str | Path, names: Iterable[str], managed: bool) -> list[str]:
+    """Records in the config at root whether the user accepted the files of the listed repos names;
+    prints and returns each repo it changes."""
+    with harness.alone(root):
+        layout.refuse_read_only(Path(root) / CONFIG)
+        data = config.read_object(root)
+        changed = [
+            name for name in names if data["repos"][name].get(config.MANAGED.name) is not managed
+        ]
+        for name in changed:
+            data["repos"][name][config.MANAGED.name] = managed
+        if changed:
+            layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
+    for name in changed:
+        print(f"epc: {name} is {'managed' if managed else 'unmanaged'}")
+    return changed
+
+
+def leave_alone(root: str | Path, names: Iterable[str]) -> None:
+    """Records that the user left the listed repos names alone,
+    and removes what the kit wrote for them: their hook shims and their harness entries."""
+    names = list(names)
+    set_managed(root, names, False)
+    workspace = config.load_workspace(root)
+    for name in names:
+        path = layout.path(workspace, name)
+        if (path / ".git").exists():
+            hooks.remove_shims(path)
+    harness.write(root)
+
+
+def check_own(path: Path) -> None:
+    """Refuses a checkout with an invalid epicycle.json, or a hook the shims would replace."""
+    if (path / CONFIG).is_file():
+        config.load(path)
+    own = hooks.own_hook(path)
+    if own:
+        raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside")
+
+
+def manage(repos: Sequence[str], managed: bool, cwd: str | Path | None = None) -> int:
+    """Records managed for repos of the workspace holding cwd, all or none.
+    True lays the workspace out again and runs the setup in each worktree of a repo it changes;
+    False is leave_alone."""
+    repos = list(dict.fromkeys(repos))
+    command = config.MANAGE if managed else config.UNMANAGE
+    harness.user_only(command.format(repo=" ".join(repos)))
+    root = layout.find_workspace(Path(cwd or Path.cwd()))
+    if root is None:
+        raise Failure(launcher.CONVERT)
+    with harness.alone(root):
+        workspace, refused = config.load_workspace(root), []
+        for name in repos:
+            path = root / layout.PRIMARY / name
+            try:
+                if name not in workspace.repos:
+                    raise config.ConfigError(
+                        "the workspace does not list it; run `epc repo add <url>`"
+                    )
+                if managed and path.is_dir():
+                    check_own(path)
+            except config.ConfigError as error:
+                refused.append(f"{name}: {error}")
+        if refused:
+            raise Failure(f"changed none of the repos: {'; '.join(refused)}")
+        if not managed:
+            leave_alone(root, repos)
+            return 0
+        changed = set_managed(root, repos, True)
+    failed = []
+    try:
+        finish(root, None)
+    except Failure as error:
+        failed.append(str(error))
+    workspace = config.load_workspace(root)
+    for place in layout.checkouts(workspace):
+        if place.repo in changed and place.root and place.kind != "primary":
+            try:
+                setup(workspace, place.repo, place.root)
+            except Failure as error:
+                failed.append(str(error))
+    if failed:
+        raise Failure("; ".join(failed))
+    return 0
+
+
 def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[str, str]) -> str:
     """Clones url into path as the repo name and returns its origin;
     a clone whose own epicycle.json or hooks the shims refuse, or whose origin held,
@@ -943,10 +1049,7 @@ def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[s
         if origin in held:
             raise config.ConfigError(f"the workspace holds its origin {origin} as {held[origin]}")
         if (path / CONFIG).is_file():
-            config.load(path)
-            own = hooks.own_hook(path)
-            if own:
-                raise config.ConfigError(f"{own} is a hook of the repo's own")
+            check_own(path)
     except config.ConfigError as error:
         shutil.rmtree(path)
         raise Failure(f"the repo {name} from {url} cannot join the workspace: {error}") from None
