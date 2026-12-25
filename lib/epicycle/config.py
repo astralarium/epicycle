@@ -150,8 +150,7 @@ ENTRY_CHECK = Field(
 # A checkout's `epicycle.json`.
 VERSION = Field("version", "the pinned release; install writes it", PINNED)
 COMMIT = Field("commit", "the pinned release's commit; install writes it", PINNED)
-ACCOUNTS = Field("accounts", "the GitHub logins of the machine accounts agents use", OPTIONAL)
-CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS, ACCOUNTS)
+CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS)
 
 REMOTES = Field(
     "remotes",
@@ -197,6 +196,7 @@ MODELS = Field(
 AGENT = Field(
     "agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS
 )
+ACCOUNTS = Field("accounts", "the GitHub logins of the machine accounts agents use", OPTIONAL)
 REPOS = Field(
     "repos",
     "the workspace's repos",
@@ -213,6 +213,7 @@ WORKSPACE_FIELDS = (
     ),
     Field("commit", "the pinned version's commit", OPTIONAL),
     AGENT,
+    ACCOUNTS,
     MODELS,
 )
 
@@ -276,8 +277,6 @@ def problems(data: dict[str, Any]) -> list[str]:
         for key in data
         if key not in known
     ]
-    if ACCOUNTS.name in data and accounts(data) is None:
-        out.append(f"{ACCOUNTS.name} must be a list of GitHub logins: {ACCOUNTS_SHAPE}")
     return out + group_problems(data)
 
 
@@ -286,7 +285,7 @@ LOGIN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def accounts(data: dict[str, Any]) -> list[str] | None:
-    """The accounts of a checkout's config, each once ignoring case;
+    """The accounts of a workspace's config, each once ignoring case;
     None for a value that is no list of logins."""
     value = data.get(ACCOUNTS.name, [])
     if not isinstance(value, list) or not all(
@@ -511,7 +510,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         if key not in known
     ]
     for field in WORKSPACE_FIELDS:
-        if not field.fields:
+        if not field.fields and field is not ACCOUNTS:
             out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
     if data.get("commit") is not None:
         if data.get("version") is None:
@@ -520,6 +519,8 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     if AGENT.name in data:
         out += agent_problems(data[AGENT.name])
+    if ACCOUNTS.name in data and accounts(data) is None:
+        out.append(f"{ACCOUNTS.name} must be a list of GitHub logins: {ACCOUNTS_SHAPE}")
     if MODELS.name in data:
         out += models_problems(data[MODELS.name])
     repos = data.get(REPOS.name)

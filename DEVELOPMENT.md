@@ -97,6 +97,8 @@ since a launcher writes only the entries it knows.
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
 A repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit,
 and the workspace's entry for the repo holds its check and checkout commands.
+`accounts` of the workspace's `epicycle.json` lists the GitHub logins
+of the machine accounts the agents use, if any.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block where no repo's `AGENTS.md` holds it,
 then each repo's `AGENTS.md`.
@@ -123,7 +125,6 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The machine accounts the agents use, if any | `accounts` of `epicycle.json`, a list of GitHub logins |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
@@ -279,21 +280,20 @@ from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
 An agent account is the agents' app, where installed on the repo,
-or a machine account that `accounts` of the repo's `epicycle.json` lists.
+or a machine account that `accounts` of the workspace's `epicycle.json` lists.
 On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
-| A listed account has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits`; with less than Write the account cannot push |
+| A listed account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
 | On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
 | That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
 | Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
-| A person's repo has one agent account at most | it has no teams to ask a person's approval of |
+| At most one agent account can write to a person's repo | it has no teams to ask a person's approval of |
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
-On each repo of an organization it judges the accounts that any of the workspace's repos there lists;
-one that the repo itself leaves out gives a line only where it can write.
+An account without write access to a repo gives no line there.
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
 A repo whose origin is a fork, an unmanaged one included,
@@ -326,9 +326,6 @@ and deletes the unused version folders, as `epc sync` does, then changes the hos
 Each change is read again after its write: `applied` where the setting is then right,
 `refused` where it is not, and `unread since the change` where it does not read,
 which leaves the exit status as it is.
-While the `accounts` of one of an organization's repos do not read,
-as with a missing primary checkout or an invalid `epicycle.json`,
-no team there gets a role or an approval, and doctor's line names the file to correct.
 
 `--yes` applies the repos' changes unasked and changes no organization.
 The user runs it in a terminal;

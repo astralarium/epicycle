@@ -81,20 +81,15 @@ class AccessCase(SessionCase):
     def judge(
         self,
         agents: tuple[str, ...] = (AGENT,),
-        listed: tuple[str, ...] | None = None,
         app: str | None = None,
         team: provider.Team | None = None,
-        unknown: str = "",
     ) -> Judge:
-        """listed: the repo's own accounts, agents where None."""
         return partial(
             provider.Session.access,
             repo=REPO,
-            listed=agents if listed is None else listed,
             agents=agents,
             app=app,
             team=team,
-            unknown=unknown,
         )
 
     def found(self, **asked: Any) -> provider.Settings:
@@ -115,8 +110,7 @@ class TeamApprovalTest(AccessCase):
         for name, role, asked, unruled in (
             ("the app alone", "read", {"agents": (), "app": APP}, True),
             ("a listed account", "write", {}, True),
-            ("another repo's account", "write", {"listed": ()}, True),
-            ("another repo's account without write", "read", {"listed": ()}, False),
+            ("a listed account without write", "read", {}, False),
             ("no agent account", "write", {"agents": ()}, False),
         ):
             with self.subTest(name):
@@ -164,7 +158,7 @@ class TeamApprovalTest(AccessCase):
         ):
             with self.subTest(members=members, role=role):
                 self.team(*members, role=role)
-                found = self.found(listed=())
+                found = self.found()
                 holds(found.differs, REPO, "captains", role or "none", ACCESS)
                 self.assertEqual(
                     [(change.now, change.new) for change in found.changes],
@@ -243,47 +237,44 @@ class AccountTest(AccessCase):
         super().setUp()
         self.host.team_approval(REPO, 1)
 
-    def test_an_account_has_the_role_write_and_a_higher_or_custom_one_is_lowered(self) -> None:
-        # (role, a custom role's base, whether another repo's account gives a line, lowered)
-        for role, base, writes in (
+    def test_an_account_that_can_write_has_the_role_write_and_another_one_is_lowered(self) -> None:
+        # (role, a custom role's base, whether it is lowered)
+        for role, base, lowered in (
             ("admin", None, True),
             ("maintain", None, True),
-            ("write", None, None),
+            ("write", None, False),
             ("release-manager", "write", True),
             ("auditor", "read", False),
             ("triage", None, False),
             ("read", None, False),
             ("none", None, False),
         ):
-            for listed in ((AGENT,), ()):
-                with self.subTest(role=role, listed=listed):
-                    self.host.permission(REPO, AGENT, role)
-                    if base:
-                        path = f"/repos/{REPO}/collaborators/{AGENT}/permission"
-                        self.host.answers[path] = {"permission": base, "role_name": role}
-                    found = self.found(listed=listed)
-                    if writes is None or not writes and not listed:
-                        self.assertEqual(found.differs, ())
-                    else:
-                        holds(found.differs, REPO, AGENT, role, "Write", ACCESS)
-                    self.assertEqual(
-                        [(change.now, change.new) for change in found.changes],
-                        [(role, "write")] if writes else [],
-                    )
+            with self.subTest(role=role):
+                self.host.permission(REPO, AGENT, role)
+                if base:
+                    path = f"/repos/{REPO}/collaborators/{AGENT}/permission"
+                    self.host.answers[path] = {"permission": base, "role_name": role}
+                found = self.found()
+                if lowered:
+                    holds(found.differs, REPO, AGENT, role, "Write", ACCESS)
+                else:
+                    self.assertEqual(found.differs, ())
+                self.assertEqual(
+                    [(change.now, change.new) for change in found.changes],
+                    [(role, "write")] if lowered else [],
+                )
 
-    def test_an_unknown_login_is_named_for_the_repo_that_lists_it(self) -> None:
-        path = f"/repos/{REPO}/collaborators/{AGENT}/permission"
-        self.host.deny(path, 404, f"{AGENT} is not a user")
-        holds(self.found().differs, REPO, AGENT, "epicycle.json")
-        self.assertEqual(self.found(listed=()).differs, ())
-
-    def test_a_persons_repo_takes_one_agent_account_and_no_role_change(self) -> None:
+    def test_a_persons_repo_takes_one_agent_account_that_can_write_and_no_role_change(self) -> None:
         self.host.answers[f"/repos/{REPO}"]["owner"]["type"] = "User"
         self.host.permission(REPO, AGENT, "admin")
         self.assertEqual(self.found().changes, ())
         self.host.permission(REPO, AGENT, "write")
-        self.assertEqual(self.found(), provider.Settings((), ()))
-        holds(self.found(app=APP).differs, REPO, APP, AGENT, "accounts", ACCESS)
+        self.host.permission(REPO, "octo-other", "read")
+        both = (AGENT, "octo-other")
+        self.assertEqual(self.found(agents=both), provider.Settings((), ()))
+        holds(self.found(app=APP).differs, REPO, APP, AGENT, ACCESS)
+        self.host.permission(REPO, "octo-other", "write")
+        holds(self.found(agents=both).differs, REPO, *both, ACCESS)
 
     def test_the_login_that_runs_it_is_never_lowered_or_removed(self) -> None:
         self.host.permission(REPO, AGENT, "admin")
@@ -496,7 +487,7 @@ class ChosenTeamTest(AccessCase):
                 self.team(*members, role="read")
                 if child:
                     self.host.child_member(ORG, "captains", AGENT)
-                self.assertEqual(self.found(listed=(), team=CAPTAINS).changes, ())
+                self.assertEqual(self.found(team=CAPTAINS).changes, ())
 
     def test_a_chosen_team_that_cannot_approve_gives_its_faults_in_place_of_the_entry(self) -> None:
         def child() -> None:
@@ -533,17 +524,6 @@ class ChosenTeamTest(AccessCase):
                 ruleset = {"id": 3, **host.approval_ruleset(9), "conditions": {"ref_name": names}}
                 change = host.approval_change(REPO, "main", CAPTAINS, ruleset, False)
                 self.assertIn(f"{REPO}'s {words}, but its admins", change.reach)
-
-    def test_no_team_gets_a_role_or_an_approval_while_accounts_are_unread(self) -> None:
-        self.team("carol", role="read")
-        judge = self.judge(team=CAPTAINS, unknown="main/other/epicycle.json")
-        for required in (False, True):
-            with self.subTest(required=required):
-                if required:
-                    self.host.team_approval(REPO, 1)
-                found = judge(self.session)
-                self.assertEqual((found.changes, found.unruled), ((), False))
-                holds(found.differs, REPO, "main/other/epicycle.json")
 
     def test_a_teams_entry_is_added_beside_everything_the_ruleset_holds(self) -> None:
         github = provider.GitHub()
@@ -878,7 +858,8 @@ class AccountsFieldTest(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 expected = [f"accounts must be a list of GitHub logins: {config.ACCOUNTS_SHAPE}"]
-                self.assertEqual(config.problems({"accounts": value}), expected if refused else [])
+                found = config.workspace_problems({"repos": {}, "accounts": value})
+                self.assertEqual(found, expected if refused else [])
 
 
 class AppPermissionsTest(unittest.TestCase):
@@ -914,7 +895,7 @@ class DoctorCase(HostCase):
         self.host.app(installed=list(installed))
 
     def organization(self, ruled: bool = True, **fields: object) -> None:
-        """REPO in an organization, listing AGENT; ruled: its rules ask the team captains."""
+        """REPO in an organization, AGENT listed; ruled: its rules ask the team captains."""
         self.host.settings(REPO, reported=["test"])
         self.host.organization(ORG, **fields)
         self.host.member(ORG, AGENT)
@@ -922,10 +903,10 @@ class DoctorCase(HostCase):
         self.host.team(REPO, 1, "captains")
         if ruled:
             self.host.team_approval(REPO, 1)
-        self.edit_config(self.primary, accounts=[AGENT])
+        self.edit_config(self.ws, accounts=[AGENT])
 
     def second_repo(self) -> None:
-        """Adds the repo other to the workspace; both repos list AGENT."""
+        """Adds the repo other to the workspace, which lists AGENT."""
         other = self.ws / "main" / "other"
         test_epicycle.copy_tree(self.primary, other)
         workspace = json.loads((self.ws / "epicycle.json").read_text())
@@ -935,8 +916,7 @@ class DoctorCase(HostCase):
         self.host.repo(OTHER)
         self.host.settings(OTHER, reported=["test"])
         self.host.permission(OTHER, AGENT, "write")
-        for path in (self.primary, other):
-            self.edit_config(path, accounts=[AGENT])
+        self.edit_config(self.ws, accounts=[AGENT])
 
     def found(self, ok: bool = True) -> list[str]:
         """doctor's lines naming the organization, the app or one of its repos.
@@ -955,7 +935,7 @@ class DoctorAccessTest(DoctorCase):
     def test_epc_doctor_prints_no_line_where_every_setting_is_right(self) -> None:
         self.app()
         self.organization()
-        self.edit_config(self.primary, accounts=["Octo-Agent"])
+        self.edit_config(self.ws, accounts=["Octo-Agent"])
         self.host.permission(REPO, "Octo-Agent", "write")
         self.host.member(ORG, "Octo-Agent")
         self.assertEqual(self.found(), [])
@@ -982,58 +962,44 @@ class DoctorAccessTest(DoctorCase):
                 held = [line for line in lines if all(value in line for value in values)]
                 self.assertEqual(len(held), count, lines)
 
-    def test_epc_doctor_judges_an_account_on_each_repo_of_its_organization(self) -> None:
+    def test_epc_doctor_judges_a_listed_account_on_each_repo_it_can_write_to(self) -> None:
+        self.second_repo()
+        self.organization()
+        self.host.permission(OTHER, AGENT, "none")
+        self.assertEqual(self.found(), [])
+        self.host.permission(OTHER, AGENT, "admin")
+        self.host.team_approval(OTHER, 1)
+        self.host.team_repo(OTHER, "captains", "write")
+        page = f"https://github.com/{OTHER}/settings/access"
+        for case in ("epicycle.json in place", "epicycle.json deleted in the working tree"):
+            with self.subTest(case):
+                [line] = [line for line in self.found() if page in line]
+                holds([line], OTHER, AGENT, "admin")
+            (self.ws / "main" / "other" / "epicycle.json").unlink(missing_ok=True)
+
+    def test_epc_doctor_names_a_login_of_no_user_once_for_the_workspace(self) -> None:
         self.second_repo()
         self.organization()
         self.host.team_approval(OTHER, 1)
         self.host.team_repo(OTHER, "captains", "write")
-        self.edit_config(self.primary, accounts=[])
-        self.assertEqual(self.found(), [])
-        self.host.permission(REPO, AGENT, "admin")
-        holds(self.found(), REPO, AGENT, "admin", ACCESS)
+        self.edit_config(self.ws, accounts=[AGENT, "octo-gone"])
+        for repo in (REPO, OTHER):
+            path = f"/repos/{repo}/collaborators/octo-gone/permission"
+            self.host.deny(path, 404, "octo-gone is not a user")
+        run = self.epc(self.ws, "doctor")
+        lines = [line for line in run.stdout.splitlines() if "octo-gone" in line]
+        holds(lines, "workspace", "epicycle.json", "accounts")
 
-    def test_epc_doctor_offers_a_team_no_role_while_another_repos_accounts_may_be_in_it(
-        self,
-    ) -> None:
-        self.second_repo()
-        other = self.ws / "main" / "other"
-        config = other / "epicycle.json"
-        text = config.read_text()
-        for name, arrange, file in (
-            ("its repo fails to read", lambda: self.host.deny(f"/repos/{OTHER}", 500), ""),
-            ("no JSON", lambda: config.write_text("{"), "main/other/epicycle.json"),
-            (
-                "no list",
-                lambda: self.edit_config(other, accounts="octo-other"),
-                "main/other/epicycle.json",
-            ),
-            (
-                "no primary checkout",
-                lambda: other.rename(self.ws / "gone"),
-                "main/other/epicycle.json",
-            ),
-        ):
-            with self.subTest(name):
-                self.host.deny(f"/repos/{OTHER}", None)
-                config.write_text(text)
-                self.organization()
-                self.edit_config(self.primary, accounts=[])
-                self.edit_config(other, accounts=["octo-other"])
-                self.host.member(ORG, "octo-other")
-                self.host.permission(REPO, "octo-other", "write")
-                self.host.permission(OTHER, "octo-other", "write")
-                self.host.answers[TEAMS] = []
-                held = ("carol",) if file else ("carol", "octo-other")
-                self.host.team(REPO, 1, "captains", members=held, role="read")
-                if file:
-                    self.app()
-                arrange()
-                lines = [line for line in self.found(not file) if "main/consumer: " in line]
-                holds(lines, "captains", "role read", ACCESS, file)
+    def test_epc_doctor_asks_no_team_while_the_accounts_do_not_read(self) -> None:
+        self.app()
+        self.organization(ruled=False, default_repository_permission="admin")
+        self.edit_config(self.ws, accounts=AGENT)
+        self.assertEqual(self.found(ok=False), [])
+        holds(self.epc(self.ws, "doctor", ok=False).stderr.splitlines(), "accounts")
 
     def test_epc_doctor_asks_a_repo_of_a_person_and_a_fork_for_no_team(self) -> None:
         self.host.permission(REPO, AGENT, "write")
-        self.edit_config(self.primary, accounts=[AGENT])
+        self.edit_config(self.ws, accounts=[AGENT])
         self.assertEqual(self.found(), [])
         self.app()
         holds(self.found(), APP, AGENT, ACCESS)
@@ -1042,7 +1008,7 @@ class DoctorAccessTest(DoctorCase):
 
     def test_epc_doctor_counts_the_app_only_where_it_is_installed(self) -> None:
         self.organization(ruled=False)
-        self.edit_config(self.primary, accounts=[])
+        self.edit_config(self.ws, accounts=[])
         self.app(installed=())
         self.assertEqual([line for line in self.found() if RULES in line], [])
         self.app()
@@ -1053,8 +1019,7 @@ class DoctorAccessTest(DoctorCase):
     ) -> None:
         self.second_repo()
         self.app(installed=(REPO, OTHER))
-        for path in (self.primary, self.ws / "main" / "other"):
-            self.edit_config(path, accounts=[])
+        self.edit_config(self.ws, accounts=[])
         self.host.answers["/app"]["permissions"]["administration"] = "write"
         del self.host.answers["/app"]["permissions"]["statuses"]
         for name in ("checks", "statuses"):
@@ -1265,7 +1230,7 @@ class DoctorFixTest(DoctorCase):
         self.assertEqual(self.written(), [])
         self.assertIn(f"{TEAM_PAGE}/teams", shown)
         self.unruled("carol", "octo-other")
-        self.edit_config(self.primary, accounts=[AGENT, "octo-other"])
+        self.edit_config(self.ws, accounts=[AGENT, "octo-other"])
         self.host.permission(REPO, "octo-other", "write")
         self.host.child_member(ORG, "captains", AGENT)
         shown = self.fix("captains", "y")
