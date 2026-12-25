@@ -43,10 +43,10 @@ GUARD = (
 )
 
 
-def session_harness(env: dict[str, str] | None = None) -> str | None:
-    if environment.CLAUDECODE.read(env) == "1":
+def session_harness() -> str | None:
+    if environment.CLAUDECODE.read() == "1":
         return "claude"
-    if environment.CODEX_SESSION_ID.read(env) or environment.CODEX_THREAD_ID.read(env):
+    if environment.CODEX_SESSION_ID.read() or environment.CODEX_THREAD_ID.read():
         return "codex"
     return None
 
