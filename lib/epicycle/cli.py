@@ -49,7 +49,8 @@ Turn on the fork's Issues on GitHub.
 `--remote upstream` lists the clone of the repo your fork came from.
 Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
-fast-forward each primary checkout, write each managed repo's hook shims and the harness,
+fast-forward each primary checkout, fetch each pinned release that is missing,
+write each managed repo's hook shims and the harness,
 remove merged feature folders.
 A fork's refused sync prints one note.
 An owned feature's PR with a stale recorded base gets its base set again.
@@ -68,7 +69,8 @@ Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 UPDATE = """Move the pin to the version and print the release notes since;
 make their edits in the same change.
-Without a version, on the newest release, `epc update` fills the blocks as `epc install` does."""
+Without a version, on the newest release, `epc update` fills the blocks as `epc install` does.
+Refuses in a primary checkout."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
@@ -171,7 +173,7 @@ A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
 or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
-and the checks that finish on a ready PR, a draft PR's checks left out;
+the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
 then print `since <time>` for the next watch's --since.

@@ -166,6 +166,51 @@ class SyncTest(BlockCase):
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
+    def merged_update(self) -> Path:
+        """A teammate's update, merged into origin's main;
+        returns the version folder that this workspace lacks."""
+        feature = self.feature()
+        self.epc_at(feature, "update", "v0.10.0")
+        commit(feature, "chore: update epicycle")
+        push = ("push", "-q", self.origin, "HEAD:main")
+        git("-c", "core.hooksPath=/dev/null", *push, cwd=feature)
+        git("worktree", "remove", "--force", feature, cwd=self.main)
+        git("branch", "-q", "-D", "feat/x", cwd=self.main)
+        folder = self.ws / ".epicycle" / "v0.10.0"
+        shutil.rmtree(folder)
+        return folder
+
+    def test_epc_sync_fetches_the_release_a_merged_update_pins_and_names_the_workspaces_update(
+        self,
+    ) -> None:
+        folder = self.merged_update()
+        result = self.sync()
+        self.assertTrue((folder / "bin" / "epc").is_file())
+        (line,) = [line for line in result.stdout.splitlines() if "epc update" in line]
+        self.assertTrue(line.endswith(f"`epc update` in {self.ws}"), line)
+        self.epc_at(self.ws, "doctor")
+
+    def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(
+        self,
+    ) -> None:
+        folder = self.merged_update()
+        (self.dir / "cache" / f"{test_epicycle.KIT_SECOND}.tar.gz").unlink()
+        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        skill = self.ws / ".claude" / "skills" / "skill-two"
+        skill.unlink()
+        result = self.sync(ok=False)
+        self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
+        self.assertIn(f"{self.dir}/absent/{test_epicycle.KIT_SECOND}", result.stderr)
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.head(self.main), git("rev-parse", "main", cwd=self.origin))
+        self.assertTrue(skill.exists())
+
+    def test_epc_sync_passes_over_the_pin_of_an_unmanaged_repo(self) -> None:
+        self.edit_config(self.main, version="v7.7.7")
+        commit(self.main, "chore: pin a release that is missing")
+        self.unmanage()
+        self.assertNotIn("v7.7.7", self.sync().stderr)
+
     def test_epc_sync_compares_no_block_of_an_unmanaged_repo(self) -> None:
         edited(self.agents, "first bullet", "first changed bullet")
         commit(self.main, "docs: edit the block")
