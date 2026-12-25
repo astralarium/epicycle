@@ -68,6 +68,16 @@ def error_of(stderr: str, code: int) -> str:
     return lines[-1] if lines else f"exited {code}"
 
 
+def covered(line: str, item: str, found: Sequence[steps.Step]) -> bool:
+    """Whether a due step runs the command that a step's line on item names."""
+    match = RUN.search(line)
+    try:
+        words = shlex.split(match.group(1))[1:3] if match else None
+    except ValueError:
+        words = None
+    return any(item == step.item and words == step.args[:2] for step in found)
+
+
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
@@ -75,9 +85,13 @@ class Autopilot:
     told      the lines of steps' output printed in this run
     tried     command -> what held when it last ran, for each command still in the plan
     carry     the lines a step printed, held until the plan after it drops those that plan runs
+    failed    the last step and its `failed` line, held until the plan after it says
+              whether the step is still due as it was; else None
     mark      the fingerprint of the branches the last plan read
     unpassed  the default branches whose checks the last plan read as pending or failed
               (steps.broken)
+    since     the end of the window whose lines are printed; None before the first
+    ended     whether signals are ignored, as the run prints its last lines
     first     whether the first pass runs: its lines end nothing
     noted     whether the run ends once its pass settles
     polled    whether the poll before the next merge ran
@@ -89,6 +103,9 @@ class Autopilot:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.unpassed = []
+        self.failed: tuple[steps.Step, str] | None = None
+        self.since: str | None = None
+        self.ended = False
         self.wait = 0.0
         self.mark = self.child = self.pending = None
         self.running = False
@@ -112,14 +129,16 @@ class Autopilot:
         """Prints a line for the orchestrator once; one past the first pass ends the run."""
         if line in self.printed:
             return
-        self.printed[line] = item
+        # A signal between the two prints the line twice rather than never.
         self.say(line)
+        self.printed[line] = item
         self.noted = self.noted or not self.first
 
     def report(self, lines: Sequence[str]) -> None:
         """Prints the watch's lines; they end the run."""
         for line in lines:
             self.say(line)
+        self.since = self.watch.window
         self.noted = self.noted or bool(lines)
 
     def fingerprint(self) -> str:
@@ -178,23 +197,42 @@ class Autopilot:
         self.tried = {command: held for command, held in self.tried.items() if command in commands}
 
     def release(self, found: list[steps.Step]) -> None:
-        """Prints the lines the last step printed that no due step stands for,
+        """Prints the lines and the failure held that no due step stands for,
         then each step left."""
-        for line, item in self.carry:
-            match = RUN.search(line)
-            try:
-                words = shlex.split(match.group(1))[1:3] if match else None
-            except ValueError:
-                words = None
-            if line not in self.told and not any(
-                item == step.item and words == step.args[:2] for step in found
-            ):
-                self.told.add(line)
-                self.notice(item, line)
-        self.carry = []
+        self.carry = [(line, item) for line, item in self.carry if not covered(line, item, found)]
+        if self.failed is not None:
+            failed, line = self.failed
+            due = [
+                step.held
+                for step in found
+                if step.command() == failed.command() and not step.judgement
+            ]
+            # Work a sync left undone is due again, or another process did it.
+            # Another step may be done but for its follow-up, which no plan names.
+            if failed.held not in due if due else failed.number == steps.SYNC:
+                print(line, file=self.err)
+                self.failed = None
+        self.hand_over()
         for step in found:
             if step.judgement:
                 self.notice(step.item, step.line())
+
+    def hand_over(self) -> None:
+        """Prints the lines and the failure held."""
+        for line, item in self.carry:
+            if line not in self.told:
+                self.notice(item, line)
+                self.told.add(line)
+        if self.failed is not None:
+            failed, line = self.failed
+            self.notice(failed.item, line)
+        self.carry, self.failed = [], None
+
+    def end(self) -> None:
+        """Prints what the run still holds, then the time the next run starts from."""
+        self.hand_over()
+        if self.since is not None:
+            self.say(f"since {self.since}")
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
@@ -213,11 +251,7 @@ class Autopilot:
         while True:
             found = self.plan()
             if found is None:
-                for line, item in self.carry:
-                    if line not in self.told:
-                        self.told.add(line)
-                        self.notice(item, line)
-                self.carry = []
+                self.hand_over()
                 return
             self.prune(found)
             self.release(found)
@@ -249,10 +283,15 @@ class Autopilot:
             if self.pending is not None:
                 proc.send_signal(self.pending)
             stdout, stderr = proc.communicate()
+            self.read(step, stdout, stderr, proc.returncode)
         finally:
             self.child, self.running = None, False
         if self.stopping:
+            self.failed = None  # The signal ended the step, which the next run finds due.
             raise Stop
+
+    def read(self, step: steps.Step, stdout: str, stderr: str, code: int) -> None:
+        """Holds the step's lines for the orchestrator; the rest of its output goes to stderr."""
         for line in stdout.splitlines():
             opening = OPENING.match(line) if step.number in (steps.SYNC, steps.REFRESH) else None
             if opening and (
@@ -264,14 +303,17 @@ class Autopilot:
             else:
                 print(line, file=self.err)
         print(stderr, end="", file=self.err)
-        if proc.returncode == 0:
-            self.say(f"ran `{command}`: {step.held}")
+        if code == 0:
+            self.say(f"ran `{step.command()}`: {step.held}")
         else:
-            self.notice(step.item, f"failed `{command}`: {error_of(stderr, proc.returncode)}")
+            self.failed = step, f"failed `{step.command()}`: {error_of(stderr, code)}"
 
     def signalled(self, number: int, frame: FrameType | None) -> None:
+        if self.ended:
+            return
         self.stopping = True
         if not self.running:
+            self.ended = True
             raise Stop
         if self.child is None:
             self.pending = number
@@ -289,7 +331,7 @@ class Autopilot:
                 return True
         return False
 
-    def run(self, prs: Sequence[str], since: str | None) -> int:
+    def run(self, prs: Sequence[str], since: str | None) -> None:
         lines = self.waiter.open(prs, None, since, str(self.ws.root))
         self.report(lines)
         self.settle()
@@ -300,8 +342,6 @@ class Autopilot:
             self.report(lines)
             if lines or self.watch.changed or self.stale or self.moved() or self.rechecked():
                 self.settle()
-        self.say(f"since {self.watch.window}")
-        return 0
 
 
 def main(
@@ -318,7 +358,7 @@ def main(
     epc: the command prefix of each step; built receives the Autopilot."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     if epc is None:
         from . import setup
 
@@ -332,13 +372,18 @@ def main(
         number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)
     }
     try:
-        with alone(root):
-            return pilot.run((), since)
+        # Every way out of the run passes end; a signal before ended is set is one more way out.
+        try:
+            try:
+                with alone(root):
+                    pilot.run((), since)
+            finally:
+                pilot.ended = True
+        finally:
+            pilot.end()
+        return 0
     except Stop:
-        watching = pilot.waiter.watch
-        if watching is not None and watching.window is not None:
-            pilot.say(f"since {watching.window}")
-        else:
+        if pilot.since is None:
             again = ["epc", "autopilot", *(["--since", since] if since else [])]
             pilot.say(f"stopped before the watch began; run `{shlex.join(again)}` again")
         return 0

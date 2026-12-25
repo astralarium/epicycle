@@ -922,20 +922,23 @@ class LocalTest(unittest.TestCase):
             ["help"],
             ["config", "set", "editor", "vim"],
             ["alias", "list"],
-            ["extension", "list"],
             ["completion", "-s", "zsh"],
             ["pr", "view", "--help"],
             ["repo", "edit", "--help"],
+            ["auth", "token", "--help"],
         ):
             with self.subTest(args=args):
                 self.assertTrue(agent.local(args))
 
-    def test_local_fails_for_an_extensions_exec_and_an_h_or_help_given_as_an_options_value(
+    def test_local_fails_for_an_extension_and_an_h_or_help_given_as_an_options_value(
         self,
     ) -> None:
         for args in (
             ["extension", "exec", "tool"],
             ["ext", "exec", "tool"],
+            ["extension", "list"],
+            ["auth", "token", "-h", "github.com"],
+            ["auth", "status", "-h", "github.com"],
             ["pr", "comment", "3", "-b", "-h"],
             ["issue", "comment", "3", "--body", "--help"],
             ["repo", "edit", "-h", "https://example.com"],
@@ -1110,21 +1113,69 @@ class ShimTest(AgentCase):
                 self.assertIn("source/tool; run `epc repo add ", run.stderr)
         self.assertEqual(self.host.minted, [])
 
-    def test_the_gh_shim_mints_for_a_command_that_acts_on_the_host_and_none_for_a_local_one(
+    def test_the_gh_shim_mints_for_a_command_that_may_reach_the_host_and_none_for_a_local_one(
         self,
     ) -> None:
         self.host.app(installed=["owner/one"])
-        self.assertEqual(self.gh("--version"), (self.env["GH_TOKEN"], None))
+        for args in (["--version"], ["config", "list"], ["pr", "comment", "--help"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.gh(*args), (agent.NO_TOKEN, None))
         self.assertEqual(self.host.requests, [])
-        token, owner = self.gh("extension", "exec", "tool")
-        self.assertNotEqual(token, self.env["GH_TOKEN"])
-        self.assertEqual(owner, "owner")
+        for args in (
+            ["extension", "exec", "tool"],
+            ["extension", "list"],
+            ["auth", "token", "-h", "github.com"],
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.gh(*args)[1], "owner")
+
+    def test_the_gh_shim_runs_the_gh_auth_forms_that_read_the_apps_token_and_refuses_the_others(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/one"])
+        for args in (["auth", "token"], ["auth", "git-credential", "get"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.gh(*args)[1], "owner")
+        for args, given in (
+            (["auth", "status"], "auth status --active"),
+            (["auth", "status", "--active=false"], "auth status --active=false --active"),
+            (["auth", "token", "--user", "alice"], None),
+            (["auth", "token", "--user=alice"], None),
+            (["auth", "token", "-u", "alice"], None),
+            (["auth", "token", "-ualice"], None),
+            (["auth", "token", "--secure-storage"], None),
+            (["auth", "switch"], None),
+            (["auth", "login"], None),
+        ):
+            with self.subTest(args=args):
+                run = subprocess.run(
+                    ["gh", *args],
+                    cwd=self.ws,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if given:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stdout.splitlines()[1], given)
+                    continue
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertIn("`gh auth status`", run.stderr)
 
     def test_the_gh_shim_runs_a_read_with_the_sessions_login_where_no_app_is_configured(
         self,
     ) -> None:
         (self.user_config / "agent.json").unlink()
-        self.assertEqual(self.gh("pr", "view", "1"), (self.env["GH_TOKEN"], None))
+        for args in (
+            ["pr", "view", "1"],
+            ["config", "list"],
+            ["pr", "comment", "--help"],
+            ["auth", "token", "--user", "alice"],
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.gh(*args), (self.env["GH_TOKEN"], None))
         self.assertEqual(self.host.requests, [])
 
     def test_the_gh_shim_in_a_session_without_the_app_refuses_a_write_in_one_line_naming_epc_agent_setup(

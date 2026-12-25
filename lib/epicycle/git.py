@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import config
+from . import layout
 from .layout import task_folder
 
 TYPE_CHECKING = False
@@ -16,11 +17,13 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-OURS = "ours"
 # The seconds before each further run of a git command that met another process's lock.
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
 # git's words for a lock another process holds, with the path of the lock or of the config.
 HELD = re.compile(r"(?:Unable to create '(.*\.lock)'|could not lock config file (.*)): File exists")
+
+# The git commands that answer with a remote's URL.
+URL_READS = (("remote", "get-url"), ("ls-remote", "--get-url"))
 
 
 class Failure(Exception):
@@ -65,6 +68,7 @@ def run_git(
     env: variables added to git's environment; errors: as for open.
     A run that fails otherwise after a lock may only refuse what the run before it half did,
     so its stderr starts with that run's.
+    The URLs of its stderr, and one git was asked for, come without their user part.
     An interrupt waits for git, which clears a half-made worktree before it ends."""
     command, met = ["git", *args], ""
     env = english(dict(config.project_env(), **(env or {})))
@@ -90,7 +94,9 @@ def run_git(
         time.sleep(wait)
     if err and not locked:
         err = met + err
-    return subprocess.CompletedProcess(command, run.returncode, out, err)
+    if tuple(args[:2]) in URL_READS:
+        out = layout.bare_url(out)
+    return subprocess.CompletedProcess(command, run.returncode, out, layout.bare_text(err))
 
 
 def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
@@ -98,7 +104,8 @@ def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
     env: variables added to git's environment."""
     run = run_git(args, cwd, env)
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        command = " ".join(map(layout.bare_url, args))
+        raise Failure(f"git {command}: {run.stderr.strip()}")
     return run.stdout.strip()
 
 
@@ -109,8 +116,10 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
 
 def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     """What checkout holds uncommitted, ignored files aside: a line of git status for each file,
-    whatever the user's status.showUntrackedFiles hides."""
-    args = ("status", "--porcelain", "--untracked-files=all")
+    or for each submodule holding such files,
+    whatever the config of the user or a submodule hides."""
+    shown = ("-c", "status.showUntrackedFiles=all", "-c", "diff.ignoreSubmodules=none")
+    args = (*shown, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
     run = run_git(args, checkout)
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
@@ -283,27 +292,3 @@ def plain_commit(primary: str | Path, tree: str, *parents: str) -> str:
         "merge",
         cwd=primary,
     )
-
-
-def steps_clean(
-    primary: str | Path,
-    head: str,
-    steps: list[tuple[str, str | None]],
-    env: dict[str, str] | None = None,
-) -> list[str]:
-    """The paths the first conflicting step conflicts in, none for a clean list.
-    steps: (commit, strategy) pairs, strategy OURS or None, merged in order.
-    Each step merges into a commit object of the steps before it;
-    an OURS step keeps its first parent's tree."""
-    current = head
-    for at, (theirs, strategy) in enumerate(steps):
-        if strategy == OURS:
-            tree = git("rev-parse", f"{current}^{{tree}}", cwd=primary)
-        else:
-            tree, paths = merge_tree(primary, current, theirs, env=env)
-            if paths:
-                return paths
-        if at == len(steps) - 1:
-            break
-        current = plain_commit(primary, tree, current, theirs)
-    return []

@@ -38,6 +38,23 @@ VERSIONS = ".epicycle"
 PEER_LOCK = "epicycle peer"
 # The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.
 UNFINISHED = "epicycle unfinished"
+# The scheme of a URL whose user part may hold a password, after a remote helper's `<word>::`.
+SCHEME = r"(?i)((?:\w+::)?(?:https?|ftps?)://)"
+URL_USER = re.compile(SCHEME + r"[^/?#]*@")
+# The same in a text, where whitespace ends the URL.
+TEXT_USER = re.compile(SCHEME + r"[^/?#\s]*@")
+
+
+def bare_url(url: str) -> str:
+    """url without the user part of an http, https, ftp or ftps URL.
+    Any other URL is unchanged: the user of an ssh URL names an account."""
+    found = URL_USER.match(url)
+    return found[1] + url[found.end() :] if found else url
+
+
+def bare_text(text: str) -> str:
+    """text with each URL in it as bare_url gives it."""
+    return TEXT_USER.sub(r"\1", text)
 
 
 def cache_folder() -> Path:
@@ -278,6 +295,14 @@ def gitdir_of(root: Path) -> Path | None:
     if not text.startswith("gitdir:"):
         return None
     return (root / text[len("gitdir:") :].strip()).resolve()
+
+
+def submodule_repos(gitdir: Path) -> Iterator[Path]:
+    """The git dir of each submodule, nested ones included, that gitdir keeps."""
+    for folder, subfolders, files in os.walk(gitdir / "modules"):
+        if "HEAD" in files:
+            yield Path(folder)
+            subfolders[:] = [name for name in subfolders if name == "modules"]
 
 
 def common_dir(gitdir: Path) -> Path:

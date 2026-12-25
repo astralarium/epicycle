@@ -938,6 +938,17 @@ class RefusalTest(unittest.TestCase):
                     setup.answers_of(json.dumps(answers))
                 self.assertEqual(str(raised.exception), refusal)
 
+    def test_answers_of_keeps_a_url_without_its_user_part_and_says_so(self) -> None:
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            answers = setup.answers_of(
+                json.dumps({"repos": {"app": {"url": "https://alice:s3cret@example.com/app.git"}}})
+            )
+        self.assertEqual(answers.urls, {"app": "https://example.com/app.git"})
+        self.assertEqual(len(said.getvalue().splitlines()), 1)
+        self.assertIn("the URL of app", said.getvalue())
+        self.assertNotIn("s3cret", said.getvalue())
+
     def test_check_answers_refuses_an_answer_that_fits_no_part_of_the_state(self) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
         clone = setup.State(setup.CLONE, folder, plan=cast(Any, types.SimpleNamespace(root=folder)))

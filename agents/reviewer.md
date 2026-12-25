@@ -100,8 +100,7 @@ the tasks, files and tests it leaves out are no defect.
 - an order that builds a feature before work it uses;
 - two issues that contradict each other, or an issue that contradicts a Decision;
 - an open feature the change makes wrong or incomplete;
-- an open choice that decides a task;
-- a task verified by `check: <command>` whose change needs judgement.
+- an open choice that decides a task.
 
 **Suggestions**: wording, task split, naming, any other missing test.
 
