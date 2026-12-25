@@ -109,8 +109,10 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
 
 def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     """What checkout holds uncommitted, ignored files aside: a line of git status for each file,
-    whatever the user's status.showUntrackedFiles hides."""
-    args = ("status", "--porcelain", "--untracked-files=all")
+    or for each submodule holding such files,
+    whatever the config of the user or a submodule hides."""
+    shown = ("-c", "status.showUntrackedFiles=all", "-c", "diff.ignoreSubmodules=none")
+    args = (*shown, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
     run = run_git(args, checkout)
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
