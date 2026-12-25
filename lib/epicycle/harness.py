@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 from . import check
@@ -69,6 +70,12 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / {lib!r}))
+from epicycle import python_refusal  # noqa: E402
+
+refusal = python_refusal()
+if refusal:
+    print(refusal, file=sys.stderr)
+    sys.exit(1)
 from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
@@ -660,9 +667,23 @@ class Harness:
             text = path.read_text(encoding="utf-8") if path.is_file() else ""
         except (OSError, UnicodeDecodeError) as error:
             raise Failure(f"{CODEX_CONFIG} is no text file epc can read: {error}")
-        if any(CODEX_TABLE in line for line in text.splitlines()):
-            # As a literal string holds the path, or as the note below escapes it.
-            if str(folder) not in text and toml_string(str(folder)) not in text:
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            self.note(
+                style.Marked(
+                    style.NEEDS,
+                    f"{CODEX_CONFIG} does not parse as TOML: {error}; the harness leaves it as it "
+                    f"is: fix it, with `{toml_string(str(folder))}` in {CODEX_TABLE}.{CODEX_ROOTS}",
+                )
+            )
+            return
+        if CODEX_TABLE in data:
+            held = data[CODEX_TABLE]
+            roots = held.get(CODEX_ROOTS) if isinstance(held, dict) else None
+            if not isinstance(roots, list) or folder not in (
+                Path(root) for root in roots if isinstance(root, str)
+            ):
                 self.note(
                     style.Marked(
                         style.NEEDS,

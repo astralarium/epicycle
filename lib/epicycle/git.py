@@ -265,21 +265,29 @@ def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
 
 
 def merge_tree(
-    primary: str | Path, ours: str, theirs: str, *, env: dict[str, str] | None = None
+    primary: str | Path,
+    ours: str,
+    theirs: str,
+    *,
+    base: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
+    With base, the merge takes its changes from base, and each of the three may be a tree.
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
-    args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs]
-    run = run_git(args, primary, env)
+    since = [f"--merge-base={base}"] if base else []
+    args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
+    run = run_git([*args, *since, ours, theirs], primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
         said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
-        raise Failure(f"git {' '.join(['merge-tree', '--write-tree', ours, theirs])}: {said}")
+        command = ["git", "merge-tree", "--write-tree", *since, ours, theirs]
+        raise Failure(f"{' '.join(command)}: {said}")
     return tree, list(dict.fromkeys(name for name in names if name)) if run.returncode else []
 
 
 def plain_commit(primary: str | Path, tree: str, *parents: str) -> str:
-    """A commit object for a merge to read, by epc, on no ref."""
+    """A commit object holding tree, by epc, on no ref."""
     return git(
         "-c",
         "user.name=epc",

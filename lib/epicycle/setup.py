@@ -52,7 +52,6 @@ if TYPE_CHECKING:
 KIT = Path(__file__).resolve().parents[2]
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
-PYTHON_FLOOR = (3, 9)
 
 EMPTY = "a folder with no entry"
 FILES = "a folder of files and no checkout"
@@ -505,18 +504,10 @@ class Host:
         return workspace.repo_key(host.name, parent) if parent else None
 
 
-def prerequisite_lines(
-    host: Host, cwd: Path, python: tuple[int, ...] = tuple(sys.version_info[:2])
-) -> list[str]:
+def prerequisite_lines(host: Host, cwd: Path) -> list[str]:
     """One status line per prerequisite missing or too old, each naming its fix.
     bin/epc refuses a git below config.GIT_FLOOR first."""
-    floor = ".".join(map(str, PYTHON_FLOOR))
-    out = []
-    if python < PYTHON_FLOOR:
-        out.append(
-            f"python3: {'.'.join(map(str, python))}, below {floor}; install Python {floor} or later"
-        )
-    return out + list(filter(None, [gh_line(host), agent.app_problem(cwd)]))
+    return list(filter(None, [gh_line(host), agent.app_problem(cwd)]))
 
 
 def gh_line(host: Host) -> str | None:

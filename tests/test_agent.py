@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import html.parser
@@ -848,6 +849,27 @@ class ShimTest(AgentCase):
         token, given = run.stdout.splitlines()
         self.assertEqual(given, " ".join(args))
         return token, self.host.minted_for.get(token)
+
+    def test_the_gh_shim_on_a_python_below_3_11_is_refused_in_one_line(self) -> None:
+        stubbed = (
+            "import runpy, sys; sys.version_info = (3, 9, 6, 'final', 0); "
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", stubbed, str(self.ws / harness.GH_SHIM), "pr", "list"],
+            cwd=self.ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("3.11", run.stderr)
+        self.assertIn("3.9.6", run.stderr)
+
+    def test_the_gh_shim_parses_on_python_3_9(self) -> None:
+        ast.parse((self.ws / harness.GH_SHIM).read_text(), feature_version=(3, 9))
 
     def test_the_gh_shim_runs_the_next_gh_on_path_with_the_token_of_the_repo_r_names(self) -> None:
         self.host.app(installed=["owner/one", "other/thing"])

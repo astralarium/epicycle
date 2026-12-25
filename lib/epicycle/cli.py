@@ -31,7 +31,7 @@ A rerun resumes.
 It stops with one line at a failing checkout setup, check or commit,
 or at origin's chore/epicycle from a past adoption.
 It refuses empty stdin and stale answers, naming --plan.
-Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
+Like --end, it refuses a missing gh login or agents' app.
 It refuses an adopted repo outside the app's installation.
 Each mode stops at a repo with several open adoption issues,
 a repo GitHub leaves unread,

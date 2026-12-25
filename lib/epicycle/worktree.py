@@ -1115,7 +1115,7 @@ class Removal(NamedTuple):
 
 # (folder, its task or None, the Removal of each worktree in it) for each folder,
 # and the commit of each branch to delete that no Removal takes.
-Ending = tuple[list[tuple[Path, "str | None", list[Removal]]], dict[str, str]]
+Ending = tuple[list[tuple[Path, str | None, list[Removal]]], dict[str, str]]
 
 
 def tip_of(primary: Path, branch: str) -> str | None:
@@ -1380,8 +1380,7 @@ def check_squashed(
 ) -> None:
     """Refuses a task branch, at tip, whose changes its feature branch lacks:
     merging the branch into the feature yields a tree other than the feature's.
-    A git merge-tree that fails to run refuses too, leaving the branch's deletion to the user.
-    git 2.39, the kit's floor, runs it."""
+    A git merge-tree that fails to run refuses too, leaving the branch's deletion to the user."""
     run = subprocess.run(
         ["git", "merge-tree", "--write-tree", f"refs/heads/{feature}", tip],
         cwd=primary,
@@ -2195,9 +2194,7 @@ def check_late(
         }
         if driven & {*changed_paths(primary, kept, head)}:
             return False
-        base = plain_commit(primary, f"{start}^{{tree}}")
-        ours, theirs = (plain_commit(primary, f"{rev}^{{tree}}", base) for rev in (kept, head))
-        tree, conflicts = merge_tree(primary, ours, theirs)
+        tree, conflicts = merge_tree(primary, kept, head, base=start)
         return not conflicts and tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
 
     late = [head for head in dict.fromkeys(heads) if not stands(head)]
@@ -2442,10 +2439,8 @@ def merged_task(
         task_start(checkout, feature, branch),
         git("rev-parse", f"refs/heads/{branch}", cwd=checkout),
     )
-    # One parent holding the task's start serves a feature rewritten under the task too.
-    base = plain_commit(checkout, f"{start}^{{tree}}")
-    ours, theirs = (plain_commit(checkout, f"{side}^{{tree}}", base) for side in (head, tip))
-    tree, conflicts = merge_tree(checkout, ours, theirs)
+    # The task's start as the base serves a feature rewritten under the task too.
+    tree, conflicts = merge_tree(checkout, head, tip, base=start)
     return start, tip, tree, conflicts
 
 

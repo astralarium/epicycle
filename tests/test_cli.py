@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import subprocess
 import sys
@@ -31,6 +32,41 @@ def epc(*args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=60,
     )
+
+
+class PythonFloorTest(unittest.TestCase):
+    def test_bin_epc_and_the_module_it_checks_the_python_with_parse_on_python_3_9(self) -> None:
+        for path in (EPC, ROOT / "lib" / "epicycle" / "__init__.py"):
+            with self.subTest(path=path.name):
+                ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 9))
+
+    def test_each_command_of_epc_on_a_python_below_3_11_is_refused_in_one_line_and_guard_blocks(
+        self,
+    ) -> None:
+        stubbed = (
+            "import runpy, sys; sys.version_info = (3, 9, 6, 'final', 0); "
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        for args, status in (
+            ((), 1),
+            (("-h",), 1),
+            (("doctor",), 1),
+            (("hook", "pre-commit"), 1),
+            (("guard",), 2),
+        ):
+            with self.subTest(args=args):
+                run = subprocess.run(
+                    [sys.executable, "-B", "-c", stubbed, str(EPC), *args],
+                    cwd=ROOT,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual((run.returncode, run.stdout), (status, ""), run.stderr)
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertIn("3.11", run.stderr)
+                self.assertIn("3.9.6", run.stderr)
 
 
 class HelpTest(unittest.TestCase):

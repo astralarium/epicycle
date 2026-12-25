@@ -36,7 +36,7 @@ STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 # Host statuses of a missing item.
 GONE = (404, 410)
 # A Features entry: (in the finished block, issue or PR, head, nested lines, PRs to nest).
-Entry = tuple[bool, "tuple[str, int] | None", str, list[str], "Sequence[tuple[str, int]]"]
+Entry = tuple[bool, tuple[str, int] | None, str, list[str], "Sequence[tuple[str, int]]"]
 STARTED = ("In progress", "In review", "Done")
 OPEN = ("open", "draft")
 EMPTY_PULLS = "None open."

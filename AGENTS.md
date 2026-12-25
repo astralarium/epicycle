@@ -167,7 +167,7 @@ A message whose fix is a command reads: run `<command>`;
 several commands read: run `a`, then `b`; a rerun reads: run `<command>` again.
 A message says what its reader needs to act.
 Commands need git, coreutils and python3's standard library,
-Python 3.9 and later; with the agents' app configured, also `openssl`.
+Python 3.11 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.

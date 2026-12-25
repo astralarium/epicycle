@@ -299,7 +299,7 @@ class DoctorTest(KitTest):
         result = run(EPC, "doctor", "--fix", cwd=path.parent.parent, env=env, check=False)
         self.assertEqual(
             (result.returncode, result.stderr),
-            (1, "epc doctor: failed: needs git 2.39 or later; found git 2.38.1\n"),
+            (1, "epc doctor: failed: needs git 2.54 or later; found git 2.53.0\n"),
         )
 
     def test_a_version_folder_naming_no_release_a_link_or_holding_git_is_not_unused(

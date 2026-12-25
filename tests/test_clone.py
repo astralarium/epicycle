@@ -95,8 +95,8 @@ def snapshot(folder: str | Path) -> dict[str, tuple[str | bytes | None, int, int
 
 
 class GitProblemTest(unittest.TestCase):
-    def test_git_problem_accepts_git_2_39_0_and_a_version_it_cannot_read(self) -> None:
-        for version in ("2.39.0", "unknown"):
+    def test_git_problem_accepts_git_2_54_0_and_a_version_it_cannot_read(self) -> None:
+        for version in ("2.54.0", "unknown"):
             with self.subTest(version=version):
                 folder = Path(tempfile.mkdtemp(dir=TMP))
                 env = git_reporting(folder, os.environ, version=version)
@@ -184,11 +184,11 @@ class CloneCase(unittest.TestCase):
 
 
 class CloneTest(CloneCase):
-    def test_epc_clone_with_a_git_below_2_39_on_path_refuses_and_names_git_2_39(self) -> None:
+    def test_epc_clone_with_a_git_below_the_floor_on_path_refuses_and_names_the_floor(self) -> None:
         remote = self.pinned()
         result = self.run_clone(remote, env=git_reporting(self.dir / "old-git", self.env))
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertEqual(result.stderr, "epc clone: needs git 2.39 or later; found git 2.38.1\n")
+        self.assertEqual(result.stderr, "epc clone: needs git 2.54 or later; found git 2.53.0\n")
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_refuses_when_no_git_is_on_path_naming_it(self) -> None:
@@ -198,7 +198,7 @@ class CloneTest(CloneCase):
         result = self.run_clone(remote, env=dict(self.env, PATH=str(empty)))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(
-            result.stderr, "epc clone: needs git 2.39 or later; found no git on PATH\n"
+            result.stderr, "epc clone: needs git 2.54 or later; found no git on PATH\n"
         )
         self.assertEqual(list(self.outside.iterdir()), [])
 

@@ -337,7 +337,7 @@ class SetupTest(FolderTest):
                 result = self.run_setup(*mode, cwd=self.outside, env=env, answers=answers)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertEqual(
-                    result.stderr, "epc setup: needs git 2.39 or later; found git 2.38.1\n"
+                    result.stderr, "epc setup: needs git 2.54 or later; found git 2.53.0\n"
                 )
 
     def test_epc_doctor_and_the_guard_run_with_a_git_below_the_floor(self) -> None:
@@ -347,7 +347,7 @@ class SetupTest(FolderTest):
         result = run(EPC, "doctor", cwd=ws, env=env, check=False)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
-            "epc doctor: failed: needs git 2.39 or later; found git 2.38.1\n", result.stderr
+            "epc doctor: failed: needs git 2.54 or later; found git 2.53.0\n", result.stderr
         )
         result = run(EPC, "guard", "--cwd", ws, "--", "git status", cwd=ws, env=env, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2108,13 +2108,12 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                     self.assertEqual(snapshot(self.ws), before)
         self.assertEqual([path for path, _ in changes(self.host) if path != "/stub/gh"], [])
 
-    def test_setup_lists_a_python_below_its_floor_and_gh_missing_each_on_its_line(self) -> None:
+    def test_setup_lists_gh_missing_on_its_line_and_nothing_once_logged_in(self) -> None:
         host = cast("setup.Host", types.SimpleNamespace(gh=False, session=None))
         with mock.patch.dict(os.environ, self.env):
             self.assertEqual(
-                setup.prerequisite_lines(host, self.ws, (3, 8)),
+                setup.prerequisite_lines(host, self.ws),
                 [
-                    "python3: 3.8, below 3.9; install Python 3.9 or later",
                     "gh: not found; install gh from https://cli.github.com, then run `gh auth login`",
                 ],
             )
@@ -2123,7 +2122,6 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                 setup.prerequisite_lines(
                     cast("setup.Host", types.SimpleNamespace(gh=True, session=session)),
                     self.ws,
-                    (3, 9),
                 ),
                 [],
             )

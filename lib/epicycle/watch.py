@@ -55,9 +55,7 @@ class Failure(Exception):
 
 def stamp(text: str) -> str:
     """A time without an offset reads as UTC."""
-    moment = datetime.datetime.fromisoformat(
-        text.strip().replace("Z", "+00:00").replace("z", "+00:00")
-    )
+    moment = datetime.datetime.fromisoformat(text.strip().replace("z", "Z"))
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     return moment.astimezone(datetime.timezone.utc).strftime(provider.STAMP)
