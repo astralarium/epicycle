@@ -1025,6 +1025,12 @@ def record(
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
+            holder = review.holder
+            if review.task:  # another command may have changed the issue during the wait
+                holder = review.session.details(holder.repo, holder.number)
+            refusal = tracking.owned_body(review.session, holder)
+            if refusal:
+                raise Failure(refusal)
             return recorded(
                 ws, review, outputs, files, found, ruled, round_number, out, again, ran, check_file
             )

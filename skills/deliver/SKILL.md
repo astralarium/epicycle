@@ -241,11 +241,17 @@ If another open feature relies on a Decision you changed, run the plan skill's P
 ## Ownership
 
 One orchestrator owns a feature; its issue's Owner line names the owner.
-`epc worktree list` opens with your workspace's name.
-Stop work on your feature if its Owner line changes.
-Take a feature over only when the user asks: `epc worktree add <branch> --take`,
-then `epc task start <task> --take` for each task in progress.
-If a branch has diverged from origin's, ask the user.
+`epc worktree list` opens with your workspace's name
+and ends with the issues other orchestrators own.
+Tell the user your orchestrator's name once it has one.
+
+- Take a feature over only when the user asks: `epc worktree add <branch> --take`,
+  then `epc sync`, then `epc task start <task> --take` for each task in progress.
+- If your feature's Owner line names another orchestrator, stop work on the feature,
+  and tell the user what your workspace alone holds.
+- If all your remaining work waits on another orchestrator's feature,
+  tell the user the feature, its owner and its last change.
+- If a branch has diverged from origin's, ask the user.
 
 The user picks each epic's lead, named in the epic's Decision `Lead`.
 If the epic has none, raise the item `Lead` with yourself as the default.

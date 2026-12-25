@@ -85,6 +85,7 @@ class Details:
     # Whether a PR conflicts with its base, from its own read:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
+    updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
 
     @property
     def reference(self) -> str:
@@ -1590,6 +1591,7 @@ class GitHub:
             node=(pull or {}).get("node_id") or "",
             association=association(issue),
             conflicts=conflict_of(pull),
+            updated=issue.get("updated_at") or "",
         )
 
     def status_name(self, issue: dict[str, Any]) -> str:
@@ -1618,6 +1620,7 @@ class GitHub:
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
+            updated=pull.get("updated_at") or "",
             node=pull.get("node_id") or "",
             association=association(pull),
             conflicts=conflict_of(pull),

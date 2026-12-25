@@ -39,7 +39,6 @@ from . import launcher
 from . import layout
 from . import lock
 from . import membership
-from . import orchestrator
 from . import privacy
 from . import provider
 from . import tracking
@@ -2383,10 +2382,9 @@ def push_commit(
 ) -> Failure | None:
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
-    With the agents' app, first refuses a feature another orchestrator owns (check_owner).
-    Then refuses, as Unpushed, where a commit the push would send holds a private term.
+    Refuses, as Unpushed, where a commit the push would send holds a private term.
+    With the agents' app, raises for a feature another orchestrator owns (check_owner).
     Returns the push's Failure, origin fetched; None where origin holds commit."""
-    check_owner(ws, repo, feature, writer)
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
     found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
@@ -2397,6 +2395,7 @@ def push_commit(
     except Failure as error:
         return error
     assert writer.at_work is not None
+    check_owner(ws, repo, feature, writer)
     writer.at_work()
     try:
         ref = f"{commit}:refs/heads/{feature}"
@@ -2537,25 +2536,21 @@ def unmoved(
 def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -> None:
     """Refuses, with the agents' app,
     a feature whose issue's Owner line names another orchestrator than this workspace's.
-    An unread issue warns and the task commit proceeds as the owner;
-    an unread session config warns, leaving the outcome to the push."""
+    An unread issue warns and the push goes on."""
     if not writer.author:
         return
     try:
-        held = tracking.owner(ws, repo, feature)
-    except (config.ConfigError, layout.LayoutError) as error:
-        print(f"epc: the Owner line of {feature} went unread: {error}", flush=True)
-        return
-    except (provider.HostError, Failure) as error:
+        refusal = tracking.owned_branch(ws, repo, feature)
+    except items.Failure:  # the workspace's ID is damaged
+        raise
+    except (config.ConfigError, layout.LayoutError, provider.HostError, Failure) as error:
         print(
             f"epc: the Owner line of {feature} went unread: {error}; going on as its owner",
             flush=True,
         )
         return
-    if held is not None and not orchestrator.same(
-        held, orchestrator.name(writer.author[0], ws.root)
-    ):
-        raise Failure(tracking.owned_elsewhere(held, feature, ws, repo))
+    if refusal:
+        raise Failure(refusal)
 
 
 def pushed(primary: Path, feature: str, commit: str) -> bool:

@@ -6783,7 +6783,7 @@ class AgentCommitTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", draft=True)
         pulls = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
         self.finish(ok=False)
-        self.assertEqual(self.host.requests[-1], pulls)
+        self.assertEqual(self.host.requests[-2:], [f"/repos/{REPO}/issues/18", pulls])
         self.epc("worktree", "remove", "repo#18.1", ok=None)
         self.moved_main()
         self.assertIn("pre-receive", self.epc("worktree", "merge", "feat/x", ok=False).stderr)
@@ -6874,23 +6874,13 @@ class AgentCommitTest(HostCase):
         self.assertIsNone(self.pushed())
         self.assertTrue(checkout.is_dir())
 
-    def test_epc_task_finish_whose_config_breaks_mid_check_warns_of_the_unread_owner_and_names_the_fix(
-        self,
-    ) -> None:
+    def test_epc_task_finish_whose_config_breaks_mid_check_names_the_fix(self) -> None:
         self.app()
         self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.checked(f"printf '{{{{nope' >{shlex.quote(str(self.ws / 'epicycle.json'))}\n")
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        warning = [
-            line
-            for line in run.stdout.splitlines()
-            if line.startswith("epc: the Owner line of feat/x ")
-        ]
-        self.assertEqual(len(warning), 1, run.stdout)
-        self.assertIn("epc: the Owner line of feat/x went unread: ", warning[0])
-        self.assertNotIn("going on as its owner", warning[0])
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("the app's token for the push went unread: ", run.stderr)
         self.assertTrue(

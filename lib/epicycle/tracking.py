@@ -22,8 +22,10 @@ from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import is_ancestor
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Mapping
@@ -638,14 +640,26 @@ def base_named(
     return None
 
 
-def owner(ws: layout.Workspace, repo: str, branch: str) -> str | None:
-    """Returns None for no issue, no Owner line or an origin without a provider.
+def read_feature(issues: Issues, branch: str, repo: str) -> provider.Details | None:
+    """The open feature issue of branch, read by its number:
+    the list of issues, which lags behind an edit, gives the number alone."""
+    listed = issues.feature(branch, repo)
+    found = named_feature(issues.session, listed.key if listed else None, branch)
+    return found if found is not None and found.state == "open" else None
+
+
+def owned_branch(ws: layout.Workspace, repo: str, branch: str) -> str | None:
+    """owned_body of the feature issue of branch;
+    None too for no issue and for an origin without a provider.
     Raises provider.HostError for a host failure, Failure for two issues."""
     host, own = served(ws, repo)
     if host is None:
         return None
-    issue = Issues(provider.session_of(host), [own]).feature(branch, own)
-    return None if issue is None else owner_of(issue.body)
+    session = provider.session_of(host, ws.root)
+    if session.app():
+        app_bot(session)  # read and kept now, so that the issue is the last request here
+    issue = read_feature(Issues(session, [own]), branch, own)
+    return None if issue is None else owned_body(session, issue)
 
 
 def owner_of(text: str) -> str | None:
@@ -904,7 +918,7 @@ class Based:
                     if host not in sessions:
                         sessions[host] = provider.session_of(host)
                     issues = Issues(sessions[host], [own])
-                    issue = self.open_issue(issues, own)
+                    issue = read_feature(issues, branch, own)
                 if issue is None:
                     continue
                 based = base_named(issues, issue) is not None
@@ -925,12 +939,6 @@ class Based:
                 self.bases.pop(repo, None)
                 continue
             self.found[repo] = issues, issue, based
-
-    def open_issue(self, issues: Issues, repo: str) -> provider.Details | None:
-        """The list of issues, which lags behind an edit, gives the number alone."""
-        listed = issues.feature(self.branch, repo)
-        found = named_feature(issues.session, listed.key if listed else None, self.branch)
-        return found if found is not None and found.state == "open" else None
 
     def refusal(self, repo: str, base: str | None) -> str | None:
         found = self.bases.get(repo)
@@ -1209,8 +1217,9 @@ def settled_base(issues: Issues, repo: str, branch: str, cache: dict[tuple[str, 
     return cache[key]
 
 
-def check_bases(issues: Issues) -> list[str]:
+def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open PR whose base gives way, with its settled base; returns the failures.
+    elsewhere: the (owner/repo, branch) of each feature whose PR to leave out.
     A PR from a fork or by an author outside the core trust level shows its number, kind,
     state and author only."""
     session, failed, cache = issues.session, [], {}
@@ -1221,6 +1230,8 @@ def check_bases(issues: Issues) -> list[str]:
             failed.append(f"the open PRs of {repo} went unread: {error}; run `epc sync` again")
             continue
         for pull in pulls:
+            if not pull.fork and (repo, pull.head) in elsewhere:
+                continue
             try:
                 base = settled_base(issues, repo, pull.base, cache)
             except (provider.HostError, Failure) as error:
@@ -1259,9 +1270,10 @@ def merged(issues: Issues, issue: provider.Details) -> bool:
     )
 
 
-def check_open(issues: Issues) -> list[str]:
+def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
     unchecked item; refuses two open issues for one branch in one repo.
+    elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
     found, failed, titled = [], [], {}
     for repo in issues.repos:
@@ -1281,6 +1293,8 @@ def check_open(issues: Issues) -> list[str]:
                 failed.append(f"{error}; run `epc sync` again")
             continue
         issue = held[0]
+        if (repo, branch) in elsewhere:
+            continue
         try:
             if body.pending(issue.body) or not merged(issues, issue):
                 continue
@@ -1320,10 +1334,11 @@ def check_features(
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}, and writes nothing.
     A branch with no issue in the repo is a patch (check_patch_branch).
+    A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.
     repos: owner/repo names."""
-    failed, issues = [], Issues(session, repos)
+    failed, issues, elsewhere = [], Issues(session, repos), set()
     primaries = {
         repo: layout.path(ws, repo)
         for repo in ws.repos
@@ -1337,8 +1352,21 @@ def check_features(
             own = served(ws, repo)[1]
             try:
                 issue = issues.feature(branch, own)
+                refusal = owned_body(session, issue) if issue is not None else None
+                if refusal:  # the list may lag behind a take
+                    issue = read_feature(issues, branch, own)
+                    refusal = owned_body(session, issue) if issue is not None else None
+                alone = ["rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes=origin"]
+                lacked = int(git(*alone, cwd=primary)) if refusal and local else 0
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
+                continue
+            if refusal:
+                elsewhere.add((own, branch))
+                held = (
+                    f"; origin lacks {items.plural(lacked, 'commit')} of {branch}" if lacked else ""
+                )
+                print(f"{layout.path(ws, repo, branch)}: {refusal}{held}", flush=True)
                 continue
             repo_tasks = [
                 found for found in map(layout.task, tasks) if found and found.repo == repo
@@ -1347,7 +1375,7 @@ def check_features(
                 failed += check_patch_branch(issues, ws, repo, branch, repo_tasks, local)
             else:
                 failed += check_feature(issues, issue, ws, repo, branch, repo_tasks, local)
-    failed += check_bases(issues) + check_open(issues)
+    failed += check_bases(issues, elsewhere) + check_open(issues, elsewhere)
     # Each step that reads the issues refuses two for one branch; the failure shows once.
     return list(dict.fromkeys(failed))
 
@@ -1412,16 +1440,25 @@ def check_feature(
     tasks: Sequence[layout.Task],
     local: bool,
 ) -> list[str]:
-    """Returns the failures.
+    """Reads origin's branch in place of the local one where origin's is ahead.
+    Returns the failures.
     tasks: the repo's open task folders; local: whether the repo holds the branch."""
     primary = layout.path(ws, repo)
+    held_ref, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     try:
         base = base_branch(issues, issue, ws, repo)
         ref = base_ref(primary, repo, base)
+        forward = local and has_ref(primary, remote) and is_ancestor(primary, held_ref, remote)
+        head = remote if forward else held_ref
         squashed = [
             (task, commit)
-            for task, commit, _ in (task_commits(ws, repo, ref, branch) if local else [])
+            for task, commit, _ in (task_commits(ws, repo, ref, branch, head) if local else [])
         ]
+        lacked = {
+            commit
+            for _, commit in squashed
+            if forward and not is_ancestor(primary, commit, held_ref)
+        }
     except (provider.HostError, Failure) as error:
         return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
     entries = task_lines(body.lines_of(issue.body)[0], repo)
@@ -1442,7 +1479,7 @@ def check_feature(
             unfinished.append((task, commit))
         elif task.number != issue.number and not task.patch:
             print(skipped(issue, task), flush=True)
-    return check_pull(issues, issue, ws, repo, branch, ref, unfinished) + check_closed(
+    return check_pull(issues, issue, ws, repo, branch, ref, unfinished, lacked) + check_closed(
         issues, issue, ws, repo, branch
     )
 
@@ -1500,8 +1537,10 @@ def check_pull(
     branch: str,
     base: str,
     unfinished: Sequence[tuple[layout.Task, str]] = (),
+    lacked: Collection[str] = (),
 ) -> list[str]:
     """unfinished: (task, commit) pairs on the branch whose line names no commit, oldest first.
+    lacked: the commits origin's branch alone holds, whose fix first moves the local branch.
     The newest such task names both fixes in one line."""
     failed, last = missing_pull(issues, issue, ws, repo, branch, base)
     own = served(ws, repo)[1]
@@ -1510,9 +1549,12 @@ def check_pull(
     for task, commit in unfinished:
         assert issue is not None
         missing = f", and {branch} of {own} has no PR" if task == last else ""
+        at, take = branch, ""
+        if commit in lacked:
+            at, take = f"origin/{branch}", f"`{add_command(ws, repo, branch, take=True)}`, then "
         print(
-            f"{issue.reference}: task {task} is on {branch} as {commit[:12]} and its line names no commit{missing}; "
-            f"run `{finish_command(task, branch)}`",
+            f"{issue.reference}: task {task} is on {at} as {commit[:12]} and its line names no commit{missing}; "
+            f"run {take}`{finish_command(task, branch)}`",
             flush=True,
         )
     if last is not None and last not in dict(unfinished):

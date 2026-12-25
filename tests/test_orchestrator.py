@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,9 +20,11 @@ from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator as claimed  # noqa: E402
 from test_clone import release_kit  # noqa: E402
+from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import git  # noqa: E402
+from test_tracking import overtaken  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import items  # noqa: E402
@@ -176,6 +180,190 @@ class TwoWorkspacesTest(HostCase):
                 self.assertTrue(checkout.is_dir())
                 remote = self.first / ".remotes" / "repo.git"
                 self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
+    def started(self) -> tuple[Path, str]:
+        """The task worktree of repo#18.1 in the second workspace, which owns the feature, holding
+        one commit; and that workspace's name."""
+        self.run_in(self.second, "worktree", "add", "feat/x")
+        self.run_in(self.second, "task", "start", "repo#18.1")
+        checkout = self.second / ".tasks/feat/x/repo-18.1/repo"
+        self.commit(checkout, "wip")
+        return checkout, self.name(self.second)
+
+    def name(self, ws: Path) -> str:
+        return f"{BOT}/{id_file(ws).read_text().strip()}"
+
+    def take(self) -> str:
+        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        return self.name(self.first)
+
+    def check(self, command: str) -> None:
+        """Sets the check of the second workspace's repo."""
+        path = self.second / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["repo"]["check"] = command
+        path.write_text(json.dumps(data))
+
+    def finish(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        return self.run_in(
+            self.second, "task", "finish", "repo#18.1", "-m", "feat: add the first", ok=ok
+        )
+
+    def test_a_finish_of_a_feature_taken_before_it_began_refuses_ahead_of_its_check(self) -> None:
+        checkout, _ = self.started()
+        taker = self.take()
+        ran = self.second / "ran"
+        self.check(f"touch {shlex.quote(str(ran))}")
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {taker},", run.stderr)
+        self.assertFalse(ran.exists())
+        self.assertTrue(checkout.is_dir())
+
+    def test_a_take_during_the_check_that_the_issues_list_lacks_refuses_the_push(self) -> None:
+        checkout, _ = self.started()
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        primary, remote = self.second / "main/repo", self.first / ".remotes/repo.git"
+        issues = f"/repos/{REPO}/issues"
+        self.host.answers[issues] = copy.deepcopy(self.host.listed_issues(REPO, {}))
+        feature = git("rev-parse", "feat/x", cwd=primary)
+        refs = git("for-each-ref", cwd=remote)
+        epc = [sys.executable, "-B", str(ROOT / "bin" / "epc")]
+        self.check(
+            f"cd {shlex.quote(str(self.first))} && "
+            + shlex.join([*epc, "worktree", "add", "feat/x", "--take"])
+        )
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {self.name(self.first)},", run.stderr)
+        self.assertIn(f"- Owner: `{self.name(self.first)}`\n", self.body())
+        self.assertEqual(git("for-each-ref", cwd=remote), refs)
+        self.assertEqual(git("rev-parse", "feat/x", cwd=primary), feature)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/repo-18.1")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), head)
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+
+    def test_a_round_and_a_ruling_on_another_orchestrators_feature_refuse_and_keep_the_comments(
+        self,
+    ) -> None:
+        checkout, _ = self.started()
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        self.host.pull(REPO, 40, "alice", head="feat/x", draft=True, body="- Closes #18")
+        output, rulings = self.second / "output.md", self.second / "rulings.md"
+        output.write_text("1. defect work.txt:1 breaks.\nDefects: 1, suggestions: 0\n")
+        rulings.write_text("1. fixed\n")
+        task = ("review", "record", "repo#18.1")
+        self.run_in(self.second, *task, "--commit", head, "--md", str(output))
+        taker = self.take()
+        self.commit(checkout, "fix")
+        now = git("rev-parse", "HEAD", cwd=checkout)
+        del self.host.writes[:]
+        for args in (
+            (*task, "--commit", now, "--md", str(output)),
+            (*task, "--round", "1", "--file", str(rulings)),
+            ("review", "record", "40", "--round", "1", "--file", str(rulings)),
+        ):
+            with self.subTest(args):
+                run = self.run_in(self.second, *args, ok=False)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(f"owned by {taker},", run.stderr)
+                self.assertEqual(self.host.writes, [])
+
+    def test_a_ruling_that_waited_out_a_take_refuses(self) -> None:
+        checkout, owner = self.started()
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        output, rulings = self.second / "output.md", self.second / "rulings.md"
+        output.write_text("1. defect work.txt:1 breaks.\nDefects: 1, suggestions: 0\n")
+        rulings.write_text("1. fixed\n")
+        record = ("review", "record", "repo#18.1")
+        self.run_in(self.second, *record, "--commit", head, "--md", str(output))
+        comments = f"/repos/{REPO}/issues/18/comments"
+        held = copy.deepcopy(self.host.answers[comments])
+        taken = self.body().replace(owner, NAME)
+        run = overtaken(
+            (*record, "--round", "1", "--file", str(rulings)),
+            {**ENV, **self.host.env(), **self.host.app_env()},
+            self.second,
+            "item",
+            f"{REPO}#18",
+            lambda: self.host.edit(REPO, 18, body=taken),
+        )
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertEqual(self.host.answers[comments], held)
+
+    def test_epc_sync_names_a_commit_pushed_after_a_takes_fetch_and_its_commands_write_the_line(
+        self,
+    ) -> None:
+        self.started()
+        issues = f"/repos/{REPO}/issues"
+        listed = self.host.answers[issues]
+        stale = copy.deepcopy(self.host.listed_issues(REPO, {}))
+        self.take()
+        feature = self.second / "feat/x/repo"
+        commit = self.commit(feature, "feat: add the first\n\nTask: #18.1")
+        git("push", "-q", "origin", "feat/x", cwd=feature)
+        named = self.run_in(self.first, "sync").stdout
+        line = next(line for line in named.splitlines() if commit[:12] in line)
+        self.host.answers[issues] = stale
+        lagging = self.run_in(self.first, "sync").stdout
+        self.host.answers[issues] = listed
+        self.assertIn(line, lagging.splitlines())
+        self.assertNotIn("owned by", lagging)
+        commands = re.findall(r"`(epc [^`]*)`", line)
+        self.assertEqual(
+            commands, ["epc worktree add feat/x --take", "epc task finish repo#18.1 feat/x"]
+        )
+        for command in commands:
+            self.run_in(self.first, *shlex.split(command)[1:])
+        self.assertIn(f"- [x] `#18.1` First: {commit[:12]}", self.body())
+        for place, ref in (("feat/x/repo", "HEAD"), (".remotes/repo.git", "feat/x")):
+            self.assertEqual(git("rev-parse", ref, cwd=self.first / place), commit)
+        self.assertNotIn(commit[:12], self.run_in(self.first, "sync").stdout)
+
+    def test_epc_sync_names_a_folders_new_owner_once_and_its_task_and_leaves_the_folder(
+        self,
+    ) -> None:
+        checkout, _ = self.started()
+        taker = self.take()
+        # The line reads Planned and the PR's base merged; both fixes are the owner's to run.
+        self.host.edit(REPO, 18, body=self.body().replace("In progress", "Planned"))
+        self.feature_issue(number=17, branch="feat/w")
+        self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #17", merged=True)
+        self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", body="- Closes #18")
+        self.commit(self.second / "feat/x/repo", "feat: local work")
+        self.assertIn("gh pr edit 40", self.run_in(self.first, "sync").stdout)
+        out = self.run_in(self.second, "sync").stdout
+        owned = [line for line in out.splitlines() if taker in line]
+        self.assertEqual(len(owned), 1, out)
+        self.assertIn(str(self.second / "feat/x/repo"), owned[0])
+        self.assertIn("1 commit of feat/x", owned[0])
+        self.assertRegex(out, r"(?m)^repo#18\.1 in progress: 1 commit ahead of feat/x\b")
+        self.assertNotIn("epc task start", out)
+        self.assertNotIn("gh pr edit", out)
+        self.assertTrue(checkout.is_dir())
+        self.assertTrue((self.second / "feat/x/repo/.git").exists())
+
+    def test_epc_worktree_list_ends_with_another_orchestrators_issues_or_says_they_went_unread(
+        self,
+    ) -> None:
+        _, owner = self.started()
+        self.host.edit(REPO, 18, "2026-02-03T04:05:06Z")
+        self.host.issue(REPO, 19, "mallory", title="mine", body=f"- Owner: `{owner}`")
+        self.host.issue(REPO, 17, "alice", title="`feat/w`: a base", body=f"- Owner: `{BOT}`")
+        out = self.run_in(self.first, "worktree", "list").stdout
+        group, _, rows = out.partition("other orchestrators\n")
+        self.assertRegex(
+            rows,
+            rf"\A  {REPO}#18 +{re.escape(owner)}, last change 2026-02-03T04:05:06Z\n"
+            rf"  {REPO}#17 +no orchestrator \({re.escape(BOT)}\), last change \S+\n\Z",
+        )
+        self.assertNotIn(f"{REPO}#18", self.run_in(self.second, "worktree", "list").stdout)
+        self.host.down()
+        out = self.run_in(self.second, "worktree", "list").stdout
+        self.assertIn("  feat/x/repo ", out)
+        self.assertIn("  .tasks/feat/x/repo-18.1/repo ", out)
+        self.assertRegex(out.partition("other orchestrators\n")[2], rf"^  {REPO} .*unread")
 
     def test_a_take_in_the_workspace_holding_the_folder_rewrites_the_line_and_keeps_the_work(
         self,
