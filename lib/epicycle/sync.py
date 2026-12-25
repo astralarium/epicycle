@@ -51,7 +51,7 @@ def release_folder(entry: Path) -> bool:
 def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
     A version folder is a real folder named as a release and holding no .git.
-    Pins come from ws, from checkouts at a place of the layout
+    Pins come from ws and, for its managed repos, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
@@ -59,8 +59,14 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     roots = set()
     for found in layout.checkouts(ws):
         assert found.root is not None
-        roots.add(found.root)
-    roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
+        if config.managed(ws, found.repo):
+            roots.add(found.root)
+    roots |= {
+        tree
+        for repo in ws.repos
+        if config.managed(ws, repo)
+        for tree in layout.linked_worktrees(layout.path(ws, repo))
+    }
     # A config epc doctor reports can hold a version that is no string.
     pins: set[str | None] = {str(ws.version)}
     unread = []
@@ -562,7 +568,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             continue
         print(f"epc: cloned {config.origin(entry)} into {primary}")
         try:
-            if (primary / layout.CONFIG).is_file():
+            if config.managed(ws, repo):
                 hooks.write_shims(primary)
             workspace.setup(ws, repo, primary)
         except (Failure, config.ConfigError) as error:
@@ -598,6 +604,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
+    failed += workspace.write_shims(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
     return failed
@@ -608,6 +615,8 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
 
     failed = []
     for repo, primary in primaries.items():
+        if not config.managed(ws, repo):
+            continue
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
         fix = (
@@ -836,6 +845,7 @@ def sync(cwd: str | Path | None = None) -> int:
         steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
         if steps:
             print(f"epc: {steps}")
+    failed += workspace.write_shims(ws)
     failed += write_harness(ws)
     sys.stdout.flush()
     failed += block_failures(ws, primaries)

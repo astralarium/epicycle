@@ -27,6 +27,7 @@ from test_epicycle import run
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import git as kit_git  # noqa: E402
 
@@ -202,9 +203,11 @@ class CloneTest(CloneCase):
         )
         self.assertEqual(list(self.outside.iterdir()), [])
 
-    def test_epc_clone_of_a_pinned_repo_builds_a_set_up_workspace_at_its_version(self) -> None:
+    def test_epc_clone_of_a_pinned_repo_builds_a_workspace_at_its_version_and_names_epc_repo_manage(
+        self,
+    ) -> None:
         remote = self.pinned()
-        self.clone(remote)
+        unread = self.clone(remote).stderr
         ws = self.outside / "app"
         main = ws / "main" / "app"
         with self.subTest("the primary checkout sits under the repo's name"):
@@ -225,9 +228,14 @@ class CloneTest(CloneCase):
             self.assertEqual(
                 (ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n"
             )
-        with self.subTest("the repo's setup ran in the checkout"):
-            self.assertEqual(self.log.read_text(), f"setup {main}\n")
         hooks_dir = self.hooks_dir(main)
+        with self.subTest("the repo's own files wait for the user's answer"):
+            self.assertIn("`epc repo manage app`", unread)
+            self.assertFalse(self.log.exists())
+            self.assertFalse((hooks_dir / "pre-commit").exists())
+        with self.subTest("epc repo manage runs the repo's setup in the checkout"):
+            run(EPC, "repo", "manage", "app", cwd=ws, env=self.env)
+            self.assertEqual(self.log.read_text(), f"setup {main}\n")
         for name in hooks.NAMES:
             with self.subTest("the shims are written", hook=name):
                 self.assertEqual((hooks_dir / name).read_text(), hooks.shim(name))
@@ -293,6 +301,7 @@ class CloneTest(CloneCase):
             "ws",
         )
         main = self.outside / "ws" / "main" / "app"
+        run(EPC, "repo", "manage", "app", cwd=main, env=self.env)
         self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
 
     def test_epc_in_a_workspace_refuses_another_one_and_another_origin(self) -> None:
@@ -442,7 +451,9 @@ class ForkCloneTest(CloneCase):
         self.addCleanup(self.host.__exit__)
         self.github = self.dir / "github"
         upstream = self.github / "up" / "lib.git"
-        run("git", "clone", "-q", "--bare", self.remote(name="lib"), upstream, cwd=self.dir)
+        pin = {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]}
+        source = self.remote({**pin, "check": "true", "checkout": {"setup": SETUP}}, name="lib")
+        run("git", "clone", "-q", "--bare", source, upstream, cwd=self.dir)
         run(
             "git",
             "clone",
@@ -467,9 +478,12 @@ class ForkCloneTest(CloneCase):
         self,
     ) -> None:
         upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
-        self.clone("--fork", upstream, "--dir", "ws")
+        unread = self.clone("--fork", upstream, "--dir", "ws").stderr
+        self.assertIn("`epc repo manage lib`", unread)
         ws = self.outside / "ws"
         lib = ws / "main" / "lib"
+        self.assertEqual(launcher.read_pin(lib)[0], "v0.9.0")
+        self.assertEqual(self.config(ws)["version"], "v0.10.0")
         # The config holds each URL as git reads it, insteadOf applied.
         self.assertEqual(
             self.config(ws)["repos"],

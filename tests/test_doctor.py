@@ -29,6 +29,7 @@ from test_settings import on_terminal
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
+from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
@@ -94,13 +95,14 @@ class DoctorTest(KitTest):
                     {word[1] for word in words if word}, {"failed", "needs user", "note"}
                 )
 
-    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self) -> None:
+    def test_epc_doctor_passes_in_a_workspace_just_cloned_whose_repo_is_managed(self) -> None:
         path = self.consumer()
         remote = self.dir / "consumer.git"
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
         outside = self.dir / "outside"
         outside.mkdir()
         self.epc(outside, "clone", remote, "--dir", "cloned")
+        self.epc(outside / "cloned", "repo", "manage", "consumer")
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: ok: v0.9.0 ({test_epicycle.KIT_FIRST[:12]})", result.stdout)
@@ -115,6 +117,7 @@ class DoctorTest(KitTest):
         outside.mkdir()
         self.epc(outside, "clone", remote, "--dir", "cloned")
         ws = outside / "cloned"
+        self.epc(ws, "repo", "manage", "consumer")
         shutil.rmtree(ws / "main" / "consumer")
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(
@@ -233,15 +236,18 @@ class DoctorTest(KitTest):
         self.epc(path.parent.parent, "doctor", "--fix", ok=None)
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
 
-    def test_epc_doctor_fix_writes_a_missing_harness_file_and_then_prints_doctors_report(
+    def test_epc_doctor_fix_writes_a_missing_harness_file_and_shim_and_then_prints_doctors_report(
         self,
     ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         link = ws / ".claude" / "skills" / "skill-one"
+        shim = path / ".git" / "hooks" / "pre-commit"
         link.unlink()
+        shim.unlink()
         result = self.epc(ws, "doctor", "--fix")
         self.assertTrue(link.is_symlink())
+        self.assertEqual(shim.read_text(), hooks.shim("pre-commit"))
         self.assertEqual(result.stderr, "")
         lines = result.stdout.splitlines()
         self.assertEqual(lines[-1], f"epc doctor: ok: v0.9.0 ({test_epicycle.KIT_FIRST[:12]})")
@@ -336,7 +342,7 @@ class DoctorTest(KitTest):
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
             f"epc doctor: failed: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
-            "run `epc install`",
+            "run `epc sync`",
             result.stderr,
         )
 
@@ -349,7 +355,7 @@ class DoctorTest(KitTest):
         self.assertEqual(
             result.stderr,
             "epc doctor: failed: main/consumer: core.hooksPath is .githooks, which turns the shims "
-            "aside; run `epc install`\n",
+            "aside; run `epc sync`\n",
         )
 
     def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(
@@ -388,10 +394,11 @@ class DoctorTest(KitTest):
         self,
     ) -> None:
         ws = self.dir / "ws"
-        repos = {
+        repos: dict[str, dict[str, object]] = {
             name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
             for name in ("app", "lib")
         }
+        repos["app"]["managed"] = True
         ws.mkdir()
         (ws / "epicycle.json").write_text(
             json.dumps(
@@ -419,11 +426,41 @@ class DoctorTest(KitTest):
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
 
+    def unmanage(self, ws: Path) -> None:
+        config = json.loads((ws / "epicycle.json").read_text())
+        del config["repos"]["consumer"]["managed"]
+        (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    def test_epc_doctor_names_epc_repo_manage_for_an_unmanaged_repo_holding_epicycle_json(
+        self,
+    ) -> None:
+        ws = self.consumer().parent.parent
+        self.unmanage(ws)
+        self.epc(ws, "install")
+        result = self.epc(ws, "doctor")
+        self.assertEqual(result.stderr, "")
+        (named,) = [line for line in result.stdout.splitlines() if "main/consumer" in line]
+        self.assertTrue(named.startswith("epc doctor: needs user: "), named)
+        self.assertIn("`epc repo manage consumer`", named)
+        self.assertNotIn("conventions note", result.stdout)
+
+    def test_the_version_an_unmanaged_repos_epicycle_json_pins_is_unused(self) -> None:
+        ws = self.dir / "versions"
+        (ws / ".epicycle" / "v0.10.0").mkdir(parents=True)
+        for name in ("app", "lib"):
+            git("init", "-q", "-b", "main", ws / "main" / name, cwd=self.dir)
+        (ws / "main" / "lib" / "epicycle.json").write_text('{"version": "v0.10.0"}')
+        for managed, unused in ((False, [ws / ".epicycle" / "v0.10.0"]), (True, [])):
+            with self.subTest(managed=managed):
+                workspace = layout.Workspace(ws, {"app": {}, "lib": {"managed": managed}}, "v0.9.0")
+                self.assertEqual(sync.unused_versions(workspace), (unused, []))
+
     def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        self.unmanage(ws)
         named = (
             "epc doctor: note: main/consumer: the unmanaged repo consumer lacks its conventions note "
             ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n"
@@ -440,6 +477,7 @@ class DoctorTest(KitTest):
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        self.unmanage(ws)
         self.harness(path)
         self.assertIn("\n@.notes/unmanaged/consumer.md\n", (ws / "AGENTS.md").read_text())
         shutil.rmtree(path)

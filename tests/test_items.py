@@ -2847,7 +2847,8 @@ class ReadyRecordsTest(ReviewCase):
         return self.head("feat/x")
 
     def own_check(self) -> None:
-        """Gives the feature an epicycle.json naming its check."""
+        """Makes the repo managed and gives the feature an epicycle.json naming its check."""
+        self.managed()
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
         git("add", "epicycle.json", cwd=self.feature)
         git("commit", "-qm", "chore: name the check", cwd=self.feature)
@@ -2857,8 +2858,10 @@ class ReadyRecordsTest(ReviewCase):
         git("push", "-q", "origin", "main", cwd=self.primary)
 
     def managed(self) -> None:
-        """Gives the default branch of the primary checkout an epicycle.json."""
-        self.commit(self.primary, "chore: adopt", name="epicycle.json")
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["repo"]["managed"] = True
+        path.write_text(json.dumps(data))
 
     def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
         held = {"title": title, **({} if body is None else {"body": body})}
@@ -2977,6 +2980,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_marks_an_unmanaged_repos_pr_ready_with_a_title_of_its_own_form(
         self,
     ) -> None:
+        self.commit(self.primary, "chore: hold a config", name="epicycle.json")
         self.titled("Improve the parser.")
         self.round()
         self.checked()
@@ -2985,6 +2989,7 @@ class ReadyRecordsTest(ReviewCase):
 
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
+        self.titled("feat: name the check")
         head = self.finish_task(2)
         self.round()
         out = self.epc("worktree", "check", "feat/x").stdout

@@ -39,6 +39,7 @@ from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
+from epicycle import hooks  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import setup  # noqa: E402
 from epicycle import worktree  # noqa: E402
@@ -2752,6 +2753,7 @@ class AdoptTest(AdoptTestCase):
         run("git", "push", "-q", "origin", "main", cwd=kit, env=self.env)
         data = self.config()
         del data["commit"]
+        data["repos"]["kit"]["managed"] = True
         self.write_config(dict(data, version="main"))
         commands = [argv[1:] for argv in self.traced_apply()]
         for command in (["doctor", "--fix"], ["install"]):
@@ -2877,6 +2879,23 @@ class AdoptTest(AdoptTestCase):
                 sorted(path.name for path in (self.ws / ".tasks" / "chore/epicycle").iterdir()),
                 ["lib-1.1", "web-1.1"],
             )
+        with self.subTest("the workspace records both as managed"):
+            for name in ("lib", "web"):
+                self.assertIs(self.config()["repos"][name]["managed"], True)
+                self.assertIn(f"@main/{name}/AGENTS.md\n", (self.ws / "AGENTS.md").read_text())
+
+    def test_epc_setup_apply_refuses_a_repo_the_user_left_alone_naming_epc_repo_manage(
+        self,
+    ) -> None:
+        self.adoptable("lib", "web")
+        data = self.config()
+        data["repos"]["web"]["managed"] = False
+        self.write_config(data)
+        before = snapshot(self.ws)
+        result = self.run_setup("--apply", answers=adopting("lib,web"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("`epc repo manage web`", result.stderr)
+        self.assertEqual(snapshot(self.ws), before)
 
     def test_epc_setup_stops_at_a_url_repos_adoption_issues_before_cloning_it(self) -> None:
         url, clone = "https://github.com/alice/lib.git", self.ws / "main" / "lib"
@@ -3488,9 +3507,7 @@ class AdoptTest(AdoptTestCase):
         self.apply(adopting("lib"))
         self.finish("lib#1.1")
         result = self.start_fix("lib", "Two")
-        self.assertIn(
-            f"epc: warning: {config.no_check('lib', self.task('lib', '1.2'))}\n", result.stderr
-        )
+        self.assertIn(f"epc: warning: {config.no_check('lib', own=True)}\n", result.stderr)
 
     def test_epc_setup_closes_an_adoption_with_the_deliver_skills_step_from_the_review_of_each_adoption_task(
         self,
@@ -3716,6 +3733,13 @@ class FinishTest(AdoptTestCase):
         with self.subTest("the ended repo's worktrees and branches go"):
             self.assertFalse((self.ws / "chore/epicycle" / "web").exists())
             self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
+        with self.subTest("the workspace records the other repo alone as managed"):
+            repos = self.config()["repos"]
+            self.assertIs(repos["web"]["managed"], False)
+            self.assertEqual(
+                [name for name in hooks.NAMES if (web / ".git" / "hooks" / name).exists()], []
+            )
+            self.assertIs(repos["lib"]["managed"], True)
         with self.subTest("the other repo's adoption stays"):
             self.assertIn("- [x] `#1.1` Adopt the epicycle workflow: ", self.issue()["body"])
             self.assertEqual(self.issue()["state"], "open")
@@ -4066,6 +4090,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(
             git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "lib"), ""
         )
+        run(EPC, "repo", "manage", "lib", cwd=self.ws, env=self.env)
         result = self.apply(adopting("lib"))
         self.assertIn(
             "opened lib's adoption issue https://github.com/alice/lib/issues/2\n", result.stdout
@@ -4095,6 +4120,7 @@ class FinishTest(AdoptTestCase):
             out,
         )
         self.assertNotIn("alice/lib#2", "\n".join(out))
+        run(EPC, "repo", "manage", "lib", cwd=self.ws, env=self.env)
         before = snapshot(self.ws)
         result = self.apply(adopting("lib"))
         self.assertIn(
