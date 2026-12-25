@@ -48,7 +48,7 @@ RENEW = 300
 JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
+SETUP = "the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
 READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
@@ -195,8 +195,8 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
             key_text=text,
             place=(
                 "EPICYCLE_APP",
-                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run `epc agent setup` "
-                "and set both to the new app's",
+                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the user runs "
+                "`epc agent setup` and sets both to the new app's",
             ),
         )
     entry = data.get("agent")
@@ -207,18 +207,18 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
             key_path(entry["key"], root),
             place=(
                 f"the agent field of {Path(root) / config.CONFIG}",
-                "correct that field, or run `epc agent setup` and set the field to the new app",
+                "correct that field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
         )
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
-    fix = "fix the file, or delete the file and run `epc agent setup`"
+    fix = "fix the file, or the user deletes the file and runs `epc agent setup`"
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
         raise Failure(
-            f"{path} is no valid JSON: {error}; fix its JSON, or delete the file and run `epc agent setup`"
+            f"{path} is no valid JSON: {error}; fix its JSON, or the user deletes the file and runs `epc agent setup`"
         )
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
@@ -228,7 +228,10 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
     return App(
         entry["app"],
         key_path(entry["key"], path.parent),
-        place=(path, "correct its app and key, or delete the file and run `epc agent setup`"),
+        place=(
+            path,
+            "correct its app and key, or the user deletes the file and runs `epc agent setup`",
+        ),
     )
 
 
@@ -269,7 +272,7 @@ def key_problem(app: App) -> str | None:
         with open(path, "rb"):
             pass
     except FileNotFoundError:
-        return f"the app's key {path} is missing; restore the key, or run `epc agent setup` for a new app"
+        return f"the app's key {path} is missing; restore the key, or the user runs `epc agent setup` for a new app"
     except OSError as error:
         return f"cannot read the app's key {path}: {error.strerror or error}; make the key readable at mode 600"
     return None
@@ -316,8 +319,8 @@ def jwt(app: App) -> str:
             run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
         )[0]
         raise Failure(
-            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
-            "`epc agent setup` for a new app"
+            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or the user "
+            "runs `epc agent setup` for a new app"
         )
     return f"{signed}.{encoded(run.stdout)}"
 

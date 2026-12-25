@@ -431,7 +431,7 @@ def lay_out(
     for line in done:
         print(f"epc: {line}")
     if config.get("check") is None and not in_setup:
-        kit_config.warn_no_check("epc", root.name, True)
+        kit_config.warn_no_check("epc", root.name, root, True)
     return 0
 
 

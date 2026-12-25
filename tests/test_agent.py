@@ -396,7 +396,9 @@ class RefusalTest(AgentCase):
         (self.user_config / "agent.json").write_text("{nope")
         message = self.refused(REPO)
         self.assertIn(str(self.user_config / "agent.json"), message)
-        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", message)
+        self.assertIn(
+            "fix its JSON, or the user deletes the file and runs `epc agent setup`", message
+        )
 
     def test_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
         self,
@@ -472,21 +474,21 @@ class MissingAppTest(AgentCase):
                 self.scratch,
                 {},
                 f"the app in {config_file}; correct its app and key, "
-                "or delete the file and run `epc agent setup`",
+                "or the user deletes the file and runs `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
                 {},
                 f"the app in the agent field of {field}; correct that "
-                "field, or run `epc agent setup` and set the field to the new app",
+                "field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
             (
                 "the environment",
                 self.scratch,
                 {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
-                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run "
-                "`epc agent setup` and set both to the new app's",
+                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the "
+                "user runs `epc agent setup` and sets both to the new app's",
             ),
         )
         self.configure()

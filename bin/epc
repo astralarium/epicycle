@@ -144,7 +144,7 @@ def check(pr: bool) -> int:
         if commands.holds_check:
             print(f"epc check: {kit_config.lacks_check(name, 'pr' if pr else 'feature')}")
         else:
-            kit_config.warn_no_check("epc check", name, managed)
+            kit_config.warn_no_check("epc check", name, root, managed)
         return 0
     turn.check_in_turn(command, root, "pr" if pr else "feature", managed)
     return 0

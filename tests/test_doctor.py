@@ -517,6 +517,16 @@ class DoctorTest(KitTest):
         config["check"] = {"commit": "true"}
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.assertNotIn("holds no check", self.epc(path.parent.parent, "doctor").stdout)
+        (path / "epicycle.json").unlink()
+        out = self.epc(path.parent.parent, "doctor", ok=None).stdout
+        said = [line for line in out.splitlines() if "consumer holds no check" in line]
+        self.assertEqual(said, [])
+        self.assertIn(
+            "epc doctor: note: main/consumer: its default branch holds no epicycle.json; "
+            "its check applies once a branch adding it merges\n",
+            out,
+        )
+        self.assertNotIn("workspace's entry", out)
 
     def test_epc_doctor_names_a_repo_without_claude_md(self) -> None:
         path = self.consumer()
@@ -653,8 +663,8 @@ class DoctorTest(KitTest):
 
 class AppTest(HostCase):
     NO_APP = (
-        "epc doctor: needs user: no agents' app; run `epc agent setup`, or set EPICYCLE_APP "
-        "and EPICYCLE_APP_KEY\n"
+        "epc doctor: needs user: no agents' app; the user runs `epc agent setup` in a terminal, "
+        "or sets EPICYCLE_APP and EPICYCLE_APP_KEY\n"
     )
 
     def configure(self) -> Path:
@@ -686,7 +696,7 @@ class AppTest(HostCase):
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
+            f"epc doctor: failed: the app's key {key} is missing; restore the key, or the user runs `epc agent setup` for a new app\n",
             run.stderr,
         )
 

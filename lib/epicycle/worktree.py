@@ -708,7 +708,7 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
         else:
             unread = config.unread(ws, plan.repo, plan.target)
             if plan.branch is not None and not commands.holds_check and not unread:
-                config.warn_no_check("epc", plan.repo, config.managed(ws, plan.repo))
+                config.warn_no_check("epc", plan.repo, plan.target, config.managed(ws, plan.repo))
         if plan.branch is None:
             relock(plan.target, layout.PEER_LOCK)
     else:
@@ -1288,9 +1288,7 @@ def removal(
     if present:
         unfinished(primary, target)
     if found.locked and not found.kit:
-        raise Failure(
-            f"git holds {target} locked; run `git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`"
-        )
+        raise Failure(f"git holds {target} locked; {unlock_step(primary, target)}")
     if present and uncommitted_lines(target):
         raise Failure(
             uncommitted(target, "peer" if found.peer else "feature" if task is None else "task")
@@ -2722,6 +2720,14 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
             f"the agents' bot, the commit's author, went unread: {error}; run `{rerun}` again once it reads"
         ) from None
     return Writer(author, host.git_url(served), functools.partial(agent.token, served, ws.root))
+
+
+def unlock_step(primary: str | Path, target: str | Path) -> str:
+    """What clears the lock git holds on the worktree at target."""
+    return (
+        "wait until its holder ends, or the user unlocks it with "
+        f"`git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`"
+    )
 
 
 def one_line(text: object) -> str:

@@ -3038,11 +3038,11 @@ class BodyCheckTest(HostCase):
         )
         run = self.epc("worktree", "add", "feat/x", ok=False, env=self.host.app_env())
         self.assertEqual(
-            (run.returncode, run.stderr),
+            (run.returncode, run.stderr.splitlines()[-1]),
             (
                 1,
                 "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "leave the branch, or at the user's word run `epc worktree add feat/x --take`",
             ),
         )
         self.assertIn(

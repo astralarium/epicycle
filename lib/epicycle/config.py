@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -307,10 +308,39 @@ def accounts(data: dict[str, Any]) -> list[str] | None:
     return list({name.lower(): name for name in value}.values())
 
 
-def no_check(repo: str, own: bool) -> str:
-    """The warning for a checkout of repo holding no check; it names where the check goes:
-    with own the repo's epicycle.json, else the workspace's entry for repo."""
-    home = f"its {CONFIG}" if own else f"the workspace's entry for {repo}"
+def missing_config(root: str | Path, managed: bool) -> str | None:
+    """Why the checkout at root, of a managed repo, holds no epicycle.json,
+    and what brings it one; None where it holds one or the repo is unmanaged."""
+    if not managed or (Path(root) / CONFIG).is_file():
+        return None
+    place = layout.locate(Path(root).resolve())
+    if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
+        assert place.folder is not None
+        return (
+            f"the checkout's branch holds no {CONFIG} yet; "
+            f"run `epc worktree merge {shlex.quote(place.folder)}`"
+        )
+    return f"its default branch holds no {CONFIG}; its check applies once a branch adding it merges"
+
+
+def default_holds_config(place: layout.Place) -> bool:
+    """Whether the default branch of the repo of place holds an epicycle.json:
+    read at origin/HEAD, else in the primary checkout."""
+    from . import git
+
+    assert place.root is not None and place.repo is not None
+    head = "refs/remotes/origin/HEAD"
+    if git.has_ref(place.root, head):
+        return git.read_git("cat-file", "-e", f"{head}:{CONFIG}", cwd=place.root) is not None
+    return (layout.path(place.workspace, place.repo) / CONFIG).is_file()
+
+
+def no_check(repo: str, root: str | Path, managed: bool) -> str:
+    """The warning for the checkout of repo at root, which holds no check."""
+    missing = missing_config(root, managed)
+    if missing:
+        return f"{repo}: {missing}"
+    home = f"its {CONFIG}" if managed else f"the workspace's entry for {repo}"
     return f"{repo} holds no check; declare check.feature in {home}"
 
 
@@ -326,9 +356,9 @@ BASE_KEY = "epicycleBase"
 IN_SETUP = environment.SETUP.name
 
 
-def warn_no_check(prefix: str, repo: str, own: bool) -> None:
+def warn_no_check(prefix: str, repo: str, root: str | Path, managed: bool) -> None:
     if environment.SETUP.read() != "1":
-        print(f"{prefix}: warning: {no_check(repo, own)}", file=sys.stderr)
+        print(f"{prefix}: warning: {no_check(repo, root, managed)}", file=sys.stderr)
 
 
 class Config:

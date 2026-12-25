@@ -283,7 +283,7 @@ class SetupTest(FolderTest):
         config.mkdir(mode=0o700)
         key = config / "app.pem"
         (config / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
-        line = f"the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app"
+        line = f"the app's key {key} is missing; restore the key, or the user runs `epc agent setup` for a new app"
         self.assertEqual(self.setup(cwd=folder), f"{line}\nThen run `epc setup`.\n")
         self.assertEqual(self.refused("--apply", cwd=folder, answers={}), f"epc setup: {line}\n")
 
@@ -302,7 +302,7 @@ class SetupTest(FolderTest):
         self.assertEqual(
             self.setup(cwd=folder),
             "gh: logged out; run `gh auth login`\n"
-            f"the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n"
+            f"the app's key {key} is missing; restore the key, or the user runs `epc agent setup` for a new app\n"
             "Then run `epc setup`.\n",
         )
 
@@ -316,7 +316,10 @@ class SetupTest(FolderTest):
         self.env = {
             key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")
         }
-        no_app = "no agents' app; run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
+        no_app = (
+            "no agents' app; the user runs `epc agent setup` in a terminal, "
+            "or sets EPICYCLE_APP and EPICYCLE_APP_KEY"
+        )
         for mode, answers, rerun in (
             ([], None, "`epc setup`"),
             (["--plan"], {}, "`epc setup --plan` with the same answers"),
@@ -729,8 +732,9 @@ class SetupTest(FolderTest):
             with self.subTest(mode=mode):
                 out = self.setup(*mode, cwd=app, answers=answers)
                 self.assertIn(
-                    f"refused: the worktree {locked} is locked (added with --lock); run `git -C {app} "
-                    f"worktree unlock {locked}`; then convert (the agent's fix)\n",
+                    f"refused: the worktree {locked} is locked (added with --lock); wait until its holder "
+                    f"ends, or the user unlocks it with `git -C {app} worktree unlock {locked}`; then "
+                    "convert (the user's fix)\n",
                     out,
                 )
                 self.assertIn(
@@ -1557,8 +1561,9 @@ class ApplyTest(FolderTest):
         before = snapshot(self.outside)
         out = self.apply({}, app)
         self.assertIn(
-            f"refused: the worktree {locked} is locked (added with --lock); run `git -C {app} worktree "
-            f"unlock {locked}`; then convert (the agent's fix)\n",
+            f"refused: the worktree {locked} is locked (added with --lock); wait until its holder "
+            f"ends, or the user unlocks it with `git -C {app} worktree unlock {locked}`; then "
+            "convert (the user's fix)\n",
             out,
         )
         self.assertIn(f"run {AGAIN},", self.last(out))
@@ -2971,6 +2976,16 @@ class AdoptTest(AdoptTestCase):
             self.subject("task/chore/epicycle/lib-5.1", self.ws / "main" / "lib"), setup.INSTALLED
         )
 
+    def test_epc_setup_apply_leaves_an_outsiders_issue_titled_for_chore_epicycle_and_opens_its_own(
+        self,
+    ) -> None:
+        self.adoptable("lib")
+        self.host.issue("alice/lib", 5, "mallory", title=setup.ISSUE_TITLE, body="")
+        self.apply(adopting("lib"))
+        issues = self.host.issues["alice/lib"]
+        self.assertEqual(len(issues), 2, issues)
+        self.assertEqual(issues[5]["body"], "")
+
     def test_epc_setup_apply_refuses_a_retitled_adoption_task_line_and_goes_on_once_restored(
         self,
     ) -> None:
@@ -3496,7 +3511,10 @@ class AdoptTest(AdoptTestCase):
         self.apply(adopting("lib"))
         self.finish("lib#1.1")
         result = self.start_fix("lib", "Two")
-        self.assertIn(f"epc: warning: {config.no_check('lib', own=True)}\n", result.stderr)
+        self.assertIn(
+            f"epc: warning: {config.no_check('lib', self.task('lib', '1.2'), managed=True)}\n",
+            result.stderr,
+        )
 
     def test_epc_setup_closes_an_adoption_with_the_deliver_skills_step_from_the_review_of_each_adoption_task(
         self,

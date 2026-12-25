@@ -1113,7 +1113,8 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY",
+                        "; the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and "
+                        "EPICYCLE_APP_KEY",
                         result.stderr,
                     )
 
