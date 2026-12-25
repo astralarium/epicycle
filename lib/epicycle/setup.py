@@ -75,7 +75,7 @@ def login(cwd: Path) -> provider.Session | None:
         return None
     problem = agent.app_problem(cwd)
     if problem:
-        step(USER, f"in a terminal: {problem}")
+        step(USER, problem)
         return None
     return session
 

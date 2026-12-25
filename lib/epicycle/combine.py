@@ -286,13 +286,14 @@ def clone_work(
         if found.branch is None and found.head and found.head.strip("0"):
             loose.append((found.head, f"{folder} holds a commit on no branch", ""))
         if index and not (folder.is_dir() and common_dir(folder) == clone.common):
-            at = shlex.quote(str(folder))
-            unlock = f"`git -C {top} worktree unlock {at}` and " if found.locked else ""
+            unlock = (
+                f", {worktree.unlock_step(clone.top, folder)}; then" if found.locked else " and"
+            )
             left.append(
                 f"{clone.top} records a worktree at {folder}, which is not its worktree now; if the "
                 f"clone or the worktree moved, run `git -C {top} worktree repair "
-                "<where the worktree is>`; else move what is there aside and run "
-                f"{unlock}`git -C {top} worktree prune`"
+                f"<where the worktree is>`; else move what is there aside{unlock} run "
+                f"`git -C {top} worktree prune`"
             )
             continue
         if index:

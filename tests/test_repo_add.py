@@ -165,6 +165,19 @@ class RepoAddTest(RepoAddCase):
         self.assertIn("git clone", self.refused(self.dir / "absent.git", cwd=ws))
         self.assertEqual(snapshot(self.outside), before)
 
+    def test_epc_repo_add_onto_a_folder_a_killed_run_left_names_the_folder_and_the_rerun(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        remote = self.remote("lib")
+        left = ws / "main" / "lib"
+        left.mkdir()
+        self.assertEqual(
+            self.refused(remote, cwd=ws),
+            f"epc repo add: {left.resolve()} exists; move it aside, then run "
+            f"`epc repo add {remote}` again\n",
+        )
+
     def test_epc_repo_add_refuses_a_name_or_origin_it_cannot_list_before_any_clone(self) -> None:
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]

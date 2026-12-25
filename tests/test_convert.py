@@ -258,7 +258,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(), self.outside / "app")
         out = self.convert(cwd=app).stdout
         self.assertIn(
-            "epc: each repo's own agent settings (.mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents) load only in sessions opened "
+            "epc: by hand: each repo's own agent settings (.mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents) load only in sessions opened "
             f"in that repo; move what the workspace needs to {app}\n",
             out,
         )
@@ -1146,12 +1146,14 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"epc: move {lib} to {folder / 'main' / 'lib'}\n", out)
         self.assertIn("epc: pin the workspace at v0.9.0\n", out)
         self.assertIn(
-            f"epc: refused: the worktree {beside} is locked (on a drive); run "
-            f"`git -C {lib} worktree unlock {beside}`; then convert\n",
+            f"epc: refused: the worktree {beside} is locked (on a drive); wait until its holder ends, "
+            f"or the user unlocks it with `git -C {lib} worktree unlock {beside}`; then convert\n",
             out,
         )
         self.assertIn(
-            "epc: update paths to the old checkouts in scripts, aliases and editor settings\n", out
+            "epc: by hand: update paths to the old checkouts in scripts, aliases and editor "
+            "settings\n",
+            out,
         )
         self.assertNotIn("open sessions", out)
         self.assertEqual(
@@ -1627,7 +1629,8 @@ class ConvertTest(unittest.TestCase):
         out = self.convert(cwd=app).stdout
         fix = f"`git -C {app / 'main' / 'app'} remote set-url upstream {upstream}`"
         self.assertIn(
-            f"epc: the remote upstream of app names {relative}, relative to {app}; run {fix}\n", out
+            f"epc: by hand: the remote upstream of app names {relative}, relative to {app}; run {fix}\n",
+            out,
         )
         self.assertNotIn("the remote origin", out)
         self.assertNotIn("the remote mirror", out)
@@ -1834,7 +1837,8 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         stderr = self.refused("--worktrees", cwd=app)
         self.assertIn(
-            f"the worktree {locked} is locked (on a drive); run `git -C {app} worktree unlock {locked}`; then convert",
+            f"the worktree {locked} is locked (on a drive); wait until its holder ends, or the user "
+            f"unlocks it with `git -C {app} worktree unlock {locked}`; then convert",
             stderr,
         )
         self.assertIn(
@@ -2060,9 +2064,15 @@ class ConvertTest(unittest.TestCase):
 
     def base_line(self, main: Path, branch: str, base: str, start: str) -> str:
         return (
-            f"epc: the feature {branch} of app: base {base}, start {start[:12]}; run "
+            f"epc: by hand: the feature {branch} of app: base {base}, start {start[:12]}; run "
             f"`git -C {main} config branch.{branch}.epicycleBase {base} && "
             f"git -C {main} config branch.{branch}.epicycleStart {start}`\n"
+        )
+
+    def start_line(self, main: Path, branch: str, start: str) -> str:
+        return (
+            f"epc: by hand: the feature {branch} of app: start {start[:12]}; run "
+            f"`git -C {main} config branch.{branch}.epicycleStart {start}`\n"
         )
 
     def worktree_with_start(self, app: Path, branch: str, path: Path, start: str) -> Path:
@@ -2076,7 +2086,7 @@ class ConvertTest(unittest.TestCase):
         (_, start_a), (_, start_b) = self.features(app)
         out = self.convert("--worktrees", cwd=app).stdout
         main = app / "main" / "app"
-        self.assertIn(self.base_line(main, "feat/a", "main", start_a), out)
+        self.assertIn(self.start_line(main, "feat/a", start_a), out)
         self.assertIn(self.base_line(main, "feat/b", "feat/a", start_b), out)
         for branch in ("feat/a", "feat/b"):
             for key in ("epicycleBase", "epicycleStart"):
@@ -2170,6 +2180,36 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(
             self.base_line(main, "feat/c", "feat/a", git("rev-parse", "feat/a", cwd=main)), out
         )
+
+    def test_a_feature_on_the_default_base_goes_at_the_sync_after_its_merge_once_its_start_is_set(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        (first, _), _ = self.features(app)
+        out = self.convert("--worktrees", cwd=app).stdout
+        command = re.search(r"`(git [^`]*feat/a\.epicycleStart [^`]*)`", out)
+        assert command is not None, out
+        run("sh", "-c", command[1], cwd=self.dir)
+        feature = app / "feat/a" / "app"
+        git("push", "-q", "-u", "origin", "feat/a", cwd=feature)
+        git("push", "-q", "origin", "feat/a:main", cwd=feature)
+        run(EPC, "sync", cwd=app, env=self.env)
+        self.assertFalse(feature.exists())
+
+    def test_epc_convert_on_a_work_branch_without_origin_head_prints_that_branch_as_a_base(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        git("switch", "-q", "-c", "work", cwd=app)
+        (app / "work.txt").write_text("work\n")
+        git("add", "work.txt", cwd=app)
+        git("commit", "-qm", "feat: work", cwd=app)
+        git("remote", "set-head", "origin", "-d", cwd=app)
+        self.worktree(app, "feat/c", self.outside / "app-c")
+        out = self.convert("--worktrees", "--dry-run", cwd=app).stdout
+        main = app / "main" / "app"
+        start = git("rev-parse", "work", cwd=app)
+        self.assertIn(self.base_line(main, "feat/c", "work", start), out)
 
     def test_a_failed_worktree_move_puts_every_checkout_and_worktree_back(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
@@ -2346,13 +2386,13 @@ class ConvertTest(unittest.TestCase):
         main = app / "main" / "app"
         self.assertIn(f"epc: move the linked worktree {first} to {app / 'feat/a' / 'app'}\n", out)
         self.assertIn(f"epc: move the linked worktree {second} to {app / 'feat/b' / 'app'}\n", out)
-        self.assertIn(self.base_line(main, "feat/a", "main", start_a), out)
+        self.assertIn(self.start_line(main, "feat/a", start_a), out)
         self.assertIn(self.base_line(main, "feat/b", "feat/a", start_b), out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
         self.assertEqual(snapshot(self.outside), before)
         git("remote", "set-head", "origin", "-d", cwd=app)
         out = self.convert("--worktrees", "--dry-run", cwd=app).stdout
-        self.assertIn(self.base_line(main, "feat/a", "main", start_a), out)
+        self.assertIn(self.start_line(main, "feat/a", start_a), out)
 
     def test_epc_convert_worktrees_moves_a_worktree_to_its_branch_folder_under_the_reftable_ref_format(
         self,

@@ -448,7 +448,8 @@ def feature_plan(
     Its config takes the base on the feature issue's Base line,
     else base where the config holds none.
     A different held base is refused.
-    take takes over a branch only origin holds: it starts at origin's branch and tracks it.
+    A branch only origin holds takes take, or an Owner line naming this workspace's orchestrator:
+    it starts at origin's branch and tracks it.
     Its config takes the base a new branch would, and the merge base with it as its start commit.
     A branch sharing no commit with that base is refused.
     A new branch starts from base, else the base on the issue's Base line,
@@ -483,7 +484,7 @@ def feature_plan(
     else:
         found = default_base(primary, repo)
     if has_ref(primary, remote):
-        if not take:
+        if not take and not (based and repo in based.mine):
             raise Failure(
                 f"{branch} exists on origin; leave the branch, or at the user's word run "
                 f"`{take_command(ws, repo, branch)}`"
@@ -730,27 +731,28 @@ def add(
     """branch may be an item, as provider.parse_name reads it:
     an open feature issue of the repo item_repo gives, its title naming the branch.
     A repo whose feature worktree is already on branch, with the base base names, takes no worktree;
-    with take it fast-forwards to origin's branch.
+    with take, or where the workspace owns the feature, it fast-forwards to origin's branch.
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
-    refuses one no chosen repo's origin holds, unless another bot owns it.
-    With the agents' app, the feature issue's Owner line names its bot (tracking.Based.own);
-    a plain add refuses a feature another bot owns.
-    Every refusal comes before any worktree is added, but one:
-    another bot's take between the read of the Owner line and the write of the Base or Owner line
-    raises tracking.Owned after the worktrees;
-    each failure gathered prints first (tracking.owned_after).
+    refuses one no chosen repo's origin holds, unless an orchestrator owns it.
+    With the agents' app, the claim (tracking.Based.claim) is the last refusal:
+    a plain add refuses a feature another orchestrator owns.
+    Every refusal comes before any worktree is added.
+    A claim whose worktree then fails stays, and the same command finishes the add.
     A failing setup keeps its worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
     ws = load(cwd)
-    named = item_of(branch)
-    if named is not None:
-        repo = item_repo(ws, branch, named, list(repos), cwd)
-        branch, repos = (
-            tracking.issue_branch(ws, repo, named[2], bare=named[1] is None and not repos),
-            [repo],
+    item, typed, found = item_of(branch), branch, None
+    if item is not None:
+        chosen = [item_repo(ws, branch, item, list(repos), cwd)]
+    else:
+        chosen = chosen_repos(ws, list(repos), cwd)
+    rerun = tracking.add_command(ws, ",".join(chosen), typed, take, base, peers)
+    if item is not None:
+        session, issue, branch = tracking.feature_issue(
+            ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun
         )
-    chosen = chosen_repos(ws, list(repos), cwd)
+        found = session, issue
     check_branch(branch, layout.path(ws, chosen[0]))
     check_folder(ws, branch)
     placed = [
@@ -772,33 +774,27 @@ def add(
         for repo in placed:
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
         return 0
-    for repo in chosen if take else fresh:
+    for repo in chosen if take or agent.has_app(ws.root) else fresh:
         git("fetch", "-q", "--prune", "origin", cwd=layout.path(ws, repo))
-    based = tracking.Based(ws, chosen, branch, base, take)
+    based = tracking.Based(ws, chosen, branch, rerun, take, found)
     check_owners(ws, chosen, branch, based, take)
 
-    def write_lines() -> list[str]:
-        failed = []
+    def claim() -> None:
         for repo in chosen:
-            if (layout.path(ws, repo, branch) / ".git").exists():
-                held = branch_config(layout.path(ws, repo), branch, BASE_KEY)
-                if base is not None and held is not None:
-                    based.write(repo, held)
-                failed += based.own(repo)
-        return failed
+            held = base_of(layout.path(ws, repo), repo, base)[0] if base is not None else None
+            based.claim(repo, held)
 
-    if not take and not fresh:
+    if not take and not fresh and not based.mine:
         for repo in placed:
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-        failed = write_lines()
-        if failed:
-            raise Failure("; ".join(failed))
+        claim()
         return 0
     plans = [feature_plan(ws, repo, branch, base, based, take) for repo in fresh]
     forwards = [
         (repo, *found)
         for repo, found in (
-            (repo, forward_of(ws, repo, branch) if take else None) for repo in chosen
+            (repo, forward_of(ws, repo, branch) if take or repo in based.mine else None)
+            for repo in chosen
         )
         if found
     ]
@@ -812,6 +808,7 @@ def add(
         ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen]
     )
     check_places(ws, plans, peer_plans)
+    claim()
     for repo, held, remote in forwards:
         move_to(layout.path(ws, repo), branch, held, remote)
     for repo in placed:
@@ -819,11 +816,6 @@ def add(
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
     failed = workspace.match_shims(ws, [repo for repo, _, _ in forwards])
     failed += add_all(ws, plans + peer_plans)
-    try:
-        failed += write_lines()
-    except tracking.Owned:
-        tracking.owned_after(failed)
-        raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -832,26 +824,21 @@ def add(
 def check_owners(
     ws: layout.Workspace, chosen: list[str], branch: str, based: tracking.Based, take: bool
 ) -> None:
-    """Refuses, without take, a feature whose issue's Owner line names another bot (tracking.Based);
-    with take, a branch no origin of chosen holds, unless another bot owns it."""
+    """Refuses, without take, a feature whose issue's Owner line names another orchestrator
+    (tracking.Based);
+    with take, a branch no origin of chosen holds, unless an orchestrator owns it."""
     if not take:
-        held = next((found for found in map(based.other, chosen) if found), None)
-        if held:
-            raise Failure(tracking.owned_elsewhere(held, branch))
+        if based.others:
+            repo, held = next(iter(based.others.items()))
+            raise Failure(tracking.owned_elsewhere(held, branch, ws, repo))
         return
-    if any(
-        has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}") for repo in chosen
-    ) or any(map(based.other, chosen)):
+    if (
+        any(has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}") for repo in chosen)
+        or based.others
+        or based.mine
+    ):
         return
-    plain = shlex.join(
-        [
-            "epc",
-            "worktree",
-            "add",
-            branch,
-            *(["--repo", ",".join(chosen)] if len(ws.repos) > 1 else []),
-        ]
-    )
+    plain = tracking.add_command(ws, ",".join(chosen), branch)
     raise Failure(
         f"origin holds no {branch} in {', '.join(chosen)}; start it without --take: {plain}"
     )
@@ -1290,9 +1277,7 @@ def removal(
     if present:
         unfinished(primary, target)
     if found.locked and not found.kit:
-        raise Failure(
-            f"git holds {target} locked; run `git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`"
-        )
+        raise Failure(f"git holds {target} locked; {unlock_step(primary, target)}")
     if present and uncommitted_lines(target):
         raise Failure(
             uncommitted(target, "peer" if found.peer else "feature" if task is None else "task")
@@ -1838,7 +1823,7 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
 
 
 def replan(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> None:
-    """A Blocked line stays, and so does the line of a feature another bot owns.
+    """A Blocked line stays, and so does the line of a feature another orchestrator owns.
     A failure warns; tracking.Owned warns with its own message."""
     if tracking.served(ws, repo)[0] is None:
         return
@@ -2726,6 +2711,14 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
     return Writer(author, host.git_url(served), functools.partial(agent.token, served, ws.root))
 
 
+def unlock_step(primary: str | Path, target: str | Path) -> str:
+    """What clears the lock git holds on the worktree at target."""
+    return (
+        "wait until its holder ends, or the user unlocks it with "
+        f"`git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`"
+    )
+
+
 def one_line(text: object) -> str:
     return "; ".join(line.strip() for line in str(text).splitlines() if line.strip())
 
@@ -2748,10 +2741,9 @@ def push_commit(
 ) -> Failure | None:
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
-    With the agents' app, first refuses a feature another bot owns (check_owner).
-    Then refuses, as Unpushed, where a commit the push would send holds a private term.
+    Refuses, as Unpushed, where a commit the push would send holds a private term.
+    With the agents' app, raises for a feature another orchestrator owns (check_owner).
     Returns the push's Failure, origin fetched; None where origin holds commit."""
-    check_owner(ws, repo, feature, writer)
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
     found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
@@ -2762,6 +2754,7 @@ def push_commit(
     except Failure as error:
         return error
     assert writer.at_work is not None
+    check_owner(ws, repo, feature, writer)
     writer.at_work()
     try:
         ref = f"{commit}:refs/heads/{feature}"
@@ -2904,24 +2897,22 @@ def unmoved(
 
 def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -> None:
     """Refuses, with the agents' app,
-    a feature whose issue's Owner line names a bot other than writer's.
-    An unread issue warns and the task commit proceeds as the owner;
-    an unread session config warns, leaving the outcome to the push."""
+    a feature whose issue's Owner line names another orchestrator than this workspace's.
+    An unread issue warns and the push goes on."""
     if not writer.author:
         return
     try:
-        held = tracking.owner(ws, repo, feature)
-    except (config.ConfigError, layout.LayoutError) as error:
-        print(f"epc: the Owner line of {feature} went unread: {error}", flush=True)
-        return
-    except (provider.HostError, Failure) as error:
+        refusal = tracking.owned_branch(ws, repo, feature)
+    except items.Failure:  # the workspace's ID is damaged
+        raise
+    except (config.ConfigError, layout.LayoutError, provider.HostError, Failure) as error:
         print(
             f"epc: the Owner line of {feature} went unread: {error}; going on as its owner",
             flush=True,
         )
         return
-    if held is not None and held.lower() != writer.author[0].lower():
-        raise Failure(tracking.owned_elsewhere(held, feature))
+    if refusal:
+        raise Failure(refusal)
 
 
 def pushed(primary: Path, feature: str, commit: str) -> bool:
@@ -3028,7 +3019,7 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another bot owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner).
     Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)

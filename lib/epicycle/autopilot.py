@@ -90,6 +90,8 @@ class Autopilot:
     mark      the fingerprint of the branches the last plan read
     unpassed  the default branches whose checks the last plan read as pending or failed
               (steps.broken)
+    falls     the host's times at which the last plan expects a feature to fall quiet
+              (steps.refreshes)
     since     the end of the window whose lines are printed; None before the first
     ended     whether signals are ignored, as the run prints its last lines
     first     whether the first pass runs: its lines end nothing
@@ -102,7 +104,7 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
-        self.unpassed = []
+        self.unpassed, self.falls = [], []
         self.failed: tuple[steps.Step, str] | None = None
         self.since: str | None = None
         self.ended = False
@@ -173,9 +175,9 @@ class Autopilot:
         or where a refused token, a 403 without a limit or a refusal of the workspace
         went out as a line that ends the run."""
         self.mark = self.fingerprint()
-        self.unpassed = []
+        self.unpassed, self.falls = [], []
         try:
-            found = steps.due(self.ws, self.unpassed)
+            found = steps.due(self.ws, self.unpassed, self.falls)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
             ends = host is not None and host.status in (401, 403) and not host.limited
@@ -331,6 +333,10 @@ class Autopilot:
                 return True
         return False
 
+    def fell(self) -> bool:
+        """Whether the host's time passed the next of falls."""
+        return bool(self.falls) and (self.watch.session.now or "") >= min(self.falls)
+
     def run(self, prs: Sequence[str], since: str | None) -> None:
         lines = self.waiter.open(prs, None, since, str(self.ws.root))
         self.report(lines)
@@ -340,7 +346,14 @@ class Autopilot:
             self.waiter.pause(self.wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
-            if lines or self.watch.changed or self.stale or self.moved() or self.rechecked():
+            if (
+                lines
+                or self.watch.changed
+                or self.stale
+                or self.fell()
+                or self.moved()
+                or self.rechecked()
+            ):
                 self.settle()
 
 

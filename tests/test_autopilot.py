@@ -24,6 +24,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -79,6 +81,7 @@ class PilotCase(StepsCase):
         super().setUp()
         self.host.now = BEFORE
         self.host.app(installed=True)
+        orchestrator(self.ws)
         self.host.git_remote(REPO, self.origin())
 
     def pushing(self) -> dict[str, str]:
@@ -109,9 +112,15 @@ class PilotCase(StepsCase):
         draft: bool = True,
         repo: str = "repo",
         name: str | None = None,
-        owner: str | None = BOT,
+        owner: str | None = NAME,
     ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
+
+    def epic_led(self, *subs: tuple[str, int]) -> None:
+        """An open epic of REPO that this workspace leads, its sub-issues subs."""
+        self.host.epic(REPO, 33, *subs)
+        text = self.host.answers[f"/repos/{REPO}/issues/33"]["body"]
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n{text}")
 
     def pilot(
         self,
@@ -184,7 +193,7 @@ class RunTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         sha = self.advance(fetch=False)
         run = self.pilot()
         head = git("rev-parse", "feat/x", cwd=self.primary)
@@ -254,6 +263,20 @@ class ExitTest(PilotCase):
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
         self.assertRegex(run.lines[-1], r"^since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_epc_autopilot_exits_0_after_another_orchestrator_takes_its_feature_printing_it_once(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        other = f"{BOT}/22222222"
+
+        def take() -> None:
+            body = self.host.issues[REPO][12]["body"].replace(NAME, other)
+            self.host.edit(REPO, 12, body=body, editor=BOT)
+
+        run = self.pilot(take)
+        line = f"owner/repo#12 issue open: owner {other}"
+        self.assertEqual((run.status, run.lines.count(line)), (0, 1), run.lines)
 
     def test_epc_autopilot_runs_the_sync_a_merge_calls_for_before_it_exits_with_the_merged_line(
         self,
@@ -385,7 +408,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.advance(fetch=False)
         run = self.pilot()
         self.assertIn("epc epic refresh 33", run.ran())
@@ -402,7 +425,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.host.set_status(REPO, 33, "In progress")
         self.host.set_status(REPO, 12, "In progress")
         self.epc("epic", "refresh", f"{REPO}#33")
@@ -650,11 +673,11 @@ class StateTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.epc("epic", "refresh", f"{REPO}#33")
 
         def own() -> None:
-            self.host.feature(REPO, 14, "feat/y", pull=15, owner=BOT, author=BOT)
+            self.host.feature(REPO, 14, "feat/y", pull=15, owner=NAME, author=BOT)
             self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
 
         def another() -> None:
@@ -893,7 +916,7 @@ class WaitingCase(PilotCase):
         """feat/a's ready PR 13 and feat/b's draft PR number, checked and reviewed,
         whose branch merged feat/a's head or, with merged False, started from feat/a's head.
         Returns (feat/b's worktree, its head)."""
-        self.host.feature(REPO, 14, "feat/b", owner=BOT)
+        self.host.feature(REPO, 14, "feat/b", owner=NAME)
         _, first = self.make("feat/a", 12, pull=13, draft=False)
         self.epc("worktree", "add", "feat/b", "--repo", "repo", "--peers", "none")
         checkout = self.ws / "feat/b" / "repo"
@@ -1121,7 +1144,7 @@ class WaitingTest(WaitingCase):
     ) -> None:
         self.waiting()
         self.make("feat/c", 16, pull=17)
-        self.host.epic(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
+        self.epic_led((REPO, 12), (REPO, 14), (REPO, 16))
         self.epc("pr", "ready", "15")
         self.advance()
         self.epc("sync")
@@ -1209,7 +1232,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
         self.make("feat/c", 16, pull=17)
-        self.host.epic(REPO, 33, (REPO, 16), (REPO, 12), (REPO, 14))
+        self.epic_led((REPO, 16), (REPO, 12), (REPO, 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
         self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)

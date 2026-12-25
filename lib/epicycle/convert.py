@@ -700,7 +700,7 @@ def worktree_refusals(
             out.append(
                 Refusal(
                     f"the worktree {tree.path} is locked{f' ({tree.lock})' if tree.lock else ''}",
-                    f"run `git -C {shlex.quote(str(tree.home))} worktree unlock {shlex.quote(str(tree.path))}`; then convert",
+                    f"{worktree.unlock_step(tree.home, tree.path)}; then convert",
                 )
             )
         gitdir = layout.gitdir_of(tree.path)
@@ -831,6 +831,7 @@ def suggested_base(
 def base_lines(worktrees: list[Worktree], linked: list[Worktree]) -> list[str]:
     """The suggested base and start of each feature the worktrees, moving, become,
     with the git config commands setting them; a branch holding a base already takes none.
+    A feature suggested origin's default branch takes its start alone, where it holds none.
     linked: every linked worktree of their repos, whose branches are the candidate bases."""
     out = []
     for tree in worktrees:
@@ -855,11 +856,17 @@ def base_lines(worktrees: list[Worktree], linked: list[Worktree]) -> list[str]:
         if found is None:
             continue
         base, start = found
-        primary = shlex.quote(str(tree.primary))
+        default = base == sync.origin_default(tree.home)
+        if default and branch_config(tree.home, tree.branch, worktree.START_KEY) is not None:
+            continue
+        config_set = f"git -C {shlex.quote(str(tree.primary))} config"
+        start_key = shlex.quote(f"branch.{tree.branch}.{worktree.START_KEY}")
+        commands = [] if default else [f"{config_set} {shlex.quote(key)} {shlex.quote(base)}"]
+        commands.append(f"{config_set} {start_key} {start}")
+        named = "" if default else f"base {base}, "
         out.append(
-            f"the feature {tree.branch} of {tree.name}: base {base}, start {start[:12]}; run "
-            f"`git -C {primary} config {shlex.quote(key)} {shlex.quote(base)} && "
-            f"git -C {primary} config {shlex.quote(f'branch.{tree.branch}.{worktree.START_KEY}')} {start}`"
+            f"the feature {tree.branch} of {tree.name}: {named}start {start[:12]}; run "
+            f"`{' && '.join(commands)}`"
         )
     return out
 
@@ -1583,7 +1590,7 @@ class Plan:
                 f"add a peer of {repo} at {folder / repo}, at its origin's default branch"
                 for repo in repos
             ]
-        out += self.bases + self.updates
+        out += [f"by hand: {line}" for line in self.bases + self.updates]
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
     def move(self, root: Path, version: str | None, commit: str | None) -> None:

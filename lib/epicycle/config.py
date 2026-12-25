@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -295,13 +296,31 @@ def accounts(data: dict[str, Any]) -> list[str] | None:
     return list({name.lower(): name for name in value}.values())
 
 
+def default_holds_config(place: layout.Place) -> bool:
+    """Whether the default branch of the repo of place holds an epicycle.json:
+    read at origin/HEAD, else in the primary checkout."""
+    from . import git
+
+    assert place.root is not None and place.repo is not None
+    head = "refs/remotes/origin/HEAD"
+    if git.has_ref(place.root, head):
+        return git.read_git("cat-file", "-e", f"{head}:{CONFIG}", cwd=place.root) is not None
+    return (layout.path(place.workspace, place.repo) / CONFIG).is_file()
+
+
 def no_check(repo: str, root: str | Path) -> str:
-    """The warning for repo's checkout at root holding no check; it names where the check goes:
-    the checkout's epicycle.json, else the workspace's entry for repo."""
-    home = (
-        f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
-    )
-    return f"{repo} holds no check; declare check.feature in {home}"
+    """The warning for the checkout of repo at root, which holds no check;
+    it names what brings the checkout one."""
+    if (Path(root) / CONFIG).is_file():
+        return f"{repo} holds no check; declare check.feature in its {CONFIG}"
+    place = layout.locate(Path(root).resolve())
+    if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
+        assert place.folder is not None
+        return (
+            f"{repo}: the checkout's branch holds no {CONFIG} yet; "
+            f"run `epc worktree merge {shlex.quote(place.folder)}`"
+        )
+    return f"{repo} holds no check; declare check.feature in the workspace's entry for {repo}"
 
 
 def lacks_check(repo: str, kind: str) -> str:
@@ -313,7 +332,7 @@ def lacks_check(repo: str, kind: str) -> str:
 BASE_KEY = "epicycleBase"
 
 
-def warn_no_check(prefix: str, repo: str, root: Path) -> None:
+def warn_no_check(prefix: str, repo: str, root: str | Path) -> None:
     print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
 

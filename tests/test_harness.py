@@ -23,6 +23,7 @@ from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_epicycle import update_worktree
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -387,6 +388,7 @@ class HarnessTest(unittest.TestCase):
         repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
         out = self.epc("update", cwd=ws).stdout
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
+        self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
         config = json.loads((ws / "epicycle.json").read_text())
         self.assertEqual((config["version"], config["commit"]), ("v0.10.0", COMMITS["v0.10.0"]))
         self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
@@ -778,18 +780,22 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
-        with self.subTest("asks before an edit of each repo's config"):
-            for entry in (
-                "Edit(/epicycle.json)",
-                "Edit(/**/epicycle.json)",
-                "Write(/**/epicycle.json)",
-            ):
-                self.assertIn(entry, ask)
-        with self.subTest("asks before the command that adds a repo"):
-            self.assertIn("Bash(epc repo add:*)", ask)
-        with self.subTest("asks before an edit of the gh shim"):
-            for entry in ("Edit(/.claude/shims/gh)", "Write(/.claude/shims/gh)"):
-                self.assertIn(entry, ask)
+        with self.subTest(
+            "asks before an edit of the kit's files and the agent settings, and before the command that adds a repo"
+        ):
+            self.assertEqual(
+                ask,
+                [
+                    "Edit(/.epicycle/**)",
+                    "Edit(/epicycle.json)",
+                    "Edit(/**/epicycle.json)",
+                    "Edit(/.claude/settings.json)",
+                    "Edit(/.claude/settings.local.json)",
+                    "Edit(/.codex/hooks.json)",
+                    "Edit(/.claude/shims/gh)",
+                    "Bash(epc repo add:*)",
+                ],
+            )
         for rel in (".ignore", ".gitignore"):
             with self.subTest(f"{rel} hides tasks"):
                 self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
@@ -801,6 +807,22 @@ class HarnessTest(unittest.TestCase):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
             self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
+
+    def test_epc_doctor_names_a_removed_ask_entry_which_epc_install_puts_back(self) -> None:
+        ws = self.workspace()
+        path = ws / harness.CLAUDE_SETTINGS
+        settings = json.loads(path.read_text())
+        entry = "Edit(/**/epicycle.json)"
+        settings["permissions"]["ask"].remove(entry)
+        path.write_text(json.dumps(settings))
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertIn(
+            f".claude/settings.json lacks the permissions.ask entry {entry}; "
+            "run `epc install` at the workspace root",
+            doctor.stderr,
+        )
+        self.epc("install", cwd=ws)
+        self.assertIn(entry, json.loads(path.read_text())["permissions"]["ask"])
 
     def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
         self,
@@ -842,7 +864,7 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace()
         folder = ws / ".epicycle" / "v0.10.0"
-        for where in (ws, ws / "main" / "app"):
+        for where in (ws, update_worktree(ws / "main" / "app")):
 
             def pin(where: Path = where) -> str:
                 return json.loads((where / "epicycle.json").read_text())["version"]
@@ -864,7 +886,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_update_refuses_where_another_command_moved_the_pin_meanwhile(self) -> None:
         ws = self.workspace()
-        for where in (ws, ws / "main" / "app"):
+        for where in (ws, update_worktree(ws / "main" / "app")):
             path = where / "epicycle.json"
             moved = dict(json.loads(path.read_text()), version="v0.11.0", commit="1" * 40)
             with self.subTest(where=where.name):
@@ -878,6 +900,7 @@ class HarnessTest(unittest.TestCase):
                 )
                 self.assertEqual(refused.returncode, 1, refused.stdout)
                 self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
+                self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
                 self.assertEqual(json.loads(path.read_text()), moved)
             path.write_text(json.dumps(dict(moved, version="v0.9.0", commit=COMMITS["v0.9.0"])))
 
@@ -914,7 +937,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_install_in_a_checkout_pins_beside_a_change_made_while_it_waited(self) -> None:
         ws = self.workspace()
-        app = ws / "main" / "app"
+        app = update_worktree(ws / "main" / "app")
         path = app / "epicycle.json"
         changed = dict(json.loads(path.read_text()), check="make check")
         installed = overtaken(
@@ -949,7 +972,7 @@ class HarnessTest(unittest.TestCase):
         for where, *args in (
             (ws, "repo", "add", lib),
             (ws, "install", "v0.10.0"),
-            (ws / "main" / "app", "install", "v0.10.0"),
+            (update_worktree(ws / "main" / "app"), "install", "v0.10.0"),
             (ws, "sync"),
         ):
             before = (where / "epicycle.json").read_text()

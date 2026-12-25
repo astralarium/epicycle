@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from . import agent
@@ -341,10 +342,9 @@ def folder_removals(
 
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
-    A folder todo keeps stays, reported."""
+    A folder todo keeps stays."""
     folder = layout.folder(ws, branch)
     if branch in todo.kept:
-        print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
     tasks, features = todo.removals[branch]
     failed = worktree.remove_all(ws, tasks, "epc sync")
@@ -355,6 +355,20 @@ def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[s
     failed = worktree.remove_all(ws, features, "epc sync")
     worktree.remove_empty(folder, ws.root)
     return failed, True
+
+
+def print_kept(ws: layout.Workspace, todo: Work, elsewhere: set[tuple[str, str]]) -> None:
+    """Prints why each folder todo keeps stays.
+    elsewhere: the (owner/repo, branch) of each feature another orchestrator owns,
+    whose tasks only that one finishes or cancels."""
+    for branch, why in todo.kept.items():
+        for task in task_names(ws, branch, todo.listed):
+            found = layout.task(task)
+            if found is None or found.repo not in ws.repos:
+                continue
+            if (tracking.served(ws, found.repo)[1], branch) in elsewhere:
+                why = why.replace(f"; {worktree.task_fixes(task, branch)}", "")
+        print(f"epc: kept {layout.folder(ws, branch)}: {why}")
 
 
 class Work:
@@ -600,6 +614,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
     failed += workspace.match_shims(ws)
+    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
     return failed
@@ -612,19 +627,18 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
     for repo, primary in primaries.items():
         if not (primary / layout.CONFIG).is_file():
             continue
+        version = launcher.read_pin(primary)[0]
+        if ws.version != layout.MAIN and launcher.release_key(version):
+            if not (Path(ws.root) / layout.VERSIONS / str(version)).is_dir():
+                continue  # place_versions named the release that it could not fetch
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
-        fix = (
-            "copy the block's text from blocks/ between its markers"
-            if own
-            else f"run `epc install` in a task worktree of {repo}"
-        )
         try:
-            problems = check.verification(primary, kit)
+            problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
         except config.ConfigError as error:
             failed.append(f"the marked blocks of {primary} went unread: {error}")
             continue
-        failed += [f"{primary}/{problem}: {fix}" for problem in problems]
+        failed += [f"{primary}/{problem}" for problem in problems]
     return failed
 
 
@@ -706,10 +720,13 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     return list(dict.fromkeys(failed))
 
 
-def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
+def host_steps(
+    ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
+) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     and sets each stale PR base again.
     `epc:` lines report the work done.
+    elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
     a limit one for each end."""
     failed = []
@@ -725,7 +742,7 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
         found = epic.sync_host(session, repos, sys.stdout)
-        found += tracking.check_features(ws, session, repos, features)
+        found += tracking.check_features(ws, session, repos, features, elsewhere)
         found += set_stale_bases(ws, session)
         sys.stdout.flush()
         found += items.check_assignees(session, repos, sys.stdout)
@@ -840,7 +857,12 @@ def sync(cwd: str | Path | None = None) -> int:
         steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
         if steps:
             print(f"epc: {steps}")
+    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
+    for repo in primaries:
+        note = workspace.pin_note(ws, repo)
+        if note and note[0]:
+            print(f"epc: {layout.PRIMARY}/{repo}: {note[1]}")
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders
@@ -867,7 +889,9 @@ def sync(cwd: str | Path | None = None) -> int:
         sys.stdout.flush()
     # A removed worktree can have been the last checkout holding epicycle.json.
     failed += workspace.match_shims(ws)
-    failed += host_steps(ws, features)
+    elsewhere: set[tuple[str, str]] = set()
+    failed += host_steps(ws, features, elsewhere)
+    print_kept(ws, todo, elsewhere)
     failed += task_lines(ws, primaries)
     sys.stdout.flush()
     failed += delete_unused_versions(ws)
