@@ -406,6 +406,31 @@ class EpicStepTest(StepsCase):
         self.host.edit("owner/repo", 33, body=body.replace("- #20", "Nothing open."))
         self.assertEqual(self.commands(), ["epc epic refresh 33"])
 
+    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_own_item_is_checked(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.epc("issue", "needs", "owner/repo#33", "--ask", "release", "Cut v2?")
+        self.host.edit("owner/repo", 20, state="closed")
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.assertEqual(self.next(), [])
+        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
+        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "))
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
+    def test_epc_next_names_the_refresh_that_reopens_an_epic(self) -> None:
+        self.merged_epic()
+        self.host.edit("owner/repo", 20, state="closed")
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.host.set_status("owner/repo", 12, "In review")
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
+    def test_epc_next_names_an_epic_with_broken_markers_once(self) -> None:
+        self.host.epic("owner/repo", 33)
+        self.host.edit("owner/repo", 33, body="<!-- epc-lists -->")
+        (line,) = self.next()
+        self.assertEqual(line.count("owner/repo#33"), 1, line)
+
 
 class EpicElsewhereTest(StepsCase):
     def elsewhere(self) -> None:

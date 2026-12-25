@@ -302,8 +302,10 @@ its Base then the default branch.
 It refuses an open PR."""
 EPIC_REFRESH = """Rewrite the epic's lists
 (Open PRs, Needs attention and its milestones' other open issues)
-and its status: In progress at a first task, Backlog features Todo; Done, closing it,
-once all merged and its milestones hold no other open issue."""
+and its status: In progress at a first task, Backlog features Todo.
+Done, closing it, once each feature is done or dropped, one merged and no patch open,
+its milestones hold no other open issue and its Needs attention no unchecked item.
+A close or reopen the host refuses exits 1."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.

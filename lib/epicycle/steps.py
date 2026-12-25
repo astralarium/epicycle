@@ -344,7 +344,8 @@ def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
             else:
                 continue
         except items.Failure as error:
-            out.append(Step(REFRESH, held.issue.reference, str(error), [], True))
+            why = str(error).removeprefix(f"{held.issue.reference}: ")
+            out.append(Step(REFRESH, held.issue.reference, why, [], True))
             continue
         out.append(Step(REFRESH, held.issue.reference, why, args))
     return out

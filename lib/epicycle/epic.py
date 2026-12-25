@@ -80,6 +80,13 @@ def names_epic(session: provider.Session, pull: provider.Details, epic: provider
     return epic.key in map(key, pull_lines(session, pull))
 
 
+def refused(epic: provider.Details, verb: str, error: provider.HostError) -> items.Failure:
+    return items.Failure(
+        f"{epic.reference}: the host refused to {verb} it: {error}; "
+        f"run `epc epic refresh {epic.reference}` again"
+    )
+
+
 def start(
     session: provider.Session,
     epic: provider.Details,
@@ -87,12 +94,12 @@ def start(
     out: TextIO = sys.stdout,
 ) -> None:
     """Prints a reopen.
-    A refused reopen retries at the next refresh."""
+    Raises items.Failure for a refused reopen."""
     if epic.status == "Done":
         try:
             started = session.reopen(epic, "In progress")
-        except provider.HostError:
-            return
+        except provider.HostError as error:
+            raise refused(epic, "reopen", error) from None
         if epic.state == "closed":
             print(f"{epic.reference} reopened: a feature of it is open", file=out)
     else:
@@ -113,6 +120,11 @@ def ended(subs: list[provider.Details], patches: Sequence[object]) -> bool:
     )
 
 
+def keeps_open(epic: provider.Details, others: Sequence[provider.Details]) -> bool:
+    """Whether an epic whose features are over stays open. others: as for advance."""
+    return bool(others) or bool(body.pending(epic.body))
+
+
 def state_due(
     epic: provider.Details,
     subs: list[provider.Details],
@@ -123,7 +135,7 @@ def state_due(
     if not epic.status:
         return False
     if ended(subs, patches):
-        return epic.state == "open" and not others
+        return epic.state == "open" and not keeps_open(epic, others)
     started = bool(patches) or any(sub.status in STARTED for sub in subs)
     return started and epic.status == "Done" and epic.state == "closed"
 
@@ -136,21 +148,22 @@ def advance(
     others: Sequence[provider.Details],
     out: TextIO = sys.stdout,
 ) -> None:
-    """Closes an epic once its features are over and others,
-    the open issues of its milestones beside them, is empty; else starts it.
-    A refused close retries at the next refresh."""
+    """Closes an epic once its features are over, others,
+    the open issues of its milestones beside them, is empty
+    and the epic holds no unchecked item; else starts it.
+    Raises items.Failure for a refused close or reopen."""
     if not epic.status:
         return
     if ended(subs, patches):
         if epic.state != "open":
             return
-        if others:
+        if keeps_open(epic, others):
             start(session, epic, subs, out)
             return
         try:
             session.close_issue(epic.repo, epic.number)
-        except provider.HostError:
-            return
+        except provider.HostError as error:
+            raise refused(epic, "close", error) from None
         print(f"{epic.reference} closed: its features merged", file=out)
     elif patches or any(sub.status in STARTED for sub in subs):
         start(session, epic, subs, out)
@@ -258,22 +271,24 @@ def ordered(
 
 
 def own_needs(text: str) -> list[str]:
-    """The items of the Needs attention section of text, those epc issue needs raises on the epic,
-    which a refresh keeps: each with the lines under it, up to the next item or listed line."""
+    """The lines of the Needs attention section of text that a refresh keeps:
+    all but the listed lines and the line of an empty section."""
     lines = body.lines_of(text)[0]
     span = body.section(lines, body.NEEDS_ATTENTION)
     if span is None:
         return []
-    items = {index for index, _, _ in body.needs(lines) or ()}
     free = set(body.unfenced(lines))
-    out, kept = [], False
+    out, dropped = [], False
     for index in range(span[0] + 1, span[1]):
-        if index in items:
-            kept = True
-        elif index in free and LISTED.fullmatch(lines[index]):
-            kept = False
-        if kept:
-            out.append(lines[index])
+        line = lines[index]
+        if index in free and (LISTED.fullmatch(line) or body.EMPTY.fullmatch(line.rstrip())):
+            dropped = True
+            continue
+        # The blank lines around a dropped line join.
+        if dropped and not line.strip() and out and not out[-1].strip():
+            continue
+        dropped = dropped and not line.strip()
+        out.append(line)
     return body.trimmed(out)
 
 
@@ -304,7 +319,7 @@ class Refresh:
     """The epic's Open PRs, Needs attention and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue. others: as other_issues gives them.
-    Needs attention: the epic's own items, then each open sub-issue, other issue
+    Needs attention: the epic's own lines, then each open sub-issue, other issue
     and draft PR that holds an unchecked item."""
 
     def __init__(
@@ -396,8 +411,9 @@ def epic_issue(session: provider.Session, repo: str, number: int) -> provider.De
 
 def refresh(
     session: provider.Session, repo: str, number: int, repos: list[str], out: TextIO = sys.stdout
-) -> None:
+) -> bool:
     """Prints whether the lists changed.
+    Returns False after printing a refused close or reopen to stderr; the lists are written.
     repos: those whose PRs and milestones count.
     Holds the epic throughout, so a later refresh reads the host after an earlier one's writes."""
     with provider.item_lock(f"{repo}#{number}"):
@@ -407,7 +423,12 @@ def refresh(
         )
         written = session.edit_body(repo, number, lists.edit)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
-        advance(session, epic, lists.sub_items, lists.patches, lists.others, out)
+        try:
+            advance(session, epic, lists.sub_items, lists.patches, lists.others, out)
+        except items.Failure as error:
+            print(error, file=sys.stderr, flush=True)
+            return False
+    return True
 
 
 def workspace_repos(root: str | Path | None, host: provider.GitHub) -> list[str]:
@@ -435,10 +456,11 @@ def main(
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host)
-        refresh(session, repo, number, workspace_repos(layout.find_workspace(Path(cwd)), host), out)
+        repos = workspace_repos(layout.find_workspace(Path(cwd)), host)
+        done = refresh(session, repo, number, repos, out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
-    return 0
+    return 0 if done else 1
 
 
 def stale(session: provider.Session, repo: str, number: int, repos: list[str]) -> bool:

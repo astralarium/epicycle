@@ -464,16 +464,21 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.waiting(), ["Nothing open."])
         self.assertEqual(self.open_items(), ["- #20", "- #21"])
 
-    def test_a_refresh_keeps_an_item_raised_on_the_epic(self) -> None:
+    def test_a_refresh_keeps_the_text_written_around_the_listed_lines_of_needs_attention(
+        self,
+    ) -> None:
         self.epic(subs=[self.feature(12, "feat/a", body=ASKS)])
         self.refresh()
         self.epc("issue", "needs", f"{REPO}#33", "--ask", "release", "Cut it.\nThen say so.")
         item = ["- [ ] **release.** Cut it.", "  - Then say so.", "", "  Yes, as v2."]
         second = ["", "- [x] **notes.** Write them?", "Done, unindented."]
-        written = "\n".join([*item[:2], *item[2:], *second])
-        self.host.edit(REPO, 33, body=self.body().replace("\n".join(item[:2]), written))
+        ahead = ["A paragraph.", "", "- a plain bullet", ""]
+        written = "\n".join([*ahead, *item, *second])
+        text = self.body().replace("\n".join(item[:2]), written)
+        after = ["", "```", "- #99", "```", "Text after the list."]
+        self.host.edit(REPO, 33, body=text.replace("- #12", "\n".join(["- #12", *after])))
         self.refresh()
-        self.assertEqual(self.waiting(), [*item, *second, "", "- #12"])
+        self.assertEqual(self.waiting(), [*ahead, *item, *second, *after, "", "- #12"])
         self.assertIn("already current", self.refresh())
 
     def test_epc_epic_refresh_keeps_the_body_outside_its_markers(self) -> None:
@@ -683,30 +688,45 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")
         self.assertEqual(self.statuses(33, 12, 13), ["Done", "Done", "Done"])
 
-    def test_an_epic_closes_once_its_milestone_holds_no_other_open_issue(self) -> None:
+    def test_an_epic_closes_once_its_milestone_holds_no_other_open_issue_and_it_no_unchecked_item(
+        self,
+    ) -> None:
         self.statused((12, "Done"))
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", body=ASKS)
+        self.host.milestones[REPO][0]["state"] = "closed"
         self.assertNotIn("closed", self.refresh())
         self.assertEqual(self.host.answers[EPIC]["state"], "open")
         self.assertEqual(self.statuses(33), ["In progress"])
+        self.epc("issue", "needs", f"{REPO}#33", "--ask", "release", "Cut it.")
         self.host.edit(REPO, 20, state="closed")
+        self.assertNotIn("closed", self.refresh())
+        self.host.edit(REPO, 33, body=self.body().replace("[ ]", "[x]"))
         self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.assertNotIn("reopened", self.refresh())
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")
 
-    def test_a_refused_close_of_an_epic_prints_nothing_and_retries_at_the_next_refresh(
+    def test_a_refresh_whose_close_or_reopen_the_host_refuses_names_the_refusal_and_exits_1(
         self,
     ) -> None:
         self.statused((12, "In review"))
         self.refresh()
+
+        def refused(verb: str) -> None:
+            self.host.refuse(EPIC, 422)
+            run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
+            self.assertEqual(run.returncode, 1, run.stderr)
+            (line,) = run.stderr.splitlines()
+            for value in (f"{REPO}#33", verb, "422", f"epc epic refresh {REPO}#33"):
+                self.assertIn(value, line)
+            self.host.refuse(EPIC, None)
+
         self.host.set_status(REPO, 12, "Done")
-        self.host.refuse(EPIC, 422)
-        run = self.epc("epic", "refresh", f"{REPO}#33")
-        self.assertEqual(run.stdout, "owner/repo#33 already current\n")
+        refused("close")
         self.assertEqual(self.host.answers[EPIC]["state"], "open")
-        self.host.refuse(EPIC, None)
         self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.host.set_status(REPO, 12, "In review")
+        refused("reopen")
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")
 
     def test_a_closed_epic_whose_features_all_merged_takes_no_write(self) -> None:
