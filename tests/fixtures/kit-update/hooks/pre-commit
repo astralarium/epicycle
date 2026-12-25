@@ -3,5 +3,3 @@
 rev=2
 path=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
 echo "pre-commit rev=$rev path=$path" >>"$(git rev-parse --git-dir)/epicycle-hooks.log"
-# KIT_FIXTURE_HOOK_DELAY holds the commit open.
-sleep "${KIT_FIXTURE_HOOK_DELAY:-0}"

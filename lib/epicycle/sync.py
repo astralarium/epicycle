@@ -97,6 +97,8 @@ def delete_unused_versions(ws: layout.Workspace) -> list[str]:
                 return [f"kept every version folder: {'; '.join(unread)}"]
             for folder in unused:
                 try:
+                    # First, so a deletion cut short leaves no folder that passes for a release.
+                    (folder / launcher.COMMAND).unlink(missing_ok=True)
                     shutil.rmtree(folder)
                 except OSError as error:
                     failed.append(f"cannot delete the version folder {folder}: {error}")
@@ -399,7 +401,7 @@ def ls_remote(primary: Path, *args: str) -> str:
     except subprocess.TimeoutExpired:
         raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {run.stderr.strip()}"))
     return run.stdout.strip()
 
 
@@ -823,7 +825,7 @@ def sync(cwd: str | Path | None = None) -> int:
     Refuses as shared_line says, first."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     ws = config.load_workspace(root)
     refuse_shared(ws)
     sessions = {}

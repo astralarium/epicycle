@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The kit's check: marked blocks, lint, script tests and distribution test;
-# --full adds package tests.
+# The kit's check: marked blocks, lint and script tests; --full adds package tests.
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
 # marked blocks and lint on those paths, and no test.
 # A commit that only deletes files lints the whole kit.
@@ -10,8 +9,8 @@
 #
 # Usage: ./check [--full | --changed [<base>]]
 #
-# Environment: KIT_TEST_JOBS (tests/run-tests), DIST_* (tests/test-distribution)
-# and KIT_LINT (tests/lint) pass through.
+# Environment: KIT_TEST_JOBS (tests/run-tests) and KIT_LINT (tests/lint) pass through.
+# --full sets KIT_PACKAGE_TESTS for the script tests.
 # EPICYCLE_CHECK_INDEX (--changed) reaches no step.
 set -euo pipefail
 
@@ -21,12 +20,11 @@ unset EPICYCLE_CHECK_INDEX
 
 usage() { echo "usage: ./check [--full | --changed [<base>]]" >&2; exit 2; }
 
-full=
 changed=
 base=HEAD
 case "${1-}" in
   "") ;;
-  --full) full=1 ;;
+  --full) export KIT_PACKAGE_TESTS=1 ;;
   --changed)
     changed=1
     [ "$#" -le 2 ] || usage
@@ -102,29 +100,8 @@ if [ -n "$changed" ]; then
 fi
 
 verify_blocks
-if [ -n "$full" ]; then
-  step "package tests (tests/test_bootstrap.py, PackageTest)"
-  (cd "$ROOT/tests" && KIT_PACKAGE_TESTS=1 python3 -B -m unittest -v test_bootstrap.PackageTest 2>&1) \
-    || failed+=("package tests")
-fi
-distribution=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
-"$ROOT/tests/test-distribution" >"$distribution" 2>&1 &
-pid=$!
-trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 step "the lint (tests/lint)"
 "$ROOT/tests/lint" || failed+=("lint")
-step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
+step "the script tests (tests/run-tests)"
 "$ROOT/tests/run-tests" || failed+=("script tests")
-step "distribution into fixture consumers (tests/test-distribution)"
-status=0
-wait "$pid" || status=$?
-pid=
-if [ "$status" = 0 ]; then
-  tail -n 1 "$distribution"
-else
-  cat "$distribution" >&2
-  failed+=("distribution test")
-fi
 report

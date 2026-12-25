@@ -287,7 +287,7 @@ class LauncherLockTest(unittest.TestCase):
     def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_pipx_upgrade_epicycle(
         self,
     ) -> None:
-        for option in ("-x", "--fair", "--help"):
+        for option in ("-x", "--fair"):
             with self.subTest(option=option):
                 made = self.dir / f"made{option}"
                 result = self.run_epc("lock", option, "--", "touch", made)
@@ -310,9 +310,9 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertTrue(line.startswith("epc lock: "), line)
                 self.assertFalse(made.exists())
 
-    def test_epc_lock_h_prints_the_launchers_usage_of_it_and_runs_no_command(self) -> None:
+    def test_epc_lock_h_and_help_print_the_launchers_usage_of_it_and_run_no_command(self) -> None:
         made = self.dir / "made"
-        for args in (["-h"], ["-h", "--", "touch", made]):
+        for args in (["-h"], ["--help", "--", "touch", made]):
             with self.subTest(args=args):
                 result = self.run_epc("lock", *args)
                 self.assertEqual(result.returncode, 0, result.stderr)

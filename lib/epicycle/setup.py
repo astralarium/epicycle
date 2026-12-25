@@ -369,7 +369,11 @@ def answers_of(text: str) -> Answers:
                 f"repos.{name}.skip_setup is {json.dumps(entry['skip_setup'])}; set skip_setup true or "
                 "drop the key"
             )
-    return Answers(folder, {name: dict(entry) for name, entry in repos.items()}, dict(moves))
+    kept = {name: dict(entry) for name, entry in repos.items()}
+    for name, entry in kept.items():
+        if "url" in entry:
+            entry["url"] = workspace.stored_url(name, entry["url"])
+    return Answers(folder, kept, dict(moves))
 
 
 def read_answers(mode: str) -> Answers:

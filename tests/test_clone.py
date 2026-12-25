@@ -28,6 +28,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
+from epicycle.git import git as kit_git  # noqa: E402
 
 STUB = FIXTURES / "bootstrap" / "epc"
 SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
@@ -372,6 +374,41 @@ class CloneTest(CloneCase):
         before = snapshot(ws)
         self.clone(app, f"tools={lib}", "--dir", "ws")
         self.assertEqual(snapshot(ws), before)
+
+    def test_epc_clone_stores_an_https_url_without_its_user_part_and_an_ssh_url_with_its_user(
+        self,
+    ) -> None:
+        for url, bare, dropped in (
+            ("https://alice:s3cret@example.invalid/app.git", "https://example.invalid/app.git", 1),
+            ("ssh://git@example.invalid/app.git", "ssh://git@example.invalid/app.git", 0),
+        ):
+            with self.subTest(url=url):
+                name = bare.partition(":")[0]
+                remote = self.remote(name=name)
+                env = dict(
+                    self.env,
+                    GIT_CONFIG_COUNT="1",
+                    GIT_CONFIG_KEY_0=f"url.{remote}.insteadOf",
+                    GIT_CONFIG_VALUE_0=bare,
+                )
+                result = self.clone(url, "--dir", name, env=env)
+                ws = self.outside / name
+                said = result.stdout + result.stderr
+                self.assertEqual(said.count("dropped the credentials in the URL of app"), dropped)
+                self.assertNotIn("s3cret", said + (ws / "epicycle.json").read_text())
+                self.assertEqual(git("config", "remote.origin.url", cwd=ws / "main" / "app"), bare)
+
+    def test_a_failed_clone_prints_no_user_part_of_its_url(self) -> None:
+        url = "https://alice:s3cret@127.0.0.1:1/app.git"
+        for args in ((url,), (f"app={url}",), (url, "https://bob:s3cret@127.0.0.1:1/lib.git")):
+            with self.subTest(args=args):
+                said = self.refused(*args)
+                self.assertIn("https://127.0.0.1:1/app.git", said)
+                for secret in ("alice", "bob", "s3cret"):
+                    self.assertNotIn(secret, said)
+        with self.assertRaises(Failure) as raised:
+            kit_git("clone", "-q", url, "app", cwd=self.outside)
+        self.assertNotIn("s3cret", str(raised.exception))
 
     def test_epc_clone_of_several_urls_without_dir_refuses(self) -> None:
         app, lib = self.pinned(), self.remote(name="lib")
