@@ -815,7 +815,7 @@ def item_review(
     A round (ranged, from epc review record) takes an open PR;
     a ruling or a view takes a PR in any state, else a feature issue's merged PR."""
     host, own, number = items.resolve(text, None, cwd)
-    session = provider.session_of(host)
+    session = provider.session_of(host, ws.root)
     held = session.details(own, number)
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):
