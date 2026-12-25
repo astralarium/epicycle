@@ -85,6 +85,16 @@ class TaskCase(HostCase):
 
 
 class TaskAddTest(TaskCase):
+    def test_epc_task_finish_refuses_a_task_whose_line_holds_its_name_outside_code_writing_nothing(
+        self,
+    ) -> None:
+        self.feature()
+        self.host.edit(REPO, 12, body=BODY.replace("- [ ] `#12.2`", "- [ ] #12.2"))
+        self.host.writes.clear()
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: b", ok=False)
+        self.assertIn('"- [ ] `#12.2`', run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_task_add_writes_the_planned_line_and_places_an_after_task_with_its_file(
         self,
     ) -> None:
@@ -401,6 +411,34 @@ class TaskTextTest(unittest.TestCase):
             "owner/repo#12 lists no task repo#12.9; its tasks: repo#12.1, repo#12.2; "
             "pass one of its tasks",
         )
+
+    def test_added_numbers_past_a_line_holding_its_name_outside_code(self) -> None:
+        for line in ("- [ ] #12.3 Third: Planned", "- ~~#12.3 Third~~: Cancelled", "- #12.3"):
+            with self.subTest(line=line):
+                held = BODY.replace(LINES, f"{LINES}\n{line}")
+                self.assertEqual(self.added(held)[1], "repo#12.4")
+
+    def test_the_line_entry_names_in_place_of_one_holding_the_name_outside_code_reads(
+        self,
+    ) -> None:
+        task = layout.Task("repo#12.3")
+        for line, form in (
+            ("- [ ] #12.3 Third: Planned", "- [ ] `#12.3` Third: Planned"),
+            ("- [x] #12.3 Third", "- [x] `#12.3` Third"),
+            ("- #12.3 Third: Planned", "- [ ] `#12.3` Third: Planned"),
+            ("- #12.3", "- [ ] `#12.3`"),
+            ("- ~~#12.3 Third~~: Cancelled", "- ~~`#12.3` Third~~: Cancelled"),
+            ("- [ ] ~~#12.3 Third~~", "- ~~`#12.3` Third~~: Cancelled"),
+        ):
+            with self.subTest(line=line):
+                held = BODY.replace(LINES, f"{LINES}\n{line}")
+                with self.assertRaises(ValueError) as caught:
+                    tasks.entry(held, "owner/repo#12", task, "12")
+                self.assertIn(f'"{line}"', str(caught.exception))
+                self.assertIn(f'"{form}"', str(caught.exception))
+                fixed = held.replace(line, form)
+                tasks.entry(fixed, "owner/repo#12", task, "12")
+                self.assertEqual(self.added(fixed)[1], "repo#12.4")
 
     def test_added_numbers_past_a_cancelled_task(self) -> None:
         lines = LINES + "\n- ~~`#12.3` Third~~: Cancelled: the second covers it"

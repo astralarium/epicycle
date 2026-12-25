@@ -5,6 +5,9 @@ from __future__ import annotations
 import html
 import re
 
+from .layout import NAME
+from .layout import OWNER_REPO
+
 # A task line's rank, which its status gives.
 PLANNED, STARTED, DONE, CANCELLED = range(4)
 PLANNED_STATUS = "Planned"
@@ -14,16 +17,15 @@ COMMIT = "[0-9a-f]{12}"
 STARTED_STATUS = "In progress"
 OPENINGS = f"{STARTED_STATUS}|Review [0-9]+|{BLOCKED}"
 
-# A task's name in the text of its own repo, and in that of another repo.
-NAME = r"#[0-9]+\.[0-9]+"
 NAME_FORM = "#<n>.<k>"
-OWNER_REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
 # A Waits for entry: own is None for a task of the entry's repo.
 WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?(?P<name>{NAME})")
 
 # A task line holds its name as code: the name, rest.
 BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(.*)")
+# A list item that opens with a task's name outside code: box, strike, name, rest.
+UNCODED = re.compile(rf"- (\[[ xX]\] )?(~~)?({NAME})(.*)")
 # A struck task line: task name, title, status.
 STRUCK = re.compile(rf"- ~~`({NAME})`\s*(.*?)~~:\s*(.*)")
 # A title may hold `: `, and so may a note after a started status, which is read first.
@@ -115,6 +117,20 @@ def task_line(line: str) -> TaskLine | None:
     if found.rank not in (STARTED, DONE):
         found.status = PLANNED_STATUS
     return found
+
+
+def coded_line(line: str) -> str:
+    """line, which UNCODED matches, as task_line reads it: a box it has stays."""
+    found = UNCODED.match(line)
+    assert found, line
+    box, struck, name, rest = found.groups()
+    if not struck:
+        return f"- {box or '[ ] '}`{name}`{rest}"
+    title, _, status = rest.partition("~~")
+    status = status.lstrip(": ")
+    if not status.startswith(CANCELLED_WORD):
+        status = cancelled_status(status) if status else CANCELLED_WORD
+    return TaskLine(name, title.strip(), status).text()
 
 
 def holds_status(title: str) -> bool:

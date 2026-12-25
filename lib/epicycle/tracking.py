@@ -48,17 +48,32 @@ def title_branch(title: str) -> str | None:
 
 def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
     """named_lines of an issue of repo, by task."""
-    return {layout.Task(f"{repo}{name}"): held for name, held in named_lines(lines).items()}
+    return {layout.Task(repo, name): held for name, held in named_lines(lines).items()}
+
+
+def listing(lines: list[str]) -> list[tuple[int, str]]:
+    """(index, line) of each line under Tasks outside a fence, trailing space dropped."""
+    span = body.section(lines, TASKS)
+    if span is None:
+        return []
+    return [(at, lines[at].rstrip()) for at in body.unfenced(lines) if span[0] < at < span[1]]
+
+
+def uncoded_lines(lines: list[str]) -> dict[str, str]:
+    """name -> the line under Tasks that holds it outside code."""
+    found = ((fields.UNCODED.match(line), line) for _, line in listing(lines))
+    return {match[3]: line for match, line in found if match}
+
+
+def coding_fix(line: str) -> str:
+    return f'its line "{line}" holds the name outside code; write it "{fields.coded_line(line)}"'
 
 
 def named_lines(lines: list[str]) -> dict[str, tuple[int, fields.TaskLine]]:
     """Returns name -> (line index, its line); a task's first line counts."""
-    span = body.section(lines, TASKS)
-    if span is None:
-        return {}
     out = {}
-    for index in body.unfenced(lines):
-        found = fields.task_line(lines[index].rstrip()) if span[0] < index < span[1] else None
+    for index, line in listing(lines):
+        found = fields.task_line(line)
         if found and found.name not in out:
             out[found.name] = index, found
     return out
@@ -1075,7 +1090,7 @@ def task_log(
     for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
         commit, parents, trailers, subject = entry.split("\x00", 3)
         tasks = [
-            layout.Task(f"{repo}{name}")
+            layout.Task(repo, name)
             for value in trailers.split(",")
             if re.fullmatch(fields.NAME, name := value.strip())
         ]
@@ -1310,7 +1325,8 @@ def next_number(text: str, repo: str, number: int) -> int:
     """Struck lines count, and so does a task's section without a line."""
     lines = body.lines_of(text)[0]
     headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
-    named = (layout.Task(f"{repo}{name}") for name in [*named_lines(lines), *filter(None, headed)])
+    names = [*named_lines(lines), *uncoded_lines(lines), *filter(None, headed)]
+    named = (layout.Task(repo, name) for name in names)
     return 1 + max((task.k for task in named if task.number == number), default=0)
 
 

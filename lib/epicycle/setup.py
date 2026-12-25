@@ -552,7 +552,7 @@ class Adoption:
 
     def task_of(self, repo: str) -> str | None:
         """The adoption task as `epc` takes it, repo the workspace's name of the issue's repo."""
-        return None if self.task is None else f"{repo}{self.task}"
+        return None if self.task is None else layout.Task(repo, self.task)
 
     @property
     def url(self) -> str:
@@ -1802,7 +1802,7 @@ def adoption_body(text: str, number: int, name: str) -> str:
     holding the Planned line of its adoption task <name>#<number>.1 where it lacks one."""
     if adoption_task(text)[0] is not None:
         return text
-    task = layout.Task(f"{name}#{number}.1")
+    task = layout.Task(name, f"#{number}.1")
     return tracking.put(text, task, fields.PLANNED_STATUS, title=TASK_TITLE)
 
 
@@ -2166,7 +2166,7 @@ def end_adoption(state: State, repos: list[Repo], host: Host, name: str) -> list
     fixes = []
 
     def ended(text: str) -> str:
-        fixes[:] = [f"{name}{task}" for task in ended_fixes(text, adoption.task)]
+        fixes[:] = [layout.Task(name, task) for task in ended_fixes(text, adoption.task)]
         return ended_body(text)
 
     with writing(f"the striking of {name}'s task line on {web_url(issue)}"):

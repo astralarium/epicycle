@@ -2892,6 +2892,19 @@ class ReadyRecordsTest(ReviewCase):
             self.assertIn(part, refused)
         self.assertNotIn(parent, refused)
 
+    def test_epc_pr_ready_asks_the_mark_for_a_breaking_patch_commit_a_task_line_of_the_feature_names(
+        self,
+    ) -> None:
+        self.managed()
+        self.titled("feat: child")
+        patch = self.breaking("#0.1")
+        issue = self.host.issues[REPO][12]["body"]
+        line = f"- [x] `#12.9` Adopted: {patch}"
+        self.host.edit(REPO, 12, body=issue.replace("## Tasks\n\n", f"## Tasks\n\n{line}\n"))
+        self.round()
+        self.checked()
+        self.assertIn(f"{patch} `feat!: change of #0.1`", self.ready_refused())
+
     def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
         self,
     ) -> None:
@@ -3277,6 +3290,14 @@ class ReadyRecordsTest(ReviewCase):
             "main): run `epc review record 13",
             self.ready_refused(),
         )
+
+    def test_epc_pr_ready_reads_a_trailer_naming_the_repos_folder_as_no_task_commit(
+        self,
+    ) -> None:
+        self.round()
+        head = self.commit(self.feature, "feat: more\n\nTask: repo#12.2", name="more.txt")
+        self.checked()
+        self.assertIn(f"{head[:12]} (neither a task commit nor a merge of ", self.ready_refused())
 
     def test_epc_pr_ready_marks_the_pr_ready_where_defects_are_refuted_or_answered_and_every_item_is_checked(
         self,

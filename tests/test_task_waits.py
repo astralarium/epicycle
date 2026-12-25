@@ -90,6 +90,16 @@ class WaitsTest(unittest.TestCase):
         lines = ["## `#12.3` Third", "", "```", "- **Waits for**: #12.1", "```"]
         self.assertEqual(tasks.waits_for(lines, THIRD_TASK), [])
 
+    def test_read_wait_names_the_line_holding_the_waited_name_outside_code(self) -> None:
+        ws = cast("layout.Workspace", SimpleNamespace(repos={"repo": None}))
+        issue = SimpleNamespace(
+            body="## Tasks\n\n- [ ] #12.1 First: Planned\n", reference="owner/repo#12"
+        )
+        read = cast("Any", {("repo", 12): (None, issue, "")})
+        with self.assertRaises(tasks.WaitError) as caught:
+            tasks.read_wait(ws, THIRD_TASK, "#12.1", read)
+        self.assertIn('"- [ ] `#12.1` First: Planned"', caught.exception.fix or "")
+
     def test_read_wait_refuses_an_entry_naming_no_task_of_the_issue(self) -> None:
         ws = cast("layout.Workspace", SimpleNamespace(repos={"repo": None}))
         issue = SimpleNamespace(

@@ -388,6 +388,8 @@ A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
 It also reads `<owner>/<repo>#<n>.<k>`, `#<n>.<k>` and `<n>.<k>`;
 without a repo it is of the current checkout's repo, else of the workspace's only one.
 Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
+Issues, PRs, comments and commit messages hold `#<n>.<k>`, from another repo
+`<owner>/<repo>#<n>.<k>`; `<repo>#<n>.<k>`, with the repo's folder, is for `epc` commands.
 A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",

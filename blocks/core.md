@@ -29,8 +29,9 @@ read `<ws>/.notes/unmanaged/<repo>.md`.
 
 - A feature is a branch `<type>/<slug>` with an issue `<n>` and a PR.
 - A task reaches its feature as one commit.
-  `epc` names it `<repo>#<n>.<k>`; the text of its repo `#<n>.<k>`,
-  and of another repo `<owner>/<repo>#<n>.<k>`.
+  In issues, PRs, comments and commit messages write it `#<n>.<k>`,
+  from another repo `<owner>/<repo>#<n>.<k>`;
+  `<repo>#<n>.<k>`, `<repo>` the repo's folder in this workspace, is for `epc` commands.
 - A patch is a feature of one task, `#0.1`, without an issue.
 
 Work in a task worktree, which `epc task start <task>` adds.

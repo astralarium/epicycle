@@ -1938,6 +1938,14 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.epc("worktree", "remove", "1.2", cwd=ws)
         self.assertFalse((ws / "1.2").exists())
 
+    def test_epc_worktree_remove_of_n_k_without_a_branch_keeps_the_tasks_folder_naming_it(
+        self,
+    ) -> None:
+        ws, _, task = self.task()
+        said = self.refused("1.1", cwd=ws, action="remove")
+        self.assertIn("`epc worktree remove app#1.1`", said)
+        self.assertTrue((task / ".git").is_file())
+
     def test_epc_worktree_remove_of_a_task_of_a_repo_the_workspace_lacks_removes_nothing(
         self,
     ) -> None:

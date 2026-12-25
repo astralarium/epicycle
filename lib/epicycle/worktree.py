@@ -227,6 +227,11 @@ class Plan:
         self.held, self.source = False, source
 
 
+def current_repo(ws: layout.Workspace, cwd: str | Path) -> str | None:
+    """The repo of the checkout holding cwd, else the one repo of ws."""
+    return layout.place(ws, cwd).repo or (next(iter(ws.repos)) if len(ws.repos) == 1 else None)
+
+
 def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) -> list[str]:
     """The repos named; none named gives the repo holding cwd, else the one repo of ws."""
     repos = [name.strip() for value in repos for name in value.split(",")]
@@ -235,16 +240,13 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             f"--repo takes repo names separated by commas; it holds an empty one: {','.join(repos)}"
         )
     if not repos:
-        held = layout.place(ws, cwd).repo
-        if held:
-            repos = [held]
-        elif len(ws.repos) == 1:
-            repos = list(ws.repos)
-        else:
+        held = current_repo(ws, cwd)
+        if held is None:
             raise Failure(
                 f"takes --repo <name> outside a checkout of a workspace of several repos: "
                 f"{', '.join(ws.repos) or 'none listed'}"
             )
+        repos = [held]
     out = []
     for repo in dict.fromkeys(repos):
         if repo not in ws.repos:
@@ -1582,16 +1584,18 @@ def remove_empty(folder: Path, root: Path) -> None:
             return
 
 
-def removes_task(ws: layout.Workspace, name: str) -> bool:
-    """Whether `epc worktree remove` reads name as a task: a typed task holding `#`
-    that no repo has as a branch. <n>.<k> alone names a branch."""
-    if "#" not in name or not layout.TYPED_TASK.fullmatch(name):
-        return False
+def branch_held(ws: layout.Workspace, name: str) -> bool:
     primaries = (layout.path(ws, repo) for repo in ws.repos)
-    return not any(
+    return any(
         (primary / ".git").is_dir() and has_ref(primary, f"refs/heads/{name}")
         for primary in primaries
     )
+
+
+def removes_task(ws: layout.Workspace, name: str) -> bool:
+    """Whether `epc worktree remove` reads name as a task: a typed task holding `#`
+    that no repo has as a branch. <n>.<k> alone names a branch."""
+    return "#" in name and bool(layout.TYPED_TASK.fullmatch(name)) and not branch_held(ws, name)
 
 
 def remove(names: list[str], cwd: str | Path | None = None) -> int:
@@ -1611,6 +1615,12 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
             "`epc worktree remove <task>`, a patch's <repo>#0.1 followed by its branch"
         )
     if task is None:
+        for name in names:
+            if layout.TYPED_TASK.fullmatch(name) and not branch_held(ws, name):
+                raise Failure(
+                    f"{name} names no branch; to remove the task's folder, run "
+                    f"`epc worktree remove {task_named(ws, name, cwd)}`"
+                )
         return remove_folders(ws, names, closed=True)
     repo = task.repo
     if len(names) > 1:
@@ -1818,13 +1828,12 @@ def task_named(ws: layout.Workspace, text: str, cwd: str | Path | None) -> layou
         if repo is None:
             raise Failure(f"{NO_ORIGIN.format(own=own)}; {ADD_REPO}")
     elif repo is None:
-        repo = layout.place(ws, cwd or Path.cwd()).repo
-        if repo is None and len(ws.repos) != 1:
+        repo = current_repo(ws, cwd or Path.cwd())
+        if repo is None:
             raise Failure(
                 f"{text} names no repo, and the current directory is in none; write <repo>#{digits}, "
                 f"<repo> one of {', '.join(ws.repos) or 'none'}"
             )
-        repo = repo or next(iter(ws.repos))
     return layout.Task(f"{chosen_repos(ws, [repo], ws.root)[0]}#{digits}")
 
 

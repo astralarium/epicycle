@@ -21,12 +21,15 @@ PRIMARY = "main"
 TASKS = ".tasks"
 # A repo name: letters, digits, `.`, `_` and `-`, not opening with `.` or `-`.
 REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
-# A task as commands print it and as host text holds it.
-TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})#(?P<number>[0-9]+)\.(?P<k>[0-9]+)")
+OWNER_REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+# A task's name in the text of its own repo.
+NUMBERS = r"[0-9]+\.[0-9]+"
+NAME = rf"#{NUMBERS}"
+# A task as commands print it.
+TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})(?P<name>{NAME})")
 # A task as a user types it: the repo's folder, its owner/repo on the host or neither.
 TYPED_TASK = re.compile(
-    rf"(?:(?:(?P<own>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|(?P<repo>{REPO_PATTERN}))?#)?"
-    r"(?P<digits>[0-9]+\.[0-9]+)"
+    rf"(?:(?:(?P<own>{OWNER_REPO})|(?P<repo>{REPO_PATTERN}))?#)?(?P<digits>{NUMBERS})"
 )
 TASK_FORM = "<repo>#<n>.<k>"
 VERSIONS = ".epicycle"
@@ -61,13 +64,14 @@ class Task(str):
     patch: bool
     name: str
 
-    def __new__(cls, text: str) -> Task:
+    def __new__(cls, repo: str, name: str = "") -> Task:
+        text = repo + name
         match = TASK.fullmatch(text)
         assert match is not None, text
         self = super().__new__(cls, text)
-        self.repo, self.number, self.k = match["repo"], int(match["number"]), int(match["k"])
+        self.repo, self.name = match["repo"], match["name"]
+        self.number, self.k = map(int, self.name[1:].split("."))
         self.patch = self.number == 0
-        self.name = text[len(self.repo) :]
         return self
 
 

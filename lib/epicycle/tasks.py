@@ -29,6 +29,7 @@ from .git import is_ancestor
 from .git import task_branch
 from .items import Edit
 from .worktree import chosen_repos
+from .worktree import current_repo
 from .worktree import item_of
 from .worktree import item_repo
 from .worktree import task_named
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 
+TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
 STATUS_IN_TITLE = "holds a task's status after its colon; reword the title"
 
 
@@ -137,12 +139,21 @@ def listed(entries: Iterable[str]) -> str:
     return ", ".join(entries) or "none"
 
 
+def uncoded_refusal(lines: list[str], reference: str, task: layout.Task) -> str | None:
+    """The refusal of a line under Tasks holding task's name outside code; None without one."""
+    held = tracking.uncoded_lines(lines).get(task.name)
+    return f"{reference} lists no task {task}: {tracking.coding_fix(held)}" if held else None
+
+
 def entry(text: str, reference: str, task: layout.Task, item: str) -> tuple[int, fields.TaskLine]:
     """Returns (index, the line) of task in text.
     Refuses a task without a line.
     item: the feature issue as a fix names it."""
-    entries = tracking.task_lines(body.lines_of(text)[0], task.repo)
+    lines = body.lines_of(text)[0]
+    entries = tracking.task_lines(lines, task.repo)
     if task not in entries:
+        if refusal := uncoded_refusal(lines, reference, task):
+            raise ValueError(refusal)
         raise ValueError(
             f"{reference} lists no task {task}; its tasks: {listed(entries)}; run "
             f"`epc task add {item} --title <title>`"
@@ -193,7 +204,7 @@ def added(
             f"{reference} lists the open task {held[0]} {title}; run "
             f"`epc task edit {held[0]} --file <section>`, or pass another title"
         )
-    task = layout.Task(f"{repo}#{number}.{tracking.next_number(text, repo, number)}")
+    task = layout.Task(repo, f"#{number}.{tracking.next_number(text, repo, number)}")
     if after is None:
         newline = body.lines_of(text)[1]
         put = tracking.put(text, task, fields.PLANNED_STATUS, title)
@@ -313,13 +324,13 @@ def feature_repo(
 ) -> str:
     if named is not None and named[1] is not None:
         return item_repo(ws, text, named, [], cwd)
-    here = layout.place(ws, cwd).repo
-    if here is None and len(ws.repos) != 1:
+    here = current_repo(ws, cwd)
+    if here is None:
         raise Failure(
             f"{text} names a feature of the repo holding the current directory; run `epc task add` in a "
             f"checkout of its repo, of {', '.join(ws.repos) or 'none'}"
         )
-    return chosen_repos(ws, [here or next(iter(ws.repos))], cwd)[0]
+    return chosen_repos(ws, [here], cwd)[0]
 
 
 def add_command(feature: str, title: str, path: str | Path | None, after: str | None) -> str:
@@ -559,7 +570,7 @@ def read_wait(
     repo = task.repo if entry["own"] is None else worktree.origin_repo(ws, entry["own"])
     if repo is None:
         raise WaitError(worktree.NO_ORIGIN.format(own=entry["own"]), fix=worktree.ADD_REPO)
-    waited = layout.Task(f"{repo}{entry['name']}")
+    waited = layout.Task(repo, entry["name"])
     if waited == task:
         raise WaitError("the task itself", task=waited)
     number = waited.number
@@ -577,7 +588,9 @@ def read_wait(
     issue = read[repo, number][1]
     entries = tracking.task_lines(body.lines_of(issue.body)[0], repo)
     if waited not in entries:
-        raise WaitError(f"{issue.reference} holds no line for {waited}", task=waited)
+        held = tracking.uncoded_lines(body.lines_of(issue.body)[0]).get(waited.name)
+        fix = None if held is None else tracking.coding_fix(held)
+        raise WaitError(f"{issue.reference} holds no line for {waited}", task=waited, fix=fix)
     return waited, read[repo, number], entries[waited][1]
 
 
@@ -860,9 +873,7 @@ def check_trailers(
         return
     lines = commit_message.message_lines(message, committed=True)
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
-    held = [
-        line for line in lines[blank + 1 :] if blank and commit_message.TASK_TRAILER.fullmatch(line)
-    ]
+    held = [line for line in lines[blank + 1 :] if blank and TASK_TRAILER.fullmatch(line)]
     if not held:
         return
     kept = "\n".join(
@@ -914,7 +925,11 @@ def finish(
     else:
         branch = branch or worktree.task_feature(ws, repo, task, usage)
     if issue is not None:
-        held = tracking.task_lines(body.lines_of(issue.body)[0], repo).get(task)
+        lines = body.lines_of(issue.body)[0]
+        held = tracking.task_lines(lines, repo).get(task)
+        # The finish would add a second line beside it.
+        if held is None and (refusal := uncoded_refusal(lines, issue.reference, task)):
+            raise Failure(refusal)
         if held is not None and held[1].rank == fields.CANCELLED:
             raise Failure(
                 f"{task} is {held[1].status}; nothing to finish: for its work, run "

@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from typing import cast
 
 from test_tracking import LIB
 from test_tracking import REPO
@@ -74,7 +75,9 @@ class ReviewCase(HostCase):
         ]
         found = [(comment, data) for comment, data in found if data["review"] == key]
         self.assertEqual(len(found), 1, self.comments(number))
-        return found[0]
+        comment, data = found[0]
+        review.read_openings(comment["body"], data["rounds"])
+        return comment, data
 
     def head(self, ref: str, primary: Path | None = None) -> str:
         return git("rev-parse", ref, cwd=primary or self.primary)
@@ -206,22 +209,6 @@ class FindingsTest(unittest.TestCase):
                 for part in parts:
                     self.assertIn(part, said)
 
-    def test_findings_reads_the_place_up_to_claim_else_as_the_whole_opening_line(self) -> None:
-        for line, place, text in (
-            ("lib/x.py:3 Claim: x breaks.", "lib/x.py:3", "Claim: x breaks."),
-            (
-                "commit 1a2b (footer) **Claim:** x.",
-                "commit 1a2b (footer)",
-                "**Claim:** x.",
-            ),
-            ("owner/repo lib/x.py:3", "owner/repo lib/x.py:3", ""),
-        ):
-            with self.subTest(line=line):
-                found = review.findings(
-                    "md", self.path(f"1. defect  {line}\nDefects: 1, suggestions: 0\n")
-                )
-                self.assertEqual([(f["at"], f["text"]) for f in found], [(place, text)])
-
     def test_findings_text_keeps_its_lists_and_code_blocks_without_the_items_indentation(
         self,
     ) -> None:
@@ -235,7 +222,7 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(
             [f["text"] for f in review.findings("md", self.path(text))],
             [
-                "Claim: x breaks.\n\nTwo cases:\n1. first\n   a. nested\n"
+                "Two cases:\n1. first\n   a. nested\n"
                 "1. at the margin\n\n```\n2. defect quoted\n```",
                 "```\n indented\n```",
             ],
@@ -334,6 +321,35 @@ class ClosingWordsTest(unittest.TestCase):
         for text, found in cases:
             with self.subTest(text=text):
                 self.assertEqual(review.closing_words(text), found)
+
+
+class RecordLimitTest(unittest.TestCase):
+    def test_a_record_past_the_limit_cuts_its_oldest_round_to_places_and_rulings(self) -> None:
+        held = review.Review(cast("Any", None), cast("Any", None), "feature", "13")
+        said = "Claim: " + "x" * 1400
+        rounds: list[dict[str, Any]] = []
+        for number in range(1, 6):
+            findings = [
+                {"kind": "defect", "size": "md", "own": at, "at": f"lib/r{number}.py:{at} {said}"}
+                for at in range(1, 11)
+            ]
+            for past in rounds:
+                for finding in past["findings"]:
+                    finding.pop("size", None)
+                    finding.update(ruling="fixed", reason="")
+            span = {"repo": "owner/repo", "from": "a" * 40, "to": "b" * 40}
+            rounds.append({"ranges": [span], "findings": findings})
+            text = review.rendered(held, rounds, [""] * 10, [], "")
+            found = review.RECORD.match(text)
+            assert found
+            rounds = json.loads(found[1])["rounds"]
+            review.read_openings(text, rounds)
+        self.assertLessEqual(len(text), review.LIMIT)
+        for number, past in enumerate(rounds, 1):
+            for at, finding in enumerate(past["findings"], 1):
+                whole = f"lib/r{number}.py:{at}" + ("" if number == 1 else f" {said}")
+                self.assertEqual(finding["at"], whole)
+                self.assertEqual(finding.get("ruling"), "fixed" if number < 5 else None)
 
 
 class ReviewRecordTest(ReviewCase):
@@ -900,23 +916,26 @@ class ReviewRecordTest(ReviewCase):
 
     def test_a_recorded_round_reads_back_each_findings_kind_place_text_and_ruling(self) -> None:
         self.feature_pull()
-        held = "Claim: x breaks.\n\n1. first\n2. second\n\n```\n10. **defect** quoted\n```"
+        held = "1. first\n2. second\n\n```\n10. **defect** quoted\n    indented\n```"
         findings = "".join(f"{n}. suggestion lib/y.py:{n} Claim: c{n}.\n" for n in range(1, 10))
-        findings += f"10. defect lib/x.py:3 {held}\n\nDefects: 1, suggestions: 9\n"
+        item = "".join(f"    {line}\n" for line in held.split("\n"))
+        findings += (
+            f"10. defect lib/x.py:3 Claim: x breaks.\n\n{item}\nDefects: 1, suggestions: 9\n"
+        )
         path = self.file("f", findings)
         self.epc("review", "record", "12", "--md", path)
         run = self.epc("review", "record", "12", "--md", path)
         self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: already recorded\n")
         comment, _ = self.record(13, "feature")
         self.assertIn(
-            "10. **defect** lib/x.py:3 (md's finding 10)\n\n    ````\n    Claim: x breaks.\n",
+            "10. **defect** lib/x.py:3 Claim: x breaks. (md's finding 10)\n\n    ````\n    1. first\n",
             comment["body"],
         )
         self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "10. fixed\n"))
         printed = self.epc("review", "view", "12").stdout
-        self.assertIn("  9. suggestion lib/y.py:9\n     Claim: c9.\n", printed)
+        self.assertIn("  9. suggestion lib/y.py:9 Claim: c9.\n", printed)
         indented = "".join(f"      {line}".rstrip() + "\n" for line in held.split("\n"))
-        self.assertIn("  10. defect lib/x.py:3: fixed\n" + indented, printed)
+        self.assertIn("  10. defect lib/x.py:3 Claim: x breaks.: fixed\n" + indented, printed)
 
     def test_epc_review_record_refuses_a_ruling_outside_its_words_and_round_naming_no_recorded_round(
         self,
@@ -966,6 +985,23 @@ class ReviewRecordTest(ReviewCase):
             "`epc review record 13 --round 1 --file <rulings>`",
         )
 
+    def test_a_finding_refuted_in_round_1_keeps_its_claim_and_evidence_after_round_2(
+        self,
+    ) -> None:
+        self.feature_pull()
+        said = "lib/x.py:3 Claim: the cache is stale. Evidence: input a gives b."
+        findings = f"1. defect {said}\nDefects: 1, suggestions: 0\n"
+        self.epc("review", "record", "12", "--md", self.file("f", findings))
+        rulings = self.file("r", "1. refuted: spec 3 allows it\n")
+        self.epc("review", "record", "12", "--round", "1", "--file", rulings)
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
+        clean = self.file("g", "Defects: 0, suggestions: 0\n")
+        self.epc("review", "record", "12", "--md", clean)
+        comment, _ = self.record(13, "feature")
+        line = f"{said}: refuted: spec 3 allows it\n"
+        self.assertIn(f"1. **defect** {line}", comment["body"])
+        self.assertIn(f"1. defect {line}", self.epc("review", "view", "12").stdout)
+
     def test_epc_review_record_keeps_the_last_round_in_full_and_earlier_rounds_findings_by_id_and_ruling(
         self,
     ) -> None:
@@ -996,6 +1032,53 @@ class ReviewRecordTest(ReviewCase):
         )
         self.assertEqual(comment["body"].count("Claim: x breaks."), 1)
         self.assertNotIn("Claim", comment["body"].splitlines()[0])
+
+    def test_epc_review_record_refuses_to_write_over_a_record_that_does_not_read_back_whole(
+        self,
+    ) -> None:
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        rulings = self.file("r", "1. fixed\n2. refuted: no\n")
+        self.epc("review", "record", "12", "--round", "1", "--file", rulings)
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
+        second = self.file("g", "1. defect lib/z.py:9\nClaim: z.\nDefects: 1, suggestions: 0\n")
+        self.epc("review", "record", "12", "--md", second)
+        comment, _ = self.record(13, "feature")
+        written = comment["body"]
+        line, fence = "1. **defect** lib/x.py:3", "1. **defect** lib/z.py:9"
+        missing = "holds no line for finding 1 of round 1; write it `1. **defect** <place>`"
+        unread = (
+            "does not read back the text of finding 1 of round 2; "
+            "put it in a fence indented under `1. **defect**`"
+        )
+        for name, edit, said in (
+            ("an edited line", lambda held: held.replace(line, "1. defect lib/x.py:3"), missing),
+            ("another form", lambda held: held.replace(line, "**F1 defect** lib/x.py:3"), missing),
+            ("an unindented fence", lambda held: held.replace("\n   ", "\n"), unread),
+            ("fence marks removed", lambda held: held.replace("   ```\n", ""), unread),
+            ("an unclosed fence", lambda held: held.removesuffix("   ```\n"), unread),
+            (
+                "a line in between",
+                lambda held: held.replace("\n\n   ```", "\n   see:\n\n   ```"),
+                unread,
+            ),
+        ):
+            comment["body"] = edited = edit(written)
+            self.assertNotEqual(edited, written)
+            self.assertIn(fence, edited)
+            for args in (("--md", second), ("--round", "2", "--file", rulings)):
+                with self.subTest(name, args=args[0]):
+                    self.host.writes.clear()
+                    run = self.epc("review", "record", "12", *args, ok=False)
+                    self.assertIn(f"comment {comment['id']} of owner/repo#13 {said}", run.stderr)
+                    self.assertEqual(comment["body"], edited)
+                    self.assertEqual(self.host.writes, [])
+            if said != missing:
+                continue
+            with self.subTest(f"{name}, in the view"):
+                printed = self.epc("review", "view", "12").stdout
+                self.assertIn("  1. defect: fixed\n", printed)
+                self.assertEqual(printed.count("lib/z.py:9"), 1)
 
     def test_epc_review_record_refuses_a_record_past_the_hosts_comment_limit_naming_the_file_and_writes_nothing(
         self,

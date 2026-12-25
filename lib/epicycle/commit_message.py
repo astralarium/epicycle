@@ -34,7 +34,6 @@ LOOSE_HEADER = re.compile(
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
-TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
 NEEDS_FOOTER = (
     "`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
     "its text on that line or the next"
