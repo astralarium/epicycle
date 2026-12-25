@@ -792,16 +792,19 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
-        with self.subTest("asks before an edit of each repo's config"):
-            for entry in (
-                "Edit(/epicycle.json)",
-                "Edit(/**/epicycle.json)",
-                "Write(/**/epicycle.json)",
-            ):
-                self.assertIn(entry, ask)
-        with self.subTest("asks before an edit of the gh shim"):
-            for entry in ("Edit(/.claude/shims/gh)", "Write(/.claude/shims/gh)"):
-                self.assertIn(entry, ask)
+        with self.subTest("asks before an edit of the kit's files and the agent settings"):
+            self.assertEqual(
+                ask,
+                [
+                    "Edit(/.epicycle/**)",
+                    "Edit(/epicycle.json)",
+                    "Edit(/**/epicycle.json)",
+                    "Edit(/.claude/settings.json)",
+                    "Edit(/.claude/settings.local.json)",
+                    "Edit(/.codex/hooks.json)",
+                    "Edit(/.claude/shims/gh)",
+                ],
+            )
         for rel in (".ignore", ".gitignore"):
             with self.subTest(f"{rel} hides tasks"):
                 self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
@@ -813,6 +816,22 @@ class HarnessTest(unittest.TestCase):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
             self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
+
+    def test_epc_doctor_names_a_removed_ask_entry_which_epc_install_puts_back(self) -> None:
+        ws = self.workspace()
+        path = ws / harness.CLAUDE_SETTINGS
+        settings = json.loads(path.read_text())
+        entry = "Edit(/**/epicycle.json)"
+        settings["permissions"]["ask"].remove(entry)
+        path.write_text(json.dumps(settings))
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertIn(
+            f".claude/settings.json lacks the permissions.ask entry {entry}; "
+            "run `epc install` at the workspace root",
+            doctor.stderr,
+        )
+        self.epc("install", cwd=ws)
+        self.assertIn(entry, json.loads(path.read_text())["permissions"]["ask"])
 
     def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
         self,
