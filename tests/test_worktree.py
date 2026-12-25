@@ -1152,10 +1152,10 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertNotIn("warning", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-1.1")
 
-    def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside),
-            "epc worktree add: runs inside a workspace; run `epc convert`\n",
+            "epc worktree add: runs inside a workspace; run `epc setup`\n",
         )
 
     def test_epc_worktree_add_on_a_feature_whose_epicycle_json_holds_a_check_gives_no_warning(
@@ -2237,10 +2237,10 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["main"])
         self.assertEqual(sorted(p.name for p in ws.iterdir() if p.name.startswith("feat-")), [])
 
-    def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside, action="remove"),
-            "epc worktree remove: runs inside a workspace; run `epc convert`\n",
+            "epc worktree remove: runs inside a workspace; run `epc setup`\n",
         )
 
 
@@ -6687,6 +6687,19 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.10.0'}", out)
         self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
+
+    def test_a_version_folder_whose_deletion_fails_halfway_holds_no_bin_epc(self) -> None:
+        ws = self.workspace("app")
+        unused = ws / ".epicycle" / "v0.10.0"
+        shutil.copytree(ws / ".epicycle" / "v0.9.0", unused)
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(shutil, "rmtree", side_effect=PermissionError("denied")),
+        ):
+            (failed,) = sync.delete_unused_versions(layout.read_workspace(ws))
+        self.assertIn(str(unused), failed)
+        self.assertTrue((unused / "lib").is_dir())
+        self.assertFalse((unused / "bin" / "epc").exists())
 
     def test_epc_sync_waits_for_the_workspaces_holder_and_keeps_the_pin_folder_and_repo_it_left(
         self,

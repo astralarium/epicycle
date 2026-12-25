@@ -33,7 +33,6 @@ from .launcher import short
 KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-CONVERT = launcher.CONVERT
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
 PIN_COMMIT = kit_config.COMMIT.name
@@ -187,7 +186,7 @@ def checkout_place(directory: Path) -> layout.Place:
             "then run `epc doctor`"
         )
     if place is None:
-        raise Failure(CONVERT)
+        raise Failure(launcher.OUTSIDE)
     found = layout.checkout_root(directory, top=place.workspace.root.resolve())
     if found is not None and place.kind is None:
         raise Failure(

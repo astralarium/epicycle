@@ -507,7 +507,7 @@ class EpicycleTest(KitTest):
         with self.subTest("leaves a checkout doctor passes"):
             self.epc(path, "doctor")
 
-    def test_epc_install_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_install_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         path = self.dir / "plain"
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         shutil.copytree(FIXTURES / "consumers" / "consumer", path, dirs_exist_ok=True)
@@ -518,7 +518,7 @@ class EpicycleTest(KitTest):
                 word = "failed: " if command == "doctor" else ""
                 self.assertEqual(
                     result.stderr,
-                    f"epc {command}: {word}runs inside a workspace; run `epc convert`\n",
+                    f"epc {command}: {word}runs inside a workspace; run `epc setup`\n",
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
         self.assertEqual(

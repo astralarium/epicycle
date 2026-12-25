@@ -1832,7 +1832,7 @@ def load(cwd: str | Path | None) -> layout.Workspace:
     """Refuses outside a workspace."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     return config.load_workspace(root)
 
 
