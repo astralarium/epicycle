@@ -600,7 +600,7 @@ def fix(directory: Path, yes: bool) -> int:
         return report(*doctor(directory))
     failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    changing = not environment.agent_session() and (
+    changing = not harness.in_agent_session() and (
         yes or sys.stdin.isatty() and sys.stdout.isatty()
     )
     if changing:

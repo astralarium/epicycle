@@ -707,7 +707,9 @@ class HarnessTest(unittest.TestCase):
             ).returncode,
             0,
         )
-        self.assertEqual(self.guard(ws, "--cwd", ws / "feat/new", "--", "git stash").returncode, 2)
+        self.assertEqual(
+            self.guard(ws, "--cwd", ws / "main/app/new", "--", "git stash").returncode, 2
+        )
         self.assertEqual(
             self.guard(
                 ws, "--cwd", ws, "--", f"cd {self.outside / 'absent'} && git stash"

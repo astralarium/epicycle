@@ -1492,6 +1492,23 @@ class SetupTest(AgentCase):
         )
         self.assertIn(f"Set as your default app in {self.user_config / 'agent.json'}.", out)
 
+    def test_epc_agent_setup_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                run = subprocess.run(
+                    [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", "second"],
+                    cwd=self.scratch,
+                    env={**self.env, name: "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("the user runs `epc agent setup second`", run.stderr)
+                self.assertEqual(self.host.authorizations, [])
+                self.assertEqual(self.opened_urls(), [])
+                self.assertFalse(self.pem.exists())
+
     def test_epc_agent_setup_refuses_an_app_another_account_owns_storing_nothing(self) -> None:
         self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")
         _, err, _, _ = self.setup(ok=False)

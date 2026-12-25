@@ -141,11 +141,14 @@ class CommitMessageTest(unittest.TestCase):
 
     def test_accepts_a_scope_with_the_characters_package_names_use(self) -> None:
         self.assert_accepts(
-            "chore(My_pkg.v2-x): tidy up\n", "fix(other_pkg.js,My_pkg.v2-x): mend both\n"
+            "chore(My_pkg.v2-x): tidy up\n",
+            "fix(other_pkg.js,My_pkg.v2-x): mend both\n",
+            "feat(@acme/ui): add button\n",
+            "feat(apps/web): add page\n",
         )
 
     def test_refuses_a_scope_outside_the_scope_characters_naming_each(self) -> None:
-        self.assert_refuses("feat(app,@org/pkg): add a thing\n", "scope `@org/pkg` is not a scope")
+        self.assert_refuses("feat(app,org+pkg): add a thing\n", "scope `org+pkg` is not a scope")
         self.assert_refuses("feat(app,): add a thing\n", "scope `` is not a scope")
 
     def test_names_a_bad_scope_beside_the_headers_other_errors(self) -> None:
