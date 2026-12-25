@@ -393,7 +393,7 @@ def ls_remote(primary: Path, *args: str) -> str:
     except subprocess.TimeoutExpired:
         raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {run.stderr.strip()}"))
     return run.stdout.strip()
 
 

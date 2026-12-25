@@ -581,6 +581,18 @@ class CombineTest(CombineCase):
         run(sys.executable, "-B", EPC, "doctor", cwd=self.ws, env=self.env)
 
 
+class ListedUrlTest(CombineCase):
+    def test_combine_prints_a_remotes_url_without_its_user_part(self) -> None:
+        clone = self.clone()
+        for name, user in (("origin", "alice:s3cret"), ("mirror", "s3cret")):
+            url = f"https://{user}@example.invalid/{name}.git"
+            git("config", f"remote.{name}.url", url, cwd=clone)
+        out = self.combine(clone)
+        for name in ("origin", "mirror"):
+            self.assertIn(f" {name} https://example.invalid/{name}.git, which app does not", out)
+        self.assertNotIn("s3cret", out)
+
+
 class RemoteTest(CombineCase):
     def setUp(self) -> None:
         super().setUp()

@@ -6145,6 +6145,20 @@ class SyncTest(WorktreeTestCase):
             out,
         )
 
+    def test_epc_sync_keeps_a_remote_whose_url_differs_in_its_user_part_and_prints_nothing_of_it(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, bare = ws / "main" / "app", "https://example.invalid/mirror.git"
+        held = "https://alice:s3cret@example.invalid/mirror.git"
+        git("remote", "add", "mirror", held, cwd=primary)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["mirror"] = bare
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        result = self.sync()
+        self.assertNotIn("mirror", result.stdout + result.stderr)
+        self.assertEqual(git("config", "remote.mirror.url", cwd=primary), held)
+
     def gh_resolved(self, primary: Path) -> list[str]:
         return run(
             "git",

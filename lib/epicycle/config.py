@@ -425,6 +425,10 @@ def upstream(entry: dict[str, Any]) -> str | None:
     return entry["remotes"].get(UPSTREAM)
 
 
+def holds_user(url: object) -> bool:
+    return isinstance(url, str) and layout.bare_url(url) != url
+
+
 def repo_problems(name: str, entry: object) -> list[str]:
     if not names_repo_folder(name):
         return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
@@ -448,6 +452,11 @@ def repo_problems(name: str, entry: object) -> list[str]:
             out += field_problems(
                 f"repos.{name}.{REMOTES.name}.{remote}", remotes.get(remote), True
             )
+        out += [
+            f"repos.{name}.{REMOTES.name}.{remote} holds credentials; remove them from the URL"
+            for remote, url in remotes.items()
+            if holds_user(url)
+        ]
     return out + group_problems(entry, f"repos.{name}.", (ENTRY_CHECK, CHECKOUT))
 
 
@@ -459,7 +468,7 @@ def shared_problems(repos: dict[str, Any]) -> list[str]:
             out.append(f"repos holds {twin} and {name}, one name ignoring case")
         remotes = entry.get("remotes") if isinstance(entry, dict) else None
         url = remotes.get("origin") if isinstance(remotes, dict) else None
-        if non_empty(url):
+        if non_empty(url) and not holds_user(url):
             held = origins.setdefault(url, name)
             if held != name:
                 out.append(f"repos {held} and {name} share the origin {url}")

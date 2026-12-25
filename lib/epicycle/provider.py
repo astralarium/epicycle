@@ -20,6 +20,7 @@ from functools import partial
 from epicycle import environment
 from epicycle import lock
 from epicycle.body import normalised
+from epicycle.git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -3402,10 +3403,7 @@ def user_session(host: GitHub) -> Session:
 
 
 def origin_url(root: str | Path) -> str:
-    run = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True
-    )
-    return run.stdout.strip() if run.returncode == 0 else ""
+    return read_git("remote", "get-url", "origin", cwd=root) or ""
 
 
 def provider(url: str) -> tuple[GitHub, str] | tuple[None, None]:

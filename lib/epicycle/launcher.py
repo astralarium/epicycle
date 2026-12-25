@@ -104,6 +104,11 @@ class Releases:
         self.archive = archive or environment.ARCHIVE.read()
         self.cache = Path(cache) if cache else layout.cache_folder()
 
+    @property
+    def shown(self) -> str:
+        """The remote as messages print it."""
+        return layout.bare_url(self.remote)
+
     def tags(self, *patterns: str) -> dict[str, str]:
         try:
             run = subprocess.run(
@@ -114,7 +119,8 @@ class Releases:
         except OSError as error:
             raise Failure(f"cannot run git: {error.strerror}")
         if run.returncode != 0:
-            raise Failure(f"cannot list the tags of {self.remote}: {run.stderr.strip()}")
+            said = layout.bare_text(run.stderr.strip())
+            raise Failure(f"cannot list the tags of {self.shown}: {said}")
         refs = {
             ref: sha
             for sha, ref in (line.split("\t") for line in run.stdout.splitlines() if "\t" in line)
@@ -133,7 +139,7 @@ class Releases:
         """(version, commit) of the newest release."""
         tags = self.tags("refs/tags/v*")
         if not tags:
-            raise Failure(f"{self.remote} has no release (vMAJOR.MINOR.PATCH tag)")
+            raise Failure(f"{self.shown} has no release (vMAJOR.MINOR.PATCH tag)")
         version = max(tags, key=lambda tag: release_key(tag) or ())
         self.store(self.tag_entry(version), tags[version].encode())
         return version, tags[version]
@@ -150,7 +156,7 @@ class Releases:
         tag = f"refs/tags/{version}"
         commit = self.tags(tag, f"{tag}^{{}}").get(version)
         if not commit:
-            raise PinFailure(f"{self.remote} has no tag {version}")
+            raise PinFailure(f"{self.shown} has no tag {version}")
         self.store(name, commit.encode())
         return commit
 
