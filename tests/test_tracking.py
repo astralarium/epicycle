@@ -2707,7 +2707,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def raced(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = data["body"].replace("agents[bot]", "third[bot]")
+            self.host.patch(ISSUE, data)
+            body = data["body"].replace("agents[bot]", "third[bot]")
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = raced
@@ -2874,7 +2876,9 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def dropped(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.patch(ISSUE, data)
+            body = "## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.host.edit(REPO, 18, editor="third[bot]", body=body)
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = dropped

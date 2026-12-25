@@ -31,12 +31,14 @@ if TYPE_CHECKING:
     from email.message import Message
     from pathlib import Path
     from typing import Any
+    from urllib.request import Request
 
     from epicycle import agent
 
 WRITES = 3
-# The references of the edits that overwrote reports; bin/epc's exit status reads it.
-OVERWRITTEN: list[str] = []
+# The references of the edits that overwrote another writer's or went unchecked;
+# bin/epc's exit status reads it.
+UNSETTLED: list[str] = []
 TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
@@ -313,7 +315,18 @@ def overwrote(reference: str) -> None:
         file=sys.stderr,
         flush=True,
     )
-    OVERWRITTEN.append(reference)
+    UNSETTLED.append(reference)
+
+
+def unverified(reference: str, why: object) -> None:
+    """Prints that the edit of reference stands unchecked, and marks the run, as overwrote."""
+    print(
+        f"epc: {reference}: its body's write stands unchecked: {why}; "
+        f"check the edit history of {reference}",
+        file=sys.stderr,
+        flush=True,
+    )
+    UNSETTLED.append(reference)
 
 
 class GitHub:
@@ -1503,7 +1516,9 @@ class GitHub:
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(url, 429, detail, headers)
         message = errors[0].get("message", "GraphQL error")
-        return HostError(f"{url}: {message}", 200, detail)
+        # An error without a type is the host's own failure, which passes in time.
+        status = 200 if any(error.get("type") for error in errors) else 502
+        return HostError(f"{url}: {message}", status, detail)
 
     def token_fix(self) -> str:
         if environment.agent_session():
@@ -1857,10 +1872,7 @@ class Session:
                 data=None if data is None else json.dumps(data).encode(),
             )
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                    self.clock(response.headers)
-                    answer = None if response.status == 204 else json.load(response)
-                return answer, response.headers
+                return self.exchange(request, not self.host.request_writes(url, method, data))
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1895,12 +1907,42 @@ class Session:
             except (OSError, ValueError, http.client.HTTPException) as error:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
-    def graphql(self, repo: str, request: tuple[str, dict[str, Any]]) -> dict[str, Any]:
-        """Raises graphql_error's HostError for an answer holding errors."""
+    def exchange(
+        self, request: Request, again: bool
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
+        """(the decoded answer, its headers); where again, a request with no answer,
+        or a server error naming no wait, is sent once more, a second later."""
+        import http.client
+        import urllib.error
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                self.clock(response.headers)
+                answer = None if response.status == 204 else json.load(response)
+            return answer, response.headers
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                again = again and error.code >= 500 and waited(error.headers) is None
+            if not again:
+                raise
+            time.sleep(1)
+            return self.exchange(request, False)
+
+    def graphql(
+        self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True
+    ) -> dict[str, Any]:
+        """Raises graphql_error's HostError for an answer holding errors.
+        Where again, a query that failed by the host's own error is sent once more."""
         url, query = request
         data, headers = self.request(url, "POST", query, repo)
         if data.get("errors"):
-            raise self.host.graphql_error(url, data["errors"], headers)
+            error = self.host.graphql_error(url, data["errors"], headers)
+            reads = not self.host.request_writes(url, "POST", query)
+            if again and reads and error.status == 502 and waited(headers) is None:
+                time.sleep(1)
+                return self.graphql(repo, request, False)
+            raise error
         return data
 
     def clock(self, headers: Mapping[str, str] | Message[str, str]) -> None:
@@ -2814,8 +2856,9 @@ class Session:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
         another writer's body written in between takes edit and is written again.
-        Where a newer edit follows, or WRITES writes left another's change out,
-        the write stands and overwrote reports it.
+        Where a newer edit follows, WRITES writes left another's change out,
+        or the history goes unchecked though the host refuses nothing,
+        the write stands and the run is marked.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
@@ -2869,22 +2912,28 @@ class Session:
 
     def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
-        None where the edit history holds none, goes unread, or holds a newer edit,
-        which overwrote reports."""
+        None where the edit history holds none, goes unread, or holds a newer edit.
+        A history lacking the write is read once more, a second later.
+        A newer edit marks the run, and so does a write left unchecked
+        where the host refuses nothing."""
         reference = f"{repo}#{number}"
         try:
-            edits = self.host.history_page(
-                self.graphql(repo, self.host.body_history(repo, number))
-            )[1]
+            for wait in (0, 1):
+                time.sleep(wait)
+                edits = self.host.history_page(
+                    self.graphql(repo, self.host.body_history(repo, number))
+                )[1]
+                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                if True in held:
+                    break
         except HostError as error:
-            print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            if error.status == 200 or self.host.refused(error):
+                print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            else:
+                unverified(reference, error)
             return None
-        held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
-            print(
-                f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks the write",
-                flush=True,
-            )
+            unverified(reference, "the edit history's first page lacks the write")
             return None
         newest = held.index(True)
         below = next((index for index in range(newest, len(edits)) if not held[index]), len(edits))
