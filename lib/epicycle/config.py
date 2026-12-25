@@ -427,6 +427,13 @@ def origin(entry: dict[str, Any]) -> str:
     return entry["remotes"]["origin"]
 
 
+def entry_origin(entry: object) -> str | None:
+    """The origin's URL of an entry whose schema is unchecked; None without one."""
+    remotes = entry.get("remotes") if isinstance(entry, dict) else None
+    url = remotes.get("origin") if isinstance(remotes, dict) else None
+    return url if isinstance(url, str) and non_empty(url) else None
+
+
 def upstream(entry: dict[str, Any]) -> str | None:
     """The URL of the repo origin forks; None for an entry that lists no upstream."""
     return entry["remotes"].get(UPSTREAM)
@@ -475,9 +482,8 @@ def shared_problems(repos: dict[str, Any]) -> list[str]:
         twin = names.setdefault(name.lower(), name)
         if twin != name:
             out.append(f"repos holds {twin} and {name}, one name ignoring case")
-        remotes = entry.get("remotes") if isinstance(entry, dict) else None
-        url = remotes.get("origin") if isinstance(remotes, dict) else None
-        if non_empty(url) and not holds_user(url):
+        url = entry_origin(entry)
+        if url and not holds_user(url):
             held = origins.setdefault(url, name)
             if held != name:
                 out.append(f"repos {held} and {name} share the origin {url}")

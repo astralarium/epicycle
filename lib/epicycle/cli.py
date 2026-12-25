@@ -179,7 +179,8 @@ A line past the first pass ends the run with exit 0, `since <time>` last.
 A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (the user, writers and bots of their apps),
+core (the user, writers and bots of their apps;
+in a repo the workspace does not list, the user and the agents' app alone),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
