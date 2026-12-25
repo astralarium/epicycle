@@ -2061,8 +2061,12 @@ class ReadyTest(WriteCase):
         self.assertFalse(self.draft())
         self.assertEqual(self.body(), "")
         self.assertEqual(
-            run.stdout.splitlines()[:2],
-            ["owner/repo#8 checks passed (build success, deploy success)", "owner/repo#8 ready"],
+            run.stdout.splitlines()[:3],
+            [
+                "owner/repo#8 checks passed (build success, deploy success)",
+                "owner/repo#8 removed Needs attention",
+                "owner/repo#8 ready",
+            ],
         )
 
     def test_epc_pr_ready_passes_a_head_with_no_checks_yet(self) -> None:
@@ -2193,16 +2197,33 @@ class ReadyTest(WriteCase):
                     "- Closes #18\n\n## Notes\n\nText.",
                 )
 
-    def test_epc_pr_ready_stopped_after_marking_the_pr_ready_finishes_when_run_again(self) -> None:
+    def test_epc_pr_ready_whose_body_write_fails_leaves_a_draft_and_finishes_when_run_again(
+        self,
+    ) -> None:
         held = f"- Closes #18\n\n{NEEDS}- Nothing: agents are working"
         self.pull(8, draft=True, body=held)
         self.host.refuse(f"/repos/{REPO}/issues/8")
-        self.ready(f"{REPO}#8", ok=False)
-        self.assertFalse(self.draft())
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(f"run `epc pr ready '{REPO}#8'` again", run.stderr)
+        self.assertTrue(self.draft())
         self.assertEqual(self.body(), held)
         self.host.refuse(f"/repos/{REPO}/issues/8", None)
         self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
         self.assertEqual(self.body(), "- Closes #18")
+
+    def test_epc_pr_ready_leaves_a_draft_whose_head_moves_after_its_gates_naming_the_new_head(
+        self,
+    ) -> None:
+        self.pull(8, draft=True, body=f"- Closes #18\n\n{NEEDS}- Nothing: agents are working")
+        moved = "ab" * 20
+        self.host.between(
+            f"/repos/{REPO}/issues/8",
+            lambda: self.host.pulls[REPO][8]["head"].update(sha=moved),
+        )
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(moved[:12], run.stderr)
+        self.assertTrue(self.draft())
 
     def test_epc_pr_ready_keeps_needs_attention_where_an_item_lands_after_its_gates(self) -> None:
         self.pull(8, draft=True, body=f"- Closes #18\n\n{NEEDS}- Nothing: agents are working")
@@ -2213,7 +2234,8 @@ class ReadyTest(WriteCase):
         )
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("**q.** Which?", run.stderr)
-        self.assertIn("`epc pr draft 8`", run.stderr)
+        self.assertIn(f"run `epc pr ready '{REPO}#8'` again", run.stderr)
+        self.assertTrue(self.draft())
         self.assertEqual(len(run.stderr.splitlines()), 1)
         self.assertEqual(self.body(), asked)
 
@@ -3156,10 +3178,12 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         for part in (
             "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
-            "`epc review record 13 --commit <sha> --lg <file>`",
             "`epc review record 13 --round 1 --file <rulings>`",
+            *review.RULINGS,
         ):
             self.assertIn(part, refused)
+        # epc review record refuses a round before the ruling.
+        self.assertNotIn("epc review record 13 --commit", refused)
 
     def test_epc_pr_ready_refuses_a_last_round_whose_defect_is_ruled_fixed_naming_epc_review_record_n(
         self,

@@ -220,9 +220,11 @@ a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head holding files that check.pr passed on in no finish, resolved merge or epc worktree check,
 a head commit with a marked block that differs from the pinned kit's,
-no feature review, or a last round with a defect not ruled
-refuted, documented, answered or confirmed,
-and a later commit other than a task its review clears or a clean base merge.
+no feature review,
+a last round with a defect not ruled refuted, documented, answered or confirmed,
+and a commit, other than a clean base merge, that no recorded round read
+and no ruling of its round names;
+a task whose reviewed commit this checkout lacks passes.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 Needs attention returns, ending with `- Nothing: agents are working`,
@@ -250,14 +252,13 @@ BODY = """Write the PR's sections: Decisions by name as decide does, keeping the
 REVIEW_RECORD = """Record a round in one comment.
 A feature's goes on its PR; an epic's on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
-Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task,
+Takes reviewer outputs (--xl, --lg, --md), each repeatable,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
 --round <n> --file <rulings> rules on a round by lines `<n>. <ruling>[: <reason>]`,
 numbered as the round's findings.
 A ruling is fixed, refuted, documented, answered or confirmed.
 Documented takes a reason; confirmed takes the test or command that confirms the fix.
---check records a task's round of a tool's check on --commit, holding no finding;
-it takes no reviewer output and refuses a task whose record holds a reviewer's round.
+A round refuses while a defect of the last one has no ruling.
 A reviewer output is a numbered list of findings,
 each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
@@ -870,11 +871,6 @@ def parser() -> Root:
         help="a file of rulings on the round",
     )
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
-    command.argument(
-        "--check",
-        metavar="<file>",
-        help="a file with the check's command on its first line and its output below",
-    )
     add_command(actions, "view", "View a review's context", REVIEW_VIEW).argument(
         "item", metavar="<pr>|<epic>", help="the PR, epic or feature issue"
     )
