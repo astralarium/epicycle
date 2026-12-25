@@ -297,6 +297,14 @@ def gitdir_of(root: Path) -> Path | None:
     return (root / text[len("gitdir:") :].strip()).resolve()
 
 
+def submodule_repos(gitdir: Path) -> Iterator[Path]:
+    """The git dir of each submodule, nested ones included, that gitdir keeps."""
+    for folder, subfolders, files in os.walk(gitdir / "modules"):
+        if "HEAD" in files:
+            yield Path(folder)
+            subfolders[:] = [name for name in subfolders if name == "modules"]
+
+
 def common_dir(gitdir: Path) -> Path:
     try:
         text = (gitdir / "commondir").read_text(encoding="utf-8").strip()
