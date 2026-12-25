@@ -53,6 +53,9 @@ REPO_COMBINE = """Bring the branches and tags of another clone into a repo, as i
 and name what stays only in the clone, each with what to do.
 Nothing in the clone is written.
 `--remote origin` makes the repo's origin until now its upstream.
+Do it before a feature opens: from then on `epc` reads the fork's issues and PRs.
+Turn on the fork's Issues on GitHub.
+`--remote upstream` lists the clone of the repo your fork came from.
 Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
