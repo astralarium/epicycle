@@ -500,6 +500,10 @@ class EpicycleTest(KitTest):
                 (folders / "v0.10.0" / "blocks" / "block-one.md").read_text(),
                 (FIXTURES / "kit-update/blocks/block-one.md").read_text(),
             )
+        with self.subTest("changes the blocks and the pin alone"):
+            self.assertEqual(
+                git("status", "--porcelain", cwd=path), "M AGENTS.md\n M epicycle.json"
+            )
         with self.subTest("leaves a checkout doctor passes"):
             self.epc(path, "doctor")
 
@@ -789,6 +793,7 @@ class EpicycleTest(KitTest):
         self.epc(feature, "update", "v0.10.0")
         self.assertEqual(self.pin(feature), ("v0.10.0", KIT_SECOND))
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
+        self.epc(feature, "doctor")
 
 
 class BlockComparisonTest(unittest.TestCase):

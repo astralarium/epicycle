@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs the script tests beside this file as parallel jobs, one `unittest` process per job.
 
-Usage: tests/run-tests [--durations <n>] [module | module.Class]...   (no arguments: every test)
+Usage: tests/run-tests [--durations <n>] [module | module.Class | module.Class.test]...
+(no arguments: every test)
 
 Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores)."""
 
@@ -35,7 +36,7 @@ RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.MULTILINE)
 DURATIONS = re.compile(r"^Slowest test durations\n-+\n(.*?)\n\n", re.MULTILINE | re.DOTALL)
 DURATION = re.compile(r"^(\d+\.\d+)s +.*\(((\w+)\.[\w.]+)\)$")
-USAGE = "usage: tests/run-tests [--durations <n>] [module | module.Class]..."
+USAGE = "usage: tests/run-tests [--durations <n>] [module | module.Class | module.Class.test]..."
 
 
 class Interrupted(Exception):
@@ -71,8 +72,7 @@ class Job:
         ]
 
     def rerun(self) -> str:
-        command = [sys.executable, "-B", "-m", "unittest", *self.names]
-        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(command)})"
+        return shlex.join([str(HERE / "run-tests"), *self.names])
 
 
 def durations_refusal(version: tuple[int, ...] | tuple[int, int, int, str, int]) -> str | None:
@@ -125,6 +125,7 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     suite = unittest.defaultTestLoader.discover(
         str(HERE), pattern="test_*.py", top_level_dir=str(HERE)
     )
+    chosen, found = set(selected), set()
     classes = OrderedDict()
     for test in tests_in(suite):
         cls = type(test)
@@ -132,10 +133,11 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
             module, name = test.id().rsplit(".", 1)[1], None
         else:
             module, name = cls.__module__, f"{cls.__module__}.{cls.__qualname__}"
-        if selected and module not in selected and name not in selected:
+        if selected and not {module, name, test.id()} & chosen:
             continue
         classes.setdefault((module, name), (cls, []))[1].append(test.id())
-    unknown = set(selected) - {m for m, _ in classes} - {n for _, n in classes}
+        found |= {module, name, test.id()}
+    unknown = chosen - found
     if unknown:
         sys.exit(f"run-tests: no tests named {', '.join(sorted(unknown))}")
     modules = OrderedDict()
@@ -293,6 +295,9 @@ def print_slowest(modules: list[tuple[str, list[Job]]], count: int) -> None:
 
 
 def main(args: list[str]) -> int:
+    if set(args) & {"-h", "--help"}:
+        print(USAGE)
+        return 0
     count = None
     if "--durations" in args:
         at = args.index("--durations")
