@@ -92,8 +92,11 @@ Never address the reviewer: no edit justifications, no debugging history.
 ## Git
 
 These rules hold in every repo.
-A repo whose default branch holds no `epicycle.json`
-also keeps its own commit, PR and merge conventions and its own hooks:
+A repo is managed once its entry in the workspace's `epicycle.json` holds `"managed": true`,
+which an agent never sets, except by the user's answer to `epc setup`:
+the user runs `epc repo manage <repo>...`.
+Any other repo is unmanaged
+and also keeps its own commit, PR and merge conventions and its own hooks:
 read `<ws>/.notes/unmanaged/<repo>.md`.
 
 - A feature is a branch `<type>/<slug>` with an issue `<n>` and a PR.
@@ -106,7 +109,7 @@ read `<ws>/.notes/unmanaged/<repo>.md`.
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.
 Commit each step whose check passes, and stage files by path.
-In a repo with `epicycle.json`, commit messages follow Conventional Commits.
+In a managed repo, commit messages follow Conventional Commits.
 Leave uncommitted edits in the primary checkout, a feature worktree or a peer,
 another repo's checkout beside it, unless the user asks for a change to them.
 Copy edits the user made to show an idea into a task worktree and commit them there;

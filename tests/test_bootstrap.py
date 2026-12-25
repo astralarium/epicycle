@@ -189,7 +189,15 @@ def workspace(root: Path, version: str, commit: str | None = None, **primary: An
     root.mkdir(parents=True)
     (root / "epicycle.json").write_text(
         json.dumps(
-            {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}
+            {
+                "repos": {
+                    "app": {
+                        "remotes": {"origin": "https://example.invalid/app.git"},
+                        "managed": True,
+                    }
+                },
+                **pin,
+            }
         )
     )
     checkout(root / "main" / "app", **primary)
@@ -517,6 +525,12 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
                 self.assertEqual(self.epc(command, cwd=folder / "src"), f"{tree} {command}\n")
         self.assertIn("run `epc convert`", self.refused("hook", cwd=lone))
+        with self.subTest("the kit's repo is unmanaged"):
+            config = json.loads((on_main / "epicycle.json").read_text())
+            config["repos"]["app"]["managed"] = False
+            (on_main / "epicycle.json").write_text(json.dumps(config))
+            refusal = self.refused("hook", cwd=on_main / "feat/data" / "app")
+            self.assertIn("`epc repo manage", refusal)
 
     def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))

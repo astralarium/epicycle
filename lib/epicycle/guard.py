@@ -179,6 +179,10 @@ FORK_BLOCK = (
     "{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
     "to run `{0}`"
 )
+MANAGE_BLOCK = (
+    "{0} answers whether the kit uses a repo's own files, which only the user does; ask the user "
+    "to run `{0} <repo>` in a terminal outside the agent session"
+)
 DOCTOR_FIX_BLOCK = (
     "epc doctor --fix changes the user's repository settings on the host; for the local fixes run "
     "`epc sync`, and for the settings ask the user to run `epc doctor --fix` in a terminal outside "
@@ -895,6 +899,12 @@ def user_fork(args: list[str]) -> str | None:
     return None
 
 
+def user_manage(args: list[str]) -> str | None:
+    """`epc repo manage` or `epc repo unmanage` where `epc <args>` runs one, else None."""
+    words = epc_command(args)[:2]
+    return f"epc {' '.join(words)}" if words in (["repo", "manage"], ["repo", "unmanage"]) else None
+
+
 def sets_hooks_path(args: list[str]) -> bool:
     """Whether `git <args>` sets core.hooksPath for its one run."""
     ahead = read_options(args, GIT_OPTIONS, first=True)[0]
@@ -1057,6 +1067,8 @@ def judge(
         return SETUP_BLOCK, here, stack
     if name == "epc" and user_fork(words[1:]) and not HELP.intersection(words[1:]):
         return FORK_BLOCK.format(user_fork(words[1:])), here, stack
+    if name == "epc" and user_manage(words[1:]) and not HELP.intersection(words[1:]):
+        return MANAGE_BLOCK.format(user_manage(words[1:])), here, stack
     if name == "epc" and doctor_fix(words[1:]) and not HELP.intersection(words[1:]):
         return DOCTOR_FIX_BLOCK, here, stack
     if name in SHELLS:

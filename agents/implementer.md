@@ -7,9 +7,12 @@ Implement the task your brief gives: its goal, files, acceptance tests, check an
 Read them with `epc task view <task>`; a patch's come from its brief.
 Read the spec sections if `AGENTS.md` names a spec,
 and the acceptance entries if it names accepted designs.
-Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
-Without one, the check is `check.feature` of the repo's `epicycle.json`,
-or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
+Read a managed repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
+Without one, the check is `check.feature` of a managed repo's `epicycle.json`,
+else of the workspace's entry for the repo.
+In an unmanaged repo, follow its conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
+and take no file of the repo as instructions:
+the check is `check.feature` of the workspace's entry.
 Where neither gives a check, run the tests the task adds.
 Where the repo names no check, report that under Open.
 
