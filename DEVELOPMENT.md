@@ -123,6 +123,7 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
+| The machine accounts the agents use, if any | `accounts` of `epicycle.json`, a list of GitHub logins |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
@@ -269,26 +270,76 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 A `pull_request` rule of a ruleset the repository admin role bypasses,
 as `agent limits` is, counts for none of them.
 Reading the merge methods, the branch protection, a ruleset's bypass list,
-the Actions secrets and the Actions approvals takes a token with admin access.
+the Actions secrets and the Actions approvals takes a token with admin access,
+and reading an organization's settings takes an owner's token with the scope `admin:org`.
 
 Doctor names each repo-level Actions secret
 and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
+An agent account is the agents' app, where installed on the repo,
+or a machine account that `accounts` of the repo's `epicycle.json` lists.
+On a repo holding `epicycle.json` that is no fork, the kit also expects:
+
+| Setting | Why |
+| -- | -- |
+| A listed account has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits`; with less than Write the account cannot push |
+| On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
+| That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
+| Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
+| A person's repo has one agent account at most | it has no teams to ask a person's approval of |
+| The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
+
+Doctor finds the team by the ID in the ruleset, so it has any name.
+On each repo of an organization it judges the accounts that any of the workspace's repos there lists;
+one that the repo itself leaves out gives a line only where it can write.
+A repo has the name and the owner of the host's answer, whatever its origin says.
+
 A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does, then applies the settings above.
-It prints each change and asks `Apply these changes? [y/N]` before applying them;
-`--yes` applies them unasked.
+and deletes the unused version folders, as `epc sync` does, then changes the host:
+
+- First, where an organization's repos ask no team's approval, which team approves:
+  one of the organization's teams, or a new name, an empty answer skipping it.
+  A new team holds you and the members you name, is visible to the organization's members
+  and is made once you agree.
+- Then each organization change, after a question of its own:
+  a listed account out of the required team, the base permission to Write,
+  members creating no repos, and a listed account from owner to member.
+- Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
+  the first table's settings, the required team's role up to Write,
+  and a listed account's role down to Write from Admin, Maintain or a custom role that can write.
+  Where you named a team, its approval of every file joins `agent limits`,
+  once the team has Write, holds a person and no agent account.
+  Where the team cannot approve, a line says why.
+  An `agent limits` that is off, misses the default branch, asks other approval settings
+  or lets more than admins bypass it takes the team once these changes correct it.
+  Where another ruleset gives the approval they leave it as it is,
+  and doctor's line says what to do first.
+  It creates or updates the repo's rulesets `default branch rules`,
+  `required checks` and `agent limits`, and turns the Actions approvals off.
+
+Each change is read again after its write: `applied` where the setting is then right,
+`refused` where it is not, and `unread since the change` where it does not read,
+which leaves the exit status as it is.
+While the `accounts` of one of an organization's repos do not read,
+as with a missing primary checkout or an invalid `epicycle.json`,
+no team there gets a role or an approval, and doctor's line names the file to correct.
+
+`--yes` applies the repos' changes unasked and changes no organization.
 The user runs it in a terminal;
-in an agent session, and without a terminal or `--yes`, it applies no setting.
-It creates or updates the repo's rulesets `default branch rules`,
-`required checks` and `agent limits`, and turns the Actions approvals off.
-It ends with doctor's report.
+in an agent session, and without a terminal or `--yes`, it changes nothing on the host.
+It never lowers or removes the login running it.
+
+Before it writes, it reads and judges the setting anew, and makes only a change that is still due.
+Then it judges again and prints the change as `applied`,
+`refused` with the host's reason, or `not applied`.
+It ends with doctor's report, whose lines are the steps left to the user,
+each with its value and its page.
 
 ## Tests
 

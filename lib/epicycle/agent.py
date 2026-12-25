@@ -675,18 +675,83 @@ def app_problem(cwd: str | Path) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Installed:
+    bot: str  # the app's bot login
+    repos: frozenset[str]  # the repos the installations hold
+
+
+def level(permission: object) -> int:
+    return (
+        ("read", "write", "admin").index(permission) + 1
+        if permission in ("read", "write", "admin")
+        else 0
+    )
+
+
+def permission_lines(slug: str, data: dict[str, Any], page: str) -> list[tuple[str, str]]:
+    """The notices of the app answer data where its permissions differ from PERMISSIONS."""
+    asked = data.get("permissions")
+    if not isinstance(asked, dict):
+        return [
+            (style.NOTE, f"the agents' app {slug}'s permissions are unread: the answer holds none")
+        ]
+    if asked == PERMISSIONS:
+        return []
+    extra = [f"{key}: {value}" for key, value in asked.items() if PERMISSIONS.get(key) != value]
+    lacked = [f"{key}: {value}" for key, value in PERMISSIONS.items() if asked.get(key) != value]
+    differs = "; ".join(
+        f"{words} {', '.join(found)}"
+        for words, found in (("asks for", extra), ("does not ask for", lacked))
+        if found
+    )
+    return [
+        (
+            style.NEEDS,
+            f"the agents' app {slug} {differs}; give it the permissions epc asks for at {page}",
+        )
+    ]
+
+
+def installation_lines(
+    slug: str, asked: object, data: dict[str, Any], page: str
+) -> list[tuple[str, str]]:
+    """The notices of the installation answer data lacking a permission of PERMISSIONS
+    that the app asks for, asked."""
+    account = provider.login(data.get("account"))
+    where = f"the agents' app {slug}'s installation on {account}"
+    held = data.get("permissions")
+    if not isinstance(held, dict):
+        return [(style.NOTE, f"{where}: its permissions are unread: the answer holds none")]
+    lacked = [
+        f"{key}: {value}"
+        for key, value in PERMISSIONS.items()
+        if isinstance(asked, dict) and level(asked.get(key)) >= level(value) > level(held.get(key))
+    ]
+    if not lacked:
+        return []
+    return [
+        (
+            style.NEEDS,
+            f"{where} lacks {', '.join(lacked)}, which the app asks for; accept it at {page}",
+        )
+    ]
+
+
 def doctor(
     cwd: str | Path, repos: Iterable[tuple[str, str]]
-) -> tuple[list[str], list[tuple[str, str]]]:
-    """(problems, notices) of the agents' app of the workspace holding cwd.
+) -> tuple[list[str], list[tuple[str, str]], Installed | None]:
+    """(problems, notices, where the app is installed) of the agents' app of the workspace
+    holding cwd; the last is None where the app is unread.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
-    Notices: no app; a repo the installation leaves out or the host leaves unread."""
+    Notices: no app; a repo the installation leaves out or the host leaves unread;
+    the permissions of the app or of an installation that differ."""
     try:
         app = find_app(*workspace_agent(cwd))
     except NoApp:
-        return [], [(style.NEEDS, NO_APP)]
+        return [], [(style.NEEDS, NO_APP)], None
     except Failure as error:
-        return [str(error)], []
+        return [str(error)], [], None
     problems = list(filter(None, [key_problem(app)]))
     folder = user_config().parent
     with contextlib.suppress(OSError):
@@ -699,37 +764,52 @@ def doctor(
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:
-        return problems, []
+        return problems, [], None
     try:
         session = app_session(app)
     except Failure as error:
-        return [str(error)], []
+        return [str(error)], [], None
     try:
-        slug = app_entry(app, session)["slug"]
+        entry = app_entry(app, session)
     except Missing as error:
-        return [str(error)], []
+        return [str(error)], [], None
     except Failure as error:
-        return [], [(style.NOTE, f"the agents' app's installations are unread: {error}")]
-    notices = []
+        unread = f"the agents' app's installations are unread: {error}"
+        return [], [(style.NOTE, unread)], None
+    slug, host = entry["slug"], session.host
+    notices = permission_lines(slug, entry, host.app_page(entry))
+    held, installations = set(), {}
     for label, repo in repos:
         try:
-            if not installed(session, repo):
-                notices.append((style.NEEDS, f"{label}: {not_installed(slug, repo)}"))
+            found = installation(session, repo)
         except provider.HostError as error:
             unread = f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
             notices.append((style.NOTE, unread))
-    return problems, notices
+            continue
+        if found is None:
+            notices.append((style.NEEDS, f"{label}: {not_installed(slug, repo)}"))
+            continue
+        held.add(repo)
+        installations[found.get("id")] = found
+    for found in installations.values():
+        page = host.installation_page(found)
+        notices += installation_lines(slug, entry.get("permissions"), found, page)
+    return problems, notices, Installed(f"{slug}[bot]", frozenset(held))
 
 
-def installed(session: provider.Session, repo: str) -> bool:
-    """Raises provider.HostError where the host leaves the installation unread."""
+def installation(session: provider.Session, repo: str) -> dict[str, Any] | None:
+    """The installation holding repo, None where the app is left out of it.
+    Raises provider.HostError where the host leaves the installation unread."""
+    url = f"{session.host.base()}/repos/{repo}/installation"
     try:
-        session.get(f"{session.host.base()}/repos/{repo}/installation")
+        found = session.get(url)[0]
     except provider.HostError as error:
         if error.status == 404:
-            return False
+            return None
         raise
-    return True
+    if not isinstance(found, dict):
+        raise provider.HostError(f"{url}: malformed answer", 200)
+    return found
 
 
 def not_installed(slug: str, repos: str) -> str:
@@ -743,7 +823,7 @@ def uninstalled(cwd: str | Path, repos: Iterable[str]) -> tuple[str, list[str]]:
     app = find_app(*workspace_agent(cwd))
     session = app_session(app)
     slug = app_entry(app, session)["slug"]
-    return slug, [repo for repo in repos if not installed(session, repo)]
+    return slug, [repo for repo in repos if installation(session, repo) is None]
 
 
 def env(cwd: str | Path) -> int:

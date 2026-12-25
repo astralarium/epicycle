@@ -77,9 +77,11 @@ the host settings of adopted repos and forks, an origin that is no fork of its u
 and a check lock that refuses.
 Without --fix, doctor writes nothing in the workspace or on the host.
 --fix runs `git worktree repair`, writes the harness and deletes unused version folders,
-applies the host settings, then reports.
-It asks before applying the settings' changes; --yes applies them unasked.
-In an agent session, and without a terminal or --yes, it applies no setting.
+asks which team approves where an organization's repos ask none, making a new one once agreed,
+asks each change of an organization and its required team's members, one question each,
+applies the repos' settings and roles after one question, then reports.
+--yes applies the repos' changes unasked and changes no organization.
+In an agent session, and without a terminal or --yes, it changes nothing on the host.
 The user runs --fix; an agent runs `epc sync` for the same local fixes."""
 WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch is taken as it is.
@@ -617,7 +619,7 @@ def parser() -> Root:
         action="store_true",
         help="run the local fixes and apply the host settings, then report",
     )
-    command.argument("--yes", action="store_true", help="apply the settings' changes unasked")
+    command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
     actions = add_group(top, "worktree", "Feature worktrees")
     command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
     command.argument(

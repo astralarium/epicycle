@@ -524,7 +524,7 @@ class MissingAppTest(AgentCase):
         self.configure()
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env):
-            problems, notices = agent.doctor(self.scratch, [("repo", REPO)])
+            problems, notices, _ = agent.doctor(self.scratch, [("repo", REPO)])
         self.assertEqual(notices, [])
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("the host has no agents' app 1, ", problems[0])
