@@ -2859,6 +2859,8 @@ class Session:
         Where a newer edit follows, WRITES writes left another's change out,
         or the history goes unchecked though the host refuses nothing,
         the write stands and the run is marked.
+        A write with no answer or a server error, which may stand, raises that error,
+        and marks the run where another's change may be lost.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
@@ -2880,7 +2882,18 @@ class Session:
         if refusal:
             raise tracking.Owned(refusal)
         for count in range(1, WRITES + 1):
-            self.get(url, "PATCH", {"body": written})
+            try:
+                self.get(url, "PATCH", {"body": written})
+            except HostError as error:
+                answered = error.status is not None and error.status < 500
+                if not answered and self.changed(url, before):
+                    lost = self.other_body(repo, number, before, written, True) is not None
+                else:
+                    # A repair that went unwritten leaves the write below it.
+                    lost = count > 1
+                if lost:
+                    overwrote(item.reference)
+                raise
             other = self.other_body(repo, number, before, written)
             if other is None:
                 break
@@ -2900,22 +2913,33 @@ class Session:
             before, written = written, repaired
         return True
 
+    def changed(self, url: str, before: str) -> bool:
+        """Whether the item's body differs from before, or goes unread."""
+        try:
+            return normalised(self.get(url)[0].get("body") or "") != normalised(before)
+        except HostError:
+            return True
+
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
                 f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
-                f"check {reference}",
+                f"put it back by hand from the edit history of {reference}",
+                file=sys.stderr,
                 flush=True,
             )
+            UNSETTLED.append(reference)
 
-    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
+    def other_body(
+        self, repo: str, number: int, before: str, written: str, failed: bool = False
+    ) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
         None where the edit history holds none, goes unread, or holds a newer edit.
         A history lacking the write is read once more, a second later.
         A newer edit marks the run, and so does a write left unchecked
-        where the host refuses nothing."""
+        where the host refuses nothing or the write failed."""
         reference = f"{repo}#{number}"
         try:
             for wait in (0, 1):
@@ -2927,7 +2951,7 @@ class Session:
                 if True in held:
                     break
         except HostError as error:
-            if error.status == 200 or self.host.refused(error):
+            if not failed and (error.status == 200 or self.host.refused(error)):
                 print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
             else:
                 unverified(reference, error)

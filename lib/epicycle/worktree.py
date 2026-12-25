@@ -82,6 +82,9 @@ PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
 # Branch config key of a feature: the head its check.pr passed on, which epc pr ready reads.
 CHECKED_KEY = "epc-checked"
+# Branch config key of a task: `<commit> <tip>`, the last task commit made
+# and the commit of the task's branch that it was built from.
+BUILT_KEY = "epicycleBuilt"
 MERGE_TASK = "merge"
 PUSH_TOKEN = "EPICYCLE_PUSH_TOKEN"
 # git credential helper that gives the token in PUSH_TOKEN as the password.
@@ -93,6 +96,8 @@ HELPER = (
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
 SWITCH = ("switch", "-q", "--no-overwrite-ignore", "--no-recurse-submodules")
+# A fast-forward of a feature worktree that keeps ignored files.
+FOLLOW = ("merge", "-q", "--ff-only", "--no-overwrite-ignore")
 # The features warn_unread named in this process.
 WARNED: set[str] = set()
 # What the steps of run_held return.
@@ -1184,15 +1189,15 @@ def removal(
     listed: list[Listed],
     fetch: bool = True,
     remote_base: bool = False,
-    squashed: str | None = None,
+    squashed: Collection[str] = (),
     closed: bool = False,
 ) -> Removal | None:
     """None where the folder holds none.
     listed: the Listed of each worktree of repo.
     fetch: fetch origin before a feature's test.
     remote_base: as for holding_refs.
-    squashed: the task branch's commit whose change is known to sit on the feature branch;
-    a branch still there skips its merge test.
+    squashed: the commits whose changes are known to stand elsewhere (check_late);
+    a task's HEAD or branch at one skips its test.
     closed: a feature whose PR closed unmerged goes with the commits that PR's head holds.
     Refuses a worktree holding another branch, uncommitted changes, a lock of the user's,
     checked-out submodules, or an unfinished worktree whose run is alive.
@@ -1239,7 +1244,8 @@ def removal(
             print(f"epc: {error}; the removal of {target} tests against the local refs")
     refs, holders = holding_refs(primary, repo, feature, task, remote_base)
     tip = tip_of(primary, branch)
-    revs = [rev for rev in ([found.head] if task is not None else [found.head, tip]) if rev]
+    heads = [found.head] if task is not None else [found.head, tip]
+    revs = [rev for rev in heads if rev and rev not in squashed]
     if revs and git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary):
         if task is not None:
             raise Failure(
@@ -1266,7 +1272,7 @@ def removal(
                 )
             check_past(primary, target, branch, revs, pull)
             return Removal(repo, primary, target, branch, found.head, tip, closed=pull)
-    if task is not None and tip not in (None, squashed):
+    if task is not None and tip and tip not in squashed:
         check_squashed(primary, repo, feature, task, branch, tip)
     return Removal(repo, primary, target, branch, found.head, tip)
 
@@ -1461,7 +1467,12 @@ def drop(ws: layout.Workspace, removal: Removal, rerun: str, echo: bool = False)
     if entry and entry.kit:
         shown("worktree", "unlock", str(target), cwd=primary, echo=echo)
     force = ["--force"] if removal.force else []
-    shown("worktree", "remove", *force, str(target), cwd=primary, echo=echo)
+    try:
+        shown("worktree", "remove", *force, str(target), cwd=primary, echo=echo)
+    except Failure:
+        # Another command may have removed it meanwhile.
+        if os.path.lexists(target) or any(entry.path == at for entry in worktrees(primary)):
+            raise
     if branch and removal.tip:
         by_hand = f"git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}"
         again = rerun if removal.force else by_hand
@@ -1743,7 +1754,8 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
             f"`git -C {shlex.quote(str(layout.path(ws, repo)))} worktree remove <folder>` on each stale one"
         )
     commit = task_commit(ws, repo, found[0], task, rerun)
-    remove_folders(ws, found, rerun, task)
+    judged = check_late(ws, repo, found[0], task, commit) if commit is not None else ()
+    remove_folders(ws, found, rerun, task, squashed=judged)
     if commit is None:
         replan(ws, repo, found[0], task)
     return 0
@@ -1829,7 +1841,7 @@ def folder_removals(
     branch: str,
     task: str | None,
     listed: dict[str, list[Listed]],
-    squashed: str | None = None,
+    squashed: Collection[str] = (),
     closed: bool = False,
 ) -> tuple[Path, list[Removal]]:
     """(folder, the Removal of each worktree in it).
@@ -1876,7 +1888,7 @@ def remove_folders(
     rerun: str | None = None,
     task: str | None = None,
     echo: bool = False,
-    squashed: str | None = None,
+    squashed: Collection[str] = (),
     closed: bool = False,
 ) -> int:
     """rerun: the command to run again after a failure; by default the one removing that branch.
@@ -2032,6 +2044,77 @@ def check_held(primary: Path, checkout: Path, feature: str, branch: str) -> None
         )
 
 
+def check_late(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, commit: str
+) -> list[str]:
+    """Returns the heads of the branch and worktree of task, on feature as commit,
+    for the removal to drop: each is the one commit was built from, or another branch contains it,
+    or feature holds its change since then.
+    Refuses any other head, naming how a new task takes it in,
+    and a feature that lacks commit, which origin's holds."""
+    primary, checkout = layout.path(ws, repo), layout.path(ws, repo, feature, task)
+    branch, kept = task_branch(feature, task), f"refs/heads/{feature}"
+    finish = tracking.finish_command(task, feature, sections=None)
+    if not is_ancestor(primary, commit, kept):
+        raise Failure(
+            f"{feature} lacks {commit[:12]}, the commit of {task} on origin; run `{finish}`"
+        )
+    tip = tip_of(primary, branch)
+    heads = [tip] if tip else []
+    if (checkout / ".git").exists():
+        heads.append(git("rev-parse", "HEAD", cwd=checkout))
+    made, _, built = (branch_config(primary, branch, BUILT_KEY) or "").partition(" ")
+    if made != commit or not has_commit(primary, built):
+        built = tip if tip and same_change(primary, feature, branch, commit) else None
+
+    def since(head: str) -> str | None:
+        """The commit that head's change since the task's commit counts from.
+        None where unknown: no commit it was built from,
+        or a head that took in a part of feature before commit."""
+        fork = git("merge-base", kept, head, cwd=primary)
+        if is_ancestor(primary, commit, fork):
+            return fork
+        if built and fork == git("merge-base", kept, built, cwd=primary):
+            return built
+        return None
+
+    def stands(head: str) -> bool:
+        refs = git(
+            "for-each-ref", "--format=%(refname)", "--contains", head, "refs/heads/", cwd=primary
+        )
+        if head == built or set(refs.split()) - {f"refs/heads/{branch}"}:
+            return True
+        start = since(head)
+        if start is None:
+            return False
+        base = plain_commit(primary, f"{start}^{{tree}}")
+        ours, theirs = (plain_commit(primary, f"{rev}^{{tree}}", base) for rev in (kept, head))
+        tree, conflicts = merge_tree(primary, ours, theirs)
+        return not conflicts and tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
+
+    late = [head for head in dict.fromkeys(heads) if not stands(head)]
+    if not late:
+        return heads
+    named = shlex.quote(feature)
+    if task.patch:
+        new = (
+            f"`epc worktree add <branch> --repo {repo} --base {named}`, "
+            f"then `epc task start {task} <branch>`"
+        )
+    else:
+        host, own = tracking.served(ws, repo)
+        add = f"`epc task add {own}#{task.number} --title <title>`, then " if host else ""
+        new = f"{add}`epc task start {repo}#{task.number}.<k> {named}`"
+    merges = ", then ".join(f"`git merge {head[:12]}`" for head in late)
+    starts = [(start, head) for head in late if (start := since(head))]
+    shows = ", ".join(f"`git diff {start[:12]} {head[:12]}`" for start, head in starts)
+    raise Failure(
+        f"{task} is on {feature} as {commit[:12]}, and {checkout} holds later work; for a new task, "
+        f"run {new}; in its worktree run {merges}; then run `{finish}`"
+        + (f"; {shows} shows the later work: a merge may leave out what it undoes" if shows else "")
+    )
+
+
 def bring(checkout: Path, branch: str, commits: str) -> str:
     git_in = f"git -C {shlex.quote(str(checkout))}"
     return f"run `{git_in} switch --no-overwrite-ignore {shlex.quote(branch)}`, then `{git_in} cherry-pick {commits}`"
@@ -2061,7 +2144,7 @@ def put_back(primary: Path, checkout: Path, feature: str, branch: str, commit: s
     if paths or theirs:
         among = f", from the commit {', '.join(c[:12] for c in theirs)} too" if theirs else ""
         said.append(
-            f"{checkout} holds uncommitted what changed meanwhile: {', '.join(paths) or 'no file'}{among}"
+            f"{checkout} holds uncommitted what changed meanwhile: {some(paths) or 'no file'}{among}"
         )
     # A failing post-checkout hook fails a switch git made.
     if refusal is not None and is_detached(checkout):
@@ -2211,9 +2294,9 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
         return before.head
     paths = [*after.loose, *changed_paths(checkout, before.tree, after.tree)]
     if after.head != before.head:
-        paths.append(f"HEAD, now {after.head[:12]}")
+        paths.insert(0, f"HEAD, now {after.head[:12]}")
     raise Disturbed(
-        f"{', '.join(dict.fromkeys(paths))} changed during the check; "
+        f"{some(dict.fromkeys(paths))} changed during the check; "
         "have git ignore, or commit, what the check wrote; commit in the task what someone changed"
     )
 
@@ -2248,7 +2331,7 @@ def build(
     ours, theirs = (plain_commit(checkout, f"{side}^{{tree}}", base) for side in (head, tip))
     tree, conflicts = merge_tree(checkout, ours, theirs)
     if conflicts:
-        raise Failure(f"{branch} conflicts with {feature} in {', '.join(conflicts)}")
+        raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
     wanted, made = (
         patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", old, new, cwd=primary))
         for old, new in ((start, tip), (head, tree))
@@ -2269,7 +2352,7 @@ def build(
     held = uncommitted_paths(checkout)
     if held:
         raise Disturbed(
-            f"{checkout} holds uncommitted {', '.join(held)}; commit or move them, "
+            f"{checkout} holds uncommitted {some(held)}; commit or move them, "
             f"or merge {feature} into {branch} there"
         )
     shown("reset", "-q", "--soft", head, cwd=checkout, echo=True)
@@ -2613,7 +2696,7 @@ def behind_origin(
 
 def move_to(primary: Path, feature: str, at: Path | None, remote: str) -> None:
     if at is not None:
-        shown("merge", "-q", "--ff-only", remote, cwd=at, echo=True)
+        shown(*FOLLOW, remote, cwd=at, echo=True)
         return
     shown(
         "update-ref",
@@ -2831,7 +2914,6 @@ def squash_task(
         tracking.summary(message),
         opening,
         not remote and has_origin(primary),
-        report.values["tip"],
         author,
     )
 
@@ -2887,6 +2969,12 @@ def finish_steps(
                 f"fix the failure there, then run `{rerun}` again"
             ) from None
         report.note(commit=commit)
+        git(
+            "config",
+            f"branch.{branch}.{BUILT_KEY}",
+            f"{commit} {report.values['tip']}",
+            cwd=primary,
+        )
         try:
             settle(ws, repo, feature, task, head, commit, remote, author, rerun)
             break
@@ -2948,10 +3036,15 @@ def settle(
                 f"push, run `{rerun}` again"
             )
     try:
-        shown("merge", "-q", "--ff-only", commit, cwd=feature_at, echo=True)
+        shown(*FOLLOW, commit, cwd=feature_at, echo=True)
     except Failure as error:
-        if not remote:
+        if not remote and git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
             raise Moved(feature, one_line(error)) from None
+        if not remote:
+            raise Failure(
+                f"{one_line(error)}; {feature} stays at {head[:12]}: the user clears what blocks the "
+                f"fast-forward in {feature_at}, then run `{rerun}` again"
+            ) from None
         raise Failure(
             unmoved(
                 primary, feature, feature_at, commit, error, tracking.finish_command(task, feature)
@@ -2982,9 +3075,7 @@ def finish_squashed(
     commit: str,
     opening: tracking.Opening | None = None,
 ) -> int:
-    """Finishes task of ws's repo, already committed on feature as commit, committing nothing again.
-    A clean task worktree on its branch moves to commit
-    where commit makes the branch's change (same_change)."""
+    """Finishes task of ws's repo, on feature as commit already, committing nothing again."""
     primary = layout.path(ws, repo)
     print(f"epc: task {task} is on {feature} as {commit[:12]} already")
     title = tracking.summary(
@@ -3003,19 +3094,8 @@ def finish_squashed(
         if unpushed(primary, feature):
             opened = check_at_work(ws, repo, feature, task, opened, rerun)
     writer.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun)
-    checkout, branch = layout.path(ws, repo, feature, task), task_branch(feature, task)
-    present = (checkout / ".git").exists()
-    if present:
-        check_held(primary, checkout, feature, branch)
-    if (
-        present
-        and git("rev-parse", "HEAD", cwd=checkout) != commit
-        and not uncommitted_lines(checkout)
-        and same_change(primary, feature, branch, commit)
-    ):
-        shown(*SWITCH, "--detach", commit, cwd=checkout, echo=True)
     pushing = unpushed(primary, feature)
-    return after_squash(ws, repo, feature, task, commit, title, opening, pushing, None, writer)
+    return after_squash(ws, repo, feature, task, commit, title, opening, pushing, writer)
 
 
 def after_squash(
@@ -3027,11 +3107,9 @@ def after_squash(
     title: str,
     opening: tracking.Opening | None,
     pushing: bool,
-    built: str | None,
     writer: Writer,
 ) -> int:
     """Finishes a task commit as writer does.
-    built: the task branch's commit that commit was just built from; None for one built before.
     A waiting writer skips the push and the host steps.
     Returns the exit status; a failure raises, naming the epc task finish that redoes it."""
     rerun = tracking.finish_command(
@@ -3062,7 +3140,8 @@ def after_squash(
         tracking.finish(ws, repo, feature, task, commit, title, opening, rerun)
     if layout.path(ws, repo, feature, task).parent.exists():
         try:
-            remove_folders(ws, [feature], rerun, task, echo=True, squashed=built)
+            judged = check_late(ws, repo, feature, task, commit)
+            remove_folders(ws, [feature], rerun, task, echo=True, squashed=judged)
         except Failure as error:
             failed.append(str(error))
     if failed:
@@ -3619,7 +3698,7 @@ def merge_base_steps(
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
         raise Failure(
-            f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
+            f"{feature}: conflicts with {name} in {some(paths)}; run "
             f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`"
         )
     check_feature_worktree(ws, repo, feature)
@@ -3653,7 +3732,7 @@ def merge_base_steps(
         if not unmerged:
             raise
         raise Failure(
-            f"merging {name} into {feature} conflicts in {', '.join(unmerged)}; resolve the conflicts, then "
+            f"merging {name} into {feature} conflicts in {some(unmerged)}; resolve the conflicts, then "
             f"{then}; to drop the merge, run `epc worktree merge --abort {shlex.quote(feature)}`"
         ) from None
     finally:
@@ -3841,7 +3920,7 @@ def commit_merge(
                 f"takes the push, run `{continue_command(feature)}` again"
             )
     try:
-        shown("merge", "-q", "--ff-only", commit, cwd=feature_at, echo=True)
+        shown(*FOLLOW, commit, cwd=feature_at, echo=True)
     except Failure as error:
         if not remote:
             raise
