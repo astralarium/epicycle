@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ from test_epicycle import run
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import agent  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -320,6 +322,22 @@ class RepoAddTest(RepoAddCase):
         self.assertEqual(snapshot(self.outside), before)
         self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
+
+    def test_the_epc_repo_add_a_refused_write_names_adds_the_upstream_of_a_listed_repo(
+        self,
+    ) -> None:
+        ws, data = self.workspace("app"), self.config()
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/source/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        shutil.copytree(self.remote("lib"), self.dir / "github" / "source" / "app.git")
+        self.env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{self.dir / 'github'}/.insteadOf",
+            GIT_CONFIG_VALUE_0="https://github.com/",
+        )
+        command = str(agent.unlisted(ws, "source/app")).split("`")[1]
+        self.epc(*shlex.split(command)[1:], cwd=ws)
+        self.assertIn("source-app", self.config()["repos"])
 
     def test_epc_repo_add_waits_for_the_workspaces_holder_and_lists_its_repo_beside_the_holders(
         self,

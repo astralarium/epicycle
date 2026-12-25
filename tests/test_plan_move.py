@@ -149,8 +149,6 @@ class PlanMoveTest(InProcessCase):
         )
         self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
         self.assertIn(f"{REPO}#34 refreshed\n", run.stdout)
-        self.assertIn("## Features\n\n1. #14\n2. #12\n", self.entry(34)["body"])
-        self.assertIn("## Features\n\n1. #11\n2. #13\n", self.entry(33)["body"])
 
     def test_epc_plan_move_within_its_own_epic_keeps_its_base_and_refuses_a_place_ahead_of_its_base(
         self,

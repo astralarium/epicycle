@@ -961,7 +961,7 @@ def moved(
         if given or loose:
             session.edit_body(issue.repo, issue.number, merged)
         step = f"{pull.reference}: its Closes line"
-        epic_lines = tracking.epic_line(session, pull.repo, place)
+        epic_lines = tracking.epic_line(pull.repo, place)
         wrote = session.edit_body(
             pull.repo, pull.number, lambda text: pull_lines(text, issue.number, epic_lines)
         )
@@ -1051,7 +1051,7 @@ def main(
         if pull is None:
             read = [read_file(path) for path in files]
             plans = with_siblings(placed_in(read, cwd))
-            session = provider.session_of(host)
+            session = provider.session_of(host, cwd)
             if root is not None:
                 check_patches(session, config.load_workspace(root), names, plans, head)
             with lock.alone("repo", *(plan.repo for plan in plans)):
@@ -1062,7 +1062,7 @@ def main(
             raise items.Failure(
                 "--pr takes a PR of a workspace's repo; run `epc plan add` inside the workspace"
             )
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         ws = config.load_workspace(root)
         pull_fix = fix_ref(names, (pull_repo, pull_number))
         rerun = [*head, "--pr", pull_fix]
@@ -1443,7 +1443,7 @@ def move(
         *(["--before", fix_ref(names, ahead)] if ahead else []),
     ]
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         issue, branch = feature_of(session, (repo, number), names)
         if issue.state != "open":
             raise items.Failure(
@@ -1475,7 +1475,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
     names = epic.workspace_names(root, host)
     rerun = ["epc", "plan", "cancel", fix_ref(names, (repo, number)), "--reason", held]
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         issue, branch = feature_of(session, (repo, number), names)
         if issue.state != "open":
             print(f"{issue.reference} is closed, already", file=out)

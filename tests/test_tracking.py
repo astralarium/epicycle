@@ -1361,17 +1361,7 @@ class FeaturePullTest(HostCase):
             "- Closes #12\n- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
         )
 
-    def test_a_features_pr_in_a_public_repo_whose_epic_is_private_holds_no_epic_line(self) -> None:
-        self.host.repo(LIB, private=True)
-        self.workspace("repo")
-        self.epic_of_12(LIB)
-        self.finish_task(number=12)
-        self.assertEqual(
-            self.made()["body"],
-            "- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working",
-        )
-
-    def test_a_features_pr_names_a_public_epic_of_another_repo_by_its_owner_and_repo(self) -> None:
+    def test_a_features_pr_names_an_epic_of_another_repo_by_its_owner_and_repo(self) -> None:
         self.workspace("repo")
         self.epic_of_12(LIB)
         self.finish_task(number=12)

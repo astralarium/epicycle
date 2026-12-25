@@ -200,7 +200,8 @@ A line past the first pass ends the run with exit 0, `since <time>` last.
 A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (the user, writers and bots of their apps),
+core (the user, writers and bots of their apps;
+in a repo the workspace does not list, the user and the agents' app alone),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
@@ -319,10 +320,11 @@ It refuses while a feature outside its epic has a Base naming it, naming that fe
 its Base then the default branch.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""
 EPIC_REFRESH = """Rewrite the epic's lists
-(Open PRs, its features with their PRs, the finished ones collapsed,
-and its milestones' other open issues)
-and its status: In progress at a first task, Backlog features Todo; Done, closing it,
-once all merged.
+(Open PRs, Needs attention and its milestones' other open issues)
+and its status: In progress at a first task, Backlog features Todo.
+Done, closing it, once each feature is done or dropped, one merged and no patch open,
+its milestones hold no other open issue and its Needs attention no unchecked item.
+A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.
 With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
 --take, at the user's word, writes this workspace's name into the line first."""

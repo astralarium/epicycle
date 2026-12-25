@@ -404,7 +404,7 @@ class ExitTest(PilotCase):
         self.assertEqual(len(mismatch), 1, run.lines)
         self.assertEqual(run.ran()[0], "epc sync")
 
-    def test_epc_autopilot_prints_no_line_of_its_epc_sync_naming_the_epc_epic_refresh_its_next_plan_runs_and_prints_the_line_for_an_epic_whose_other_lists_alone_differ(
+    def test_epc_autopilot_prints_no_line_of_its_epc_sync_naming_the_epc_epic_refresh_its_next_plan_runs(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -420,15 +420,6 @@ class ExitTest(PilotCase):
             ],
             [],
         )
-        self.epc("epic", "refresh", f"{REPO}#33")
-        text = self.host.answers[f"/repos/{REPO}/issues/33"]["body"]
-        self.host.edit(REPO, 33, body=text.replace("1. #12", "1. #99"), time=BEFORE)
-        self.assertEqual(self.commands(), [])
-        self.advance(fetch=False)
-        run = self.pilot()
-        wanted = [line for line in run.lines if line.startswith("owner/repo#33: ")]
-        self.assertEqual(len(wanted), 1, run.lines)
-        self.assertIn("run `epc epic refresh owner/repo#33`", wanted[0])
 
     def test_epc_autopilot_prints_the_close_of_an_epic_its_epc_epic_refresh_makes_and_exits(
         self,

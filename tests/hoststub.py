@@ -1534,7 +1534,6 @@ sys.exit(answer["status"])
     def repo(
         self,
         repo: str,
-        private: bool = False,
         default: str = "main",
         fork: bool = False,
         push: bool = True,
@@ -1549,9 +1548,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}"] = {
             "full_name": repo,
             "owner": {**user(repo.split("/")[0]), "type": "User"},
-            "private": private,
             "default_branch": default,
-            "visibility": "private" if private else "public",
             "fork": fork or parent is not None,
             "permissions": {"admin": False, "maintain": False, "push": push, "pull": True},
             **({"parent": {"full_name": parent}} if parent else {}),

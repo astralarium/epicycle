@@ -26,7 +26,6 @@ from . import harness
 from . import items
 from . import layout
 from . import lock
-from . import membership
 from . import provider
 from . import tasks
 from . import tracking
@@ -655,32 +654,24 @@ def feature_review(
     return review
 
 
-def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
-    pulls = [
-        pull
+def epic_merges(
+    ws: layout.Workspace, session: provider.Session, held: provider.Details
+) -> list[provider.Details]:
+    """The merged PRs of the epic: those of its sub-issues' features,
+    and those of each repo, the epic's and the workspace's, whose Epic line names it."""
+    pulls = {
+        pull.key: pull
         for sub in session.sub_issues(held.repo, held.number)
         for pull in epic.feature_pulls(session, sub)
         if pull.state == "merged"
-    ]
-    for _, head, nested in epic.entries(body.marked(held.body, epic.MARKER) or ""):
-        for line in [head, *(line.strip().lstrip("-").strip() for line in nested)]:
-            match = epic.HEAD_ITEM.match(line)
-            ref = match and membership.reference(match.group(1), held.repo)
-            if not ref:
-                continue
-            try:
-                pull = session.details(*ref)
-            except provider.HostError as error:
-                if error.status not in epic.GONE:
-                    raise
-                continue
-            if (
-                pull.kind == "pr"
-                and pull.state == "merged"
-                and epic.names_epic(session, pull, held)
-            ):
-                pulls.append(pull)
-    return pulls
+    }
+    repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
+    for repo in {repo.lower(): repo for repo in repos}.values():
+        # No PR updated before the epic opened holds work of it.
+        for pull in session.merged_pulls(repo, "", "", held.created):
+            if pull.key not in pulls and epic.names_epic(session, pull, held):
+                pulls[pull.key] = pull
+    return list(pulls.values())
 
 
 def position(primary: Path, commit: str) -> int:
@@ -739,7 +730,7 @@ def epic_spans(
     Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
     branch; names the route of its base into the default branch where the base is another branch."""
     merged = {}
-    for pull in epic_merges(session, held):
+    for pull in epic_merges(ws, session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
     out = []
     for repo, pulls in merged.values():
@@ -815,7 +806,7 @@ def item_review(
     A round (ranged, from epc review record) takes an open PR;
     a ruling or a view takes a PR in any state, else a feature issue's merged PR."""
     host, own, number = items.resolve(text, None, cwd)
-    session = provider.session_of(host)
+    session = provider.session_of(host, ws.root)
     held = session.details(own, number)
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):

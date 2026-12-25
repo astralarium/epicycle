@@ -212,7 +212,7 @@ def sync_fork(
     branch, fix = None, f"sync the fork on its page on {host.name}"
     try:
         if host.name not in sessions:
-            sessions[host.name] = provider.session_of(host)
+            sessions[host.name] = provider.session_of(host, ws.root)
         branch = sessions[host.name].default_branch(fork)
         if not branch:
             print(
@@ -714,7 +714,7 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         if not repos:
             continue
         try:
-            session = provider.session_of(host)
+            session = provider.session_of(host, ws.root)
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue

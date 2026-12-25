@@ -256,7 +256,7 @@ def feature_issue(
             host=False,
         )
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         found = session.details(own, number)
         trusted = session.trusted(own, found.author)
     except provider.HostError as error:
@@ -376,7 +376,7 @@ def squashed_patches(
         return [], []
     patches, features = [], []
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         for head in git(
             "for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=primary
         ).split():
@@ -411,7 +411,7 @@ def patch_fix(
         held = (layout.path(ws, repo, branch, task) / ".git").exists() if held is None else held
         host, own = served(ws, repo)
         try:
-            session = provider.session_of(host) if host is not None else None
+            session = provider.session_of(host, ws.root) if host is not None else None
             if session is not None:
                 pull = next(
                     (
@@ -452,7 +452,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
     if host is None:
         return
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         issue = issues.feature(branch, own)
     except provider.HostError as error:
         print(unread(branch, error, f"starting {task} unchecked"), flush=True)
@@ -525,7 +525,7 @@ def finish(
     if host is None:
         return
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
@@ -876,7 +876,7 @@ def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     host, own = served(ws, repo)
     if host is None:
         return None
-    return base_branch(Issues(provider.session_of(host), [own]), None, ws, repo, branch)
+    return base_branch(Issues(provider.session_of(host, ws.root), [own]), None, ws, repo, branch)
 
 
 def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = False) -> str:
@@ -901,14 +901,11 @@ def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = Fals
     return newline.join([line] + ([""] + kept if kept else []))
 
 
-def epic_line(session: provider.Session, repo: str, epic: tuple[str, int] | None) -> list[str]:
-    """Returns [] for no epic, and for a private epic of a public repo."""
+def epic_line(repo: str, epic: tuple[str, int] | None) -> list[str]:
     if epic is None:
         return []
     if epic[0].lower() == repo.lower():
         return [fields.epic_line(f"#{epic[1]}")]
-    if session.public(repo) and not session.public(epic[0]):
-        return []
     return [fields.epic_line(f"{epic[0]}#{epic[1]}")]
 
 
@@ -943,7 +940,7 @@ class Based:
                     issues.feature(branch, own, issue)
                 else:
                     if host not in sessions:
-                        sessions[host] = provider.session_of(host)
+                        sessions[host] = provider.session_of(host, ws.root)
                     issues = Issues(sessions[host], [own])
                     issue = read_feature(issues, branch, own)
                 if issue is None:
@@ -1106,7 +1103,7 @@ def open_pull(
     found = epic_of(session, issue) if issue is not None else (opening.epic if opening else None)
     lines = [
         *([fields.closes_line(issue.number)] if issue is not None else []),
-        *epic_line(session, own, found),
+        *epic_line(own, found),
     ]
     milestone = next(
         (

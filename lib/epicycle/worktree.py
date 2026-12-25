@@ -1337,7 +1337,7 @@ def closed_pull(ws: layout.Workspace, repo: str, branch: str) -> provider.Detail
     if host is None:
         return None
     try:
-        return tracking.closed_pull(provider.session_of(host), own, branch)
+        return tracking.closed_pull(provider.session_of(host, ws.root), own, branch)
     except provider.HostError:
         return None
 
@@ -3332,10 +3332,10 @@ def after_squash(
 
 
 @functools.lru_cache(maxsize=None)
-def pulls_session(host: provider.GitHub) -> provider.Session:
+def pulls_session(host: provider.GitHub, root: Path) -> provider.Session:
     """The session of each read of a feature's PRs in this process.
     The session holds the authors' permissions, so a later read asks only for the PRs."""
-    return provider.session_of(host)
+    return provider.session_of(host, root)
 
 
 def open_pulls(
@@ -3348,7 +3348,7 @@ def open_pulls(
     if host is None:
         return []
     try:
-        session = pulls_session(host)
+        session = pulls_session(host, ws.root)
         return [
             pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)
         ]
@@ -3396,7 +3396,7 @@ def check_at_work(
     if host is None:
         return []
     try:
-        session = pulls_session(host)
+        session = pulls_session(host, ws.root)
         found = session.head_pulls(own, feature)
         pulls = [pull for pull in found if session.trusted(own, pull.author)]
     except provider.HostError as error:
@@ -3532,7 +3532,7 @@ def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squas
     held = [side for side in sides if has_commit(primary, side)]
     if host is None or not held or not has_origin(primary):
         return []
-    session = provider.session_of(host)
+    session = provider.session_of(host, ws.root)
     default = default_branch("origin", cwd=primary) or session.default_branch(own)
     ref = f"refs/remotes/origin/{default}"
     if not has_ref(primary, ref):
