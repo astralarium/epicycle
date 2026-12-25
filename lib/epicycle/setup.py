@@ -1903,7 +1903,7 @@ def set_check(repo: Repo, answers: Answers, rerun: str) -> None:
         return
     path = repo.task_worktree
     data = merged(json.loads((path / layout.CONFIG).read_text(encoding="utf-8")), adopt)
-    (path / layout.CONFIG).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    layout.write_whole(path / layout.CONFIG, json.dumps(data, indent=2) + "\n")
     _, setup = adopt_commands(data)
     setup = None if answers.skips_setup(repo.name) else setup
     try:

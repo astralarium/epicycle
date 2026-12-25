@@ -38,6 +38,7 @@ from test_tracking import LIB  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
+from test_tracking import overtaken  # noqa: E402
 
 from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
@@ -6081,6 +6082,35 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.10.0'}", out)
         self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
+
+    def test_epc_sync_waits_for_the_workspaces_holder_and_keeps_the_pin_folder_and_repo_it_left(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        path, versions = ws / "epicycle.json", ws / ".epicycle"
+
+        def holder() -> None:
+            shutil.copytree(versions / "v0.9.0", versions / "v0.10.0")
+            data = json.loads(path.read_text())
+            data.update(version="v0.10.0", commit=COMMITS["v0.10.0"])
+            data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
+            path.write_text(json.dumps(data))
+
+        synced = overtaken(("sync",), self.env, ws, "workspace", str(ws), holder)
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.assertEqual(sorted(os.listdir(versions)), ["v0.10.0", "v0.9.0"])
+        self.assertIn("@main/web/AGENTS.md", (ws / "AGENTS.md").read_text().splitlines())
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any file")
+    def test_epc_sync_names_a_read_only_file_of_the_harness_with_its_fix_and_goes_on(self) -> None:
+        ws = self.workspace("app")
+        agents, unused = ws / "AGENTS.md", ws / ".epicycle" / "v0.10.0"
+        agents.write_text("mine\n")
+        agents.chmod(0o444)
+        unused.mkdir()
+        self.assertIn(f"`chmod u+w {agents}`", self.sync(ok=False).stderr)
+        self.assertEqual(agents.read_text(), "mine\n")
+        self.assertFalse(unused.exists())
 
     def test_epc_sync_keeps_a_version_folder_a_task_worktree_or_a_peer_alone_pins_and_the_one_the_workspace_pins(
         self,

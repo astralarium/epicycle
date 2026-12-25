@@ -31,6 +31,7 @@ from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import convert  # noqa: E402
@@ -1049,6 +1050,73 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         self.convert("ws/main/lib", "--dir", "ws", cwd=self.outside)
         self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_refused_by_the_workspaces_config_or_lock_moves_no_checkout(self) -> None:
+        ws = self.checkout(self.pinned(), self.outside / "ws")
+        self.convert(cwd=ws)
+        lib_remote = self.pinned(name="lib")
+        lib = self.checkout(lib_remote, self.outside / "elsewhere" / "lib")
+        before, held = snapshot(lib), self.config(ws)
+        listed = json.loads(json.dumps(held))
+        listed["repos"]["other"] = {"remotes": {"origin": str(lib_remote)}}
+        path, blocked = ws / "epicycle.json", self.dir / "cache-file"
+        blocked.write_text("")
+        with self.subTest("an origin listed meanwhile"):
+            refused = overtaken(
+                ("convert", str(lib), "--dir", str(ws)),
+                self.env,
+                self.outside,
+                "workspace",
+                str(ws),
+                lambda: path.write_text(json.dumps(listed)),
+            )
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            self.assertIn(str(lib_remote), refused.stderr)
+            self.assertEqual(snapshot(lib), before)
+            self.assertEqual(self.config(ws), listed)
+        path.write_text(json.dumps(held))
+        with self.subTest("a cache that takes no lock"):
+            env = dict(self.env, EPICYCLE_CACHE=str(blocked))
+            args = (sys.executable, "-B", EPC, "convert", lib, "--dir", ws)
+            result = run(*args, cwd=self.outside, env=env, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"allow writes to {blocked}", result.stderr)
+            self.assertEqual(snapshot(lib), before)
+            self.assertEqual(self.config(ws), held)
+        path.chmod(0o444)
+        if os.access(path, os.W_OK):  # root writes any file
+            return
+        with self.subTest("a read-only config"):
+            args = (sys.executable, "-B", EPC, "convert", lib, "--dir", ws)
+            result = run(*args, cwd=self.outside, env=self.env, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"run `chmod u+w {path}`", result.stderr)
+            self.assertEqual(snapshot(lib), before)
+
+    def test_epc_convert_in_a_folder_that_became_a_workspace_meanwhile_moves_no_checkout(
+        self,
+    ) -> None:
+        ws = self.outside / "ws"
+        lib = self.checkout(self.pinned(name="lib"), self.outside / "elsewhere" / "lib")
+        before = snapshot(lib)
+        theirs = json.dumps({"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+
+        def made() -> None:
+            ws.mkdir()
+            (ws / "epicycle.json").write_text(theirs)
+
+        refused = overtaken(
+            ("convert", str(lib), "--dir", str(ws)),
+            self.env,
+            self.outside,
+            "workspace",
+            str(ws),
+            made,
+        )
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(str(ws), refused.stderr)
+        self.assertEqual(snapshot(lib), before)
+        self.assertEqual((ws / "epicycle.json").read_text(), theirs)
 
     def test_epc_convert_dry_run_prints_each_move_each_refusal_with_its_fix_and_the_by_hand_updates_and_changes_no_file(
         self,

@@ -12,6 +12,7 @@ import unittest
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from test_clone import STUB
@@ -22,11 +23,14 @@ from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
+from epicycle import install  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
 
@@ -811,6 +815,132 @@ class HarnessTest(unittest.TestCase):
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(".claude/shims/gh lacks its executable mode", doctor.stdout + doctor.stderr)
+
+    def test_epc_install_downloads_while_another_command_holds_the_workspace_then_waits_to_pin(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        folder = ws / ".epicycle" / "v0.10.0"
+        for where in (ws, ws / "main" / "app"):
+
+            def pin(where: Path = where) -> str:
+                return json.loads((where / "epicycle.json").read_text())["version"]
+
+            def holder() -> None:
+                self.assertTrue((folder / "bin" / "epc").is_file())
+                self.assertEqual(pin(), "v0.9.0")
+                # As a sync deletes a version folder that nothing pins yet.
+                shutil.rmtree(folder)
+
+            with self.subTest(where=where.name):
+                installed = overtaken(
+                    ("install", "v0.10.0"), self.env, where, "workspace", str(ws), holder
+                )
+                self.assertEqual(installed.returncode, 0, installed.stderr)
+                self.assertEqual(pin(), "v0.10.0")
+                self.assertTrue((folder / "bin" / "epc").is_file())
+            shutil.rmtree(folder)
+
+    def test_epc_update_refuses_where_another_command_moved_the_pin_meanwhile(self) -> None:
+        ws = self.workspace()
+        for where in (ws, ws / "main" / "app"):
+            path = where / "epicycle.json"
+            moved = dict(json.loads(path.read_text()), version="v0.11.0", commit="1" * 40)
+            with self.subTest(where=where.name):
+                refused = overtaken(
+                    ("update",),
+                    self.env,
+                    where,
+                    "workspace",
+                    str(ws),
+                    lambda path=path, moved=moved: path.write_text(json.dumps(moved)),
+                )
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
+                self.assertEqual(json.loads(path.read_text()), moved)
+            path.write_text(json.dumps(dict(moved, version="v0.9.0", commit=COMMITS["v0.9.0"])))
+
+    def test_epc_install_at_the_pin_refuses_where_another_command_moved_it_meanwhile(self) -> None:
+        app = self.workspace() / "main" / "app"
+        ws, path = app.parent.parent, app / "epicycle.json"
+        pinned = path.read_text()
+        moved = dict(json.loads(pinned), version="v0.10.0", commit=COMMITS["v0.10.0"])
+
+        def move() -> None:
+            path.write_text(json.dumps(moved))
+
+        with self.subTest("a version given equal to the pin"):
+            refused = overtaken(("install", "v0.9.0"), self.env, app, "workspace", str(ws), move)
+            self.assertEqual(refused.returncode, 1, refused.stdout)
+            self.assertIn("from v0.9.0 to v0.10.0", refused.stderr)
+            self.assertEqual(json.loads(path.read_text()), moved)
+        path.write_text(pinned)
+        with self.subTest("ahead of the hand-over to the other version's epc"):
+            (ws / ".epicycle" / "v0.9.0" / "lib" / "epicycle" / "other.py").write_text("")
+            placed = launcher.workspace_release
+
+            def moving(*args: Any) -> Path:
+                move()
+                return placed(*args)
+
+            with (
+                mock.patch.dict(os.environ, self.env, clear=True),
+                mock.patch.object(launcher, "workspace_release", moving),
+                self.assertRaisesRegex(Failure, "from v0.9.0 to v0.10.0"),
+            ):
+                install.install(app)
+            self.assertEqual(json.loads(path.read_text()), moved)
+
+    def test_epc_install_in_a_checkout_pins_beside_a_change_made_while_it_waited(self) -> None:
+        ws = self.workspace()
+        app = ws / "main" / "app"
+        path = app / "epicycle.json"
+        changed = dict(json.loads(path.read_text()), check="make check")
+        installed = overtaken(
+            ("install", "v0.10.0"),
+            self.env,
+            app,
+            "workspace",
+            str(ws),
+            lambda: path.write_text(json.dumps(changed)),
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(
+            json.loads(path.read_text()),
+            dict(changed, version="v0.10.0", commit=COMMITS["v0.10.0"]),
+        )
+
+    def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_or_pin_is_refused(
+        self,
+    ) -> None:
+        blocked = self.dir / "cache-file"
+        blocked.write_text("a file where the cache folder would go\n")
+        self.env["EPICYCLE_CACHE"] = str(blocked)
+        ws = self.workspace()
+        (ws / "AGENTS.md").unlink()
+        self.assertIn(str(blocked), self.epc("install", cwd=ws).stderr)
+        self.assertTrue((ws / "AGENTS.md").is_file())
+        # Nothing to delete needs no lock.
+        self.epc("sync", cwd=ws)
+        unused = ws / ".epicycle" / "v0.8.0"
+        unused.mkdir()
+        lib = self.remote("lib")
+        for where, *args in (
+            (ws, "repo", "add", lib),
+            (ws, "install", "v0.10.0"),
+            (ws / "main" / "app", "install", "v0.10.0"),
+            (ws, "sync"),
+        ):
+            before = (where / "epicycle.json").read_text()
+            with self.subTest(args=args, where=where.name):
+                refused = run(
+                    sys.executable, "-B", EPC, *args, cwd=where, env=self.env, check=False
+                )
+                self.assertEqual(refused.returncode, 1, refused.stdout)
+                self.assertIn(f"allow writes to {blocked}", refused.stderr)
+                self.assertEqual((where / "epicycle.json").read_text(), before)
+        self.assertFalse((ws / "main" / "lib").exists())
+        self.assertTrue(unused.is_dir())
 
 
 def agent_parts(text: str) -> tuple[str, str, str]:

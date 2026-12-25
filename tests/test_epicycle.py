@@ -591,7 +591,7 @@ class EpicycleTest(KitTest):
     def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(
         self,
     ) -> None:
-        path = self.consumer(install=False)
+        path = self.consumer(pin=("v0.9.0", KIT_FIRST), install=False)
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache directory would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
