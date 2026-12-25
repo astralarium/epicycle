@@ -521,6 +521,7 @@ class Tokens:
     a write there is refused, naming the install page.
     Without the app: the user's token, each write refused in an agent session.
     Each refusal and failure raises provider.HostError.
+    root: the workspace of cwd; None outside one.
     refusals: {token, or JWT for the app's: its refused token or rate limit};
     None records none, and a dict stops each further request of a token it holds."""
 
@@ -532,7 +533,8 @@ class Tokens:
         self.user, self.names = None, None
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
-            self.app = find_app(*workspace_agent(cwd or os.getcwd()))
+            self.root, data = workspace_agent(cwd or os.getcwd())
+            self.app = find_app(self.root, data)
             check_key(self.app)
         except NoApp:
             self.app = None

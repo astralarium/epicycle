@@ -21,6 +21,7 @@ from epicycle import config
 from epicycle import epic
 from epicycle import items
 from epicycle import layout
+from epicycle import orchestrator
 from epicycle import provider
 from epicycle import style
 from epicycle import tracking
@@ -189,6 +190,8 @@ class Watch:
 
     def __init__(self, session: provider.Session, given: str | None, cwd: str | Path = ".") -> None:
         self.session, self.given, self.cwd, self.targets = session, given, cwd, []
+        # The workspace's name in an Owner line; read per lists, as a claim may make it meanwhile.
+        self.name: str | None = None
         self.began: str | None = None
         self.since: str | None = None
         self.window: str | None = None
@@ -291,6 +294,7 @@ class Watch:
             if self.given
             else []
         )
+        self.name = tracking.own_name(self.session)
         upper = self.end([self.host_time(at) for _, _, at in listed] or [self.began])
         self.seen = {
             (target.repo, details.number, stamp)
@@ -454,16 +458,15 @@ class Watch:
         self, details: provider.Details, start: str | None, lower: str, upper: str
     ) -> list[tuple[str, str | None]]:
         """[(`owner <login>`, writer)] for a core author's feature issue, with the agents' app,
-        whose Owner line names the agents' bot at lower or in an edit from lower to upper
-        and another login, or none, at upper.
-        Reads the edit history only where the Owner line names a login
-        other than the agents' bot."""
+        whose Owner line names this workspace at lower or in an edit from lower to upper
+        and another name, or none, at upper.
+        Reads the edit history only where the Owner line names another than this workspace."""
         if (
-            self.bot is None
+            self.name is None
             or details.kind != "issue"
             or tracking.title_branch(details.title) is None
             or not self.trusted(details, details.author)
-            or self.own(tracking.owner_of(details.body))
+            or self.owns(tracking.owner_of(details.body))
         ):
             return []
         current_body, edits = self.session.body_edits(details.repo, details.number, lower)
@@ -471,14 +474,14 @@ class Watch:
         then = tracking.owner_of(
             start if start is not None else body_at(current_body, edits, lower)
         )
-        owned, editor = self.own(then), None
+        owned, editor = self.owns(then), None
         for edit in edits:
             if lower <= edit.time < upper:
                 named = tracking.owner_of(edit.body)
-                owned = owned or self.own(named)
+                owned = owned or self.owns(named)
                 editor = edit.editor if named != then else editor
                 then = named
-        return [(f"owner {owner or 'none'}", editor)] if owned and not self.own(owner) else []
+        return [(f"owner {owner or 'none'}", editor)] if owned and not self.owns(owner) else []
 
     def other_bot(self, details: provider.Details, writer: str | None) -> bool:
         return (
@@ -498,12 +501,12 @@ class Watch:
 
     def owned_at(self, issue: provider.Details, time: str | None) -> bool:
         if time is None:
-            return self.own(tracking.owner_of(issue.body))
+            return self.owns(tracking.owner_of(issue.body))
         if issue.key not in self.histories:
             self.histories[issue.key] = self.session.body_edits(
                 issue.repo, issue.number, self.since
             )
-        return self.own(tracking.owner_of(body_at(*self.histories[issue.key], time)))
+        return self.owns(tracking.owner_of(body_at(*self.histories[issue.key], time)))
 
     def feature(self, details: provider.Details) -> provider.Details | None:
         if details.key not in self.feature_issues:
@@ -567,7 +570,12 @@ class Watch:
         return tracking.app_bot(self.session).lower() if self.session.app() else None
 
     def own(self, writer: str | None) -> bool:
+        """Whether writer, a login, is the agents' bot."""
         return writer is not None and self.bot is not None and writer.lower() == self.bot
+
+    def owns(self, owner: str | None) -> bool:
+        """Whether owner, the name in an Owner line, is this workspace's."""
+        return orchestrator.same(owner, self.name)
 
     def settle(
         self,
@@ -656,6 +664,7 @@ class Watch:
         assert self.window is not None  # set by begin
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
+        self.name = tracking.own_name(self.session)
         upper = self.end([self.host_time(at) for _, _, at in listed])
         lines, kept, seen = [], [], set()
         for target, stamped, _ in listed:

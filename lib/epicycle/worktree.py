@@ -38,6 +38,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import lock
+from . import orchestrator
 from . import privacy
 from . import provider
 from . import tracking
@@ -695,11 +696,13 @@ def add(
     with take it fast-forwards to origin's branch.
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
-    refuses one no chosen repo's origin holds, unless another bot owns it.
-    With the agents' app, the feature issue's Owner line names its bot (tracking.Based.own);
-    a plain add refuses a feature another bot owns.
+    refuses one no chosen repo's origin holds, unless another orchestrator owns it.
+    With the agents' app,
+    the feature issue's Owner line names its orchestrator (tracking.Based.own);
+    a plain add refuses a feature another orchestrator owns.
     Every refusal comes before any worktree is added, but one:
-    another bot's take between the read of the Owner line and the write of the Base or Owner line
+    another orchestrator's take between the read of the Owner line
+    and the write of the Base or Owner line
     raises tracking.Owned after the worktrees;
     each failure gathered prints first (tracking.owned_after).
     A failing setup keeps its worktree and exits 1."""
@@ -793,16 +796,18 @@ def add(
 def check_owners(
     ws: layout.Workspace, chosen: list[str], branch: str, based: tracking.Based, take: bool
 ) -> None:
-    """Refuses, without take, a feature whose issue's Owner line names another bot (tracking.Based);
-    with take, a branch no origin of chosen holds, unless another bot owns it."""
+    """Refuses, without take, a feature whose issue's Owner line names another orchestrator
+    (tracking.Based);
+    with take, a branch no origin of chosen holds, unless another orchestrator owns it."""
     if not take:
-        held = next((found for found in map(based.other, chosen) if found), None)
-        if held:
-            raise Failure(tracking.owned_elsewhere(held, branch))
+        if based.others:
+            repo, held = next(iter(based.others.items()))
+            raise Failure(tracking.owned_elsewhere(held, branch, ws, repo))
         return
-    if any(
-        has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}") for repo in chosen
-    ) or any(map(based.other, chosen)):
+    if (
+        any(has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}") for repo in chosen)
+        or based.others
+    ):
         return
     plain = shlex.join(
         [
@@ -1652,7 +1657,7 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
 
 
 def replan(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> None:
-    """A Blocked line stays, and so does the line of a feature another bot owns.
+    """A Blocked line stays, and so does the line of a feature another orchestrator owns.
     A failure warns; tracking.Owned warns with its own message."""
     if tracking.served(ws, repo)[0] is None:
         return
@@ -2276,7 +2281,7 @@ def push_commit(
 ) -> Failure | None:
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
-    With the agents' app, first refuses a feature another bot owns (check_owner).
+    With the agents' app, first refuses a feature another orchestrator owns (check_owner).
     Then refuses, as Unpushed, where a commit the push would send holds a private term.
     Returns the push's Failure; None where it passed."""
     check_owner(ws, repo, feature, writer)
@@ -2432,7 +2437,7 @@ def unmoved(
 
 def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -> None:
     """Refuses, with the agents' app,
-    a feature whose issue's Owner line names a bot other than writer's.
+    a feature whose issue's Owner line names another orchestrator than this workspace's.
     An unread issue warns and the task commit proceeds as the owner;
     an unread session config warns, leaving the outcome to the push."""
     if not writer.author:
@@ -2448,8 +2453,10 @@ def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -
             flush=True,
         )
         return
-    if held is not None and held.lower() != writer.author[0].lower():
-        raise Failure(tracking.owned_elsewhere(held, feature))
+    if held is not None and not orchestrator.same(
+        held, orchestrator.name(writer.author[0], ws.root)
+    ):
+        raise Failure(tracking.owned_elsewhere(held, feature, ws, repo))
 
 
 def pushed(primary: Path, feature: str, commit: str) -> bool:
@@ -2526,7 +2533,7 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another bot owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner).
     Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch and leaves the feature branch unchanged,

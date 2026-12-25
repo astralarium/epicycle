@@ -240,8 +240,8 @@ If another open feature relies on a Decision you changed, run the plan skill's P
 
 ## Ownership
 
-An orchestrator is the sessions of one workspace.
-One orchestrator owns a feature; its issue's Owner line names the owner's bot.
+One orchestrator owns a feature; its issue's Owner line names the owner.
+`epc worktree list` opens with your workspace's name.
 Stop work on your feature if its Owner line changes.
 Take a feature over only when the user asks: `epc worktree add <branch> --take`,
 then `epc task start <task> --take` for each task in progress.

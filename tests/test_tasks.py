@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hoststub import ID
+from hoststub import orchestrator
 from test_review import FINDINGS
 from test_tracking import ENV
 from test_tracking import REPO
@@ -867,6 +869,7 @@ class TaskTakeTest(TaskStartCase):
     def setUp(self) -> None:
         super().setUp()
         self.host.app(installed=True)
+        orchestrator(self.ws)
 
     def start(
         self, *args: str, ok: bool = True, app: bool = True
@@ -936,10 +939,10 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
         self.no_task()
 
-    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(
+    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_workspace(
         self,
     ) -> None:
-        owned = OWNED.replace("other[bot]", "Agents[bot]")
+        owned = OWNED.replace("other[bot]", f"Agents[bot]/{ID.upper()}")
         self.held(owned)
         self.start("repo#12.2")
         self.assertEqual(

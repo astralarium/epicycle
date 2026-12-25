@@ -2818,7 +2818,7 @@ class Session:
         the write stands and overwrote reports it.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
-        With the agents' app, a body another bot owns raises tracking.Owned;
+        With the agents' app, a body another orchestrator owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):

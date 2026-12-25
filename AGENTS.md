@@ -150,8 +150,9 @@ To plan or deliver work, use the plan and deliver skills.
 Agents come in four sizes, from the fastest to the most capable: `sm`, `md`, `lg`, `xl`.
 Launch each on the model `EPICYCLE_MODELS` gives its size; for a size it leaves out, name no model.
 If the harness refuses an `xl` model or replaces it, launch the agent at `lg`.
-A feature issue's Owner line names the bot that owns the feature.
-Work on another bot's feature only when the user asks.
+An orchestrator is the sessions of one workspace.
+A feature issue's Owner line names the orchestrator that owns the feature.
+Work on another orchestrator's feature only when the user asks.
 
 <!-- epicycle:core -->
 

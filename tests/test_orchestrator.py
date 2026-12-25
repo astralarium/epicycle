@@ -1,0 +1,260 @@
+"""An orchestrator's name, and two workspaces of one agents' app that share a feature."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from hoststub import ID  # noqa: E402
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator as claimed  # noqa: E402
+from test_clone import release_kit  # noqa: E402
+from test_tracking import REPO  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
+from test_tracking import git  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import items  # noqa: E402
+from epicycle import orchestrator  # noqa: E402
+
+BOT = "agents[bot]"
+# Claims in the workspace argv[2]; says so and waits for a line before it links its ID.
+CLAIM = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from epicycle import orchestrator
+link = os.link
+def held(*args):
+    print("linking", flush=True)
+    sys.stdin.readline()
+    link(*args)
+os.link = held
+print(orchestrator.claim("agents[bot]", Path(sys.argv[2])))
+"""
+
+
+def id_file(ws: Path) -> Path:
+    return ws / ".epicycle" / "orchestrator"
+
+
+class NameTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(shutil.rmtree, self.ws)
+
+    def test_a_workspace_has_no_name_until_a_claim_and_later_claims_keep_it(self) -> None:
+        self.assertIsNone(orchestrator.name(BOT, self.ws))
+        self.assertEqual(list(self.ws.iterdir()), [])
+        name = orchestrator.claim(BOT, self.ws)
+        self.assertRegex(name, r"^agents\[bot\]/[0-9a-f]{8}$")
+        self.assertEqual(orchestrator.claim(BOT, self.ws), name)
+        self.assertEqual(orchestrator.name(BOT, self.ws), name)
+        self.assertEqual(list((self.ws / ".epicycle").iterdir()), [id_file(self.ws)])
+
+    def test_two_processes_that_make_the_id_at_once_read_one_and_no_reader_finds_a_part(
+        self,
+    ) -> None:
+        processes = [
+            subprocess.Popen(
+                [sys.executable, "-B", "-c", CLAIM, str(ROOT / "lib"), str(self.ws)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            for _ in range(2)
+        ]
+        for process in processes:
+            assert process.stdout is not None
+            self.assertEqual(process.stdout.readline(), "linking\n")
+        self.assertIsNone(orchestrator.name(BOT, self.ws))
+        names = [process.communicate("\n", timeout=60)[0].strip() for process in processes]
+        self.assertEqual(names, [orchestrator.name(BOT, self.ws)] * 2)
+
+    def test_a_damaged_id_refuses_naming_the_file_and_the_take(self) -> None:
+        claimed(self.ws, "7f3a")
+        with self.assertRaises(items.Failure) as raised:
+            orchestrator.claim(BOT, self.ws)
+        self.assertIn(str(id_file(self.ws)), str(raised.exception))
+        self.assertIn("`epc worktree add <branch> --take`", str(raised.exception))
+
+    def test_a_link_to_nowhere_in_the_ids_place_refuses_naming_the_file(self) -> None:
+        id_file(self.ws).parent.mkdir()
+        id_file(self.ws).symlink_to(self.ws / "gone")
+        with self.assertRaises(items.Failure) as raised:
+            orchestrator.claim(BOT, self.ws)
+        self.assertIn(str(id_file(self.ws)), str(raised.exception))
+
+    def test_a_name_is_the_whole_name_in_any_case(self) -> None:
+        for held, same in (
+            (NAME, True),
+            (NAME.upper(), True),
+            (BOT, False),
+            (f"{BOT}/00000000", False),
+            (f"other[bot]/{ID}", False),
+            (None, False),
+        ):
+            with self.subTest(held=held):
+                self.assertEqual(orchestrator.same(held, NAME), same)
+        self.assertFalse(orchestrator.same(BOT, None))
+
+
+class TwoWorkspacesTest(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.app(installed=True)
+        self.feature_issue()
+        self.first = self.ws
+        self.second = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
+        self.addCleanup(shutil.rmtree, self.second)
+        shutil.copy(self.first / "epicycle.json", self.second)
+        remote = self.first / ".remotes" / "repo.git"
+        git("clone", "-q", str(remote), str(self.second / "main" / "repo"), cwd=self.second)
+
+    def run_in(
+        self, ws: Path, *args: str, ok: bool | None = True
+    ) -> subprocess.CompletedProcess[str]:
+        self.ws = ws
+        return self.epc(*args, ok=ok, env=self.host.app_env())
+
+    def test_the_first_workspace_to_add_a_feature_owns_it_and_the_second_is_refused_making_nothing(
+        self,
+    ) -> None:
+        self.run_in(self.first, "worktree", "add", "18")
+        name = f"{BOT}/{id_file(self.first).read_text().strip()}"
+        self.assertIn(f"- Owner: `{name}`\n", self.body())
+        body = self.body()
+        run = self.run_in(self.second, "worktree", "add", "18", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {name},", run.stderr)
+        self.assertIn("`epc worktree add feat/x --take`", run.stderr)
+        self.assertFalse((self.second / "feat/x").exists())
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=self.second / "main/repo"), "")
+        self.assertFalse(id_file(self.second).exists())
+        self.assertEqual(self.body(), body)
+
+    def test_a_workspace_whose_feature_another_of_its_login_took_is_refused_each_write(
+        self,
+    ) -> None:
+        self.feature_issue("## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Next: Planned")
+        self.run_in(self.second, "worktree", "add", "feat/x")
+        self.run_in(self.second, "task", "start", "repo#18.1")
+        checkout = self.second / ".tasks/feat/x/repo-18.1/repo"
+        self.commit(checkout, "wip")
+        self.host.pull(REPO, 40, "alice", head="feat/x", draft=True, body="- Closes #18")
+        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        name = f"{BOT}/{id_file(self.first).read_text().strip()}"
+        self.assertIn(f"- Owner: `{name}`\n", self.body())
+        section = self.second / "section.md"
+        section.write_text("- **Goal**: more.\n")
+        primary = self.second / "main/repo"
+        refs = git("for-each-ref", cwd=primary)
+        del self.host.writes[:]
+        for args in (
+            ("task", "start", "repo#18.2"),
+            ("task", "cancel", "repo#18.1", "--reason", "covered"),
+            ("task", "add", "18", "--title", "More", "--file", str(section)),
+            ("pr", "ready", f"{REPO}#40"),
+            ("task", "finish", "repo#18.1", "-m", "feat: add the first"),
+        ):
+            with self.subTest(" ".join(args[:2])):
+                run = self.run_in(self.second, *args, ok=False)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"owned by {name},", run.stderr)
+                self.assertEqual(self.host.writes, [])
+                self.assertEqual(git("for-each-ref", cwd=primary), refs)
+                self.assertTrue(checkout.is_dir())
+                remote = self.first / ".remotes" / "repo.git"
+                self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
+    def test_a_take_in_the_workspace_holding_the_folder_rewrites_the_line_and_keeps_the_work(
+        self,
+    ) -> None:
+        self.run_in(self.first, "worktree", "add", "feat/x")
+        self.run_in(self.first, "task", "start", "repo#18.1")
+        checkout = self.first / ".tasks/feat/x/repo-18.1/repo"
+        self.commit(checkout, "wip")
+        name = f"{BOT}/{id_file(self.first).read_text().strip()}"
+        owned = self.body()
+        self.host.edit(REPO, 18, body=owned.replace(name, BOT))
+        refs = git("for-each-ref", "refs/heads", cwd=self.first / "main/repo")
+        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        self.assertEqual(self.body(), owned)
+        self.assertTrue((self.first / "feat/x/repo/.git").exists())
+        self.assertTrue(checkout.is_dir())
+        self.assertEqual(git("for-each-ref", "refs/heads", cwd=self.first / "main/repo"), refs)
+
+    def test_a_refusal_outside_a_workspace_names_the_owners_workspace_and_no_take(self) -> None:
+        self.run_in(self.first, "worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18")
+        del self.host.writes[:]
+        outside = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(shutil.rmtree, outside)
+        run = self.run_in(outside, "pr", "draft", f"{REPO}#40", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"in no workspace that lists {REPO};", run.stderr)
+        self.assertNotIn("--take", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_worktree_list_opens_with_the_name_or_says_that_the_workspace_has_none(
+        self,
+    ) -> None:
+        def opening() -> str:
+            return self.run_in(self.first, "worktree", "list").stdout.splitlines()[0]
+
+        self.assertEqual(self.epc("worktree", "list").stdout.splitlines()[0], "main")
+        self.assertRegex(opening(), r"^orchestrator: none yet\b")
+        self.assertFalse(id_file(self.first).exists())
+        claimed(self.first)
+        self.assertEqual(opening(), f"orchestrator: {NAME}")
+        claimed(self.first, "7f3a")
+        self.assertIn(str(id_file(self.first)), opening())
+        claimed(self.first)
+        self.host.deny("/app", 503, "unavailable")
+        self.assertRegex(opening(), rf"^orchestrator: {ID}\b.*unread")
+
+
+class SetupTest(HostCase):
+    def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
+        self.host.app(installed=True)
+        remote, archives, commits = release_kit(self.ws)
+        env = {
+            **self.host.app_env(),
+            "EPICYCLE_REMOTE": str(remote),
+            "EPICYCLE_ARCHIVE": f"file://{archives}/{{commit}}.tar.gz",
+        }
+        source, scratch = self.ws / "source", self.ws
+        git("init", "-q", "-b", "main", str(source), cwd=scratch)
+        pinned = {"version": "v0.9.0", "commit": commits["v0.9.0"], "check": "true"}
+        (source / "epicycle.json").write_text(json.dumps(pinned))
+        self.commit(source, "chore: start")
+        git("clone", "-q", "--bare", str(source), str(scratch / "repo.git"), cwd=scratch)
+        self.ws = scratch / "project"
+        git("clone", "-q", str(scratch / "repo.git"), str(self.ws), cwd=scratch)
+        git("remote", "set-url", "origin", f"https://github.com/{REPO}.git", cwd=self.ws)
+        self.feature_issue()
+        for command in ("convert", "install", "sync"):
+            self.epc(command, env=env)
+            env.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0=f"url.{scratch / 'repo.git'}.insteadOf",
+                GIT_CONFIG_VALUE_0=f"https://github.com/{REPO}.git",
+            )
+            self.assertFalse(id_file(self.ws).exists(), command)
+        self.assertTrue((self.ws / ".epicycle").is_dir())
+        self.epc("worktree", "add", "feat/x", env=env)
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{8}\n", id_file(self.ws).read_text()))
+
+
+if __name__ == "__main__":
+    unittest.main()

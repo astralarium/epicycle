@@ -778,7 +778,7 @@ def check_owner(
     going: str | None = None,
     rerun: str | None = None,
 ) -> None:
-    """Refuses, with the agents' app, a feature whose issue's Owner line names another bot.
+    """Refuses, with the agents' app, a feature whose issue's Owner line names another orchestrator.
     An unread agents' bot warns with going, naming the caller's step that continues;
     otherwise refuses, naming rerun."""
     try:
@@ -797,7 +797,7 @@ def check_owner(
         )
         return
     if held is not None:
-        raise Failure(tracking.owned_elsewhere(held, branch))
+        raise Failure(tracking.owned_issue(session, held, branch, issue))
 
 
 def check_elsewhere(
@@ -818,7 +818,7 @@ def check_elsewhere(
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """With the agents' app, refuses a feature another bot owns (check_owner)
+    """With the agents' app, refuses a feature another orchestrator owns (check_owner)
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
@@ -1086,7 +1086,8 @@ def cancel(
     out: TextIO = sys.stdout,
 ) -> int:
     """Prints the dropped branch's head.
-    With the agents' app, refuses before any removal a feature another bot owns (check_owner),
+    With the agents' app, refuses before any removal
+    a feature another orchestrator owns (check_owner),
     and a feature whose Owner line stays unchecked while the agents' bot is unread.
     A patch's task cancels as cancel_patch does."""
     reason = items.one_line(reason, "--reason", "why the task ends")

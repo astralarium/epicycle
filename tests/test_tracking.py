@@ -26,9 +26,11 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 BIN = ROOT / "tests" / "bin"
 sys.path.insert(0, str(HERE))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import fields  # noqa: E402
@@ -2555,6 +2557,7 @@ class OwnerLineTest(HostCase):
         self.workspace("repo")
         self.primary = self.ws / "main" / "repo"
         self.host.app(installed=True)
+        orchestrator(self.ws)
 
     def add(
         self, *args: str, ok: bool = True, app: bool = True
@@ -2571,24 +2574,24 @@ class OwnerLineTest(HostCase):
     def issue_writes(self) -> list[str]:
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues")]
 
-    def test_epc_worktree_add_writes_the_owner_line_naming_the_agents_bot_where_the_feature_issue_holds_none_after_its_base_and_repos_lines(
+    def test_epc_worktree_add_writes_the_owner_line_naming_the_workspace_where_the_feature_issue_holds_none_after_its_base_and_repos_lines(
         self,
     ) -> None:
         self.feature_issue(
             body="- Base: `main`\n- Repos: repo\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
         run = self.add()
-        self.assertIn(f"{REPO}#18 Owner: agents[bot]\n", run.stdout)
+        self.assertIn(f"{REPO}#18 Owner: {NAME}\n", run.stdout)
         self.assertEqual(
             self.body(),
-            "- Base: `main`\n- Repos: repo\n- Owner: `agents[bot]`\n\n## Tasks\n\n"
+            f"- Base: `main`\n- Repos: repo\n- Owner: `{NAME}`\n\n## Tasks\n\n"
             "- [ ] `#18.1` First: Planned",
         )
         self.feature_issue(number=19, branch="feat/y")
         self.epc("worktree", "add", "feat/y", "--base", "main", env=self.host.app_env())
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/19"),
-            "- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned",
+            f"- Base: `main`\n- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned",
         )
 
     def test_epc_worktree_add_refuses_a_feature_whose_owner_line_names_another_bot_naming_take_and_adding_nothing(
@@ -2608,6 +2611,19 @@ class OwnerLineTest(HostCase):
         self.assertEqual(git("branch", "--list", "feat/x", cwd=self.primary), "")
         self.assertEqual(self.body(), self.OWNED)
 
+    def test_a_refusal_in_a_workspace_of_several_repos_names_the_take_with_its_repo(self) -> None:
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["lib"] = {"remotes": {"origin": f"https://github.com/{LIB}.git"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.feature_issue(body=self.OWNED)
+        for args in (
+            ("worktree", "add", "feat/x", "--repo", "repo"),
+            ("task", "edit", "repo#18.1", "--title", "Renamed"),
+        ):
+            with self.subTest(args[0]):
+                run = self.epc(*args, ok=False, env=self.host.app_env())
+                self.assertIn("`epc worktree add feat/x --repo repo --take`", run.stderr)
+
     def test_epc_worktree_add_take_writes_the_owner_line_ahead_of_a_task_section_holding_its_own(
         self,
     ) -> None:
@@ -2615,15 +2631,17 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=body)
         self.published()
         self.add("--take")
-        self.assertEqual(self.body(), "- Owner: `agents[bot]`\n\n" + body)
+        self.assertEqual(self.body(), f"- Owner: `{NAME}`\n\n" + body)
 
-    def test_epc_worktree_add_takes_a_login_and_session_for_another_owner_than_the_login(
+    def test_epc_worktree_add_refuses_an_owner_line_holding_the_login_alone_and_take_rewrites_it(
         self,
     ) -> None:
-        self.feature_issue(body=self.OWNED.replace("other[bot]", "agents[bot]/7"))
+        self.feature_issue(body=self.OWNED.replace("other[bot]", "agents[bot]"))
         run = self.add(ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owned by agents[bot]/7,", run.stderr)
+        self.assertIn("owned by agents[bot],", run.stderr)
+        self.add("--take")
+        self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
     def test_epc_worktree_add_refuses_a_base_value_outside_its_form_as_no_branch(self) -> None:
         self.feature_issue(body="- Base: main, after #12\n\n## Tasks")
@@ -2632,12 +2650,12 @@ class OwnerLineTest(HostCase):
         self.assertIn("the base main, after #12 names no branch", run.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
-    def test_epc_worktree_add_take_rewrites_the_owner_line_to_the_agents_bot(self) -> None:
+    def test_epc_worktree_add_take_rewrites_the_owner_line_to_the_workspace(self) -> None:
         self.feature_issue(body=self.OWNED)
         self.published()
         run = self.add("--take")
-        self.assertIn(f"{REPO}#18 Owner: agents[bot]\n", run.stdout)
-        self.assertEqual(self.body(), self.OWNED.replace("other[bot]", "agents[bot]"))
+        self.assertIn(f"{REPO}#18 Owner: {NAME}\n", run.stdout)
+        self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
         self.assertEqual(
             git("rev-parse", "HEAD", cwd=self.ws / "feat/x" / "repo"),
             git("rev-parse", "origin/feat/x", cwd=self.primary),
@@ -2650,7 +2668,7 @@ class OwnerLineTest(HostCase):
         self.published()
 
         def raced(data: Json) -> Reply:
-            self.host.answers[ISSUE]["body"] = data["body"].replace("agents[bot]", "third[bot]")
+            self.host.answers[ISSUE]["body"] = data["body"].replace(NAME, "third[bot]")
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = raced
@@ -2675,15 +2693,15 @@ class OwnerLineTest(HostCase):
         self.assertEqual(
             git("rev-parse", "HEAD", cwd=feature), git("rev-parse", "origin/main", cwd=self.primary)
         )
-        self.assertEqual(self.body(), self.OWNED.replace("other[bot]", "agents[bot]"))
+        self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
     def test_epc_worktree_add_writes_the_owner_line_of_a_feature_added_before_the_app(self) -> None:
         self.feature_issue()
         self.add(app=False)
         run = self.add()
-        self.assertIn(f"is on feat/x already\n{REPO}#18 Owner: agents[bot]\n", run.stdout)
+        self.assertIn(f"is on feat/x already\n{REPO}#18 Owner: {NAME}\n", run.stdout)
         self.assertEqual(
-            self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.body(), f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
 
     def test_epc_worktree_add_refuses_another_bots_feature_whose_worktree_it_holds_already(
@@ -2717,7 +2735,7 @@ class OwnerLineTest(HostCase):
         self.host.refuse(ISSUE, None)
         self.add()
         self.assertEqual(
-            self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
+            self.body(), f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
 
     def test_epc_worktree_add_refuses_where_another_bot_writes_its_owner_line_between_the_read_and_the_write(
@@ -2755,10 +2773,8 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED)
         self.published()
         run = self.add("--take", "--base", "main")
-        self.assertEqual(
-            self.body(), "- Base: `main`\n" + self.OWNED.replace("other[bot]", "agents[bot]")
-        )
-        self.assertIn(f"{REPO}#18 Owner: agents[bot]\n", run.stdout)
+        self.assertEqual(self.body(), "- Base: `main`\n" + self.OWNED.replace("other[bot]", NAME))
+        self.assertIn(f"{REPO}#18 Owner: {NAME}\n", run.stdout)
         self.assertNotIn("unchecked", run.stdout)
 
     def test_epc_worktree_add_take_fails_where_its_owner_write_fails_naming_the_rerun(self) -> None:
@@ -2940,6 +2956,7 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.host.app(installed=True)
+        orchestrator(self.ws)
         for number, branch, args in ((18, "feat/x", ()), (19, "feat/y", ("--base", "main"))):
             with self.subTest(args=args):
                 path = f"/repos/{REPO}/issues/{number}"
@@ -2960,13 +2977,14 @@ class BodyCheckTest(HostCase):
                         f"{branch} --take`\n",
                     ),
                 )
-                self.assertNotIn("Owner: agents[bot]", run.stdout)
+                self.assertNotIn(f"Owner: {NAME}", run.stdout)
                 self.assertEqual(self.body(path), OwnerLineTest.OWNED)
 
     def test_epc_worktree_add_stopped_by_another_bots_take_prints_its_failed_setup_before_the_refusal(
         self,
     ) -> None:
         self.host.app(installed=True)
+        orchestrator(self.ws)
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
         (self.ws / "epicycle.json").write_text(json.dumps(config))
@@ -2991,7 +3009,8 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.host.app(installed=True)
-        self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", "agents[bot]"))
+        orchestrator(self.ws)
+        self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", NAME))
 
         def take() -> None:
             self.host.edit(REPO, 18, editor="other[bot]", body=OwnerLineTest.OWNED)
@@ -3016,7 +3035,7 @@ class BodyCheckTest(HostCase):
         self.assertIn(f"; check {REPO}#18\n", run.stdout)
         self.assertEqual(self.body_writes()[-1], OwnerLineTest.OWNED)
         self.assertEqual(
-            self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` Renamed: Planned"
+            self.body(), f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` Renamed: Planned"
         )
 
 

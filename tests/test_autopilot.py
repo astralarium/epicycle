@@ -24,6 +24,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -78,6 +80,7 @@ class PilotCase(StepsCase):
         super().setUp()
         self.host.now = BEFORE
         self.host.app(installed=True)
+        orchestrator(self.ws)
         self.host.git_remote(REPO, self.origin())
 
     def pushing(self) -> dict[str, str]:
@@ -108,7 +111,7 @@ class PilotCase(StepsCase):
         draft: bool = True,
         repo: str = "repo",
         name: str | None = None,
-        owner: str | None = BOT,
+        owner: str | None = NAME,
     ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
 
@@ -625,7 +628,7 @@ class StateTest(PilotCase):
         self.epc("epic", "refresh", f"{REPO}#33")
 
         def own() -> None:
-            self.host.feature(REPO, 14, "feat/y", pull=15, owner=BOT, author=BOT)
+            self.host.feature(REPO, 14, "feat/y", pull=15, owner=NAME, author=BOT)
             self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
 
         run = self.pilot(own, polls=2)
@@ -795,7 +798,7 @@ class WaitingCase(PilotCase):
         """feat/a's ready PR 13 and feat/b's draft PR number, checked and reviewed,
         whose branch merged feat/a's head or, with merged False, started from feat/a's head.
         Returns (feat/b's worktree, its head)."""
-        self.host.feature(REPO, 14, "feat/b", owner=BOT)
+        self.host.feature(REPO, 14, "feat/b", owner=NAME)
         _, first = self.make("feat/a", 12, pull=13, draft=False)
         self.epc("worktree", "add", "feat/b", "--repo", "repo", "--peers", "none")
         checkout = self.ws / "feat/b" / "repo"

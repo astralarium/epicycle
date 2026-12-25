@@ -21,9 +21,11 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_review import FINDINGS  # noqa: E402
 from test_review import ReviewCase  # noqa: E402
@@ -1360,6 +1362,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_with_an_app_refuses_a_feature_issue_whose_owner_line_names_another_bot_naming_take_and_writing_nothing(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]")
         run = self.epc(
@@ -1384,6 +1387,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_with_an_app_refuses_a_pr_of_a_feature_whose_owner_line_names_another_bot(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]", needs=NEEDS)
         run = self.epc(
@@ -1402,6 +1406,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_assign_on_a_pr_of_a_feature_whose_owner_line_names_another_bot_refuses_writing_nothing(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]")
         run = self.epc(
@@ -1422,8 +1427,10 @@ class BodyCheckTest(WriteCase):
         self,
     ) -> None:
         self.host.app(installed=[REPO])
-        self.feature(owner="agents[bot]")
-        taken = self.host.answers[self.FEATURE]["body"].replace("agents[bot]", "other[bot]")
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        self.feature(owner=NAME)
+        taken = self.host.answers[self.FEATURE]["body"].replace(NAME, "other[bot]")
         self.other_writes(self.FEATURE, lambda held: taken)
         run = self.epc(
             "issue",
@@ -1447,11 +1454,13 @@ class BodyCheckTest(WriteCase):
         )
         self.assertEqual(self.body(self.FEATURE), taken)
 
-    def test_epc_pr_needs_with_an_app_writes_a_pr_of_a_feature_whose_owner_line_names_the_agents_bot(
+    def test_epc_pr_needs_with_an_app_writes_a_pr_of_a_feature_whose_owner_line_names_the_workspace(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
-        self.feature(owner="agents[bot]", needs=NEEDS)
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        self.feature(owner=NAME, needs=NEEDS)
         run = self.epc(
             "pr",
             "needs",
@@ -2723,6 +2732,7 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_draft_refuses_a_pr_whose_feature_another_bot_owns(self) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.host.issue(
             REPO,

@@ -15,6 +15,7 @@ from . import epic
 from . import items
 from . import launcher
 from . import layout
+from . import orchestrator
 from . import provider
 from . import sync
 from . import tracking
@@ -223,7 +224,7 @@ class Reading:
 
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
-        With the agents' app, a feature issue's Owner line names the bot,
+        With the agents' app, a feature issue's Owner line names its orchestrator,
         and only an open PR holds a patch;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
@@ -239,9 +240,8 @@ class Reading:
             elif feature.issue is None:
                 feature.owned = feature.pull is not None
             else:
-                held = tracking.owner_of(feature.issue.body)
-                feature.owned = (
-                    held is not None and held.lower() == tracking.app_bot(session).lower()
+                feature.owned = orchestrator.same(
+                    tracking.owner_of(feature.issue.body), tracking.own_name(session)
                 )
 
     def epics(self) -> list[Epic]:

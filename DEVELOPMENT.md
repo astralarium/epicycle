@@ -102,6 +102,11 @@ of the machine accounts the agents use, if any.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block where no repo's `AGENTS.md` holds it,
 then each repo's `AGENTS.md`.
+With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
+which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
+Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+A copy of a workspace that holds the file is the same orchestrator:
+delete the file in a copy that runs beside its original.
 An unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
 written by the deliver skill, follows its `AGENTS.md`.
 `epc setup` makes the current folder the workspace by default

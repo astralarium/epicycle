@@ -1030,12 +1030,18 @@ class PlanAddPullTest(HostCase):
         commit = self.finished_patch()
         self.host.app(installed=True)
         self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        held = (self.ws / ".epicycle" / "orchestrator").read_text().strip()
         self.assertEqual(
             self.host.issues[REPO][41]["body"],
-            f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [x] `#41.1` y: "
+            f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]/{held}`\n\n## Tasks\n\n- [x] `#41.1` y: "
             f"{commit}\n\n" + block("Decisions", "- **one.** A Decision.", "  Its second line."),
         )
         self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
+        primary = self.ws / "main" / "repo"
+        self.commit(primary, "chore: move the base", name="moved.txt")
+        git("push", "-q", "origin", "main", cwd=primary)
+        run = self.epc("next", env=self.host.app_env())
+        self.assertIn("`epc worktree merge --clean-only fix/y`", run.stdout)
 
     def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(
         self,

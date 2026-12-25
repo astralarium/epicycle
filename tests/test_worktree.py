@@ -31,7 +31,10 @@ from test_epicycle import git_reporting
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import ID  # noqa: E402
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
 from test_tracking import LIB  # noqa: E402
@@ -6325,6 +6328,7 @@ class AgentCommitTest(HostCase):
         key.chmod(0o600)
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
         self.host.app(installed=list(installed), expires=expires)
+        orchestrator(self.ws)
 
     def user_config(self, text: str) -> Path:
         user = self.ws / ".scratch" / "gitconfig"
@@ -6974,7 +6978,7 @@ class AgentCommitTest(HostCase):
     ) -> None:
         self.app()
         self.task()
-        taken = self.body().replace("agents[bot]", "other[bot]")
+        taken = self.body().replace(NAME, "other[bot]")
         self.assertNotEqual(taken, self.body())
         self.host.between(
             f"/repos/{REPO}/issues/18",
@@ -7001,12 +7005,12 @@ class AgentCommitTest(HostCase):
         self.assertIn("; going on as its owner\n", run.stdout)
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_bot_in_another_case(
+    def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_workspace_in_another_case(
         self,
     ) -> None:
         self.app()
         self.feature_issue(
-            body="- Owner: `Agents[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
+            body=f"- Owner: `Agents[bot]/{ID.upper()}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
         self.task()
         self.finish()

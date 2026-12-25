@@ -664,7 +664,7 @@ class Patch:
     decisions: tuple[
         dict[str, str], list[str]
     ]  # Decisions of the PR, as body.held_decisions reads them
-    owner: Optional[str] = None  # login in the Owner line of the issue to open (patch_owner); None
+    owner: Optional[str] = None  # name in the Owner line of the issue to open (patch_owner); None
 
 
 def task_commit(ws: layout.Workspace, name: str, pull: provider.Details, rerun: list[str]) -> str:
@@ -754,7 +754,7 @@ def patch_of(
     if issue is not None and not made_from(issue, commit):
         finish = f"`{tracking.finish_command(task, pull.head, None, None)}`"
         if not has_ref(layout.path(ws, name), f"refs/heads/{pull.head}"):
-            take = shlex.join([*add_command(ws, name, pull.head), "--take"])
+            take = tracking.add_command(ws, name, pull.head, take=True)
             fix = f"at the user's word run `{take}`, then {finish}"
         else:
             fix = f"run {finish}"
@@ -763,11 +763,6 @@ def patch_of(
             f"{pull.reference}'s Closes line"
         )
     return Patch(pull, name, commit, issue, decisions)
-
-
-def add_command(ws: layout.Workspace, name: str, branch: str) -> list[str]:
-    repo = ["--repo", name] if len(ws.repos) > 1 else []
-    return ["epc", "worktree", "add", branch, *repo]
 
 
 def patch_owner(
@@ -779,12 +774,12 @@ def patch_owner(
     if not session.app() or not has_ref(layout.path(ws, patch.name), f"refs/heads/{pull.head}"):
         return None
     try:
-        return tracking.app_bot(session)
+        return tracking.claim_name(session)
     except provider.HostError as error:
-        add = add_command(ws, patch.name, pull.head)
+        add = tracking.add_command(ws, patch.name, pull.head)
         print(
             f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
-            f"line; run `{shlex.join(add)}` to write the line",
+            f"line; run `{add}` to write the line",
             file=out,
             flush=True,
         )

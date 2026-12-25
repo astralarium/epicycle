@@ -17,6 +17,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -834,19 +836,25 @@ class UnderWayTest(StepsCase):
 class OwnerTest(StepsCase):
     def ready_with_task(self, owner: str) -> list[str]:
         self.host.app(installed=True)
+        orchestrator(self.ws)
         self.make("feat/x", 12, pull=13, draft=False, owner=owner)
         self.epc("task", "start", "repo#12.1", "feat/x")
         return self.commands(self.epc("next", env=self.host.app_env()).stdout.splitlines())
 
-    def test_epc_next_names_epc_pr_draft_for_a_pr_whose_features_owner_line_names_the_agents_bot(
+    def test_epc_next_names_epc_pr_draft_for_a_pr_whose_features_owner_line_names_the_workspace(
         self,
     ) -> None:
-        self.assertEqual(self.ready_with_task("agents[bot]"), ["epc pr draft 13"])
+        self.assertEqual(self.ready_with_task(NAME), ["epc pr draft 13"])
 
     def test_epc_next_names_no_draft_and_no_merge_for_a_pr_whose_features_owner_line_names_another_bot(
         self,
     ) -> None:
         self.assertEqual(self.ready_with_task("other[bot]"), [])
+
+    def test_epc_next_names_no_step_for_a_feature_another_orchestrator_of_the_login_owns(
+        self,
+    ) -> None:
+        self.assertEqual(self.ready_with_task("agents[bot]/00000000"), [])
 
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,

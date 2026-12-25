@@ -89,8 +89,9 @@ A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
 --take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
 It refuses a local branch diverged from origin's.
-With the agents' app, the feature issue's Owner line names the bot that owns the feature.
-Add writes the line where the issue has none and refuses another bot's feature;
+With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
+the sessions of one workspace, as `<login>/<id>`.
+Add writes the line where the issue has none and refuses another orchestrator's feature;
 --take rewrites it."""
 WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
 A clean merge runs no check.feature; --continue runs it.
@@ -127,7 +128,7 @@ TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<r
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
-With the agents' app, start refuses a feature whose Owner line names another bot
+With the agents' app, start refuses a feature whose Owner line names another orchestrator
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
@@ -138,7 +139,7 @@ then writes the commit into the task's line, opens the feature's draft PR and re
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
-A branch diverged from origin's, an issue's Owner line naming another bot
+A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
@@ -157,7 +158,8 @@ For a finished task, print its commit.
 For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
-commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
+commits ahead of its base and open PR by a core author; then the checkouts in trouble.
+With the agents' app, the name this workspace takes in an Owner line comes first."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
@@ -228,7 +230,7 @@ the user is unassigned, the user's review request is removed where the host allo
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
 A draft PR loses its `Ready once` lines;
-a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+a merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.
 Takes the reply's <text> or --file <file>.

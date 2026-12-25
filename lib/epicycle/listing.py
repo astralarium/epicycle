@@ -7,7 +7,11 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import agent
+from . import items
 from . import layout
+from . import orchestrator
+from . import provider
 from . import sync
 from . import tracking
 from . import worktree
@@ -169,6 +173,23 @@ def pull_requests(rows: list[Row]) -> None:
             row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
 
 
+def orchestrator_line(ws: layout.Workspace) -> str | None:
+    """None without the agents' app, where nothing is owned."""
+    if not agent.has_app(ws.root):
+        return None
+    try:
+        held = orchestrator.read_id(ws.root)
+    except items.Failure as error:
+        return f"orchestrator: {error}"
+    if held is None:
+        return "orchestrator: none yet; the first claim of a feature names it"
+    try:
+        session = provider.session_of(provider.PROVIDERS[0], ws.root)
+        return f"orchestrator: {tracking.own_name(session)}"
+    except provider.HostError as error:
+        return f"orchestrator: {held}, its login unread: {error}"
+
+
 def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]) -> str | None:
     """Why folder, judged by its task worktrees, is no feature's; None where it is one's."""
     held = all(
@@ -180,7 +201,8 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
 
 
 def list_worktrees(cwd: str | Path | None = None) -> int:
-    """Prints primary checkouts, feature folders, then "checkouts in trouble".
+    """Prints the orchestrator's name, primary checkouts, feature folders,
+    then "checkouts in trouble".
     Paths are relative to the workspace root; worktrees outside the layout stay out."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
@@ -225,6 +247,9 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
         lines += [branch] + [("  ", row) for row in rows]
     if unresolved or apart:
         lines += [TROUBLE] + unresolved + apart
+    named = orchestrator_line(ws)
+    if named is not None:
+        lines.insert(0, named)
     shown = [line for line in lines if not isinstance(line, str)]
     pull_requests([row for _, row in shown])
     width = max((len(indent + row.path) for indent, row in shown), default=0)

@@ -64,6 +64,9 @@ REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
 
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
+# The workspace ID that orchestrator writes, and the name it gives the agents' bot of app.
+ID = "7f3a9c21"
+NAME = f"agents[bot]/{ID}"
 
 
 def app_key() -> str:
@@ -77,6 +80,12 @@ def app_key() -> str:
         )
         KEY.append((folder / "app.pem").read_text())
     return KEY[0]
+
+
+def orchestrator(ws: Path, held: str = ID) -> None:
+    """Puts the workspace past its first claim, with the ID held."""
+    (ws / ".epicycle").mkdir(exist_ok=True)
+    (ws / ".epicycle" / "orchestrator").write_text(f"{held}\n")
 
 
 def pushed(data: Json) -> str:

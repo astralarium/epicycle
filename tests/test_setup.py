@@ -2830,13 +2830,14 @@ class AdoptTest(AdoptTestCase):
             with self.subTest("the issue's task line", name=name):
                 issue = self.issue(f"alice/{name}")
                 self.assertEqual(issue["title"], "`chore/epicycle`: adopt the epicycle workflow")
+                held = (self.ws / ".epicycle" / "orchestrator").read_text().strip()
                 self.assertEqual(
                     self.created(f"alice/{name}"),
                     f"{NEEDS}## Tasks\n\n- [ ] `#1.1` Adopt the epicycle workflow: Planned\n",
                 )
                 self.assertEqual(
                     issue["body"],
-                    f"- Owner: `agents[bot]`\n\n{NEEDS}## Tasks\n\n- [ ] "
+                    f"- Owner: `agents[bot]/{held}`\n\n{NEEDS}## Tasks\n\n- [ ] "
                     f"`#1.1` Adopt the epicycle workflow: In progress\n",
                 )
                 self.assertNotIn(other, issue["body"])
