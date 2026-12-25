@@ -27,6 +27,7 @@ from . import launcher
 from . import layout
 from . import lock
 from . import notes
+from . import style
 from .git import Failure
 from .git import git
 from .git import has_ref
@@ -174,6 +175,7 @@ def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
     """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read.
+    Prints the command on one line of stderr before it starts.
     A setup prints the line of config.unread.
     A non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
     try:
@@ -188,6 +190,8 @@ def run_checkout(
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
+            said = style.escaped(command)
+            print(f"epc: running checkout.{key} of {root}: {said}", file=sys.stderr, flush=True)
             # epc's stdout holds its own lines alone, which the autopilot reads.
             return subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
 
@@ -491,7 +495,9 @@ def clone(
             listed_repo(workspace, found.name, url, cwd, root)
         return finish(root, releases)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise Failure(f"{root} exists and is no empty folder")
+        raise Failure(
+            f"{root} exists and is no empty folder; move it aside or name another with --dir"
+        )
     upstreams = {}
     if fork:
         specs, upstreams = take_forks(specs, cwd, rerun)
@@ -1226,7 +1232,7 @@ def repo_add(
             )
         target = root / layout.PRIMARY / found.name
         if target.exists() or target.is_symlink():
-            raise Failure(f"{target} exists")
+            raise Failure(f"{target} exists; move it aside, then run `{rerun}` again")
         new.append(found)
     for name, url in listed.items():
         listed_repo(workspace, name, url, cwd, "the workspace")

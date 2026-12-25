@@ -876,7 +876,10 @@ def workspace_doctor(
         elif managed or not kit_config.answered(workspace, repo):
             with contextlib.suppress(Failure):
                 if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
-                    notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, managed)}"))
+                    missing = kit_config.missing_config(primary, managed)
+                    kind = style.NOTE if missing else style.NEEDS
+                    line = missing or kit_config.no_check(repo, primary, managed)
+                    notices.append((kind, f"{rel}: {line}"))
             if (
                 not kit_config.answered(workspace, repo)
                 and not harness.conventions_note(workspace, repo).is_file()

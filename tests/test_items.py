@@ -3790,7 +3790,7 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", title="A change")
         run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("run `epc agent setup`", run.stderr)
+        self.assertIn("the user runs `epc agent setup`", run.stderr)
         self.assertTrue(
             run.stderr.endswith(", or run `gh auth login` for host reads\n"), run.stderr
         )

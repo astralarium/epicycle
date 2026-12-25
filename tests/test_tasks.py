@@ -925,7 +925,8 @@ class TaskTakeTest(TaskStartCase):
         (self.ws / "epicycle.json").write_text(json.dumps(config))
         self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
         run = self.start("repo#12.2", ok=False)
-        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertTrue(run.stderr.endswith(f"\nepc task start: {OWNED_ELSEWHERE}\n"), run.stderr)
         self.assertIn(f"epc: checkout.setup exited 3 in {self.checkout()}: exit 3; ", run.stdout)
 
     def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(

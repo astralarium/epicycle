@@ -334,7 +334,7 @@ def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feat
     managed = config.managed(ws, repo)
     if command is None:
         if not commands.holds_check:
-            config.warn_no_check("epc", repo, managed)
+            config.warn_no_check("epc", repo, checkout, managed)
         elif kind == "pr":
             print(f"epc: {config.lacks_check(repo, kind)}")
         return

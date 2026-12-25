@@ -244,6 +244,14 @@ class CloneTest(CloneCase):
             before = snapshot(ws)
             self.clone(remote)
             self.assertEqual(snapshot(ws), before)
+        with self.subTest("a clone names the setup command ahead of the command's output"):
+            data = self.config(ws)
+            data["repos"]["app"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
+            data["repos"]["app"]["managed"] = False
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            said = self.clone(remote).stderr
+            named = f"epc: running checkout.setup of {main}: echo ran-setup\\n# \\x1b[2K\n"
+            self.assertIn(named + "ran-setup\n", said)
         with self.subTest("a checkout holding only origin takes no gh-resolved"):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
@@ -439,7 +447,8 @@ class CloneTest(CloneCase):
         (self.outside / "ws").write_text("a file\n")
         self.assertEqual(
             self.refused(self.pinned(), "--dir", "ws"),
-            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder\n",
+            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder; move it "
+            "aside or name another with --dir\n",
         )
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
