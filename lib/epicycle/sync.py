@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from . import agent
@@ -619,17 +620,12 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
             continue
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
-        fix = (
-            "copy the block's text from blocks/ between its markers"
-            if own
-            else f"run `epc install` in a task worktree of {repo}"
-        )
         try:
-            problems = check.verification(primary, kit)
+            problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
         except config.ConfigError as error:
             failed.append(f"the marked blocks of {primary} went unread: {error}")
             continue
-        failed += [f"{primary}/{problem}: {fix}" for problem in problems]
+        failed += [f"{primary}/{problem}" for problem in problems]
     return failed
 
 

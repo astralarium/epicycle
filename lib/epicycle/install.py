@@ -24,6 +24,7 @@ from .check import AGENTS_MD
 from .check import CLAUDE_MD
 from .check import CORE
 from .check import find_blocks
+from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
@@ -108,24 +109,30 @@ def tag_messages(repository: str | Path, versions: list[str]) -> list[tuple[str,
     return [(v, found.get(v)) for v in versions]
 
 
-def pin_field_problems(config: dict[str, Any], pinned: bool) -> list[str]:
+def pin_field_problems(config: dict[str, Any], pinned: bool, repo: str | None = None) -> list[str]:
+    """repo, for a fix made in a task worktree of it and not where the command ran."""
+    install = "run `epc install`" + (f" in a task worktree of {repo}" if repo else "")
+    where = f"in a task worktree of {repo}, " if repo else ""
     problems = []
     for key in kit_config.PIN:
         value = config.get(key)
         if value is not None and not isinstance(value, str):
             problems.append(f"{key} must be a string")
         elif pinned and not value:
-            problems.append(f"{key} is required; run `epc install`")
+            problems.append(f"{key} is required; {install}")
     commit = config.get(PIN_COMMIT)
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
-        problems.append(f"{PIN_COMMIT} must be a full 40-character commit id")
+        problems.append(
+            f"{PIN_COMMIT} must be a full 40-character commit id; "
+            f"{where}delete {PIN_COMMIT}, then run `epc install`"
+        )
     return problems
 
 
-def config_problems(config: object, pinned: bool) -> list[str]:
+def config_problems(config: object, pinned: bool, repo: str | None = None) -> list[str]:
     if not isinstance(config, dict):
         return ["must be a JSON object"]
-    problems = pin_field_problems(config, pinned)
+    problems = pin_field_problems(config, pinned, repo)
     return problems + kit_config.problems(config)
 
 
@@ -170,10 +177,6 @@ def filled(lines: list[str], found: list[kit_check.Block], texts: dict[str, str]
 
 def with_core(lines: list[str], text: str) -> list[str]:
     return kit_check.with_block(lines, CORE, text)
-
-
-def is_kit(root: Path) -> bool:
-    return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
 
 
 def checkout_place(directory: Path) -> layout.Place:
@@ -372,7 +375,8 @@ def lay_out(
 ) -> int:
     """Fills the checkout's blocks from texts, pins it and writes the repo's shims;
     a version of None, the kit's working tree a workspace pinned to main runs, writes no pin."""
-    problems = config_problems(config, pinned=update and version is not None)
+    # A pin field missing here is one this run writes.
+    problems = config_problems(config, pinned=False)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
     edits = {}  # project file, resolved through links -> its new lines
@@ -422,7 +426,7 @@ def lay_out(
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
     else:
         assert commit is not None
-        if update and before:
+        if update and before and config.get("commit"):
             print(
                 f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})"
             )

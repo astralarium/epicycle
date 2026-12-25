@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -1451,15 +1452,11 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
             if own
             else (lambda: check.pinned_blocks(ws, version))
         )
-        problems = check.verification(primary, kit, pull.sha)
+        fix = partial(check.block_fix, primary, of=pull.head, own=own)
+        problems = check.verification(primary, kit, pull.sha, fix)
     except config.ConfigError as error:
         return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
-    fix = (
-        "copy the block's text from blocks/ between its markers"
-        if own
-        else f"run `epc install` in a task worktree of {pull.head}"
-    )
-    return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
+    return [f"the head {short(pull.sha)} holds {problem}" for problem in problems]
 
 
 def breaking_commits(
