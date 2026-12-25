@@ -1381,19 +1381,6 @@ class PatchFeatureTest(TaskStartCase):
                 "pass the epic an open milestone names, or drop --epic",
             )
             unfinished()
-        with self.subTest("a private repo's epic in a public repo"):
-            self.host.repo("owner/lib", private=True)
-            self.host.milestone(REPO, 2, "02 Lib", "Epic: owner/lib#40")
-            self.host.issue("owner/lib", 40, "alice", title="A private epic")
-            self.refused(
-                *finish,
-                "--file",
-                path,
-                "--epic",
-                "owner/lib#40",
-                said="--epic owner/lib#40 is a private repo's epic and owner/repo is public; drop --epic",
-            )
-            unfinished()
         with self.subTest("--file on a feature's task"):
             self.refused(
                 "finish",

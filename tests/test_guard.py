@@ -1572,23 +1572,6 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self) -> None:
-        answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
-        self.assert_verdicts(
-            [
-                (0, command, cwd)
-                for cwd in (*self.checkouts(), WS, PLAIN)
-                for command in (
-                    "epc setup",
-                    "epc setup --plan <<'EOF'\n{}\nEOF",
-                    f"epc setup --plan <<'EOF'\n{answers}\nEOF",
-                    f"epc setup --apply <<'EOF'\n{answers}\nEOF",
-                    f"echo '{answers}' | epc setup --apply",
-                    "epc setup --end lib",
-                )
-            ]
-        )
-
     def test_the_guard_passes_epc_plan_add(self) -> None:
         self.assert_verdicts(
             [

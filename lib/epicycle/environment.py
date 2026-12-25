@@ -15,11 +15,9 @@ class Variable:
         self.default = default
         self.listed = listed
 
-    def read(self, env: dict[str, str] | None = None) -> str:
-        """The value in `env`, else in the process's environment now;
-        the default where it is unset or empty."""
-        source = os.environ if env is None else env
-        return source.get(self.name) or self.default
+    def read(self) -> str:
+        """The value in the process's environment now; the default where it is unset or empty."""
+        return os.environ.get(self.name) or self.default
 
 
 REMOTE = Variable("EPICYCLE_REMOTE", "kit git URL", "https://github.com/astralarium/epicycle.git")
@@ -73,24 +71,17 @@ INSTALLER = Variable(
     "EPICYCLE_INSTALLER",
     "set by epc to 1 in the installer's children, which hand off to no other installer",
 )
-SETUP = Variable(
-    "EPICYCLE_SETUP",
-    "set by epc to 1 in the epc and git commands `epc setup` runs; mutes the no-check warning",
-)
 CLAUDECODE = Variable(
     "CLAUDECODE",
-    "set by Claude Code in its session; read by setup's restart step and `epc agent env`",
-)
-CLAUDE_CODE_ENTRYPOINT = Variable(
-    "CLAUDE_CODE_ENTRYPOINT", "set by Claude Code in its session; read by setup's restart step"
+    "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
 )
 CODEX_SESSION_ID = Variable(
     "CODEX_SESSION_ID",
-    "set by Codex in its session; read by setup's restart step and `epc agent env`",
+    "set by Codex in its session; read by `epc setup` and `epc agent env`",
 )
 CODEX_THREAD_ID = Variable(
     "CODEX_THREAD_ID",
-    "set by Codex in its session; read by setup's restart step and `epc agent env`",
+    "set by Codex in its session; read by `epc setup` and `epc agent env`",
 )
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
@@ -119,9 +110,7 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     INSTALLER,
-    SETUP,
     CLAUDECODE,
-    CLAUDE_CODE_ENTRYPOINT,
     CODEX_SESSION_ID,
     CODEX_THREAD_ID,
     GIT_CEILING_DIRECTORIES,

@@ -65,7 +65,7 @@ def require_git() -> None:
 
 
 def project_env() -> dict[str, str]:
-    return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
+    return environment.copy(without=HOOK_GIT_VARIABLES)
 
 
 def checkout_root(cwd: str | Path | None = None) -> Path:
@@ -352,13 +352,9 @@ def lacks_check(repo: str, kind: str) -> str:
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
 
-# Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
-IN_SETUP = environment.SETUP.name
-
 
 def warn_no_check(prefix: str, repo: str, root: str | Path, managed: bool) -> None:
-    if environment.SETUP.read() != "1":
-        print(f"{prefix}: warning: {no_check(repo, root, managed)}", file=sys.stderr)
+    print(f"{prefix}: warning: {no_check(repo, root, managed)}", file=sys.stderr)
 
 
 class Config:

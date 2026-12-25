@@ -981,8 +981,7 @@ def opening(
     """Returns the tracking.Opening of the patch PR of branch that finishing task opens,
     or that its finish completes where squashed; None where no PR opens.
     Refuses a PR to open without sections, sections or epic_name where no PR opens,
-    an epic no open milestone names, a private repo's epic for a public repo's PR,
-    and unread items."""
+    an epic no open milestone names, and unread items."""
     host, own = tracking.served(ws, repo)
     given = sections is not None or epic_name is not None
     if host is None:
@@ -1046,7 +1045,6 @@ def opening(
         return tracking.Opening(None, sections)
     try:
         known = membership.key(named) in epic.milestone_epics(session, [own, named[0]])
-        lined = tracking.epic_line(session, own, named)
     except provider.HostError as error:
         raise Failure(
             f"the epics of {own} went unread: {error}; {waits}run `{rerun}` again once the host "
@@ -1057,10 +1055,6 @@ def opening(
         raise Failure(
             f"--epic {epic_name} names no epic: no open milestone of {repos} holds the line "
             f"Epic: {named[0]}#{named[1]}; pass the epic an open milestone names, or drop --epic"
-        )
-    if not lined:
-        raise Failure(
-            f"--epic {epic_name} is a private repo's epic and {own} is public; drop --epic"
         )
     return tracking.Opening(named, sections, epic_name)
 

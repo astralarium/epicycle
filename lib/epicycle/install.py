@@ -202,17 +202,14 @@ def release_pin(version: object, commit: object) -> list[str | None]:
     return [value if isinstance(value, str) and value else None for value in (version, commit)]
 
 
-def install(
-    directory: Path, version: str | None = None, update: bool = False, in_setup: bool = False
-) -> int:
-    """in_setup, a call of epc setup's, mutes the no-check warning of the checkout's install."""
+def install(directory: Path, version: str | None = None, update: bool = False) -> int:
     place = checkout_place(directory)
     requested = requested_version(version)
     if place.root is None:
         if environment.INSTALLER.read() == "1":
             return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
-    done = install_checkout(place, requested, update, in_setup)
+    done = install_checkout(place, requested, update)
     # A primary's AGENTS.md decides the harness's import of the core block.
     if done == 0 and place.kind == "primary" and environment.INSTALLER.read() != "1":
         failed = sync.write_harness(place.workspace)
@@ -221,9 +218,7 @@ def install(
     return done
 
 
-def install_checkout(
-    place: layout.Place, requested: str | None, update: bool, in_setup: bool
-) -> int:
+def install_checkout(place: layout.Place, requested: str | None, update: bool) -> int:
     root = place.root
     assert root
     text, config = checkout_config(place)
@@ -235,7 +230,7 @@ def install_checkout(
             )
         primary = launcher.kit_primary(place.workspace)
         texts = kit_check.kit_blocks(primary)
-        return lay_out(root, update, text, config, None, None, texts, in_setup)
+        return lay_out(root, update, text, config, None, None, texts)
     pinned = release_pin(config.get("version"), config.get("commit"))
     releases = Releases()
     from_pin = not requested and not update and bool(pinned[0])
@@ -294,8 +289,6 @@ def install_checkout(
             read_again()
             command = folder / INSTALLER
             env = {**environment.copy(), HANDED_OFF: "1"}
-            if in_setup:
-                env[kit_config.IN_SETUP] = "1"
             sys.stdout.flush()
             return subprocess.run(
                 [str(command), "update" if update else "install", version], cwd=root, env=env
@@ -308,7 +301,7 @@ def install_checkout(
             # Until the pin is written, another command may delete the folder: place it again.
             folder = launcher.workspace_release(place.workspace, version, commit, releases)
             texts = kit_check.kit_blocks(folder)
-            return lay_out(root, update, text, config, version, commit, texts, in_setup)
+            return lay_out(root, update, text, config, version, commit, texts)
     finally:
         if notes and pinned[0]:
             print_notes(pinned[0], notes)
@@ -368,7 +361,6 @@ def lay_out(
     version: str | None,
     commit: str | None,
     texts: dict[str, str],
-    in_setup: bool,
 ) -> int:
     """Fills the checkout's blocks from texts, pins it and writes the repo's shims;
     a version of None, the kit's working tree a workspace pinned to main runs, writes no pin."""
@@ -430,7 +422,7 @@ def lay_out(
             print(f"epc: installed {version} ({short(commit)})")
     for line in done:
         print(f"epc: {line}")
-    if config.get("check") is None and not in_setup:
+    if config.get("check") is None:
         kit_config.warn_no_check("epc", root.name, root, True)
     return 0
 
