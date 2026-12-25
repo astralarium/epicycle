@@ -91,8 +91,10 @@ In a repo listing upstream, a new branch based on origin's default branch starts
 It refuses a local branch diverged from origin's.
 With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
 the sessions of one workspace, as `<login>/<id>`.
-Add writes the line where the issue has none and refuses another orchestrator's feature;
---take rewrites it."""
+Before it adds a worktree, add writes the line where the issue has none
+and refuses another orchestrator's feature; --take rewrites the line.
+For a feature the workspace owns, add does with the branch what --take does.
+Where the line goes unread or unwritten, it refuses and names the rerun."""
 WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
 A clean merge runs no check.feature; --continue runs it.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.

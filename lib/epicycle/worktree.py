@@ -432,7 +432,8 @@ def feature_plan(
     Its config takes the base on the feature issue's Base line,
     else base where the config holds none.
     A different held base is refused.
-    take takes over a branch only origin holds: it starts at origin's branch and tracks it.
+    A branch only origin holds takes take, or an Owner line naming this workspace's orchestrator:
+    it starts at origin's branch and tracks it.
     Its config takes the base a new branch would, and the merge base with it as its start commit.
     A branch sharing no commit with that base is refused.
     A new branch starts from base, else the base on the issue's Base line,
@@ -467,7 +468,7 @@ def feature_plan(
     else:
         found = default_base(primary, repo)
     if has_ref(primary, remote):
-        if not take:
+        if not take and not (based and repo in based.mine):
             raise Failure(
                 f"{branch} exists on origin; leave the branch, or at the user's word run "
                 f"`{take_command(ws, repo, branch)}`"
@@ -693,29 +694,28 @@ def add(
     """branch may be an item, as provider.parse_name reads it:
     an open feature issue of the repo item_repo gives, its title naming the branch.
     A repo whose feature worktree is already on branch, with the base base names, takes no worktree;
-    with take it fast-forwards to origin's branch.
+    with take, or where the workspace owns the feature, it fast-forwards to origin's branch.
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
-    refuses one no chosen repo's origin holds, unless another orchestrator owns it.
-    With the agents' app,
-    the feature issue's Owner line names its orchestrator (tracking.Based.own);
+    refuses one no chosen repo's origin holds, unless an orchestrator owns it.
+    With the agents' app, the claim (tracking.Based.claim) is the last refusal:
     a plain add refuses a feature another orchestrator owns.
-    Every refusal comes before any worktree is added, but one:
-    another orchestrator's take between the read of the Owner line
-    and the write of the Base or Owner line
-    raises tracking.Owned after the worktrees;
-    each failure gathered prints first (tracking.owned_after).
+    Every refusal comes before any worktree is added.
+    A claim whose worktree then fails stays, and the same command finishes the add.
     A failing setup keeps its worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
     ws = load(cwd)
-    named = item_of(branch)
-    if named is not None:
-        repo = item_repo(ws, branch, named, list(repos), cwd)
-        branch, repos = (
-            tracking.issue_branch(ws, repo, named[2], bare=named[1] is None and not repos),
-            [repo],
+    item, typed, found = item_of(branch), branch, None
+    if item is not None:
+        chosen = [item_repo(ws, branch, item, list(repos), cwd)]
+    else:
+        chosen = chosen_repos(ws, list(repos), cwd)
+    rerun = tracking.add_command(ws, ",".join(chosen), typed, take, base, peers)
+    if item is not None:
+        session, issue, branch = tracking.feature_issue(
+            ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun
         )
-    chosen = chosen_repos(ws, list(repos), cwd)
+        found = session, issue
     check_branch(branch, layout.path(ws, chosen[0]))
     check_folder(ws, branch)
     placed = [
@@ -737,33 +737,27 @@ def add(
         for repo in placed:
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
         return 0
-    for repo in chosen if take else fresh:
+    for repo in chosen if take or agent.has_app(ws.root) else fresh:
         git("fetch", "-q", "--prune", "origin", cwd=layout.path(ws, repo))
-    based = tracking.Based(ws, chosen, branch, base, take)
+    based = tracking.Based(ws, chosen, branch, rerun, take, found)
     check_owners(ws, chosen, branch, based, take)
 
-    def write_lines() -> list[str]:
-        failed = []
+    def claim() -> None:
         for repo in chosen:
-            if (layout.path(ws, repo, branch) / ".git").exists():
-                held = branch_config(layout.path(ws, repo), branch, BASE_KEY)
-                if base is not None and held is not None:
-                    based.write(repo, held)
-                failed += based.own(repo)
-        return failed
+            held = base_of(layout.path(ws, repo), repo, base)[0] if base is not None else None
+            based.claim(repo, held)
 
-    if not take and not fresh:
+    if not take and not fresh and not based.mine:
         for repo in placed:
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-        failed = write_lines()
-        if failed:
-            raise Failure("; ".join(failed))
+        claim()
         return 0
     plans = [feature_plan(ws, repo, branch, base, based, take) for repo in fresh]
     forwards = [
         (repo, *found)
         for repo, found in (
-            (repo, forward_of(ws, repo, branch) if take else None) for repo in chosen
+            (repo, forward_of(ws, repo, branch) if take or repo in based.mine else None)
+            for repo in chosen
         )
         if found
     ]
@@ -777,17 +771,13 @@ def add(
         ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen]
     )
     check_places(ws, plans, peer_plans)
+    claim()
     for repo, held, remote in forwards:
         move_to(layout.path(ws, repo), branch, held, remote)
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
     failed = add_all(ws, plans + peer_plans)
-    try:
-        failed += write_lines()
-    except tracking.Owned:
-        tracking.owned_after(failed)
-        raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -798,7 +788,7 @@ def check_owners(
 ) -> None:
     """Refuses, without take, a feature whose issue's Owner line names another orchestrator
     (tracking.Based);
-    with take, a branch no origin of chosen holds, unless another orchestrator owns it."""
+    with take, a branch no origin of chosen holds, unless an orchestrator owns it."""
     if not take:
         if based.others:
             repo, held = next(iter(based.others.items()))
@@ -807,17 +797,10 @@ def check_owners(
     if (
         any(has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}") for repo in chosen)
         or based.others
+        or based.mine
     ):
         return
-    plain = shlex.join(
-        [
-            "epc",
-            "worktree",
-            "add",
-            branch,
-            *(["--repo", ",".join(chosen)] if len(ws.repos) > 1 else []),
-        ]
-    )
+    plain = tracking.add_command(ws, ",".join(chosen), branch)
     raise Failure(
         f"origin holds no {branch} in {', '.join(chosen)}; start it without --take: {plain}"
     )
