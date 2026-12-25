@@ -252,6 +252,34 @@ class ShimTest(unittest.TestCase):
                 f"v1.0.0 post-commit {feature}",
             ],
         )
+        self.assertEqual(self.git("status", "--porcelain", cwd=feature).stdout, "")
+
+    def test_a_commit_from_a_subfolder_runs_the_pinned_versions_pre_commit(self) -> None:
+        main = self.workspace(pin="v1.0.0") / "main" / "app"
+        self.write_shims(main)
+        (main / "docs").mkdir()
+        self.commit(main / "docs")
+        self.assertIn(f"v1.0.0 pre-commit {main}", self.logged())
+
+    def test_a_checkout_of_a_commit_from_before_the_kit_runs_no_hook_and_prints_nothing(
+        self,
+    ) -> None:
+        main = self.workspace(pin=None) / "main" / "app"
+        self.pin(main, "v1.0.0")
+        self.git("add", "-A", cwd=main)
+        self.git("commit", "-q", "-m", "chore: take the kit", cwd=main)
+        self.write_shims(main)
+        switched = self.git(
+            "-c", "advice.detachedHead=false", "switch", "-q", "--detach", "HEAD~1", cwd=main
+        )
+        committed = self.commit(main)
+        self.assertEqual(
+            [r.stdout + r.stderr for r in (switched, committed)],
+            ["", ""],
+        )
+        self.assertEqual(self.logged(), [])
+        self.git("switch", "-q", "main", cwd=main)
+        self.assertEqual(self.logged(), [f"v1.0.0 post-checkout {main}"])
 
     def test_a_shim_without_epc_on_path_refuses_naming_the_install(self) -> None:
         ws = self.workspace()
@@ -355,7 +383,7 @@ class ShimTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "bad", cwd=beside)
         self.assertEqual(self.logged(), [])
 
-    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_hook_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         project = self.dir / "project"
         self.git("init", "-q", "-b", "main", project, cwd=self.dir)
         self.pin(project, "v1.0.0")
@@ -370,7 +398,7 @@ class ShimTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc convert`\n")
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc setup`\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(

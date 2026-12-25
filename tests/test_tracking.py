@@ -3138,7 +3138,7 @@ class BodyCheckTest(HostCase):
         finish = ("task", "finish", "repo#18.1", "feat/x")
         self.assertEqual(self.epc(*finish, "-m", "feat: first", ok=False).returncode, 1)
         stderr = self.epc(*finish, ok=False).stderr
-        add, start, merge, last, _ = (
+        add, start, _, merge, last = (
             shlex.split(command.replace("<title>", "Late").replace("<k>", "2"))
             for command in re.findall("`([^`]+)`", stderr)
         )

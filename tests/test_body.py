@@ -182,14 +182,6 @@ class DecisionTest(unittest.TestCase):
             f"{DECISIONS}- Plain rule.\n- **a.** A\n",
         )
 
-    def test_topic_is_refused_where_the_decisions_hold_no_group(self) -> None:
-        for text in (f"{DECISIONS}- **a.** A", "Text."):
-            with self.subTest(text=text):
-                with self.assertRaisesRegex(
-                    ValueError, "the Decisions hold no topic group; drop --topic"
-                ):
-                    body.put_decision(text, "b", "B", "Kit")
-
     def test_unindented_text_right_after_a_decision_is_refused_naming_the_line(self) -> None:
         with self.assertRaisesRegex(
             ValueError,
@@ -211,10 +203,15 @@ class DecisionTest(unittest.TestCase):
         ):
             body.put_decision(f"{DECISIONS}1. **a.** A\n", "a", "X")
 
-    def test_a_topic_matches_its_groups_title_exactly(self) -> None:
-        text = f"{DECISIONS}<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-        with self.assertRaisesRegex(ValueError, "no topic group is named kit; the groups: Kit"):
-            body.put_decision(text, "b", "B", "kit")
+    def test_a_new_decision_goes_after_the_last_one_of_grouped_decisions_and_the_rest_stays(
+        self,
+    ) -> None:
+        kit = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n</details>\n"
+        hosting = "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n"
+        self.assertEqual(
+            body.put_decision(f"{DECISIONS}{kit}{hosting}</details>\n", "c", "C"),
+            f"{DECISIONS}{kit}{hosting}- **c.** C\n\n</details>\n",
+        )
 
     def test_a_decision_replacing_one_with_a_table_by_text_drops_the_blank_line_before_the_next_decision(
         self,
