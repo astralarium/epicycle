@@ -172,6 +172,7 @@ and the checks that finish on a ready PR, a draft PR's checks left out;
 name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
 then print `since <time>` for the next watch's --since.
+A change shows 15 seconds after its date, so one the host lists late is still reported.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.

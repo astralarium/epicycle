@@ -289,7 +289,7 @@ class ExitTest(PilotCase):
                     time.sleep(0.05)
                 self.host.now = at(0.2)
                 self.host.edit(REPO, 15, assignees=["alice"])
-                self.host.now = at(0.4)
+                self.host.now = at(0.5)
             finally:
                 release.write_text("")
 
@@ -631,6 +631,26 @@ class StateTest(PilotCase):
         run = self.pilot(own, polls=2)
         self.assertEqual((run.status, run.ran()), (None, ["epc epic refresh 33"]))
         self.assertEqual([line for line in run.lines if not line.startswith("ran `")], [])
+
+    def test_epc_autopilot_plans_once_for_a_change_in_the_poll_that_first_lists_it(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        planned, plan = [], autopilot.Autopilot.plan
+
+        def counted(pilot: autopilot.Autopilot) -> object:
+            planned.append(self.host.now)
+            return plan(pilot)
+
+        # Dated 10 seconds before the first poll, which the next poll lists again.
+        with mock.patch.object(autopilot.Autopilot, "plan", counted):
+            self.pilot(
+                lambda: self.host.edit(REPO, 13, at(50 / 60), body="- Closes #12\n\nEdited.\n")
+            )
+            self.assertEqual(planned, [T0, at(1)])
+            # With --since, the watch's first lists hold the change.
+            planned.clear()
+            self.host.edit(REPO, 13, at(-10 / 60), body="- Closes #12\n\nAgain.\n")
+            self.pilot(since=at(-30))
+        self.assertEqual(planned, [T0])
 
     def test_epc_autopilot_plans_again_once_a_branch_moved_on_origin_while_no_item_changed(
         self,

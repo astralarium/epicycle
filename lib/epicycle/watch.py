@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 # Seconds between two reads of the host.
 INTERVAL = 30
+# Seconds the window ends before the host's time:
+# the host may list a change this long after its date, and it is still reported, once.
+LOOKBACK = 15
 # An issue event -> the state change it makes.
 STATE_EVENTS = {
     "closed": "closed",
@@ -58,6 +61,12 @@ def stamp(text: str) -> str:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     return moment.astimezone(datetime.timezone.utc).strftime(provider.STAMP)
+
+
+def shifted(moment: str, seconds: int) -> str:
+    return (
+        datetime.datetime.strptime(moment, provider.STAMP) + datetime.timedelta(seconds=seconds)
+    ).strftime(provider.STAMP)
 
 
 def transition(before: str, after: str) -> str:
@@ -146,7 +155,7 @@ class Target:
     start: dict[int, provider.Details] = field(default_factory=dict)
     advanced: dict[int, str] = field(
         default_factory=dict
-    )  # number -> time of the lists its start state came from
+    )  # number -> the window's end at the lists its start state came from
     latest: dict[int, provider.Details] = field(
         default_factory=dict
     )  # number -> Details of each open PR, as last read
@@ -156,10 +165,9 @@ class Target:
     awaiting: set[int] = field(
         default_factory=set
     )  # numbers of PRs whose kept verdict the host judges anew
-    # The second after began, where the start read answered later:
-    # the first poll reads the start items' events from then on,
-    # besides comparing them with their start state.
-    late: str | None = None
+    # The host's time once the start state is read. The state holds each change up to then,
+    # so until the window passes it a start item's events are read too.
+    read: str = ""
     # With --pr and the agents' app: the numbers of the feature issues the PRs' Closes lines name,
     # read only for their Owner line.
     features: set[int] = field(default_factory=set)
@@ -175,7 +183,8 @@ class Watch:
     cwd     where commands named in lines run
     began   the host's time at its first answer
     since   given, else began: changes are dated from then on
-    window  the host's time the next lists start from: each change dated before it is examined
+    window  LOOKBACK before the host's time at the last lists, never before since:
+            each change dated before it is examined, and the next lists start from it
     """
 
     def __init__(self, session: provider.Session, given: str | None, cwd: str | Path = ".") -> None:
@@ -183,7 +192,9 @@ class Watch:
         self.began: str | None = None
         self.since: str | None = None
         self.window: str | None = None
-        self.changed = False  # whether the last poll read an item of a target the lists changed
+        # Whether the last poll read a change of a target's item that no lists held before.
+        self.changed = False
+        self.seen = set()  # (owner/repo, number, stamp) of each item the last lists held
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
         self.feature_issues = {}  # item key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # feature issue key -> its body_edits from since on; per lists
@@ -228,11 +239,21 @@ class Watch:
         if self.began is None:
             self.began = self.host_time(session.started)
             self.since = self.given or self.began
-        if self.given is None and self.host_time(session.now) > self.began:
-            target.late = (
-                datetime.datetime.strptime(self.began, provider.STAMP)
-                + datetime.timedelta(seconds=1)
-            ).strftime(provider.STAMP)
+        target.read = self.host_time(session.now)
+
+    def end(self, moments: Iterable[str]) -> str:
+        """The window's end for lists read at the host's times moments."""
+        floor = self.window or self.since
+        assert floor is not None  # set by snapshot
+        return max(floor, shifted(min(moments), -LOOKBACK))
+
+    def late(self, target: Target, number: int) -> str | None:
+        """The time a start item's events are read from, None once the window passed its read.
+        Without --since a change in the second of the first answer counts as made before."""
+        assert self.began is not None and self.window is not None  # set by begin
+        if number not in target.start or self.window >= target.read:
+            return None
+        return self.window if self.given else max(self.window, shifted(self.began, 1))
 
     def note_features(self) -> None:
         if self.bot is None:
@@ -270,8 +291,14 @@ class Watch:
             if self.given
             else []
         )
-        upper = min(self.host_time(at) for _, _, at in listed) if listed else self.began
+        upper = self.end([self.host_time(at) for _, _, at in listed] or [self.began])
+        self.seen = {
+            (target.repo, details.number, stamp)
+            for target, stamped, _ in listed
+            for details, stamp in stamped
+        }
         for target in self.targets:
+            target.advanced = dict.fromkeys(target.start, upper)
             for details in target.start.values():
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     target.latest[details.number] = details
@@ -283,7 +310,7 @@ class Watch:
                         upper,
                         lines,
                         self.given,
-                        readied=self.readied(details, found),
+                        ready=self.readied(details, found, self.given or upper),
                     )
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
@@ -294,13 +321,18 @@ class Watch:
         self.window = upper
         return lines
 
-    def readied(self, details: provider.Details, checks: provider.Checks) -> bool:
-        """Whether a ready PR holding failed checks turned ready from --since on."""
-        if not self.given or details.state != "open" or checks.verdict != "failed":
-            return False
-        return any(
-            event.kind == "ready_for_review" and self.given <= event.time
-            for event in self.session.events(details.repo, details.number)
+    def readied(self, details: provider.Details, checks: provider.Checks, lower: str) -> str:
+        """The time, from lower on, a ready PR holding failed checks last turned ready;
+        "" without one."""
+        if details.state != "open" or checks.verdict != "failed":
+            return ""
+        return max(
+            (
+                event.time
+                for event in self.session.events(details.repo, details.number)
+                if lower <= event.time and event_change(event, "") == "ready"
+            ),
+            default="",
         )
 
     def completed(self, details: provider.Details) -> provider.Details:
@@ -327,15 +359,13 @@ class Watch:
         changes = (
             []
             if before is None
-            else self.compared(
-                details, before, target.advanced.get(details.number, self.began), upper
-            )
+            else self.compared(details, before, target.advanced[details.number], upper)
         )
         if before is None or history:
             changes += self.read_through(details, lower or self.since, upper, history)
         handed = (
             self.handed(details, before.body, self.began, upper)
-            if before is not None
+            if before is not None and lower is None
             else self.handed(details, None, lower or self.since, upper)
         )
         parts = [
@@ -547,13 +577,12 @@ class Watch:
         upper: str,
         lines: list[str],
         lower: str | None = None,
-        was: provider.Details | None = None,
-        readied: bool = False,
+        ready: str = "",
     ) -> provider.Checks:
-        """checks as kept: a finish dated at or after upper stays pending, for the next lists.
+        """checks as kept: a finish, or a turn to ready, dated at or after upper stays pending,
+        for the next lists.
         Appends the line of a ready PR's checks that finished since before, or at or after lower,
-        or that failed before a draft PR (was) turned ready, or whose PR turned ready since lower
-        (readied).
+        or whose PR holding them failed turned ready (at ready).
         A head without runs that the host judged keeps its verdict while the host judges it anew,
         and prints a line where a later judgement differs from it,
         none where its date precedes the --since given."""
@@ -565,7 +594,7 @@ class Watch:
         )
         if checks.verdict == "pending" and judged and before.verdict in ("conflicting", "passed"):
             return before
-        if checks.verdict == "pending" or checks.finished >= upper:
+        if checks.verdict == "pending" or max(checks.finished, ready) >= upper:
             return replace(checks, verdict="pending")
         finished = before is not None and (
             before.verdict == "pending" or before.head != checks.head
@@ -574,15 +603,9 @@ class Watch:
             finished = checks.verdict != before.verdict
         if judged and self.given and checks.finished < self.given:
             finished = False
-        turned = readied or (
-            before is not None
-            and was is not None
-            and was.state == "draft"
-            and checks.verdict == "failed"
-        )
         since = lower is not None and checks.finished >= lower
         shown = details.state == "open" or checks.verdict == "conflicting"
-        if shown and (finished or turned or since) and self.counted(details, checks):
+        if shown and (finished or ready or since) and self.counted(details, checks):
             lines.append(self.checks_line(details, checks))
         return checks
 
@@ -633,43 +656,48 @@ class Watch:
         assert self.window is not None  # set by begin
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
-        upper = min(self.host_time(at) for _, _, at in listed)
-        lines, kept, changed = [], [], False
+        upper = self.end([self.host_time(at) for _, _, at in listed])
+        lines, kept, seen = [], [], set()
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
             awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
+                if not target.scoped(details) and details.number not in target.features:
+                    continue
+                seen.add((target.repo, details.number, stamp))
                 if not target.scoped(details):
-                    if details.number in target.features:
-                        changed = True
-                        lines += self.handoff(details, upper)
+                    lines += self.handoff(details, upper)
                     continue
-                changed = True
                 details = self.completed(details)
-                late = target.late if details.number in target.start else None
-                if stamp >= upper:
-                    # The list may hold a change dated after upper; the next lists hold the item.
-                    lines += self.examine(target, details, upper, events=True, lower=late)
-                    continue
-                lines += self.examine(target, details, upper, lower=late)
-                if details.number in start:
+                late = self.late(target, details.number)
+                # The list may hold a change dated from upper on; the next lists hold the item.
+                ahead = stamp >= upper
+                lines += self.examine(target, details, upper, events=ahead, lower=late)
+                if not ahead and details.number in start:
                     start[details.number] = replace(
                         start[details.number], state=details.state, assignees=details.assignees
                     )
                     advanced[details.number] = upper
-                was = latest.pop(details.number, None)
-                before = checks.pop(details.number, None)
-                awaiting.discard(details.number)
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     latest[details.number] = details
                     found = session.checks(target.repo, details)
                     checks[details.number] = self.settle(
-                        details, found, before, upper, lines, was=was
+                        details,
+                        found,
+                        checks.get(details.number),
+                        upper,
+                        lines,
+                        ready=self.readied(details, found, self.window),
                     )
+                    awaiting.discard(details.number)
                     if found.verdict == "pending" and checks[details.number].verdict != "pending":
                         awaiting.add(details.number)
+                elif not ahead:
+                    latest.pop(details.number, None)
+                    checks.pop(details.number, None)
+                    awaiting.discard(details.number)
             for number, details in latest.items():
                 if number not in numbers and (
                     checks[number].verdict == "pending" or number in awaiting
@@ -693,8 +721,7 @@ class Watch:
                 checks,
             )
             target.awaiting = awaiting
-            target.late = None
-        self.window, self.changed = upper, changed
+        self.window, self.changed, self.seen = upper, bool(seen - self.seen), seen
         heads = {found.head for target in self.targets for found in target.checks.values()}
         self.pushers = {key: login for key, login in self.pushers.items() if key[1] in heads}
         return lines
