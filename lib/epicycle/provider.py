@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import functools
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -16,11 +18,13 @@ from dataclasses import replace
 from functools import partial
 
 from epicycle import environment
+from epicycle import lock
 from epicycle.body import normalised
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Generator
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
@@ -31,6 +35,8 @@ if TYPE_CHECKING:
     from epicycle import agent
 
 WRITES = 3
+# The references of the edits that overwrote reports; bin/epc's exit status reads it.
+OVERWRITTEN: list[str] = []
 TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
@@ -285,6 +291,29 @@ class HostError(Exception):
     def __str__(self) -> str:
         message = super().__str__()
         return message if self.note in message else f"{message}: {self.note}"
+
+
+@contextlib.contextmanager
+def item_lock(reference: str) -> Generator[None]:
+    """lock.alone of the item; its lock.Refusal is a HostError,
+    so a command past its first write warns and names its rerun."""
+    try:
+        with lock.alone("item", reference):
+            yield
+    except lock.Refusal as error:
+        raise HostError(str(error)) from None
+
+
+def overwrote(reference: str) -> None:
+    """Prints that the edit of reference stands over another writer's change, and marks the run.
+    No error: the command's later steps still run, and a rerun could make the edit twice."""
+    print(
+        f"epc: {reference}: this command's edit stands, and overwrote another writer's; "
+        f"put that one back by hand from the edit history of {reference}",
+        file=sys.stderr,
+        flush=True,
+    )
+    OVERWRITTEN.append(reference)
 
 
 class GitHub:
@@ -2784,12 +2813,18 @@ class Session:
     ) -> bool:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
-        another writer's body written in between takes edit and is written again,
-        at most WRITES writes in all, past which a warning names the item.
+        another writer's body written in between takes edit and is written again.
+        Where a newer edit follows, or WRITES writes left another's change out,
+        the write stands and overwrote reports it.
+        This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
+        with item_lock(f"{repo}#{number}"):
+            return self.edit_held(repo, number, edit, claim)
+
+    def edit_held(self, repo: str, number: int, edit: Callable[[str], str], claim: bool) -> bool:
         from epicycle import tracking
 
         url = self.host.item_url(repo, number)
@@ -2807,11 +2842,7 @@ class Session:
             if other is None:
                 break
             if count == WRITES:
-                print(
-                    f"epc: {item.reference}: another writer's last change stands overwritten after {WRITES} writes; "
-                    f"check {item.reference}",
-                    flush=True,
-                )
+                overwrote(item.reference)
                 break
             try:
                 refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
@@ -2838,7 +2869,8 @@ class Session:
 
     def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
-        None where the edit history holds none, or goes unread."""
+        None where the edit history holds none, goes unread, or holds a newer edit,
+        which overwrote reports."""
         reference = f"{repo}#{number}"
         try:
             edits = self.host.history_page(
@@ -2859,11 +2891,7 @@ class Session:
         if below == len(edits) or normalised(edits[below].body) == normalised(before):
             return None
         if newest > 0:
-            print(
-                f"epc: {reference}: another writer's change may be lost: it fell between this edit's read and its "
-                f"write, and a newer edit follows; check {reference}",
-                flush=True,
-            )
+            overwrote(reference)
             return None
         return edits[below].body
 

@@ -19,6 +19,7 @@ from epicycle import epic
 from epicycle import fields
 from epicycle import items
 from epicycle import layout
+from epicycle import lock
 from epicycle import membership
 from epicycle import provider
 from epicycle import tasks
@@ -589,6 +590,7 @@ def post(
     Each issue's body is issue_text's; the issue number fills its task ids.
     A rerun completes a failed post; a failure names each step left and the rerun.
     tracking.Owned stops the post with its own message.
+    The caller holds the plans' repos, so a second post finds this one's issues.
     Returns the issues posted."""
     found = checked(session, place, plans, before, made)
     epic_name = place and named(place)
@@ -1045,7 +1047,8 @@ def main(
             session = provider.session_of(host)
             if root is not None:
                 check_patches(session, config.load_workspace(root), names, plans, head)
-            post(session, place, plans, ahead, epic.served_repos(names), [*head, *files], out)
+            with lock.alone("repo", *(plan.repo for plan in plans)):
+                post(session, place, plans, ahead, epic.served_repos(names), [*head, *files], out)
             return 0
         _, pull_repo, pull_number = items.resolve(pull, None, cwd)
         if root is None:
@@ -1062,16 +1065,18 @@ def main(
             made_place(session, patch, place, names, pull_fix, rerun)
         else:
             patch.owner = patch_owner(session, ws, patch, out)
-        issue = post(
-            session,
-            place,
-            [patch_plan(patch)],
-            ahead,
-            epic.served_repos(names),
-            rerun,
-            out,
-            patch.made,
-        )[0]
+        planned = patch_plan(patch)
+        with lock.alone("repo", planned.repo):
+            issue = post(
+                session,
+                place,
+                [planned],
+                ahead,
+                epic.served_repos(names),
+                rerun,
+                out,
+                patch.made,
+            )[0]
         moved(session, patch, issue, place, rerun, fix_ref(names, (issue.repo, issue.number)), out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None

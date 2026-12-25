@@ -1249,8 +1249,8 @@ def feature_view(
     ]
     waits = waits_line(ws, task, (session, issue, titled))
     out += [waits] if waits else []
-    _, data, text = review.held_record(review.Review(session, issue, task.name, task, task=task))
-    rounds = data["rounds"] if data else []
+    reviewed = review.Review(session, issue, task.name, task, task=task)
+    records = review.held_records(reviewed)
     if line.rank == fields.DONE:
         out.append(f"commit: {line.status}")
     elif line.rank != fields.CANCELLED:
@@ -1264,7 +1264,9 @@ def feature_view(
             repo,
             titled,
             task,
-            review.last_heads(rounds).get(issue.repo.lower()),
+            review.last_heads([held for record in records for held in record.rounds]).get(
+                issue.repo.lower()
+            ),
             lambda: missing,
         )
     held = task_sections(lines).get(task.name)
@@ -1272,11 +1274,9 @@ def feature_view(
         out += ["", *body.blocks([f"## {body.title(lines[held[0]])}"], body.content(lines, held))]
     else:
         out += ["", "section: none"]
-    out += [
-        "",
-        f"task review: {items.plural(len(rounds), 'round')} recorded",
-        *review.round_lines(rounds, text),
-    ]
+    out.append("")
+    for held in review.record_lines("task review", records):
+        out += held
     return out + review.decisions(session, issue) + review.epic_decisions(session, issue)
 
 

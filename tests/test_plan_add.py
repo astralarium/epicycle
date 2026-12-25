@@ -18,9 +18,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epic import in_process  # noqa: E402
+from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+from test_tracking import overtaken  # noqa: E402
+from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import fields  # noqa: E402
@@ -136,6 +139,42 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.entry(35)["title"], "`feat/a`: the first")
         self.assertEqual(self.entry(34)["body"], one_task())
         self.assertIn(f"{REPO}#34 posted: `feat/b`: the second", out)
+
+    def test_a_second_epc_plan_add_of_one_file_waits_finds_the_first_ones_issue_and_opens_none(
+        self,
+    ) -> None:
+        def first() -> None:
+            self.host.issue(
+                REPO, 34, "alice", title="`feat/a`: one", body=one_task(), milestone="01 Kit"
+            )
+            self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), (REPO, 34))
+
+        run = overtaken(
+            ("plan", "add", EPIC, self.file("a.md", "`feat/a`: one")),
+            {**ENV, **self.host.env()},
+            self.scratch,
+            "repo",
+            REPO,
+            first,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(f"{REPO}#34", run.stdout)
+        self.assertEqual(self.issue_posts(), [])
+        self.assertEqual(self.subs(), [12, 13, 34])
+
+    def test_epc_plan_add_whose_first_issues_edit_overwrote_a_change_posts_and_places_each_file_and_fails(
+        self,
+    ) -> None:
+        self.spawned = True
+        overwritten(self.host, REPO, 34)
+        files = self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two")
+        run = self.post(*files, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"{REPO}#34", run.stderr)
+        self.assertEqual(self.subs(), [12, 13, 34, 35])
+        epic = self.entry(33)["body"]
+        self.assertIn("#34", epic)
+        self.assertIn("#35", epic)
 
     def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(
         self,

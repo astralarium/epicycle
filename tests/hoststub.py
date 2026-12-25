@@ -1459,11 +1459,13 @@ sys.exit(answer["status"])
 
     def review_record(self, repo: str, number: int, sha: str) -> None:
         """The feature review record of PR number that lets the review gates of epc pr ready
-        pass on sha."""
+        pass on sha, in place of an earlier one."""
         data = {
             "review": "feature",
             "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
         }
+        listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
+        listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
         self.comment(
             repo,
             number,

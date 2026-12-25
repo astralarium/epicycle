@@ -19,6 +19,7 @@ from test_tracking import REPO
 from test_tracking import ROOT
 from test_tracking import HostCase
 from test_tracking import git
+from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body  # noqa: E402
@@ -113,6 +114,24 @@ class TaskAddTest(TaskCase):
             added.replace(f"{COMMIT}\n", f"{COMMIT}\n- [ ] `#12.4` Fix y: Planned\n").replace(
                 "The first.\n", "The first.\n\n" + block("`#12.4` Fix y", "Fix the y.")
             ),
+        )
+
+    def test_epc_task_add_waits_for_the_issues_writer_and_numbers_its_task_from_the_body_left(
+        self,
+    ) -> None:
+        self.feature()
+        theirs = LINES + "\n- [ ] `#12.3` Theirs: Planned"
+        run = overtaken(
+            ("task", "add", "12", "--title", "Ours"),
+            {**ENV, **self.host.env()},
+            self.ws,
+            "item",
+            f"{REPO}#12",
+            lambda: self.host.edit(REPO, 12, body=BODY.replace(LINES, theirs)),
+        )
+        self.assertEqual(run.stdout, "repo#12.4\n", run.stderr)
+        self.assertEqual(
+            self.body(ISSUE), BODY.replace(LINES, theirs + "\n- [ ] `#12.4` Ours: Planned")
         )
 
     def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self) -> None:

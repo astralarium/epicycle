@@ -30,6 +30,7 @@ from test_review import ReviewCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
+from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import commit_message  # noqa: E402
@@ -1268,7 +1269,7 @@ class BodyCheckTest(WriteCase):
         self.assertEqual(len(self.patches()), 1)
         self.assertNotIn("unchecked", run.stdout)
 
-    def test_a_body_edit_warns_that_another_writers_change_may_be_lost_where_a_newer_edit_follows_its_own_over_another_writers_write(
+    def test_a_body_edit_fails_naming_the_item_and_no_rerun_where_a_newer_edit_follows_its_own_over_another_writers_write(
         self,
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -1280,16 +1281,14 @@ class BodyCheckTest(WriteCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = followed
-        run = self.ask()
+        run = self.ask(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertEqual(
             self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name\n\nPeer two."
         )
         self.assertEqual(len(self.patches()), 1)
-        self.assertIn(
-            f"epc: {REPO}#7: another writer's change may be lost: it fell between this edit's read and its write, "
-            f"and a newer edit follows; check {REPO}#7\n",
-            run.stdout,
-        )
+        self.assertIn(f"{REPO}#7", run.stderr)
+        self.assertNotIn("run `", run.stderr)
 
     def test_a_body_edit_repairs_another_writers_write_below_a_second_writers_write_of_its_own_body_keeping_both_changes(
         self,
@@ -2600,6 +2599,17 @@ class DraftTest(WriteCase):
         self.assertEqual(self.assignees(), [])
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertIn("owner/repo#8 returned to draft", run.stdout)
+
+    def test_epc_pr_draft_whose_body_edit_overwrote_a_change_returns_the_pr_and_fails_naming_it(
+        self,
+    ) -> None:
+        self.ready_pull()
+        overwritten(self.host, REPO, 8)
+        run = self.draft_run(ok=False)
+        self.assertIn(f"{REPO}#8", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
 
     def test_epc_pr_draft_puts_needs_attention_back_under_the_closes_and_epic_lines(self) -> None:
         head, rest = "- Closes #18\n- Epic: #33", "## Delivers\n\nX\n"

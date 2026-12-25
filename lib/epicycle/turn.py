@@ -249,7 +249,9 @@ def run_passing(
     a waiting request leaves the queue, a holding one passes the signal to its command.
     Once the process exits, epc exits 128 + the signal's number.
     Returns (exit status, the last line of stderr, whether that line showed).
-    Refuses, with turn, where PATH holds no epc."""
+    Refuses, with turn, where PATH holds no epc.
+    An AssertionError refuses a process holding a lock of lock.alone, which argv could wait for."""
+    assert not lock.holds_any(), f"{argv} would run under the locks {lock.HELD}"
     load_kit()
     if turn:
         epc = shutil.which("epc", path=env.get("PATH", os.defpath))
