@@ -103,6 +103,7 @@ class Milestone:
     number: int
     title: str
     description: str
+    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -828,10 +829,9 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        return (
-            f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
-            "&sort=updated&direction=desc&per_page=100"
-        )
+        """The closed PRs into branch, or into any branch where it is empty."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -1643,12 +1643,12 @@ class GitHub:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
     def milestone(self, data: dict[str, Any]) -> Milestone:
-        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
-
-    def public(self, data: dict[str, Any]) -> bool:
-        return (
-            data.get("visibility") or ("private" if data.get("private") else "public")
-        ) == "public"
+        return Milestone(
+            data["number"],
+            data.get("title") or "",
+            data.get("description") or "",
+            data.get("state") == "closed",
+        )
 
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
@@ -3177,14 +3177,16 @@ class Session:
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
+        updated at since or later (MERGED).
+        An empty branch takes those into any branch; an empty tip reads the host anew."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            MERGED[first, tip] = entries, url
+            if tip:
+                MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
@@ -3197,9 +3199,6 @@ class Session:
 
     def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
-
-    def public(self, repo: str) -> bool:
-        return self.host.public(self.repo(repo))
 
     def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))
