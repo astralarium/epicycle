@@ -1,4 +1,4 @@
-"""Refreshes an epic issue's Open PRs, Features and Open items lists."""
+"""Refreshes an epic issue's Open PRs, Needs attention and Open items lists."""
 
 from __future__ import annotations
 
@@ -20,27 +20,21 @@ from epicycle.membership import key
 from epicycle.membership import reference
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Sequence
 
 MARKER = "<!-- epc-lists -->"
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
-ENTRY = re.compile(r"[0-9]+\.\s+(.*)")
-NESTED = re.compile(r"(\s+)-\s+(.*)")
-HEAD_ITEM = re.compile(
-    r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
-    r"(?![\w#/])(.*)"
-)
-STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
 # Host statuses of a missing item.
 GONE = (404, 410)
-# A Features entry: (in the finished block, issue or PR, head, nested lines, PRs to nest).
-Entry = tuple[bool, "tuple[str, int] | None", str, list[str], "Sequence[tuple[str, int]]"]
 STARTED = ("In progress", "In review", "Done")
 OPEN = ("open", "draft")
 EMPTY_PULLS = "None open."
 ENDED = ("Done", "Not planned", "Duplicate")
+# A list line a refresh writes under Needs attention.
+LISTED = re.compile(r"- (?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+\s*")
 
 
 def epics_named(description: str) -> list[tuple[str, int]]:
@@ -86,6 +80,13 @@ def names_epic(session: provider.Session, pull: provider.Details, epic: provider
     return epic.key in map(key, pull_lines(session, pull))
 
 
+def refused(epic: provider.Details, verb: str, error: provider.HostError) -> items.Failure:
+    return items.Failure(
+        f"{epic.reference}: the host refused to {verb} it: {error}; "
+        f"run `epc epic refresh {epic.reference}` again"
+    )
+
+
 def start(
     session: provider.Session,
     epic: provider.Details,
@@ -93,12 +94,12 @@ def start(
     out: TextIO = sys.stdout,
 ) -> None:
     """Prints a reopen.
-    A refused reopen retries at the next refresh."""
+    Raises items.Failure for a refused reopen."""
     if epic.status == "Done":
         try:
             started = session.reopen(epic, "In progress")
-        except provider.HostError:
-            return
+        except provider.HostError as error:
+            raise refused(epic, "reopen", error) from None
         if epic.state == "closed":
             print(f"{epic.reference} reopened: a feature of it is open", file=out)
     else:
@@ -109,29 +110,61 @@ def start(
                 session.advance(sub, "Todo")
 
 
+def ended(subs: list[provider.Details], patches: Sequence[object]) -> bool:
+    """Whether the features are over: each sub-issue ended, one merged and no patch is open."""
+    return (
+        bool(subs)
+        and not patches
+        and all(sub.status in ENDED for sub in subs)
+        and any(sub.status == "Done" for sub in subs)
+    )
+
+
+def keeps_open(epic: provider.Details, others: Sequence[provider.Details]) -> bool:
+    """Whether an epic whose features are over stays open. others: as for advance."""
+    return bool(others) or bool(body.pending(epic.body))
+
+
+def state_due(
+    epic: provider.Details,
+    subs: list[provider.Details],
+    patches: Sequence[object],
+    others: Sequence[provider.Details],
+) -> bool:
+    """Whether advance closes or reopens the epic. others: as for advance."""
+    if not epic.status:
+        return False
+    if ended(subs, patches):
+        return epic.state == "open" and not keeps_open(epic, others)
+    started = bool(patches) or any(sub.status in STARTED for sub in subs)
+    return started and epic.status == "Done" and epic.state == "closed"
+
+
 def advance(
     session: provider.Session,
     epic: provider.Details,
     subs: list[provider.Details],
-    patches: Sequence[tuple[str, int]],
+    patches: Sequence[object],
+    others: Sequence[provider.Details],
     out: TextIO = sys.stdout,
 ) -> None:
-    """Closes an epic once each sub-issue ended, one merged and no patch is open; else starts it.
-    A refused close retries at the next refresh."""
+    """Closes an epic once its features are over, others,
+    the open issues of its milestones beside them, is empty
+    and the epic holds no unchecked item; else starts it.
+    Raises items.Failure for a refused close or reopen."""
     if not epic.status:
         return
-    if (
-        subs
-        and not patches
-        and all(sub.status in ENDED for sub in subs)
-        and any(sub.status == "Done" for sub in subs)
-    ):
-        if epic.state == "open":
-            try:
-                session.close_issue(epic.repo, epic.number)
-            except provider.HostError:
-                return
-            print(f"{epic.reference} closed: its features merged", file=out)
+    if ended(subs, patches):
+        if epic.state != "open":
+            return
+        if keeps_open(epic, others):
+            start(session, epic, subs, out)
+            return
+        try:
+            session.close_issue(epic.repo, epic.number)
+        except provider.HostError as error:
+            raise refused(epic, "close", error) from None
+        print(f"{epic.reference} closed: its features merged", file=out)
     elif patches or any(sub.status in STARTED for sub in subs):
         start(session, epic, subs, out)
 
@@ -184,21 +217,8 @@ def patches_of(
     ]
 
 
-def listable(session: provider.Session, repo: str, other: str) -> bool:
-    """Whether a list of repo's epic names an item of other:
-    a public epic lists no item of a private repo."""
-    return not session.public(repo) or session.public(other)
-
-
 def item_name(item: provider.Details, repo: str) -> str:
     return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
-
-
-def open_pr_lines(
-    session: provider.Session, epic: provider.Details, pulls: Iterable[provider.Details]
-) -> list[str]:
-    """The Open PRs list of the epic's open PRs in merge order."""
-    return [item_name(pull, epic.repo) for pull in pulls if listable(session, epic.repo, pull.repo)]
 
 
 def gather(
@@ -250,252 +270,124 @@ def ordered(
     return [pull for part in parts for pull in part]
 
 
+def own_needs(text: str) -> list[str]:
+    """The lines of the Needs attention section of text that a refresh keeps:
+    all but the listed lines and the line of an empty section."""
+    lines = body.lines_of(text)[0]
+    span = body.section(lines, body.NEEDS_ATTENTION)
+    if span is None:
+        return []
+    free = set(body.unfenced(lines))
+    out, dropped = [], False
+    for index in range(span[0] + 1, span[1]):
+        line = lines[index]
+        if index in free and (LISTED.fullmatch(line) or body.EMPTY.fullmatch(line.rstrip())):
+            dropped = True
+            continue
+        # The blank lines around a dropped line join.
+        if dropped and not line.strip() and out and not out[-1].strip():
+            continue
+        dropped = dropped and not line.strip()
+        out.append(line)
+    return body.trimmed(out)
+
+
+def other_issues(
+    epic: provider.Details,
+    subs: list[provider.Details],
+    repos: Iterable[str],
+    milestones: Callable[[str], list[provider.Milestone]],
+    issues: Callable[[str, provider.Milestone], Iterable[provider.Details]],
+) -> list[provider.Details]:
+    """The open issues of the epic's milestones beside the epic and its sub-issues,
+    repo by repo and milestone by milestone, by number.
+    milestones: those of a repo, the closed ones included; issues: the open issues of one."""
+    listed = {epic.key, *(sub.key for sub in subs)}
+    out = []
+    for repo in repos:
+        for milestone in milestones(repo):
+            if epic.key not in map(key, epics_named(milestone.description)):
+                continue
+            for issue in sorted(issues(repo, milestone), key=lambda item: item.number):
+                if issue.key not in listed:
+                    listed.add(issue.key)
+                    out.append(issue)
+    return out
+
+
 class Refresh:
-    """The epic's Open PRs, Features and Open items lists.
+    """The epic's Open PRs, Needs attention and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
-    belonging to no sub-issue.
-    A public epic lists no item of a private repo."""
+    belonging to no sub-issue. others: as other_issues gives them.
+    Needs attention: the epic's own lines, then each open sub-issue, other issue
+    and draft PR that holds an unchecked item."""
 
-    def __init__(self, session: provider.Session, epic: provider.Details, repos: list[str]) -> None:
-        self.session, self.epic, self.notes = session, epic, []
-        self.public = session.public(epic.repo)
-        self.known = {}
-        subs, found, patches = gather(session, epic, repos)
-        self.subs, self.sub_items = [sub.key for sub in subs], subs
-        self.pulls = {sub.key: [pull.key for pull in found[sub.key]] for sub in subs}
-        for pulls in found.values():
-            self.remember(pulls)
-        self.remember(subs)
-        listed = {epic.key, *self.subs}
-        self.claimed = {pull for pulls in self.pulls.values() for pull in pulls}
-        self.patches = [pull.key for pull in patches]
-        self.remember(patches)
-        self.open_prs = [pull.key for pull in ordered(session, found, subs, patches)]
-        self.open_items = []
-        for repo in repos:
-            for milestone in session.milestones(repo):
-                if epic.key not in map(key, epics_named(milestone.description)):
-                    continue
-                for issue in sorted(
-                    session.milestone_issues(repo, milestone.number), key=lambda item: item.number
-                ):
-                    if issue.key not in listed:
-                        listed.add(issue.key)
-                        self.open_items.append(issue.key)
-                        self.remember([issue])
-
-    def remember(self, found: Iterable[provider.Details]) -> None:
-        for item in found:
-            self.known[item.key] = item
-
-    def item(self, ref: tuple[str, int]) -> provider.Details | None:
-        """None where the host lacks the item."""
-        if key(ref) not in self.known:
-            try:
-                self.known[key(ref)] = self.session.details(*ref)
-            except provider.HostError as error:
-                if error.status not in GONE:
-                    raise
-                self.known[key(ref)] = None
-        return self.known[key(ref)]
-
-    def held_item(self, ref: tuple[str, int]) -> provider.Details:
-        """item for a ref the host is known to hold."""
-        found = self.item(ref)
-        assert found is not None
-        return found
-
-    def note(self, ref: tuple[str, int], why: str) -> None:
-        name = self.known[key(ref)].reference if self.known.get(key(ref)) else f"{ref[0]}#{ref[1]}"
-        note = f"{name} left out of {self.epic.reference}: {why}"
-        if note not in self.notes:
-            self.notes.append(note)
-
-    def shown(self, ref: tuple[str, int]) -> bool:
-        """Notes each item left out."""
-        if listable(self.session, self.epic.repo, ref[0]):
-            return True
-        self.note(ref, "an issue or PR of a private repo in a public issue")
-        return False
-
-    def line(self, ref: tuple[str, int], rest: str = "") -> str:
-        item = self.held_item(ref)
-        return item_name(item, self.epic.repo) + rest
-
-    def nested(
-        self, lines: Iterable[str], width: int, added: Iterable[tuple[str, int]] = ()
-    ) -> list[str]:
-        out, held = [], set()
-        for line in lines:
-            match = NESTED.fullmatch(line)
-            named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
-            ref = (
-                named
-                and (not named.group(2) or STATUS.fullmatch(named.group(2)))
-                and reference(named.group(1), self.epic.repo)
+    def __init__(
+        self,
+        session: provider.Session,
+        epic: provider.Details,
+        subs: list[provider.Details],
+        found: dict[tuple[str, int], list[provider.Details]],
+        patches: list[provider.Details],
+        others: list[provider.Details],
+    ) -> None:
+        self.epic = epic
+        self.sub_items, self.patches, self.others = subs, patches, others
+        self.open_prs = ordered(session, found, subs, patches)
+        self.waiting = [
+            item
+            for item in (
+                *(sub for sub in subs if sub.state == "open"),
+                *others,
+                *(pull for pull in self.open_prs if pull.state == "draft"),
             )
-            if not ref or self.item(ref) is None:
-                out.append(line)
-            elif key(ref) not in held:
-                held.add(key(ref))
-                if self.shown(ref):
-                    out.append(" " * width + "- " + self.line(ref))
-        for ref in added:
-            if key(ref) not in held and self.shown(ref):
-                held.add(key(ref))
-                out.append(" " * width + "- " + self.line(ref))
-        return out
-
-    def nested_pull(self, lines: Iterable[str]) -> tuple[str, int] | None:
-        """Returns the first PR a nested line names, else None."""
-        for line in lines:
-            match = NESTED.fullmatch(line)
-            named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
-            ref = (
-                named
-                and (not named.group(2) or STATUS.fullmatch(named.group(2)))
-                and reference(named.group(1), self.epic.repo)
-            )
-            found = ref and self.item(ref)
-            if found and found.kind == "pr":
-                return ref
-        return None
-
-    def dropped(self, ref: tuple[str, int]) -> bool:
-        """Notes why a listed PR leaves the list; False where it stays as a patch."""
-        found = self.item(ref)
-        if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):
-            return False
-        if found is not None and found.kind == "pr" and found.fork:
-            self.note(ref, "a fork's PR")
-        elif (
-            found is not None
-            and found.kind == "pr"
-            and not self.session.trusted(found.repo, found.author)
-        ):
-            self.note(ref, "a PR by an author outside the core trust level")
-        elif found is not None and found.kind == "pr":
-            self.note(ref, "a PR with no Epic line naming the epic")
-        else:
-            self.note(ref, "no longer a sub-issue")
-        return True
-
-    def features(self, text: str) -> list[str]:
-        """The open entries, then the finished ones in a collapsed block.
-        An entry is finished once its feature issue closed or its patch's PR closed or merged.
-        A listed patch keeps its place among the open entries; a new one goes after them.
-        The finished block keeps its order; a newly finished entry goes last.
-        A patch reads as its branch with its PR nested.
-        An entry naming a branch, not an issue, keeps its lines.
-        An entry with no item the host answers for stays in its part."""
-        held: list[Entry] = []
-        listed = set()
-        for filed, head, lines in entries(text):
-            match = HEAD_ITEM.match(head)
-            ref = match and reference(match.group(1), self.epic.repo)
-            if not ref:
-                pull = self.nested_pull(lines)
-                if pull is not None:
-                    listed.add(key(pull))
-                    if key(pull) in self.claimed:
-                        self.note(pull, "listed under its feature issue")
-                        continue
-                    if not self.shown(pull):
-                        continue
-                held.append((filed, pull, head, lines, ()))
-            elif key(ref) not in listed:
-                listed.add(key(ref))
-                rest = match.group(2).rstrip()
-                if key(ref) in self.claimed:
-                    self.note(ref, "listed under its feature issue")
-                if key(ref) in self.subs:
-                    if self.shown(ref):
-                        pulls = self.pulls[key(ref)]
-                        held.append((filed, key(ref), self.line(ref, rest), lines, pulls))
-                elif key(ref) not in self.claimed and not self.dropped(ref) and self.shown(ref):
-                    found = self.held_item(ref)
-                    if (not rest or STATUS.fullmatch(rest)) and found.head:
-                        head, lines = f"`{found.head}`", [f"   - {self.line(ref)}", *lines]
-                    held.append((filed, ref, head, lines, ()))
-        for ref in self.subs:
-            if ref not in listed and self.shown(ref):
-                held.append((False, ref, self.line(ref), [], self.pulls[ref]))
-        opened, finished = [], []
-        for entry in held:
-            done = self.held_item(entry[1]).state not in OPEN if entry[1] else entry[0]
-            (finished if done else opened).append(entry)
-        placed = sorted(
-            (entry for entry in opened if entry[1] in self.subs),
-            key=lambda entry: self.subs.index(entry[1]),
-        )
-        for place, entry in enumerate(opened):
-            if entry[1] not in self.subs:
-                placed.insert(place, entry)
-        for ref in self.patches:
-            if ref not in listed and self.shown(ref):
-                placed.append((False, ref, f"`{self.held_item(ref).head}`", [], [ref]))
-        finished.sort(key=lambda entry: not entry[0])
-        out = self.numbered(placed)
-        if not finished:
-            return out or [body.EMPTY_LIST]
-        return [
-            *(out or [body.EMPTY_AGAIN]),
-            "",
-            f"<details><summary>Finished: {len(finished)}</summary>",
-            "",
-            *self.numbered(finished),
-            "",
-            "</details>",
+            if body.pending(item.body)
         ]
 
-    def numbered(self, held: Iterable[Entry]) -> list[str]:
-        out = []
-        for ordinal, (_, _, head, lines, added) in enumerate(held, 1):
-            out += [f"{ordinal}. {head}", *self.nested(lines, len(f"{ordinal}. "), added)]
-        return out
+    @classmethod
+    def read(cls, session: provider.Session, epic: provider.Details, repos: list[str]) -> Refresh:
+        """The lists the host calls for. repos: those whose PRs and milestones count."""
+        subs, found, patches = gather(session, epic, repos)
+        others = other_issues(
+            epic,
+            subs,
+            repos,
+            session.milestones,
+            lambda repo, milestone: session.milestone_issues(repo, milestone.number),
+        )
+        return cls(session, epic, subs, found, patches, others)
+
+    def differs(self) -> bool:
+        """Whether a refresh would change the epic's text."""
+        return body.normalised(self.edit(self.epic.body)) != body.normalised(self.epic.body)
+
+    def lines(self, found: Iterable[provider.Details]) -> list[str]:
+        return ["- " + item_name(item, self.epic.repo) for item in found]
 
     def edit(self, text: str) -> str:
-        """An empty list reads `None open.`, `Nothing yet.` or `Nothing open.`."""
+        """An empty list reads `None open.` or `Nothing open.`."""
         try:
-            inside = body.marked(text, MARKER) or ""
-            features = self.features(inside)
-            opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            pulls = ["- " + self.line(ref) for ref in self.open_prs if self.shown(ref)]
+            own = own_needs(body.marked(text, MARKER) or "")
+            waiting = {item.key for item in self.waiting}
             lists = [
                 "## Open PRs",
                 "",
-                *(pulls or [EMPTY_PULLS]),
+                *(self.lines(self.open_prs) or [EMPTY_PULLS]),
                 "",
-                "## Features",
+                f"## {body.NEEDS_ATTENTION}",
                 "",
-                *features,
+                *(body.blocks(own, self.lines(self.waiting)) or [body.EMPTY_AGAIN]),
                 "",
                 "## Open items",
                 "",
-                *(opened or [body.EMPTY_AGAIN]),
+                *(
+                    self.lines(issue for issue in self.others if issue.key not in waiting)
+                    or [body.EMPTY_AGAIN]
+                ),
             ]
-            return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
+            return body.put_marked(text, MARKER, "\n".join(lists))
         except ValueError as error:
             raise items.Failure(f"{self.epic.reference}: {error}") from None
-
-
-def entries(text: str) -> list[tuple[bool, str, list[str]]]:
-    """Returns (finished, head, nested lines) of each Features entry, open and finished.
-    finished: the entry sits in the collapsed block."""
-    out, inside, finished = [], False, False
-    for line in text.replace("\r\n", "\n").split("\n"):
-        if body.HEADING.match(line):
-            inside, finished = line.lstrip("#").strip() == "Features", False
-            continue
-        if not inside:
-            continue
-        finished = finished or line.startswith("<details>")
-        match = ENTRY.fullmatch(line)
-        if match:
-            out.append((finished, match.group(1).rstrip(), []))
-        elif out and line.strip() and line[:1].isspace():
-            out[-1][2].append(line.rstrip())
-    return out
 
 
 class Misdirected(items.Failure):
@@ -519,20 +411,24 @@ def epic_issue(session: provider.Session, repo: str, number: int) -> provider.De
 
 def refresh(
     session: provider.Session, repo: str, number: int, repos: list[str], out: TextIO = sys.stdout
-) -> None:
+) -> bool:
     """Prints whether the lists changed.
+    Returns False after printing a refused close or reopen to stderr; the lists are written.
     repos: those whose PRs and milestones count.
     Holds the epic throughout, so a later refresh reads the host after an earlier one's writes."""
     with provider.item_lock(f"{repo}#{number}"):
         epic = epic_issue(session, repo, number)
-        lists = Refresh(
+        lists = Refresh.read(
             session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
         )
         written = session.edit_body(repo, number, lists.edit)
-        for note in lists.notes:
-            print(note, file=out)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
-        advance(session, epic, lists.sub_items, lists.patches, out)
+        try:
+            advance(session, epic, lists.sub_items, lists.patches, lists.others, out)
+        except items.Failure as error:
+            print(error, file=sys.stderr, flush=True)
+            return False
+    return True
 
 
 def workspace_repos(root: str | Path | None, host: provider.GitHub) -> list[str]:
@@ -560,20 +456,20 @@ def main(
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        refresh(session, repo, number, workspace_repos(layout.find_workspace(Path(cwd)), host), out)
+        repos = workspace_repos(layout.find_workspace(Path(cwd)), host)
+        done = refresh(session, repo, number, repos, out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
-    return 0
+    return 0 if done else 1
 
 
 def stale(session: provider.Session, repo: str, number: int, repos: list[str]) -> bool:
     """Returns whether the lists differ from the host; writes nothing.
     repos: as for refresh."""
     epic = epic_issue(session, repo, number)
-    lists = Refresh(
+    return Refresh.read(
         session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
-    )
-    return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
+    ).differs()
 
 
 def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[str]:

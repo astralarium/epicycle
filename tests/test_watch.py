@@ -770,14 +770,14 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_stays_waiting_through_a_refresh_of_the_epics_lists(self) -> None:
         body = (
-            "The epic.\n\n<!-- epc-lists -->\n## Features\n\n1. owner/repo#1\n<!-- epc-lists -->\n"
+            "The epic.\n\n<!-- epc-lists -->\n## Open PRs\n\n- owner/repo#1\n<!-- epc-lists -->\n"
         )
         self.host.issue(REPO, 2, "alice", title="An epic", body=body, created=at(-60))
         self.assertWaits(
             lambda: self.host.edit(
                 REPO,
                 2,
-                body=body.replace("1. owner/repo#1\n", "1. owner/repo#1\n   - owner/repo#3\n"),
+                body=body.replace("- owner/repo#1\n", "- owner/repo#1\n- owner/repo#3\n"),
             )
         )
 

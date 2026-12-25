@@ -19,7 +19,6 @@ from unittest import mock
 
 import hoststub
 import test_epicycle
-import test_setup
 from hoststub import HostStub
 from hoststub import Json
 from test_epicycle import EPC
@@ -59,7 +58,7 @@ class HostCase(KitTest):
         self.host.repo(REPO)
         self.ws = self.dir / "ws"
         for folder in ("ws", "cache"):
-            test_epicycle.copy_tree(test_setup.template() / folder, self.dir / folder)
+            test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.harness(self.ws / "main" / "consumer")
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["consumer"]["remotes"]["origin"] = f"https://github.com/{REPO}.git"

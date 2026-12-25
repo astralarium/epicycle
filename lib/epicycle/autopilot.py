@@ -360,9 +360,7 @@ def main(
     if root is None:
         raise Failure(launcher.OUTSIDE)
     if epc is None:
-        from . import setup
-
-        epc = setup.epc_argv()
+        epc = launcher.epc_argv()
     ws = config.load_workspace(root)
     os.chdir(root)
     pilot = Autopilot(ws, watch.Waiter("epc autopilot", err, sleep), out, err, epc)

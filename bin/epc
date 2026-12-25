@@ -198,10 +198,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.command == "setup":
             from epicycle import setup
 
-            try:
-                return setup.main(args)
-            except setup.Failure as error:
-                raise Failure(str(error)) from None
+            return setup.main()
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":

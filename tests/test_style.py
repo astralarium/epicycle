@@ -6,14 +6,12 @@ import io
 import os
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from test_epicycle import ROOT
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import doctor  # noqa: E402
-from epicycle import setup  # noqa: E402
 from epicycle import style  # noqa: E402
 from epicycle import watch  # noqa: E402
 
@@ -97,34 +95,6 @@ class StyleTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             _, err = self.printed(style.error, "epc sync", "no")
         self.assertEqual(err, "✗ epc sync: no\n")
-
-    def test_setup_marks_the_first_line_of_what_it_made_with_a_kind_and_leaves_a_heredoc_as_it_is(
-        self,
-    ) -> None:
-        lines = [
-            "found: here",
-            setup.user_item("reopen"),
-            style.Marked(style.NEEDS, "confirm, run:\nepc setup <<'EOF'\n{}\nEOF"),
-            style.Marked(style.OK, "nothing to do"),
-        ]
-        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
-            out, _ = self.printed(setup.show, lines)
-        self.assertEqual(
-            out.splitlines(),
-            [
-                "found: here",
-                "  ! the user: reopen",
-                "! confirm, run:",
-                "epc setup <<'EOF'",
-                "{}",
-                "EOF",
-                "✓ nothing to do",
-            ],
-        )
-
-    def test_setup_marks_the_restart_it_asks_of_the_user(self) -> None:
-        line = setup.resume_line({}, Path("ws"), Path("ws"), setup.Answers())
-        self.assertEqual(getattr(line, "kind", None), style.NEEDS)
 
     def report(
         self, problems: list[str], notices: list[tuple[str, str]], terminal: bool = True
