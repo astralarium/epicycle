@@ -521,16 +521,18 @@ def refresh(
     session: provider.Session, repo: str, number: int, repos: list[str], out: TextIO = sys.stdout
 ) -> None:
     """Prints whether the lists changed.
-    repos: those whose PRs and milestones count."""
-    epic = epic_issue(session, repo, number)
-    lists = Refresh(
-        session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
-    )
-    written = session.edit_body(repo, number, lists.edit)
-    for note in lists.notes:
-        print(note, file=out)
-    print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
-    advance(session, epic, lists.sub_items, lists.patches, out)
+    repos: those whose PRs and milestones count.
+    Holds the epic throughout, so a later refresh reads the host after an earlier one's writes."""
+    with provider.item_lock(f"{repo}#{number}"):
+        epic = epic_issue(session, repo, number)
+        lists = Refresh(
+            session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
+        )
+        written = session.edit_body(repo, number, lists.edit)
+        for note in lists.notes:
+            print(note, file=out)
+        print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
+        advance(session, epic, lists.sub_items, lists.patches, out)
 
 
 def workspace_repos(root: str | Path | None, host: provider.GitHub) -> list[str]:

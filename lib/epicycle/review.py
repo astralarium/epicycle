@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import re
 import shlex
@@ -24,6 +25,7 @@ from . import fields
 from . import harness
 from . import items
 from . import layout
+from . import lock
 from . import membership
 from . import provider
 from . import tasks
@@ -115,6 +117,15 @@ class Review:
         if self.task:
             return f"task review of {self.task}"
         return self.title[0].lower() + self.title[1:]
+
+
+@dataclass
+class Record:
+    """A comment holding a review's rounds; empty for a review without one."""
+
+    comment: int | None = None
+    text: str = ""
+    rounds: list[dict[str, Any]] = field(default_factory=list)
 
 
 def flags(kind: str, rounds: Sequence[dict[str, Any]] = ()) -> str:
@@ -311,11 +322,11 @@ def valid(data: object) -> bool:
     )
 
 
-def held_record(review: Review) -> tuple[int | None, dict[str, Any] | None, str | None]:
-    """(comment id, record, comment text) of review's last record by a core author;
-    (None, None, None) for none."""
+def held_records(review: Review) -> list[Record]:
+    """The records of review by core authors, oldest first: more than one
+    where two machines each posted the first round."""
     session, holder = review.session, review.holder
-    found = None, None, None
+    found = []
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
         match = RECORD.match(comment.get("body") or "")
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
@@ -325,10 +336,35 @@ def held_record(review: Review) -> tuple[int | None, dict[str, Any] | None, str 
         except ValueError:
             continue
         if valid(data) and data.get("review") == review.key:
-            found = comment.get("id"), data, comment.get("body") or ""
-    if found[1]:
-        read_openings(found[2], found[1]["rounds"])
+            text = comment.get("body") or ""
+            read_openings(text, data["rounds"])
+            found.append(Record(comment.get("id"), text, data["rounds"]))
     return found
+
+
+def held_record(review: Review) -> Record:
+    """The one record of review, for a command that writes it or judges by it; refuses two."""
+    found = held_records(review)
+    if len(found) > 1:
+        raise Failure(
+            f"{review.holder.reference} holds {len(found)} records of the {review.label}, comments "
+            f"{', '.join(str(record.comment) for record in found)}; "
+            "ask the user to delete all but one"
+        )
+    return found[0] if found else Record()
+
+
+def record_lines(label: str, records: list[Record]) -> list[list[str]]:
+    """The lines of each of records: its count of rounds, then the rounds.
+    Two or more also name their comments."""
+    return [
+        [
+            f"{label}: {items.plural(len(record.rounds), 'round')} recorded"
+            + (f" in comment {record.comment}" if len(records) > 1 else ""),
+            *round_lines(record.rounds, record.text),
+        ]
+        for record in records or [Record()]
+    ]
 
 
 def item_lines(lines: list[str], rounds: list[dict[str, Any]]) -> list[list[int | None]]:
@@ -536,11 +572,11 @@ def patch_refusal(task: str, branch: str | None) -> str:
 def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
     else the feature review on the feature's PR, else the merged PR's refusal."""
-    _, data, _ = held_record(review)
-    if data and data["rounds"]:
+    read = held_record(review).rounds
+    if read:
         return (
             f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
-            f"--round {len(data['rounds'])} --file <rulings>`"
+            f"--round {len(read)} --file <rulings>`"
         )
     pulls = epic.feature_pulls(review.session, review.holder)
     held = [pull for pull in pulls if pull.state in ("open", "draft")]
@@ -795,10 +831,10 @@ def merged_refusal(
     found = tracking.epic_of(session, holder)
     if found:
         epic_issue = session.details(*found)
-        data = held_record(Review(session, epic_issue, "epic", ""))[1]
+        rounds = held_record(Review(session, epic_issue, "epic", "")).rounds
         return (
             f"{closed}; review it in the epic review: run "
-            f"`epc review record {items.fix_item(epic_issue, cwd)} {flags('epic', data['rounds'] if data else ())}`"
+            f"`epc review record {items.fix_item(epic_issue, cwd)} {flags('epic', rounds)}`"
         )
     try:
         repo = repo_of(ws, pull.repo)
@@ -873,10 +909,10 @@ def item_flags(ws: layout.Workspace, item: str, cwd: str | Path) -> str:
         return flags("task")
     try:
         review = item_review(ws, item, cwd, "record", False)
-        data = held_record(review)[1]
+        rounds = held_record(review).rounds
     except (Failure, provider.HostError):
         return flags("feature")
-    return flags(review.key, data["rounds"] if data else ())
+    return flags(review.key, rounds)
 
 
 def located(
@@ -988,9 +1024,10 @@ def record(
         review = located(ws, item, branch, cwd, ranged=ruled is None, again=again)
         if ruled is None:
             review.spans = ending(review, commits)
-        return recorded(
-            ws, review, outputs, files, found, ruled, round_number, out, again, ran, check_file
-        )
+        with lock.alone("item", review.holder.reference):
+            return recorded(
+                ws, review, outputs, files, found, ruled, round_number, out, again, ran, check_file
+            )
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
 
@@ -1041,10 +1078,11 @@ def recorded(
 ) -> int:
     """Records in review's record the round of found, the findings of outputs;
     or the rulings ruled of files on round round_number;
-    or the check round ran, (command, output)."""
-    comment, data, text = held_record(review)
-    rounds: list[dict[str, Any]] = data["rounds"] if data else []
-    text = text or ""  # None only without a record, which leaves rounds empty
+    or the check round ran, (command, output).
+    The caller holds review's item, so each round and ruling reads the one before."""
+    record = held_record(review)
+    comment, text = record.comment, record.text
+    rounds: list[dict[str, Any]] = record.rounds
     texts, left = last_texts(text, rounds) if rounds else ([], [])
     # A record that does not read back whole is never written over.
     missing = [
@@ -1126,12 +1164,8 @@ def recorded(
     )
     if review.task:
         status = fields.review_status(len(rounds))
-        tasks.write(
-            review.session,
-            review.holder,
-            items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"),
-            again,
-        )
+        edit = items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review")
+        tasks.write(review.session, review.holder, edit, again)
         print(f"{where} task {review.task}: {status}", file=out)
     write(review, comment, written)
     print(
@@ -1295,16 +1329,14 @@ def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
         )
     try:
         review = item_review(ws, item, cwd, "view")
-        _, data, text = held_record(review)
-        rounds = data["rounds"] if data else []
-        heads = last_heads(rounds)
-        lines = [
-            f"{review.holder.reference} {review.label}: {items.plural(len(rounds), 'round')} recorded"
-        ]
+        records = held_records(review)
+        heads = last_heads([held for record in records for held in record.rounds])
+        lines = []
         for span in review.spans:
             named = "" if len(review.spans) == 1 else f" of {span.repo}"
             lines.append(f"range{named}: {short(since(span, heads))}..{short(span.head)}")
-        lines += round_lines(rounds, text)
+        (count, *rounds), *others = record_lines(review.label, records)
+        lines = [f"{review.holder.reference} {count}", *lines, *rounds, *itertools.chain(*others)]
         for source in review.sources:
             lines += decisions(review.session, source)
         if review.key == "feature":
@@ -1381,8 +1413,10 @@ def finished_task(
         return f"{task}, its task review unread"
     if review.branch != pull.head:
         return f"{task}, a task of {review.branch}"
-    _, data, _ = held_record(review)
-    rounds = data["rounds"] if data else []
+    try:
+        rounds = held_record(review).rounds
+    except Failure as error:
+        return f"{task}, unread: {error}"
     if not rounds:
         return f"{task}, its task review unrecorded"
     left = defects_left(rounds)
@@ -1454,8 +1488,7 @@ def replayed(
 
 
 def feature_rounds(session: provider.Session, pull: provider.Details) -> list[dict[str, Any]]:
-    _, data, _ = held_record(Review(session, pull, "feature", pull.reference))
-    return data["rounds"] if data else []
+    return held_record(Review(session, pull, "feature", pull.reference)).rounds
 
 
 def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> list[str]:
@@ -1668,7 +1701,10 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, the squash commit "
             f"of a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
         )
-    rounds = feature_rounds(session, pull)
+    try:
+        rounds = feature_rounds(session, pull)
+    except Failure as error:
+        return [*held, str(error)]
     if not rounds:
         return held + [
             f"no feature review round: run `epc review record {item} {flags('feature')}`"

@@ -16,6 +16,7 @@ import unittest
 from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -32,6 +33,7 @@ from hoststub import Reply  # noqa: E402
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import lock  # noqa: E402
 from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
@@ -66,6 +68,53 @@ def git(*args: str | Path, cwd: str | Path) -> str:
 def epc_env(env: Mapping[str, str]) -> dict[str, str]:
     path = env.get("PATH", os.defpath).split(os.pathsep)
     return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
+
+
+def overtaken(
+    args: Sequence[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    kind: str,
+    name: str,
+    act: Callable[[], object],
+) -> subprocess.CompletedProcess[str]:
+    """`epc <args>`, started while this process holds name of kind.
+    act runs once the command says that it waits for name, ahead of the release."""
+    env = epc_env(env)
+    with mock.patch.dict(os.environ, env, clear=True), lock.alone(kind, name):
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert process.stderr is not None
+        said = process.stderr.readline()
+        act()
+    out, err = process.communicate(timeout=120)
+    assert name in said and "waiting" in said, (said, out, err)
+    return subprocess.CompletedProcess(args, process.returncode, out, err)
+
+
+def overwritten(host: HostStub, repo: str, number: int) -> None:
+    """Puts another writer's change under the next body edit, and a newer edit over it."""
+    path = f"/repos/{repo}/issues/{number}"
+
+    def change(editor: str, text: str) -> None:
+        held = host.answers[path]["body"]
+        host.edit(repo, number, editor=editor, body=f"{held}\n{text}")
+
+    def followed(data: Json) -> Reply:
+        host.patch(path, data)
+        if "body" in data:
+            del host.server.patches[path]
+            change("third[bot]", "- newer")
+        return 200, host.answers[path]
+
+    host.server.patches[path] = followed
+    host.between(path, lambda: change("other[bot]", "- peer"))
 
 
 def task(k: int) -> layout.Task:
@@ -2826,7 +2875,36 @@ class BodyCheckTest(HostCase):
             f"- [x] `#18.1` First: {self.task_commit()}",
         )
 
-    def test_a_body_edit_stops_after_three_writes_its_command_warning_with_the_item(self) -> None:
+    def test_a_finish_whose_task_line_overwrote_a_change_opens_its_pr_removes_its_folder_and_fails(
+        self,
+    ) -> None:
+        self.feature_issue()
+        checkout = self.task()
+        overwritten(self.host, REPO, 18)
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: a", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"{REPO}#18", run.stderr)
+        self.assertNotIn("run `", run.stderr)
+        self.assertEqual([p["head"]["ref"] for p in self.host.pulls[REPO].values()], ["feat/x"])
+        self.assertFalse(checkout.exists())
+
+    def test_epc_task_start_whose_items_lock_cannot_be_written_adds_the_worktree_and_names_the_rerun(
+        self,
+    ) -> None:
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        cache = self.ws / "cache"
+        (cache / "lock").mkdir(parents=True)
+        (cache / "lock" / "item").touch()  # a file, which no user can open files in
+        run = self.epc("task", "start", "repo#18.1", env={"EPICYCLE_CACHE": str(cache)})
+        self.assertIn(str(cache / "lock" / "item"), run.stdout)
+        self.assertIn("run `epc task start repo#18.1` again", run.stdout)
+        self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo" / ".git").exists())
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: Planned")
+
+    def test_epc_task_start_stops_after_three_writes_makes_its_worktree_and_fails_naming_the_item(
+        self,
+    ) -> None:
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         written = []
@@ -2839,12 +2917,10 @@ class BodyCheckTest(HostCase):
             self.host.between(ISSUE, other_write)
 
         self.host.between(ISSUE, other_write)
-        run = self.epc("task", "start", "repo#18.1", "feat/x")
+        run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertEqual(len(self.body_writes()), 3)
-        self.assertIn(
-            f"epc: {REPO}#18: another writer's last change stands overwritten after 3 writes; check {REPO}#18\n",
-            run.stdout,
-        )
+        self.assertIn(f"{REPO}#18", run.stderr)
         self.assertIn("- [ ] `#18.1` First: In progress", self.body())
         self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo" / ".git").exists())
 

@@ -1,9 +1,10 @@
-"""The machine's check turn (lib/epicycle/lock.py): one command at a time under the cache folder."""
+"""The machine's check turn and the locks of one item's writers (lib/epicycle/lock.py)."""
 
 from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from test_epicycle import git
 from epicycle import launcher
 from epicycle import layout
 from epicycle import lock
+from epicycle import turn
 
 # `DRIVER [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`: a request.
 # --status records its exit status.
@@ -283,6 +285,73 @@ class LockTest(unittest.TestCase):
 
     def marker(self, pid: int, check: Path | None = None) -> str:
         return f"{pid}:{os.path.realpath(check or self.check)}"
+
+
+# `ALONE <kind> <name>`: holds name of kind, prints `held` and holds on until stdin closes.
+ALONE = r"""
+import sys
+from epicycle import lock
+with lock.alone(*sys.argv[1:]):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+class AloneTest(LockTest):
+    def setUp(self) -> None:
+        super().setUp()
+        patched = mock.patch.dict(os.environ, EPICYCLE_CACHE=str(self.cache))
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def alone(self, *args: str) -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", ALONE, *args],
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.processes.append(process)
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            assert pipe is not None
+            self.addCleanup(pipe.close)
+        return process
+
+    def test_a_process_takes_a_name_it_holds_again_and_holds_it_until_the_outer_block_ends(
+        self,
+    ) -> None:
+        path = self.cache / "lock" / "item" / hashlib.sha256(b"owner/repo#7").hexdigest()
+        with lock.alone("repo", "owner/repo"), lock.alone("item", "Owner/Repo#7"):
+            with lock.alone("item", "owner/repo#7"), lock.alone("repo", "owner/repo"):
+                pass
+            self.assertTrue(self.held(path))
+        self.assertFalse(self.held(path))
+        self.assertFalse(lock.holds_any())
+
+    def test_a_process_is_refused_a_new_name_of_a_kind_it_holds_or_of_an_earlier_one(self) -> None:
+        with lock.alone("repo", "owner/repo"):
+            for kind, name in (("workspace", "/ws"), ("repo", "owner/other")):
+                with self.subTest(kind), self.assertRaises(AssertionError):
+                    with lock.alone(kind, name):
+                        pass
+
+    def test_a_name_in_another_case_waits_for_its_holder_and_is_free_once_the_holder_is_killed(
+        self,
+    ) -> None:
+        holder = self.alone("item", "Owner/Repo#7")
+        assert holder.stdout is not None
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        waiter = self.alone("item", "owner/repo#7")
+        assert waiter.stdout is not None and waiter.stderr is not None
+        self.assertIn("owner/repo#7", waiter.stderr.readline())
+        holder.kill()
+        self.assertEqual(waiter.stdout.readline(), "held\n")
+
+    def test_a_check_is_refused_while_its_process_holds_a_lock(self) -> None:
+        with lock.alone("item", "owner/repo#7"), self.assertRaises(AssertionError):
+            turn.run_passing(["true"], self.dir, self.env, turn=False)
 
 
 class RequestTest(LockTest):

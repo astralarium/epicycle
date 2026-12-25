@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
+from test_tracking import overtaken  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import cli  # noqa: E402
@@ -32,6 +33,7 @@ from epicycle import epic  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import plan  # noqa: E402
+from epicycle import provider  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 MARK = "<!-- epc-lists -->"
@@ -61,6 +63,7 @@ def in_process(
         with (
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(agent, "REFUSED", []),
+            mock.patch.object(provider, "OVERWRITTEN", []),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -79,8 +82,9 @@ def in_process(
                 for line in filter(None, str(error).splitlines()):
                     print(f"epc {given.command} {given.action}: {line}", file=err)
                 status = 1
-            # bin/epc exits 1 after a refused write.
+            # bin/epc exits 1 after a refused write or an overwritten one.
             assert status or not agent.REFUSED, agent.REFUSED
+            assert status or not provider.OVERWRITTEN, provider.OVERWRITTEN
     finally:
         os.chdir(held)
     return subprocess.CompletedProcess(args, status, out.getvalue(), err.getvalue())
@@ -1130,6 +1134,23 @@ class EpicTest(unittest.TestCase):
         self.host.set_status(REPO, 12, "Done")
         for number, held in numbers_statuses:
             self.host.set_status(REPO, number, held)
+
+    def test_a_refresh_that_waited_lists_a_feature_added_meanwhile_and_leaves_its_epic_open(
+        self,
+    ) -> None:
+        self.statused((12, "Done"))
+
+        def added() -> None:
+            self.host.sub_issues(REPO, 33, (REPO, 12), self.feature(14, "feat/14"))
+            self.host.set_status(REPO, 14, "Todo")
+
+        env = {**ENV, **self.host.env()}
+        run = overtaken(
+            ("epic", "refresh", f"{REPO}#33"), env, self.scratch, "item", f"{REPO}#33", added
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("#14", self.body())
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
 
     def test_a_feature_added_to_a_closed_epic_reopens_it_in_progress(self) -> None:
         self.closed_then_added((14, "In progress"))
