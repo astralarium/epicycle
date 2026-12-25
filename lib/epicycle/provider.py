@@ -1650,11 +1650,6 @@ class GitHub:
             data.get("state") == "closed",
         )
 
-    def public(self, data: dict[str, Any]) -> bool:
-        return (
-            data.get("visibility") or ("private" if data.get("private") else "public")
-        ) == "public"
-
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
 
@@ -3204,9 +3199,6 @@ class Session:
 
     def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
-
-    def public(self, repo: str) -> bool:
-        return self.host.public(self.repo(repo))
 
     def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))

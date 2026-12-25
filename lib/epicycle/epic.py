@@ -204,12 +204,6 @@ def patches_of(
     ]
 
 
-def listable(session: provider.Session, repo: str, other: str) -> bool:
-    """Whether a list of repo's epic names an item of other:
-    a public epic lists no item of a private repo."""
-    return not session.public(repo) or session.public(other)
-
-
 def item_name(item: provider.Details, repo: str) -> str:
     return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
 
@@ -311,8 +305,7 @@ class Refresh:
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue. others: as other_issues gives them.
     Needs attention: the epic's own items, then each open sub-issue, other issue
-    and draft PR that holds an unchecked item.
-    A public epic lists no item of a private repo."""
+    and draft PR that holds an unchecked item."""
 
     def __init__(
         self,
@@ -323,7 +316,7 @@ class Refresh:
         patches: list[provider.Details],
         others: list[provider.Details],
     ) -> None:
-        self.session, self.epic, self.notes = session, epic, []
+        self.epic = epic
         self.sub_items, self.patches, self.others = subs, patches, others
         self.open_prs = ordered(session, found, subs, patches)
         self.waiting = [
@@ -354,19 +347,7 @@ class Refresh:
         return body.normalised(self.edit(self.epic.body)) != body.normalised(self.epic.body)
 
     def lines(self, found: Iterable[provider.Details]) -> list[str]:
-        """A line for each item of found; notes each one left out."""
-        out = []
-        for item in found:
-            if listable(self.session, self.epic.repo, item.repo):
-                out.append("- " + item_name(item, self.epic.repo))
-                continue
-            note = (
-                f"{item.reference} left out of {self.epic.reference}: "
-                "an issue or PR of a private repo in a public issue"
-            )
-            if note not in self.notes:
-                self.notes.append(note)
-        return out
+        return ["- " + item_name(item, self.epic.repo) for item in found]
 
     def edit(self, text: str) -> str:
         """An empty list reads `None open.` or `Nothing open.`."""
@@ -425,8 +406,6 @@ def refresh(
             session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
         )
         written = session.edit_body(repo, number, lists.edit)
-        for note in lists.notes:
-            print(note, file=out)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
         advance(session, epic, lists.sub_items, lists.patches, lists.others, out)
 

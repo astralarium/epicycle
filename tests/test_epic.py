@@ -437,38 +437,12 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")
         self.assertEqual(self.host.status_name(LIB, 33), "Backlog")
 
-    def test_a_public_epic_leaves_out_a_private_repos_patch(self) -> None:
-        self.host.repo(LIB, private=True)
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
-        self.refresh()
-        self.assertEqual(self.open_prs(), ["None open."])
-
     def test_epc_epic_refresh_lists_the_pr_of_each_repos_feature(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
         self.host.pull(REPO, 40, "alice", head="feat/a")
         self.host.pull(LIB, 3, "alice", head="feat/a")
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40", "- owner/lib#3"])
-
-    def test_a_public_epic_issue_omits_the_items_of_a_private_repo(self) -> None:
-        self.host.repo(LIB, private=True)
-        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
-        self.epic(subs=[self.feature(12, "feat/a"), self.feature(7, "feat/b", repo=LIB)])
-        self.host.pull(LIB, 3, "alice", head="feat/b")
-        self.host.issue(LIB, 5, "alice", milestone="Kit")
-        out = self.refresh()
-        self.assertEqual(
-            [self.open_prs(), self.waiting(), self.open_items()],
-            [["None open."], ["Nothing open."], ["Nothing open."]],
-        )
-        self.assertNotIn("owner/lib", self.body())
-        for number in (3, 5):
-            self.assertIn(
-                f"owner/lib#{number} left out of owner/repo#33: "
-                "an issue or PR of a private repo in a public issue",
-                out,
-            )
 
     def test_needs_attention_lists_each_item_of_the_epic_with_an_unchecked_item_until_it_is_checked(
         self,

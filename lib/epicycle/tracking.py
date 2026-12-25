@@ -810,14 +810,11 @@ def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = Fals
     return newline.join([line] + ([""] + kept if kept else []))
 
 
-def epic_line(session: provider.Session, repo: str, epic: tuple[str, int] | None) -> list[str]:
-    """Returns [] for no epic, and for a private epic of a public repo."""
+def epic_line(repo: str, epic: tuple[str, int] | None) -> list[str]:
     if epic is None:
         return []
     if epic[0].lower() == repo.lower():
         return [fields.epic_line(f"#{epic[1]}")]
-    if session.public(repo) and not session.public(epic[0]):
-        return []
     return [fields.epic_line(f"{epic[0]}#{epic[1]}")]
 
 
@@ -1022,7 +1019,7 @@ def open_pull(
     found = epic_of(session, issue) if issue is not None else (opening.epic if opening else None)
     lines = [
         *([fields.closes_line(issue.number)] if issue is not None else []),
-        *epic_line(session, own, found),
+        *epic_line(own, found),
     ]
     milestone = next(
         (
