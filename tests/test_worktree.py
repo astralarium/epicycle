@@ -566,10 +566,16 @@ exec "$real" "$@"
     def kill_at(self, at: str, ws: Path, command: tuple[str, ...], first: str = "") -> None:
         """Kills command at the git matching at, once first, a shell command, ran."""
         # The processes of epc from git's parent up: one left would put the worktree back.
-        kill = """; p=$$; all=
+        # Reads /proc where it exists, else ps.
+        kill = r"""; p=$$; all=
 while [ "$p" -gt 1 ]; do
-  p=$(ps -o ppid= -p "$p" | tr -d ' '); all="$p $all"
-  case "$(ps -o command= -p "$p")" in *"bin/epc "*) kill -9 $all; break;; esac
+  if [ -e /proc/self/stat ]; then
+    p=$(sed 's/.*) [^ ]* \([0-9]*\).*/\1/' "/proc/$p/stat"); ran=$(tr '\0' ' ' <"/proc/$p/cmdline")
+  else
+    p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
+  fi
+  all="$p $all"
+  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
 done; exit 1"""
         stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
         assert stopped is not None
