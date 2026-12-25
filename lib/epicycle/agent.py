@@ -55,25 +55,14 @@ GH_LOCAL = {"version", "help", "completion"}
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
-API_VALUES = {
-    "-X",
-    "--method",
-    "-F",
-    "--field",
-    "-f",
-    "--raw-field",
-    "-H",
-    "--header",
-    "--input",
-    "-q",
-    "--jq",
-    "-t",
-    "--template",
-    "-p",
-    "--preview",
-    "--cache",
-    "--hostname",
-}
+# The options of a gh command besides api that take a value, as far as a value can be free text.
+GH_TEXT = guard.Options(
+    short="RbFnt",
+    long=frozenset(
+        ("--repo", "--body", "--body-file", "--comment", "--notes", "--notes-file")
+        + ("--subject", "--title")
+    ),
+)
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
 KIT_URL = launcher.REMOTE[: -len(".git")]
 PERMISSIONS = {
@@ -115,6 +104,10 @@ class NoApp(Failure):
 
 class NotInstalled(Failure):
     """The installation of the agents' app leaves the repo out."""
+
+
+class Unlisted(NotInstalled):
+    """The workspace lists no such repo, so the agents' app counts as not installed on it."""
 
 
 class Missing(Failure):
@@ -509,6 +502,56 @@ def installation_token(app: App, repo: str, renew: bool = False) -> tuple[str, s
     return minted, expires_at
 
 
+def checkout_repo(cwd: str | Path) -> str | None:
+    """The owner/repo of the origin of the checkout at cwd."""
+    root = layout.checkout_root(Path(cwd))
+    return provider.provider(provider.origin_url(root))[1] if root is not None else None
+
+
+def listed_repos(cwd: str | Path) -> list[str]:
+    """The owner/repo of each repo the workspace holding cwd lists, by its entry's origin;
+    outside a workspace, of the checkout at cwd alone."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        found = [checkout_repo(cwd)]
+    else:
+        urls = map(config.entry_origin, (layout.workspace_repos(root) or {}).values())
+        found = [provider.provider(url)[1] for url in urls if url]
+    return [repo for repo in found if repo]
+
+
+def lists(cwd: str | Path, repo: str) -> bool:
+    return repo.lower() in (held.lower() for held in listed_repos(cwd))
+
+
+def unlisted(cwd: str | Path, repo: str) -> Unlisted:
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return Unlisted(
+            f"{repo} is no repo of this folder; run the command in {repo}'s workspace or checkout"
+        )
+    owner, name = repo.split("/", 1)
+    held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
+    names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
+    free = next(
+        name
+        for name in names
+        if config.names_repo_folder(name)
+        and name.lower() not in held
+        and not (root / layout.PRIMARY / name).exists()
+    )
+    url = provider.PROVIDERS[0].git_url(repo)
+    added = shlex.quote(url if free == name else f"{free}={url}")
+    return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
+
+
+def listed_token(app: App, repo: str, cwd: str | Path, renew: bool = False) -> tuple[str, str]:
+    """installation_token of a repo the workspace holding cwd lists; raises Unlisted for another."""
+    if not lists(cwd, repo):
+        raise unlisted(cwd, repo)
+    return installation_token(app, repo, renew)
+
+
 def host_error(error: Failure) -> provider.HostError:
     return provider.HostError(str(error), error.status, str(error), error.headers)
 
@@ -517,8 +560,8 @@ class Tokens:
     """The token of each host request of epc.
     With the agents' app: the installation token of the request's repo.
     The user's token serves a request naming no repo
-    and a read of a repo the installation leaves out;
-    a write there is refused, naming the install page.
+    and a read of a repo the workspace does not list or the installation leaves out;
+    a write there is refused, naming the fix.
     Without the app: the user's token, each write refused in an agent session.
     Each refusal and failure raises provider.HostError.
     refusals: {token, or JWT for the app's: its refused token or rate limit};
@@ -526,13 +569,14 @@ class Tokens:
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
         self.host = host
+        self.cwd = Path(cwd or os.getcwd()).resolve()
         # lowercased repo -> (token, expiry in epoch seconds), or the NotInstalled that refuses it.
         self.held = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
-            self.app = find_app(*workspace_agent(cwd or os.getcwd()))
+            self.app = find_app(*workspace_agent(self.cwd))
             check_key(self.app)
         except NoApp:
             self.app = None
@@ -543,8 +587,8 @@ class Tokens:
 
     def user_token(self, repo: str | None = None) -> str:
         """The user's token, read once; refuses without one.
-        In an agent session the refusal names the app's setup, or the install page of repo
-        where the installation leaves it out, ahead of gh's login."""
+        In an agent session the refusal names the app's setup, or why repo takes no app's token,
+        ahead of gh's login."""
         if self.user is None:
             self.user = self.host.token()
             if self.user is None:
@@ -590,7 +634,13 @@ class Tokens:
         if repo is None:
             return self.user_token()
         held = self.held.get(repo.lower())
-        if held is None or not isinstance(held, NotInstalled) and held[1] - time.time() <= RENEW:
+        # An unlisted repo is asked anew: a command can add it to the workspace meanwhile.
+        if (
+            held is None
+            or isinstance(held, Unlisted)
+            or isinstance(held, tuple)
+            and held[1] - time.time() <= RENEW
+        ):
             held = self.mint(repo)
         if isinstance(held, NotInstalled):
             if write:
@@ -603,13 +653,16 @@ class Tokens:
         if renew or not cached(self.app, repo, time.time()):
             self.check(JWT)
         try:
-            token, expires_at = installation_token(self.app, repo, renew)
+            token, expires_at = listed_token(self.app, repo, self.cwd, renew)
             self.held[repo.lower()] = token, expiry(expires_at)
         except NotInstalled as error:
             self.held[repo.lower()] = error
         except Failure as error:
             raise self.app_refusal(error) from None
         return self.held[repo.lower()]
+
+    def lists(self, repo: str) -> bool:
+        return lists(self.cwd, repo)
 
     def renew(self, repo: str | None) -> bool:
         """Mints a new token for repo after the host refused the old one;
@@ -652,7 +705,7 @@ def token(repo: str, cwd: str | Path) -> str:
     """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     check_key(app)
-    return installation_token(app, repo)[0]
+    return listed_token(app, repo, cwd)[0]
 
 
 def has_app(cwd: str | Path) -> bool:
@@ -1036,55 +1089,49 @@ def setup(name: str | None) -> int:
 
 
 def command_repo(args: list[str]) -> str | None:
-    """The owner/repo a gh command names; None for neither."""
-    words = iter(args)
-    for word in words:
-        if word == "--":
-            break
-        value = (
-            next(words, "")
-            if word in ("-R", "--repo")
-            else word[len("--repo=") :]
-            if word.startswith("--repo=")
-            else word[2:]
-            if word.startswith("-R")
-            else None
-        )
-        if value is not None:
-            parts = value.rstrip("/").split("/")
-            return (
-                "/".join(parts[-2:])
-                if REPO.fullmatch("/".join(parts[-2:])) and len(parts) <= 3
-                else None
-            )
-    if args[:1] != ["api"]:
+    """The owner/repo a gh command names; None where it names none.
+    In order: the path of `gh api`, a URL right after the subcommand, -R, GH_REPO.
+    Raises Unlisted for a value of the last two that names no repo of the host."""
+    ahead, words = guard.read_options(args, guard.GH_OPTIONS, first=True)
+    group, rest = words[:1], words[1:]
+    if group == ["api"]:
+        found = API_PATH.fullmatch("".join(guard.read_options(rest, guard.GH_API_OPTIONS)[1][:1]))
+        if found:
+            return f"{found.group(1)}/{found.group(2)}"
+    else:
+        action = guard.read_options(rest, guard.GH_OPTIONS, first=True)[1]
+        if "".join(action[1:2]).startswith(("https://", "http://")):
+            repo = provider.provider("/".join(action[1].split("/")[2:5]))[1]
+            if repo:
+                return repo
+        command = " ".join(("gh", *group, *action[:1]))
+        ahead += guard.read_options(rest, guard.SUBCOMMAND_OPTIONS.get(command, GH_TEXT))[0]
+    given = [value for option, value in ahead if option in ("-R", "--repo")]
+    text = "".join(given[-1:]).removeprefix("=") or environment.GH_REPO.read()
+    if not text:
         return None
-    words = iter(args[1:])
-    for word in words:
-        if word in API_VALUES:
-            next(words, None)
-        elif not word.startswith("-"):
-            found = API_PATH.fullmatch(word)
-            return f"{found.group(1)}/{found.group(2)}" if found else None
-    return None
+    repo = provider.provider(text)[1] or provider.provider(f"github.com/{text}")[1]
+    if repo is None or not REPO.fullmatch(repo):
+        raise Unlisted(f"{text} names no repo on GitHub; name the repo as <owner>/<repo>")
+    return repo
 
 
 def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> str:
-    """The token the gh shim gives `gh <args>` run in cwd:
-    the repo the command names, else the checkout's origin, else the workspace's first repo.
-    A read of a named repo the installation leaves out takes the checkout's origin."""
+    """The token the gh shim of the workspace root gives `gh <args>` run in cwd:
+    of the repo the command names, else of the checkout's origin, else of the first listed repo.
+    A read of a repo the workspace does not list or the installation leaves out
+    takes the token of the checkout's origin where listed, else of the first listed repo."""
     held, data = workspace_config(root)
     app = find_app(held, data)
     check_key(app)
-    named = command_repo(args)
-    repo = named or default_repo(cwd, data)
     try:
-        return installation_token(app, repo)[0]
+        return listed_token(app, command_repo(args) or default_repo(cwd, data), root)[0]
     except NotInstalled:
-        fallback = default_repo(cwd, data) if named else repo
-        if fallback.lower() == repo.lower() or guard.gh_write(args):
+        listed, own = listed_repos(root), (checkout_repo(cwd) or "").lower()
+        if guard.gh_write(args) or not listed:
             raise
-        return installation_token(app, fallback)[0]
+        fallback = next((repo for repo in listed if repo.lower() == own), listed[0])
+        return listed_token(app, fallback, root)[0]
 
 
 def local(args: list[str]) -> bool:
