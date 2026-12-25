@@ -150,7 +150,8 @@ ENTRY_CHECK = Field(
 # A checkout's `epicycle.json`.
 VERSION = Field("version", "the pinned release; install writes it", PINNED)
 COMMIT = Field("commit", "the pinned release's commit; install writes it", PINNED)
-CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS)
+ACCOUNTS = Field("accounts", "the GitHub logins of the machine accounts agents use", OPTIONAL)
+CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS, ACCOUNTS)
 
 REMOTES = Field(
     "remotes",
@@ -275,7 +276,24 @@ def problems(data: dict[str, Any]) -> list[str]:
         for key in data
         if key not in known
     ]
+    if ACCOUNTS.name in data and accounts(data) is None:
+        out.append(f"{ACCOUNTS.name} must be a list of GitHub logins: {ACCOUNTS_SHAPE}")
     return out + group_problems(data)
+
+
+ACCOUNTS_SHAPE = '["octo-agent"]'
+LOGIN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def accounts(data: dict[str, Any]) -> list[str] | None:
+    """The accounts of a checkout's config, each once ignoring case;
+    None for a value that is no list of logins."""
+    value = data.get(ACCOUNTS.name, [])
+    if not isinstance(value, list) or not all(
+        isinstance(name, str) and LOGIN.fullmatch(name) for name in value
+    ):
+        return None
+    return list({name.lower(): name for name in value}.values())
 
 
 def no_check(repo: str, root: str | Path) -> str:

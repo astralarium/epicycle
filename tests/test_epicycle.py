@@ -687,7 +687,7 @@ class EpicycleTest(KitTest):
         stderr = self.epc(path, "doctor", ok=False).stderr
         self.assertIn(
             "epc doctor: failed: main/consumer: epicycle.json: unknown field 'extra'; epicycle.json holds "
-            "version, commit, check, checkout\n",
+            f"{', '.join(kit_config.field_names(kit_config.CHECKOUT_FIELDS))}\n",
             stderr,
         )
         self.assertEqual(stderr.count("epc doctor: failed: "), 1)
@@ -872,7 +872,8 @@ class ConfigProblemsTest(unittest.TestCase):
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
             (
                 {"check": "true", "skils": []},
-                "unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
+                "unknown field 'skils'; epicycle.json holds "
+                f"{', '.join(kit_config.field_names(kit_config.CHECKOUT_FIELDS))}",
             ),
         )
         for data, problem in cases:

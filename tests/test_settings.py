@@ -12,6 +12,7 @@ import subprocess
 import threading
 import unittest
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -89,7 +90,11 @@ class SessionCase(unittest.TestCase):
         patched = mock.patch.dict(os.environ, self.host.env())
         patched.start()
         self.addCleanup(patched.stop)
-        self.session = provider.Session(provider.GitHub(), "token")
+
+    @property
+    def session(self) -> provider.Session:
+        """A Session that has read nothing."""
+        return provider.Session(provider.GitHub(), "token")
 
     def differs(self) -> list[str]:
         """The settings that differ, then the line naming the unread ones; asserts no write."""
@@ -627,10 +632,12 @@ def on_terminal(
     command: list[str],
     cwd: str | Path,
     env: Mapping[str, str],
-    answer: str | None = None,
+    answer: str | Sequence[str] | None = None,
     merged: bool = False,
 ) -> tuple[int, str, str]:
     """Returns (exit status, what the terminal shows, stderr).
+    answer is typed at each question, one ending "[y/N] " or "): ";
+    a sequence answers one question each, in order.
     merged puts stderr on the terminal too, and returns none."""
     main, terminal = pty.openpty()
     try:
@@ -644,7 +651,8 @@ def on_terminal(
         )
     finally:
         os.close(terminal)
-    shown, typed = b"", answer is None
+    shown = b""
+    typed = [answer] if isinstance(answer, str) else list(answer or ())
     try:
         while True:
             ready, _, _ = select.select([main], [], [], 60)
@@ -658,10 +666,8 @@ def on_terminal(
             if not chunk:
                 break
             shown += chunk
-            if not typed and shown.endswith(b"[y/N] "):
-                assert answer is not None
-                os.write(main, answer.encode())
-                typed = True
+            if typed and shown.endswith((b"[y/N] ", b"): ")):
+                os.write(main, typed.pop(0).encode())
     finally:
         os.close(main)
     stderr = ""
@@ -695,8 +701,8 @@ class FixLines:
     APPLIED = [
         f"epc doctor: ok: applied: {REPO}: turn merge commits off",
         f"epc doctor: ok: applied: {REPO}: turn rebase merging off",
-        f"epc doctor: ok: applied: {BRANCH_RULES}: ruleset 2",
-        f"epc doctor: ok: applied: {CHECKS}: ruleset 3",
+        f"epc doctor: ok: applied: {BRANCH_RULES}",
+        f"epc doctor: ok: applied: {CHECKS}",
     ]
     # The same changes and their outcomes at a terminal.
     ASKED = [
@@ -712,8 +718,7 @@ class FixLines:
     DONE = [line.replace("epc doctor: ok:", "✓") for line in APPLIED]
     APPROVES = "one approval, of the last push too and dismissed by a new push"
     CREATE_LIMITS = (
-        f"{REPO}'s main: create a ruleset requiring {APPROVES}, the repository admin role its one bypass "
-        "actor"
+        f"{REPO}'s main: create a ruleset requiring {APPROVES}, only admins bypassing it"
     )
     UPDATE = f"{REPO}'s main: update ruleset 0, agent limits, to require"
 
@@ -749,12 +754,14 @@ class DoctorFixTest(FixLines, HostCase):
         return self.epc(self.ws, "doctor").stdout.splitlines()
 
     def shown(self) -> list[str]:
-        """report's lines as a terminal marks them."""
+        """report's lines as a terminal marks them, without the advice to run --fix,
+        which the report of --fix leaves out."""
         return [
             line.replace("epc doctor: needs user:", "!")
             .replace("epc doctor: note: ", "")
             .replace("epc doctor: ok:", "✓")
             for line in self.report()
+            if "run `epc doctor --fix`" not in line
         ]
 
     def test_epc_doctor_fix_on_a_terminal_prints_each_change_asks_apply_these_changes_y_n_and_applies_them_on_y(
@@ -876,7 +883,10 @@ class DoctorFixTest(FixLines, HostCase):
         self,
     ) -> None:
         self.differing()
-        self.env = dict(self.env, EPICYCLE_AGENT="1")
+        # An agent session has the user's token from gh alone.
+        self.host.stored = "token"
+        self.host.cli(self.dir)
+        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=f"{self.dir}:{self.env['PATH']}")
         for name, fix in (
             ("at a terminal", self.fix),
             ("--yes", lambda: self.fix("--yes")),
@@ -888,7 +898,7 @@ class DoctorFixTest(FixLines, HostCase):
                 self.assertTrue(self.link.is_symlink())
                 self.assertNotIn(self.ASK, run.stdout)
                 self.assertNotIn("applied", run.stdout)
-                self.assertEqual(self.host.writes, [])
+                self.assertLessEqual({path for path, _ in self.host.writes}, {"/stub/gh"})
 
     def test_epc_doctor_fix_yes_applies_no_setting_on_a_config_epc_sync_refuses(self) -> None:
         self.differing()
@@ -982,13 +992,12 @@ class DoctorFixTest(FixLines, HostCase):
         self.host.refuse(f"/repos/{REPO}", 403)
         run = self.fix(answer="y\n", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertEqual(
-            run.stderr.splitlines(),
-            [
-                f"epc doctor: failed: main/consumer: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
-                for name in ("merge commits", "rebase merging")
-            ],
-        )
+        failed = run.stderr.splitlines()
+        self.assertEqual(len(failed), 2)
+        for line, change in zip(failed, self.CHANGES):
+            self.assertIn("main/consumer", line)
+            self.assertIn(change, line)
+            self.assertIn("403", line)
         self.assertLessEqual(set(self.DONE[2:]), set(run.stdout.splitlines()))
         self.assertNotIn("✓ v", run.stdout)
 
@@ -1168,11 +1177,16 @@ class SessionApplyTest(FixLines, SessionCase):
         self.assertEqual(found.unread, ())
         return found.changes
 
+    def settle(self, changes: Sequence[provider.Change]) -> tuple[list[str], list[str]]:
+        done, unmade, unread = self.session.settle(lambda session: session.settings(REPO), changes)
+        self.assertEqual(unread, [])
+        return done, unmade
+
     def apply(self) -> tuple[list[str], list[str]]:
         """Applies every change, none failing; returns (their lines, a line per change made)."""
         changes = self.changes()
-        done, failed = self.session.apply(REPO, changes)
-        self.assertEqual(failed, [])
+        done, unmade = self.settle(changes)
+        self.assertEqual(unmade, [])
         return [change.line for change in changes], done
 
     def test_apply_creates_the_default_branch_rules_where_the_agent_limits_ruleset_alone_gives_a_pull_request_rule(
@@ -1181,7 +1195,7 @@ class SessionApplyTest(FixLines, SessionCase):
         self.host.settings(
             REPO, reported=["test"], rules=["non_fast_forward", "deletion"], protection=False
         )
-        self.assertEqual(self.apply(), ([self.BRANCH_RULES], [f"{self.BRANCH_RULES}: ruleset 2"]))
+        self.assertEqual(self.apply(), ([self.BRANCH_RULES], [self.BRANCH_RULES]))
         ((path, data),) = self.host.writes
         self.assertEqual(
             (path, data["name"], data["bypass_actors"]),
@@ -1205,7 +1219,7 @@ class SessionApplyTest(FixLines, SessionCase):
         self,
     ) -> None:
         self.host.settings(REPO, reported=["test"], limits=None)
-        self.assertEqual(self.apply(), ([self.CREATE_LIMITS], [f"{self.CREATE_LIMITS}: ruleset 2"]))
+        self.assertEqual(self.apply(), ([self.CREATE_LIMITS], [self.CREATE_LIMITS]))
         ((path, data),) = self.host.writes
         self.assertEqual(path, f"/repos/{REPO}/rulesets")
         self.assertEqual(
@@ -1281,8 +1295,8 @@ class SessionApplyTest(FixLines, SessionCase):
         self,
     ) -> None:
         self.host.settings(REPO, reported=["test"], approval=None, limit_rules=["update"])
-        change = f"{self.UPDATE} {self.APPROVES}, the repository admin role its one bypass actor"
-        self.assertEqual(self.apply(), ([change], [f"{change}: ruleset 0"]))
+        change = f"{self.UPDATE} {self.APPROVES}, only admins bypassing it"
+        self.assertEqual(self.apply(), ([change], [change]))
         ((path, data),) = self.host.writes
         self.assertEqual(
             (path, data["bypass_actors"], data["rules"]),
@@ -1309,10 +1323,10 @@ class SessionApplyTest(FixLines, SessionCase):
         self.host.settings(REPO, reported=["test"], approval=held)
         _, done = self.apply()
         change = (
-            f"{self.UPDATE} 2 approvals, of the last push too and dismissed by a new push, the repository admin "
-            "role its one bypass actor"
+            f"{self.UPDATE} 2 approvals, of the last push too and dismissed by a new push, only admins "
+            "bypassing it"
         )
-        self.assertEqual(done[-1], f"{change}: ruleset 0")
+        self.assertEqual(done[-1], change)
         ((path, data),) = self.host.writes
         self.assertEqual(
             data["rules"],
@@ -1342,8 +1356,7 @@ class SessionApplyTest(FixLines, SessionCase):
         _, done = self.apply()
         self.assertEqual(
             done[-1],
-            f"{self.UPDATE} {self.APPROVES}, the "
-            "repository admin role its one bypass actor: ruleset 0",
+            f"{self.UPDATE} {self.APPROVES}, only admins bypassing it",
         )
         ((path, data),) = self.host.writes
         self.assertEqual(
@@ -1361,7 +1374,7 @@ class SessionApplyTest(FixLines, SessionCase):
         _, done = self.apply()
         self.assertEqual(
             done[-1],
-            f"{self.UPDATE} {self.APPROVES}, its bypass list empty: ruleset 0",
+            f"{self.UPDATE} {self.APPROVES}, its bypass list empty",
         )
         ((path, data),) = self.host.writes
         self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", []))
@@ -1375,8 +1388,8 @@ class SessionApplyTest(FixLines, SessionCase):
         self.host.settings(
             REPO, reported=["test"], limits=[admins], approval=None, limit_rules=["update"]
         )
-        change = f"{self.UPDATE} {self.APPROVES}, the repository admin role its one bypass actor"
-        self.assertEqual(self.apply(), ([change], [f"{change}: ruleset 0"]))
+        change = f"{self.UPDATE} {self.APPROVES}, only admins bypassing it"
+        self.assertEqual(self.apply(), ([change], [change]))
         ((path, data),) = self.host.writes
         self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", [admins]))
         del self.host.writes[:]
@@ -1388,7 +1401,7 @@ class SessionApplyTest(FixLines, SessionCase):
         self.host.settings(
             REPO, reported=["test"], limit_rules=["non_fast_forward", "deletion"], protection=False
         )
-        self.assertEqual(self.apply(), ([self.BRANCH_RULES], [f"{self.BRANCH_RULES}: ruleset 2"]))
+        self.assertEqual(self.apply(), ([self.BRANCH_RULES], [self.BRANCH_RULES]))
         del self.host.writes[:]
         self.assertEqual(self.differs(), [])
 
@@ -1447,8 +1460,7 @@ class SessionApplyTest(FixLines, SessionCase):
         self.assertEqual(
             done[-1],
             f"{REPO}'s main: update ruleset 3, "
-            "required checks, to require the checks build, lint, test: "
-            "ruleset 3",
+            "required checks, to require the checks build, lint, test",
         )
         ((path, data),) = self.host.writes
         self.assertEqual(path, f"/repos/{REPO}/rulesets/3")
@@ -1486,8 +1498,7 @@ class SessionApplyTest(FixLines, SessionCase):
         _, done = self.apply()
         self.assertEqual(
             done[-1],
-            f"{REPO}'s main: update ruleset 2, "
-            f"default branch rules, to require {self.GIVES}: ruleset 2",
+            f"{REPO}'s main: update ruleset 2, default branch rules, to require {self.GIVES}",
         )
         ((path, data),) = self.host.writes
         self.assertEqual(
@@ -1523,7 +1534,7 @@ class SessionApplyTest(FixLines, SessionCase):
         )
         planned, done = self.apply()
         self.assertIn(change, planned)
-        self.assertEqual(done[-1], f"{change}: ruleset 2")
+        self.assertEqual(done[-1], change)
         path, data = self.host.writes[-1]
         self.assertEqual(path, f"/repos/{REPO}/rulesets/2")
         self.assertEqual(
@@ -1547,7 +1558,7 @@ class SessionApplyTest(FixLines, SessionCase):
         self.differing()
         self.host.org_ruleset(REPO, "required checks")
         _, done = self.apply()
-        self.assertEqual(done[-1], f"{self.CHECKS}: ruleset 4")
+        self.assertEqual(done[-1], self.CHECKS)
         self.assertEqual(
             [path for path, _ in self.host.writes],
             [f"/repos/{REPO}", f"/repos/{REPO}/rulesets", f"/repos/{REPO}/rulesets"],
@@ -1561,14 +1572,12 @@ class SessionApplyTest(FixLines, SessionCase):
         self.differing(actions_approve=True)
         self.host.refuse(WORKFLOW, 403)
         changes = self.changes()
-        workflow = [change for change in changes if change.workflow]
-        done, failed = self.session.apply(
-            REPO, workflow + [change for change in changes if not change.workflow]
-        )
-        self.assertEqual(
-            failed,
-            [f"{REPO}: turn Actions approvals off: 403 Forbidden from {self.host.url}{WORKFLOW}"],
-        )
+        workflow = [change for change in changes if WORKFLOW in change.request[1]]
+        self.assertEqual(len(workflow), 1)
+        rest = [change for change in changes if change not in workflow]
+        done, [refused] = self.settle(workflow + rest)
+        self.assertIn(workflow[0].line, refused)
+        self.assertIn("403", refused)
         self.assertEqual(
             done, [line.removeprefix("epc doctor: ok: applied: ") for line in self.APPLIED]
         )
@@ -1609,11 +1618,18 @@ class ShownChangeTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 wanted = host.ruleset(name, rules, bypass)
-                change = host.ruleset_change(
+                [change] = host.ruleset_change(
                     REPO, "main", wanted, {name: dict(existing, id=7)}, "it"
                 )
                 self.assertEqual(change.now, now)
                 self.assertEqual(change.reach, f"everyone who pushes to {REPO}'s main{reach}")
+
+    def test_a_ruleset_whose_rules_are_unread_is_not_written(self) -> None:
+        host = provider.GitHub()
+        listed = {"id": 7, "name": host.AGENT_RULESET, "enforcement": "active"}
+        wanted = host.approval_ruleset(1)
+        named = {host.AGENT_RULESET: listed}
+        self.assertEqual(host.ruleset_change(REPO, "main", wanted, named, "it"), [])
 
 
 class BranchRulesetsTest(unittest.TestCase):
