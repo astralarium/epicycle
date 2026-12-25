@@ -2126,13 +2126,14 @@ class Session:
                 )
         return frozenset(required - {""}), failed
 
-    def settings(self, repo: str, unmanaged: bool = False) -> Settings:
+    def settings(self, repo: str, kit: bool = True) -> Settings:
         """Reads only.
-        A fork and an unmanaged repo take only FORK_SETTINGS.
+        kit: whether the repo holds epicycle.json.
+        A fork and a repo without that file take only FORK_SETTINGS.
         Raises HostError where the repo itself fails to read."""
         data = self.repo(repo)
         repo = self.host.full_name(data, repo)
-        if unmanaged and data.get("fork") is not True:
+        if not kit and data.get("fork") is not True:
             return Settings((), ())
         found = self.branch_settings(repo, data)
         branch = data.get("default_branch")

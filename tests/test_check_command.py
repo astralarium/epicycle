@@ -213,27 +213,20 @@ class CheckCommandTest(TurnCase):
             "this checkout; run `epc convert`\n",
         )
 
-    def test_epc_check_asks_for_the_answer_in_a_worktree_outside_the_workspace(self) -> None:
+    def test_epc_check_in_a_worktree_outside_the_workspace_runs_as_in_one_inside(self) -> None:
         self.task_checkout(check=self.logged("entry"))
         stray = self.dir / "stray"
         git("worktree", "add", "-q", "-b", "stray", str(stray), cwd=self.ws / "main" / "plain")
+        self.epc_check(cwd=stray)
         (stray / "epicycle.json").write_text(json.dumps({"check": self.logged("own")}))
-        result = self.epc_check(cwd=stray, ok=False)
-        self.assertIn("`epc repo manage plain`", result.stderr)
-        self.assertFalse(self.log.exists())
-        config = json.loads((self.ws / "epicycle.json").read_text())
-        for managed, name in ((False, "entry"), (True, "own")):
-            with self.subTest(managed=managed):
-                config["repos"]["plain"]["managed"] = managed
-                (self.ws / "epicycle.json").write_text(json.dumps(config))
-                self.epc_check(cwd=stray)
-                self.assertEqual(self.lines()[-1], f"{name} {stray.resolve()}")
+        self.epc_check(cwd=stray)
+        ran = [f"{name} {stray.resolve()}" for name in ("entry", "own")]
+        self.assertEqual(self.lines(), ran)
         with self.subTest("a copy of the worktree, which git records elsewhere"):
             copy = self.dir / "copy"
             shutil.copytree(stray, copy)
-            before = self.lines()
             self.assertIn("`git worktree repair`", self.epc_check(cwd=copy, ok=False).stderr)
-            self.assertEqual(self.lines(), before)
+            self.assertEqual(self.lines(), ran)
 
 
 if __name__ == "__main__":

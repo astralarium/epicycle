@@ -37,7 +37,9 @@ Use `epc setup` to set up this folder
 
 The agent takes the steps and tells you each one that is yours.
 
-The folder becomes a workspace, and each repo joins through a pull request that you merge.
+The folder becomes a workspace.
+Ask the agent to adopt epicycle in the repos you choose:
+each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
 It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
 From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
@@ -46,9 +48,8 @@ and pull requests merge by squash.
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
-Then run `epc clone <url>`, which makes a workspace, and in its folder `epc repo manage <repo>`.
-The second command accepts the repo's `epicycle.json`, hooks, skills and `AGENTS.md`,
-and runs the setup command the repo names.
+Then run `epc clone <url>`.
+It makes a workspace and runs the setup command the repo names.
 
 ## Usage
 
@@ -72,8 +73,7 @@ Fix the typo on the login page
 `epc update` in the workspace's folder takes a new release; then ask an agent to update the repos.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it,
 and `epc repo combine <path>` brings in another clone.
-Where an added repo holds `epicycle.json`, `epc repo manage <repo>` puts its own files to use,
-and `epc repo unmanage <repo>` leaves them unused.
+Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 List commands with `epc`; print usage with `epc <command> -h`.
 
 ## Configure
@@ -115,6 +115,7 @@ Codex sessions have these limits:
   [#28](https://github.com/astralarium/epicycle/issues/28).
 - The agents' own `gh` commands write to GitHub as you; `epc` writes as the app's bot.
   The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
+- Codex does not ask you before `epc repo add`.
 - Sizes have no effect: each agent runs on the session's model.
 - Agents have no tool limits: a reviewer can edit files.
 

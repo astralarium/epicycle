@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import config
+from . import layout
 from . import privacy
 from .git import default_branch
 from .git import read_git
@@ -96,8 +97,7 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
 def load(hook: str) -> Path:
     try:
         root = config.checkout_root()
-        if (root / config.CONFIG).is_file():
-            config.load(root)
+        config.load(root)
         return root
     except config.ConfigError as error:
         raise config.ConfigError(f"{hook}: {error}")
@@ -250,11 +250,11 @@ def take_hooks_path(root: str | Path) -> None:
         print(f"set core.hooksPath to {folder}, overriding {held}", flush=True)
 
 
-def keep_shims(root: str | Path, managed: bool) -> None:
+def keep_shims(root: str | Path) -> None:
     """take_hooks_path after a command of the repo's run in root,
     which can set core.hooksPath, as husky's prepare script does.
-    A repo that is not managed keeps its hooks."""
-    if managed:
+    A repo that does not use the kit keeps its value."""
+    if layout.uses_kit(root):
         take_hooks_path(root)
 
 
@@ -287,19 +287,19 @@ def write_shims(root: str | Path) -> None:
 
 
 def remove_shims(root: str | Path) -> None:
-    """Undoes write_shims: removes each shim and the core.hooksPath take_hooks_path set.
-    A hook file of other content stays."""
+    """Undoes write_shims: unsets a core.hooksPath naming the hooks folder and removes each shim.
+    A repo without shims keeps its value, and a hook file of other content stays."""
     folder = hooks_dir(root)
     shims = [folder / name for name in NAMES if read_text(folder / name) == shim(name)]
-    for path in shims:
-        path.unlink()
+    if not shims:
+        return
     unset = ("config", "--local", "--unset-all", "core.hooksPath")
     held = read_git("config", "--local", "--get", "core.hooksPath", cwd=root)
     if held == str(folder) and read_git(*unset, cwd=root) is None:
         command = shlex.join(["git", "-C", str(root), *unset])
         raise config.ConfigError(f"core.hooksPath still names {folder}; run `{command}`")
-    if not shims:
-        return
+    for path in shims:
+        path.unlink(missing_ok=True)
     print(f"epc: removed the hook shims of {root}", flush=True)
     if lfs_on(root):
         command = shlex.join(["git", "-C", str(root), "lfs", "install", "--local"])

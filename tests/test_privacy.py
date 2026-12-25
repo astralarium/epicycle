@@ -92,7 +92,7 @@ class ScanTest(unittest.TestCase):
         self.repo = ws / "main" / "app"
         self.repo.mkdir(parents=True)
         (ws / ".epicycle").mkdir()
-        (ws / "epicycle.json").write_text('{"repos": {"app": {"managed": true}}}')
+        (ws / "epicycle.json").write_text('{"repos": {"app": {}}}')
         self.list = ws / privacy.LIST
         self.list.write_text("acme\n")
         self.git("init", "-q", "-b", "main")

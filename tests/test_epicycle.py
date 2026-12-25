@@ -15,7 +15,6 @@ import unittest
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
@@ -205,8 +204,7 @@ def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[
 
 def workspace(folder: Path, name: str, pin: tuple[str | None, str | None] | None = None) -> Path:
     """The workspace's pin as (version, commit)."""
-    remotes = {"origin": f"https://example.invalid/{name}.git"}
-    config: dict[str, Any] = {"repos": {name: {"remotes": remotes, "managed": True}}}
+    config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")

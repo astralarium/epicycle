@@ -718,28 +718,6 @@ class LayoutTest(unittest.TestCase):
                     self.ws, dict(FIXTURE, repos={"app": FIXTURE["repos"]["app"], "lib": entry})
                 )
 
-    def test_a_repo_is_managed_where_its_entry_says_true_and_by_no_file_of_its_own(self) -> None:
-        remotes = {"remotes": {"origin": "u"}}
-        bare, holding = self.tmp / "bare", self.tmp / "holding"
-        for folder in (bare, holding):
-            folder.mkdir()
-        (holding / "epicycle.json").write_text('{"check": "own"}')
-        for entry, managed, named in (
-            (remotes, False, True),
-            ({**remotes, "managed": False}, False, False),
-            ({**remotes, "managed": True}, True, False),
-        ):
-            with self.subTest(entry=entry):
-                ws = write_workspace(self.ws, {"repos": {"app": entry}})
-                self.assertEqual(config.managed(ws, "app"), managed)
-                self.assertIsNone(config.unread(ws, "app", bare))
-                line = config.unread(ws, "app", holding) or ""
-                for command in ("`epc repo manage app`", "`epc repo unmanage app`"):
-                    self.assertEqual(command in line, named)
-        self.assertFalse(config.managed(ws, "web"))
-        with self.assertRaisesRegex(config.ConfigError, r"repos\.app\.managed must be true or"):
-            write_workspace(self.ws, {"repos": {"app": {**remotes, "managed": "yes"}}})
-
 
 class WriteWholeTest(unittest.TestCase):
     def setUp(self) -> None:

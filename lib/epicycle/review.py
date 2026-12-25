@@ -37,6 +37,7 @@ from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
+from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .items import Failure
@@ -1424,16 +1425,20 @@ def feature_rounds(session: provider.Session, pull: provider.Details) -> list[di
     return held_record(Review(session, pull, "feature", pull.reference)).rounds
 
 
+def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
+    """Whether pull's head commit holds epicycle.json.
+    False for a head primary lacks, which ready_gates names."""
+    held = f"{pull.sha}:{layout.CONFIG}"
+    return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
+
+
 def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> list[str]:
     """Each marked block of pull's head commit, read in primary, that differs from the kit,
     with its fix.
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
-    A head primary lacks passes here; ready_gates names that head.
-    An unmanaged repo's blocks are its own."""
-    if not config.managed(ws, repo_of(ws, pull.repo)):
-        return []
-    if not pull.sha or not has_commit(primary, pull.sha):
+    None for a head without epicycle.json."""
+    if not head_uses_kit(primary, pull):
         return []
     try:
         version, own = check.commit_pin(primary, pull.sha)
@@ -1515,8 +1520,8 @@ def message_gates(
     without Needs attention, fails the commit-message check,
     closes an issue by words outside a Closes line,
     or its title lacks the `!` of a breaking commit; each names the edit.
-    None for an unmanaged repo, whose titles are its own."""
-    if not config.managed(ws, repo_of(ws, pull.repo)):
+    None for a head without epicycle.json, whose repo's titles are its own."""
+    if not head_uses_kit(primary, pull):
         return []
     header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     description = body.with_section(pull.body, body.NEEDS_ATTENTION, [])

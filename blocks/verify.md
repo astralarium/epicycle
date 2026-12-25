@@ -20,8 +20,8 @@ The project part below provides, under these names:
 A part left out falls back:
 
 - quick runs: the tests a change touches
-- the check: `check.feature` of a managed repo's `epicycle.json`,
-  else of the workspace's entry for the repo
+- the check: `check.feature` of the repo's `epicycle.json`,
+  or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo
 - a golden file: `git show <revision>:<path>`
 - scratch files: a `mktemp -d` folder
 

@@ -25,8 +25,7 @@ pipx install epicycle                                   # or: uv tool install ep
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-Then run `epc repo manage epicycle` in the workspace.
-In the workspace's `epicycle.json`, set `"version": "main"` and remove `commit`,
+Then, in the workspace's `epicycle.json`, set `"version": "main"`, remove `commit`
 and run `epc sync`.
 At the workspace's root,
 install the launcher editable from the primary checkout, with pipx:
@@ -96,24 +95,25 @@ since a launcher writes only the entries it knows.
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-The workspace records which repos it manages: `"managed": true` in the repo's entry.
-The user sets it with `epc repo manage <repo>...`.
-No file in the repo changes it.
-A managed repo's `epicycle.json`, hooks, skills, agents and `AGENTS.md` are in use.
-On a branch without `epicycle.json`, the workspace's entry holds its check and checkout commands,
-as it does for an unmanaged repo, whose own files the workspace leaves unread.
-The user runs `epc repo unmanage <repo>...` to leave a repo alone:
-it records `"managed": false` and removes the kit's hook shims from the repo.
-Without the field, a repo that holds `epicycle.json` awaits that answer:
-`epc doctor` names both commands, and the commands that run its check refuse.
+The user decides which repos the workspace holds, and each repo's own setup is in use.
+The workspace links each repo's skills and agents.
+Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
+commit rules and expected host settings hold.
+Without that file, the workspace's entry for the repo holds its check and checkout commands,
+and the repo keeps its own conventions.
+A repo's checkouts share its hooks:
+the kit's shims are on while any of them holds `epicycle.json`,
+and pass a commit in one without the file.
+In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
 `accounts` of the workspace's `epicycle.json` lists the GitHub logins
 of the machine accounts the agents use, if any.
 The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `core` block where no managed repo's `AGENTS.md` holds it,
-then each managed repo's `AGENTS.md`
-and each unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
-which the deliver skill writes.
+imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
+then each repo's `AGENTS.md`, else its `CLAUDE.md`.
+The conventions note of a repo without `epicycle.json`, `<ws>/.notes/conventions/<repo>.md`,
+which the deliver skill writes, follows them.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
+It names the repos without the kit, which the user may ask an agent to adopt.
 An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
 (`skills/deliver/adopt.md`).
 
@@ -138,7 +138,7 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of a managed repo's `epicycle.json`, else of the workspace's entry for the repo |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
@@ -256,7 +256,8 @@ When it writes the shims, and after a `checkout.setup`, a `check.feature` or a `
 so the work of the hooks it named belongs in `check.commit`.
 Where a user's or system's value turns them aside,
 `epc` overrides that value by setting the repo's own to its hooks folder.
-After a command, an unmanaged repo keeps its value.
+Where no checkout of a repo holds `epicycle.json`, the repo keeps its value,
+and `epc sync` removes the kit's shims and its `core.hooksPath`.
 
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
@@ -270,7 +271,7 @@ the guard blocks it; unguarded, git reports that no such stash exists.
 
 ## Repository settings
 
-The kit expects these settings of each managed repo on GitHub,
+The kit expects these settings of each repo on GitHub holding `epicycle.json`,
 and of every fork the one below.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
@@ -301,7 +302,7 @@ The fix moves the secret to an environment deploying only from the default branc
 
 An agent account is the agents' app, where installed on the repo,
 or a machine account that `accounts` of the workspace's `epicycle.json` lists.
-On a managed repo that is no fork, the kit also expects:
+On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
@@ -316,7 +317,7 @@ Doctor finds the team by the ID in the ruleset, so it has any name.
 An account without write access to a repo gives no line there.
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
-A repo whose origin is a fork, an unmanaged one included,
+A repo whose origin is a fork, with or without `epicycle.json`,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 

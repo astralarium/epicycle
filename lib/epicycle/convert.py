@@ -1199,7 +1199,7 @@ def moved_path(path: Path, moves: Iterable[Move]) -> Path:
 
 
 # What the workspace root leaves unloaded of a repo's own agent setup, which stays in its checkout.
-REPO_ONLY = ".claude/, .mcp.json, CLAUDE.md"
+REPO_ONLY = ".mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents"
 
 
 def stage_version(root: Path, version: str, commit: str | None) -> Path:

@@ -800,7 +800,7 @@ class HookTest(unittest.TestCase):
         ws = self.dir / "ws"
         work, outside = ws / "main" / "app", self.dir / "outside"
         work.mkdir(parents=True)
-        (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {"managed": True}}}))
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
         (ws / ".epicycle").mkdir()
         remote = self.dir / "remote.git"
         git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
@@ -874,9 +874,7 @@ class HookTest(unittest.TestCase):
     def test_each_hook_does_its_work_run_directly_and_in_the_process_of_epc_hook(self) -> None:
         work = self.dir / "ws" / "main" / "app"
         work.mkdir(parents=True)
-        (self.dir / "ws" / "epicycle.json").write_text(
-            json.dumps({"repos": {"app": {"managed": True}}})
-        )
+        (self.dir / "ws" / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
         consumer(work, config(), self.env)
         (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
         git("add", ".gitattributes", cwd=work)

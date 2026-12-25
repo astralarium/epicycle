@@ -2847,8 +2847,7 @@ class ReadyRecordsTest(ReviewCase):
         return self.head("feat/x")
 
     def own_check(self) -> None:
-        """Makes the repo managed and gives the feature an epicycle.json naming its check."""
-        self.managed()
+        """Gives the feature an epicycle.json naming its check."""
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
         git("add", "epicycle.json", cwd=self.feature)
         git("commit", "-qm", "chore: name the check", cwd=self.feature)
@@ -2856,12 +2855,6 @@ class ReadyRecordsTest(ReviewCase):
     def main_moves(self) -> None:
         self.commit(self.primary, "chore: main moves", name="feature.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
-
-    def managed(self) -> None:
-        path = self.ws / "epicycle.json"
-        data = json.loads(path.read_text())
-        data["repos"]["repo"]["managed"] = True
-        path.write_text(json.dumps(data))
 
     def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
         held = {"title": title, **({} if body is None else {"body": body})}
@@ -2871,7 +2864,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_leaves_a_description_that_passes_the_commit_message_check_and_holds_no_status(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled(
             "feat!: a thing",
             f"- Closes #12\n\n{NEEDS}- Nothing: agents are working\n\n## Delivers\n\n- A thing.\n",
@@ -2891,7 +2884,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_title_past_72_characters_with_the_pr_number_staying_a_draft(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: " + "a" * 61)
         self.round()
         self.checked()
@@ -2902,7 +2895,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
-        self.managed()
+        self.own_check()
         closes = "- Closes #12\n- Closes #14\n\n## Delivers\n\n"
         self.titled(
             "feat: a thing, fixes #3",
@@ -2930,7 +2923,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_title_without_the_mark_of_a_breaking_commit_of_the_feature_naming_the_marked_title(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         parent = self.breaking("#7.1")
         own = self.breaking("#12.2")
@@ -2944,7 +2937,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_asks_the_mark_for_a_breaking_patch_commit_a_task_line_of_the_feature_names(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         patch = self.breaking("#0.1")
         issue = self.host.issues[REPO][12]["body"]
@@ -2957,7 +2950,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat(a b)!: child")
         own = self.breaking("#12.2")
         self.round()
@@ -2969,7 +2962,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_passes_a_title_without_the_mark_where_a_parents_commit_alone_is_breaking(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         self.breaking("#7.1")
         self.round()
@@ -2977,19 +2970,25 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_marks_an_unmanaged_repos_pr_ready_with_a_title_of_its_own_form(
+    def test_epc_pr_ready_takes_any_title_in_a_repo_without_epicycle_json(
         self,
     ) -> None:
-        self.commit(self.primary, "chore: hold a config", name="epicycle.json")
         self.titled("Improve the parser.")
         self.round()
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
+    def test_epc_pr_ready_reads_the_title_by_the_heads_epicycle_json_not_the_primarys(self) -> None:
+        self.titled("Improve the parser.")
+        self.own_check()
+        self.round()
+        self.checked()
+        self.assertIn("`gh pr edit 13 -R owner/repo --title <title>`", self.ready_refused())
+
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
-        self.titled("feat: name the check")
+        self.titled("feat: a thing")
         head = self.finish_task(2)
         self.round()
         out = self.epc("worktree", "check", "feat/x").stdout
@@ -3439,8 +3438,11 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_patchs_title_without_the_mark_of_its_breaking_commit(
         self,
     ) -> None:
+        (self.primary / "epicycle.json").write_text("{}\n")
+        git("add", "epicycle.json", cwd=self.primary)
+        git("commit", "-qm", "chore: adopt", cwd=self.primary)
+        git("push", "-q", "origin", "main", cwd=self.primary)
         number = self.patch_pull("fix!: y\n\nBREAKING CHANGE: y goes.")
-        self.managed()
         self.titled("fix: y", number=number)
         refused = self.epc("pr", "ready", str(number), ok=False, env={"PATH": self.path}).stderr
         self.assertIn("--title 'fix!: y'`", refused)

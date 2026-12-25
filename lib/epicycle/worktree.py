@@ -700,15 +700,16 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
             print(f"epc: {'put the peer' if taken else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:
+            if found := workspace.match_shims(ws, [plan.repo]):
+                raise Failure("; ".join(found))
             commands = workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
             failed.append(
                 f"{error}; the worktree stays: fix the failure, then run the setup there again"
             )
         else:
-            unread = config.unread(ws, plan.repo, plan.target)
-            if plan.branch is not None and not commands.holds_check and not unread:
-                config.warn_no_check("epc", plan.repo, config.managed(ws, plan.repo))
+            if plan.branch is not None and not commands.holds_check:
+                config.warn_no_check("epc", plan.repo, plan.target)
         if plan.branch is None:
             relock(plan.target, layout.PEER_LOCK)
     else:
@@ -816,7 +817,8 @@ def add(
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-    failed = add_all(ws, plans + peer_plans)
+    failed = workspace.match_shims(ws, [repo for repo, _, _ in forwards])
+    failed += add_all(ws, plans + peer_plans)
     try:
         failed += write_lines()
     except tracking.Owned:
@@ -2822,7 +2824,8 @@ def follow_origin(
     rerun: str,
 ) -> None:
     """Fetches origin and fast-forwards feature in its feature worktree at feature_at
-    where origin's feature is ahead; refuses a feature diverged from origin's.
+    where origin's feature is ahead, and matches the repo's shims;
+    refuses a feature diverged from origin's.
     A branch origin lacks stays.
     rerun: the command to run again once origin answers."""
     try:
@@ -2834,6 +2837,8 @@ def follow_origin(
     remote = behind_origin(ws, repo, primary, feature, feature_at)
     if remote is not None:
         move_to(primary, feature, feature_at, remote)
+        if failed := workspace.match_shims(ws, [repo]):
+            raise Failure("; ".join(failed))
 
 
 def behind_origin(
@@ -3043,7 +3048,11 @@ def squash_task(
         opening.given if opening else None,
     )
     paragraphs = [message, f"Task: {task.name}"]
-    errors = commit_message.check("\n\n".join(paragraphs)) if config.managed(ws, repo) else []
+    errors = (
+        commit_message.check("\n\n".join(paragraphs))
+        if (checkout / layout.CONFIG).is_file()
+        else []
+    )
     if errors:
         raise Failure(f"the commit message fails its check: {'; '.join(errors)}")
     if not has_ref(primary, f"refs/heads/{branch}"):
@@ -4130,7 +4139,8 @@ def commit_merge(
 def after_merge(
     ws: layout.Workspace, repo: str, feature: str, merged: dict[str, Any] | None, writer: Writer
 ) -> int:
-    """Pushes feature where its steps left that, and removes the merge's task folder.
+    """Pushes feature where its steps left that, removes the merge's task folder
+    and matches the repo's shims to the files feature now holds.
     merged: commit_merge's value; None for nothing left."""
     if merged is None:
         return 0
@@ -4139,6 +4149,7 @@ def after_merge(
         remove_folders(ws, [feature], continue_command(feature), MERGE_TASK, echo=True)
     except Failure as error:
         failed.append(str(error))
+    failed += workspace.match_shims(ws, [repo])
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -4204,9 +4215,8 @@ def record_checked(ws: layout.Workspace, repo: str, feature: str, commit: str) -
 
 
 def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
-    """check.pr where a managed repo's own epicycle.json at checkout names it,
-    so that its files hold the command."""
-    if not (config.managed(ws, repo) and (checkout / layout.CONFIG).is_file()):
+    """check.pr where checkout's own epicycle.json names it, so that its files hold the command."""
+    if not (checkout / layout.CONFIG).is_file():
         return None
     return commands_at(ws, repo, checkout).check_pr
 
