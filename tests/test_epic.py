@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -952,6 +953,70 @@ class LeadTest(HostCase):
         run = self.run_in(self.first, *self.TAKE, ok=False)
         self.assertIn(NAME, run.stderr)
         self.assertEqual(self.body(EPIC), taken)
+
+    def test_a_take_overwritten_ahead_of_its_lists_names_its_rerun_which_leaves_one_lead(
+        self,
+    ) -> None:
+        former = "- Owner: `agents[bot]/22222222`\n\n## Aim\n\nThe aim."
+        self.host.edit(REPO, 33, body=former)
+        taken = []
+
+        def late() -> None:
+            # The former lead's write lands, then finds the take in the history and restores it.
+            taken.append(self.body(EPIC))
+            self.host.edit(REPO, 33, body=former)
+            self.host.after_read(EPIC, lambda: self.host.edit(REPO, 33, body=taken[0]))
+
+        def followed(data: dict[str, Any]) -> tuple[int, object]:
+            self.host.patch(EPIC, data)
+            del self.host.server.patches[EPIC]
+            # The next read is the take's own, of the line it wrote.
+            self.host.after_read(EPIC, late)
+            return 200, self.host.answers[EPIC]
+
+        self.host.server.patches[EPIC] = followed
+        run = self.run_in(self.first, *self.TAKE, ok=False)
+        self.assertIn("run `epc epic refresh 33 --take` again", run.stderr)
+        self.assertEqual(self.body(EPIC), taken[0])
+        self.run_in(self.first, *self.TAKE)
+        self.assertEqual(tracking.owner_of(self.body(EPIC)), self.lead())
+        self.assertIn(MARK, self.body(EPIC))
+
+    def test_a_take_overwritten_by_a_third_orchestrator_leaves_its_rerun_to_the_users_word(
+        self,
+    ) -> None:
+        former = "- Owner: `agents[bot]/22222222`\n\n## Aim\n\nThe aim."
+        third = former.replace("22222222", "33333333")
+
+        def write() -> None:
+            self.host.edit(REPO, 33, body=third)
+
+        for name, late in (
+            ("ahead of the take's read of its line", write),
+            ("ahead of its lists", lambda: self.host.after_read(EPIC, write)),
+        ):
+            with self.subTest(name):
+                self.host.edit(REPO, 33, body=former)
+
+                def followed(
+                    data: dict[str, Any], late: Callable[[], None] = late
+                ) -> tuple[int, object]:
+                    self.host.patch(EPIC, data)
+                    del self.host.server.patches[EPIC]
+                    late()
+                    return 200, self.host.answers[EPIC]
+
+                self.host.server.patches[EPIC] = followed
+                run = self.run_in(self.first, *self.TAKE, ok=False)
+                self.assertIn("agents[bot]/33333333", run.stderr)
+                self.assertIn("at the user's word run `epc epic refresh 33 --take`", run.stderr)
+                self.assertEqual(self.body(EPIC), third)
+
+    def test_a_refresh_of_an_issue_that_is_no_epic_names_the_milestone_and_no_take(self) -> None:
+        run = self.run_in(self.first, "epic", "refresh", "20", ok=False)
+        self.assertIn(f"{REPO}#20: no milestone in {REPO}", run.stderr)
+        self.assertNotIn("--take", run.stderr)
+        self.assertEqual(self.written(), [])
 
     def test_a_refresh_under_way_while_another_orchestrator_takes_the_epic_refuses_at_its_write(
         self,

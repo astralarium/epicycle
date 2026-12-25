@@ -2818,6 +2818,7 @@ class TaskRemoveLineTest(HostCase):
     def test_epc_worktree_remove_of_an_unfinished_task_sets_its_line_back_to_planned(self) -> None:
         self.host.app(installed=True)
         app = self.host.app_env()
+        self.epc("worktree", "add", "feat/x", env=app)
         self.epc("task", "start", "repo#18.1", env=app)
         self.assertTrue(self.body(self.ISSUE).endswith(self.STARTED), self.body(self.ISSUE))
         run = self.epc("worktree", "remove", "repo#18.1", env=app)

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -209,6 +210,43 @@ class TwoWorkspacesTest(HostCase):
             self.second, "task", "finish", "repo#18.1", "-m", "feat: add the first", ok=ok
         )
 
+    def test_a_take_the_former_owners_late_write_covers_names_its_rerun_which_leaves_one_owner(
+        self,
+    ) -> None:
+        self.run_in(self.second, "worktree", "add", "feat/x")
+        git("push", "-q", "origin", "feat/x", cwd=self.second / "feat/x/repo")
+        former, path = self.body(), f"/repos/{REPO}/issues/18"
+        taken = []
+
+        def followed(data: dict[str, Any]) -> tuple[int, object]:
+            self.host.patch(path, data)
+            del self.host.server.patches[path]
+            taken.append(self.body())
+            self.host.edit(REPO, 18, body=former)
+            # The former owner finds the take in the history and restores it.
+            self.host.after_read(path, lambda: self.host.edit(REPO, 18, body=taken[0]))
+            return 200, self.host.answers[path]
+
+        self.host.server.patches[path] = followed
+        take = ("worktree", "add", "feat/x", "--take")
+        run = self.run_in(self.first, *take, ok=False)
+        self.assertIn("run `epc worktree add feat/x --take` again", run.stderr)
+        self.assertFalse((self.first / "feat/x").exists())
+        self.run_in(self.first, *take)
+        self.assertEqual(self.body(), taken[0])
+        self.assertIn(f"- Owner: `{self.name(self.first)}`\n", self.body())
+
+    def test_epc_task_start_refuses_an_issue_no_orchestrator_owns_naming_the_add(self) -> None:
+        self.run_in(self.first, "worktree", "add", "18")
+        unowned = self.body().replace(f"- Owner: `{self.name(self.first)}`\n", "")
+        self.host.edit(REPO, 18, body=unowned)
+        run = self.run_in(self.first, "task", "start", "repo#18.1", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("run `epc worktree add 18`", run.stderr)
+        self.assertEqual(self.body(), unowned)
+        self.run_in(self.first, "worktree", "add", "18")
+        self.run_in(self.first, "task", "start", "repo#18.1")
+
     def test_a_finish_of_a_feature_taken_before_it_began_refuses_ahead_of_its_check(self) -> None:
         checkout, _ = self.started()
         taker = self.take()
@@ -339,10 +377,33 @@ class TwoWorkspacesTest(HostCase):
         self.assertIn(str(self.second / "feat/x/repo"), owned[0])
         self.assertIn("1 commit of feat/x", owned[0])
         self.assertRegex(out, r"(?m)^repo#18\.1 in progress: 1 commit ahead of feat/x\b")
-        self.assertNotIn("epc task start", out)
+        for command in ("start", "finish", "cancel"):
+            self.assertNotIn(f"epc task {command}", out)
+        self.assertIn(f"kept {self.second / 'feat/x'}: ", out)
         self.assertNotIn("gh pr edit", out)
         self.assertTrue(checkout.is_dir())
         self.assertTrue((self.second / "feat/x/repo/.git").exists())
+
+    def test_epc_sync_keeps_the_finish_of_its_own_repos_task_where_another_took_the_branch_in_one(
+        self,
+    ) -> None:
+        both = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
+        self.addCleanup(shutil.rmtree, both)
+        self.ws = both
+        self.workspace("repo", "lib")
+        tasks = "## Tasks\n\n- [ ] `#19.1` First: Planned"
+        self.feature_issue(tasks, number=19, repo="owner/lib")
+        self.run_in(both, "worktree", "add", "feat/x", "--repo", "repo", "--repo", "lib")
+        for task, repo in (("repo#18.1", "repo"), ("lib#19.1", "lib")):
+            self.run_in(both, "task", "start", task, "feat/x")
+            self.commit(both / ".tasks/feat/x" / task.replace("#", "-") / repo, "wip")
+        self.host.edit(REPO, 18, body=self.body().replace(self.name(both), NAME))
+        out = self.run_in(both, "sync").stdout
+        kept = [line for line in out.splitlines() if f"kept {both / 'feat/x'}: " in line]
+        self.assertEqual(len(kept), 1, out)
+        for command in ("finish", "cancel"):
+            self.assertIn(f"epc task {command} lib#19.1", kept[0])
+            self.assertNotIn(f"epc task {command} repo#18.1", kept[0])
 
     def test_epc_worktree_list_ends_with_another_orchestrators_issues_or_says_they_went_unread(
         self,

@@ -1980,6 +1980,16 @@ class Session:
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
 
+    def item(self, repo: str, number: int) -> Details | None:
+        """From one request, which leaves out a PR's base and head;
+        None where the host holds none."""
+        try:
+            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+        except HostError as error:
+            if error.status not in (404, 410):
+                raise
+            return None
+
     def pull(self, repo: str, number: int) -> Details:
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
 

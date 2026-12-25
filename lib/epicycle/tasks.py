@@ -817,7 +817,8 @@ def check_elsewhere(
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """With the agents' app, refuses a feature another orchestrator owns (check_owner)
+    """With the agents' app, refuses a feature another orchestrator owns (check_owner),
+    one that none owns
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
@@ -838,6 +839,11 @@ def start(
             raise Failure(str(error)) from None
         blocked(task, line.status)
         check_owner(session, issue, f"{task} goes on {branch}")
+        if session.app() and tracking.owner_of(issue.body) is None:
+            raise Failure(
+                f"{issue.reference} holds no Owner line, so no orchestrator owns {branch}; "
+                f"run `{shlex.join(['epc', 'worktree', 'add', fix])}`"
+            )
         if line.rank == fields.PLANNED:
             hold_waits(ws, task, found, rerun)
         if not take and session.app():

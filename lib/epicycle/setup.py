@@ -1954,13 +1954,18 @@ def adopt(state: State, repos: list[Repo], answers: Answers, host: Host, rerun: 
     assert host.session is not None and state.workspace is not None
     open_adoption(built, host.session)
     ws, root = state.workspace, state.folder
-    missing = [repo.name for repo in built if not worktree.on_branch(ws, repo.name, FEATURE)]
-    if missing:
-        run_epc(["worktree", "add", FEATURE, "--repo", ",".join(missing)], root, rerun)
-    for repo in built:
-        if not (repo.task_worktree / ".git").exists():
-            assert repo.task
-            run_epc(["task", "start", repo.task, FEATURE], root, rerun)
+    unstarted = [repo for repo in built if not (repo.task_worktree / ".git").exists()]
+    # A branch that stands may lack the claim of an issue just opened, which the add writes.
+    added = [
+        repo.name
+        for repo in built
+        if repo in unstarted or not worktree.on_branch(ws, repo.name, FEATURE)
+    ]
+    if added:
+        run_epc(["worktree", "add", FEATURE, "--repo", ",".join(added)], root, rerun)
+    for repo in unstarted:
+        assert repo.task
+        run_epc(["task", "start", repo.task, FEATURE], root, rerun)
     for repo in built:
         if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = repo.task_worktree

@@ -65,6 +65,8 @@ An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
+An epic no orchestrator leads gets one line, its take,
+and so does another's epic whose Needs attention lacks a feature quiet for two days.
 It names each task in progress in the workspace.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
@@ -134,7 +136,8 @@ TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<r
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
-With the agents' app, start refuses a feature whose Owner line names another orchestrator
+With the agents' app, start refuses a feature whose Owner line names another orchestrator,
+one whose issue holds no Owner line
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
@@ -195,7 +198,8 @@ Print `ran <command>: <what held>` for each step it ran,
 the steps it leaves as epc next prints them,
 `failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
-It plans again too once a pending check of a default branch finishes.
+It plans again too once a pending check of a default branch finishes
+and once a feature of an epic you lead falls quiet.
 A line past the first pass ends the run with exit 0, `since <time>` last.
 A line of the first pass does not end it: run epc next before the autopilot.
 One runs in a workspace; run it from the workspace's root or below."""
@@ -321,7 +325,10 @@ its Base then the default branch.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""
 EPIC_REFRESH = """Rewrite the epic's lists
 (Open PRs, Needs attention and its milestones' other open issues)
-and its status: In progress at a first task, Backlog features Todo.
+and its status.
+Needs attention names a quiet feature with its owner and the date of its last change:
+another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
+Status: In progress at a first task, Backlog features Todo.
 Done, closing it, once each feature is done or dropped, one merged and no patch open,
 its milestones hold no other open issue and its Needs attention no unchecked item.
 A close or reopen the host refuses exits 1.

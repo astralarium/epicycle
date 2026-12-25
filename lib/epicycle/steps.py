@@ -330,16 +330,19 @@ class Reading:
         return Epic(session, issue, subs, found, patches, others)
 
 
-def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
+def refreshes(ws: layout.Workspace, epics: list[Epic], falls: list[str]) -> list[Step]:
     """A step for each epic this orchestrator may refresh
-    whose refresh would change its text, close it or reopen it."""
+    whose refresh would change its text, close it or reopen it.
+    falls gets the next time a feature of each falls quiet, where one does."""
     out = []
     for held in epics:
         if epic.unled(held.session, held.issue) is not None:
             continue
         args = ["epic", "refresh", items.fix_item(held.issue, ws.root)]
         try:
-            if held.lists.differs():
+            differs, fall = held.lists.differs(), held.lists.judged[1]
+            falls += [fall] if fall else []
+            if differs:
                 why = "its lists differ from the host's issues and PRs"
             elif epic.state_due(held.issue, held.subs, held.patches, held.others):
                 why = "its features and milestones call for another state"
@@ -608,16 +611,17 @@ def merges(
 def due(
     ws: layout.Workspace,
     unpassed: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
+    falls: list[str] | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their numbers.
     Reads the host and origin, fetching the PR heads a squashed parent needs;
     a host or an origin left unread raises Failure.
-    unpassed is broken's.
+    unpassed is broken's, falls refreshes'.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
     try:
-        return plan(ws, [] if unpassed is None else unpassed)
+        return plan(ws, [] if unpassed is None else unpassed, [] if falls is None else falls)
     except provider.HostError as error:
         raise Unread(
             f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
@@ -625,7 +629,9 @@ def due(
 
 
 def plan(
-    ws: layout.Workspace, unpassed: list[tuple[provider.Session, str, str, provider.Checks]]
+    ws: layout.Workspace,
+    unpassed: list[tuple[provider.Session, str, str, provider.Checks]],
+    falls: list[str],
 ) -> list[Step]:
     reading = Reading(ws)
     features = reading.features()
@@ -688,7 +694,7 @@ def plan(
             )
         )
     steps += broken(ws, reading, unpassed)
-    steps += refreshes(ws, epics)
+    steps += refreshes(ws, epics, falls)
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:

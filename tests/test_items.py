@@ -2605,6 +2605,16 @@ class ReplyTest(WriteCase):
         self.reply(str(self.first), "  ", ok=False)
         self.assertEqual(self.posted(), [])
 
+    def test_epc_pr_reply_refuses_a_pr_whose_feature_another_orchestrator_owns(self) -> None:
+        self.workspace("repo")
+        self.host.app(installed=[REPO])
+        body = "- Owner: `other[bot]`\n\n## Tasks\n"
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body)
+        self.host.edit(REPO, 8, body="- Closes #18")
+        run = self.reply(str(self.first), "Done.", ok=False, **self.host.app_env())
+        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertEqual(self.posted(), [])
+
     def test_epc_pr_reply_refuses_an_issue_writing_nothing(self) -> None:
         self.host.issue(REPO, 12, "alice", title="An issue")
         run = self.epc("pr", "reply", f"{REPO}#12", str(self.first), "Hi.", env={"PATH": self.path})

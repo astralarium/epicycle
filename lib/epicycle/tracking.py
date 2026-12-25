@@ -1028,6 +1028,12 @@ class Based:
                     f"run `{self.rerun}` again; if that refuses, leave the branch, or at the user's "
                     f"word run `{take}`"
                 )
+            # A rerun covers a late write of the owner this take replaced.
+            if claimed[0] and orchestrator.same(held, before[0]):
+                raise Failure(
+                    f"run `{self.rerun}` again: {held} stands in the Owner line of "
+                    f"{issue.reference} after this command's write"
+                )
             raise Failure(owned_elsewhere(held, self.branch, self.ws, repo))
         if wrote and line is not None:
             print(f"{issue.reference} {line[2:]}", flush=True)
@@ -1355,14 +1361,16 @@ def check_features(
     session: provider.Session,
     repos: list[str],
     features: Mapping[str, Sequence[str]],
+    elsewhere: set[tuple[str, str]],
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}, and writes nothing.
     A branch with no issue in the repo is a patch (check_patch_branch).
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.
-    repos: owner/repo names."""
-    failed, issues, elsewhere = [], Issues(session, repos), set()
+    repos: owner/repo names.
+    elsewhere gets (owner/repo, branch) of each feature another orchestrator owns."""
+    failed, issues = [], Issues(session, repos)
     primaries = {
         repo: layout.path(ws, repo)
         for repo in ws.repos

@@ -277,6 +277,9 @@ Without the agents' app no Owner line is written, and you lead each epic.
   It removes an epic's Decision once its work has merged.
 - The other orchestrators put a Decision or an item for the epic on an issue in its milestone,
   and reach the lead through the user.
+- An epic's Needs attention names a quiet feature:
+  its orchestrator wrote nothing for a day and has nothing to wait for.
+  The user says who takes it over; its owner, if it still runs, goes on with it.
 
 ## Where follow-ups go
 

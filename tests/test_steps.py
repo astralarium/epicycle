@@ -441,6 +441,7 @@ class LeadStepTest(StepsCase):
         return self.host.app_env()
 
     def test_epc_next_and_epc_sync_name_the_refresh_of_an_epic_to_its_lead_alone(self) -> None:
+        self.host.now = "2026-01-01T00:00:00Z"
         self.host.app(installed=True)
         orchestrator(self.ws)
         self.make("feat/x", 12, pull=13, owner=NAME)

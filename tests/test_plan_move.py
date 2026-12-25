@@ -608,6 +608,17 @@ class PlanCancelTest(InProcessCase):
         self.assertEqual(self.epic_writes(), [])
         self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
 
+    def test_epc_plan_cancel_by_another_than_the_lead_closes_where_the_open_prs_go_unread(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws, "22222222")
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nOne.")
+        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        run = self.epc("plan", "cancel", "13", "--reason", "x", env=self.host.app_env())
+        self.assertEqual(self.entry(13)["state"], "closed")
+        self.assertIn(NAME, run.stdout)
+
     def test_epc_plan_cancel_13_reason_x_makes_the_backlogs_edits_comments_x_and_closes_it_as_not_planned(
         self,
     ) -> None:

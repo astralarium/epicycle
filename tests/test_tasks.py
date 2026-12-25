@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hoststub import ID
+from hoststub import NAME
 from hoststub import orchestrator
 from test_review import FINDINGS
 from test_tracking import ENV
@@ -855,6 +856,7 @@ class TaskStartTest(TaskStartCase):
 
 
 OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+MINE = OWNED.replace("other[bot]", NAME)
 ELSEWHERE = (
     "repo#12.2 is In progress and this workspace lacks its task branch; leave the task, "
     "or at the user's word run `epc task start repo#12.2 --take` from the head of feat/x"
@@ -884,9 +886,10 @@ class TaskTakeTest(TaskStartCase):
     def test_a_workspace_naming_the_repo_otherwise_shares_its_tasks_and_refuses_a_started_one(
         self,
     ) -> None:
-        self.held(BODY)
+        self.held(MINE)
         self.start("repo#12.2")
         self.second_workspace()
+        orchestrator(self.ws)
         self.assertIn(
             "- [ ] `#12.2` Second: In progress", self.epc("task", "view", "kit#12.2").stdout
         )
@@ -907,7 +910,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_of_a_feature_another_bot_takes_mid_write_prints_the_owner_refusal_alone(
         self,
     ) -> None:
-        self.started()
+        self.held(MINE)
         self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
@@ -916,7 +919,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_stopped_by_another_bots_take_prints_its_failed_setup_before_the_refusal(
         self,
     ) -> None:
-        self.started()
+        self.held(MINE)
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
         (self.ws / "epicycle.json").write_text(json.dumps(config))
@@ -967,7 +970,7 @@ class TaskTakeTest(TaskStartCase):
         )
 
     def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self) -> None:
-        self.held(BODY)
+        self.held(MINE)
         run = self.start("repo#12.1", "--take", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
@@ -982,7 +985,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_refuses_a_task_in_progress_whose_task_branch_the_workspace_lacks_naming_take(
         self,
     ) -> None:
-        self.held(STARTED)
+        self.held(MINE.replace("Second: Planned", "Second: In progress"))
         run = self.start("repo#12.2", ok=False)
         self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {ELSEWHERE}\n"))
         self.no_task()
@@ -1016,7 +1019,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(
         self,
     ) -> None:
-        body = BODY.replace("Second: Planned", "Second: Review 1")
+        body = MINE.replace("Second: Planned", "Second: Review 1")
         feature = self.held(body)
         head = self.commit(feature, "feat: earlier work")
         self.start("repo#12.2", "--take")
@@ -1030,17 +1033,17 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(
         self,
     ) -> None:
-        self.held(BODY)
+        self.held(MINE)
         self.start("repo#12.2")
         head = self.commit(self.checkout(), "wip")
         git("worktree", "remove", str(self.checkout()), cwd=self.ws / "main" / "repo")
         self.start("repo#12.2")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
-        self.assertEqual(self.body(ISSUE), STARTED)
+        self.assertIn("Second: In progress", self.body(ISSUE))
 
     def taken(self, off_branch: bool) -> tuple[str, str]:
         """Returns (its task branch's start, its head)."""
-        feature = self.held(BODY.replace("Second: Planned", "Second: Review 1"))
+        feature = self.held(MINE.replace("Second: Planned", "Second: Review 1"))
         start = git("rev-parse", "feat/x", cwd=feature)
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature)

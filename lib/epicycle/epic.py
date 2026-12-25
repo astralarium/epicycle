@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import itertools
 import re
 import sys
 from dataclasses import replace
@@ -25,7 +27,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
     from collections.abc import Iterator
+    from collections.abc import Mapping
     from collections.abc import Sequence
+
+    from epicycle import quiet
+    from epicycle import tracking
 
 MARKER = "<!-- epc-lists -->"
 # A code span without a `/` names no branch.
@@ -38,6 +44,9 @@ EMPTY_PULLS = "None open."
 ENDED = ("Done", "Not planned", "Duplicate")
 # A list line a refresh writes under Needs attention.
 LISTED = re.compile(r"- (?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+\s*")
+# The line a refresh writes under the listed line of a quiet feature: its last change, its owner.
+QUIET = "  - Quiet since {}: {}. If it ended, ask another orchestrator to take the feature over."
+QUIET_LINE = re.compile(r"  - Quiet since [0-9-]{10}: \S+/[0-9a-fA-F]{8}\. .*")
 
 
 def epics_named(description: str) -> list[tuple[str, int]]:
@@ -280,7 +289,7 @@ def counted(repo: str, repos: Iterable[str]) -> list[str]:
 
 def own_needs(text: str) -> list[str]:
     """The lines of the Needs attention section of text that a refresh keeps:
-    all but the listed lines and the line of an empty section."""
+    all but the listed lines, those of quiet features and the line of an empty section."""
     lines = body.lines_of(text)[0]
     span = body.section(lines, body.NEEDS_ATTENTION)
     if span is None:
@@ -289,7 +298,9 @@ def own_needs(text: str) -> list[str]:
     out, dropped = [], False
     for index in range(span[0] + 1, span[1]):
         line = lines[index]
-        if index in free and (LISTED.fullmatch(line) or body.EMPTY.fullmatch(line.rstrip())):
+        if index in free and any(
+            form.fullmatch(line.rstrip()) for form in (LISTED, QUIET_LINE, body.EMPTY)
+        ):
             dropped = True
             continue
         # The blank lines around a dropped line join.
@@ -315,6 +326,19 @@ def milestones_of(
     ]
 
 
+def own_milestones(
+    session: provider.Session, epic: provider.Details, repos: list[str]
+) -> list[tuple[str, provider.Milestone]]:
+    """milestones_of the host's milestones; refuses an issue none of them names as its epic."""
+    found = milestones_of(epic, repos, session.milestones)
+    if not found:
+        raise Misdirected(
+            f"{epic.reference}: no milestone in {', '.join(repos)} names it as its epic; "
+            "name an epic, or run `epc repo add <url>` for the repo that holds its milestone"
+        )
+    return found
+
+
 def other_issues(
     epic: provider.Details,
     subs: list[provider.Details],
@@ -334,12 +358,44 @@ def other_issues(
     return out
 
 
+def quiet_features(
+    session: provider.Session,
+    subs: Iterable[provider.Details],
+    found: Mapping[tuple[str, int], Iterable[provider.Details]],
+    known: Iterable[provider.Details],
+    ago: int = 0,
+    written: Mapping[str, str] | None = None,
+) -> tuple[list[quiet.Quiet], str | None]:
+    """quiet.judge of the features among an epic's sub-issues subs, ago seconds before now.
+    Without the agents' app no feature has an owner, and none is quiet.
+    found: {sub key: its feature's PRs}; known: the items read already."""
+    from epicycle import quiet
+    from epicycle import tracking
+    from epicycle import watch
+
+    if not session.app() or session.now is None:
+        return [], None
+    features = [
+        quiet.Feature(sub, [pull for pull in found[sub.key] if pull.state in OPEN])
+        for sub in subs
+        if sub.state == "open" and feature_head(session, sub) is not None
+    ]
+    return quiet.judge(
+        features,
+        tracking.own_name(session),
+        watch.shifted(session.now, -ago),
+        {item.key: item for item in known},
+        functools.lru_cache(maxsize=None)(lambda ref: session.item(*ref)),
+        written,
+    )
+
+
 class Refresh:
     """The epic's Open PRs, Needs attention and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue. others: as other_issues gives them.
     Needs attention: the epic's own lines, then each open sub-issue, other issue
-    and draft PR that holds an unchecked item."""
+    and draft PR that holds an unchecked item, and each quiet feature."""
 
     def __init__(
         self,
@@ -350,30 +406,22 @@ class Refresh:
         patches: list[provider.Details],
         others: list[provider.Details],
     ) -> None:
-        self.epic = epic
+        self.session, self.epic, self.found = session, epic, found
         self.sub_items, self.patches, self.others = subs, patches, others
         self.open_prs = ordered(session, found, subs, patches)
-        self.waiting = [
-            item
-            for item in (
-                *(sub for sub in subs if sub.state == "open"),
-                *others,
-                *(pull for pull in self.open_prs if pull.state == "draft"),
-            )
-            if body.pending(item.body)
-        ]
+
+    @functools.cached_property
+    def judged(self) -> tuple[list[quiet.Quiet], str | None]:
+        """As quiet.judge gives them; read at first use, which only the epic's lead makes."""
+        known = (*self.sub_items, *self.others, *self.open_prs)
+        return quiet_features(self.session, self.sub_items, self.found, known)
 
     @classmethod
     def read(cls, session: provider.Session, epic: provider.Details, repos: list[str]) -> Refresh:
         """The lists the host calls for. repos: those whose PRs and milestones count.
         Refuses an issue no milestone of them names as its epic."""
         repos = counted(epic.repo, repos)
-        milestones = milestones_of(epic, repos, session.milestones)
-        if not milestones:
-            raise Misdirected(
-                f"{epic.reference}: no milestone in {', '.join(repos)} names it as its epic; "
-                "name an epic, or run `epc repo add <url>` for the repo that holds its milestone"
-            )
+        milestones = own_milestones(session, epic, repos)
         subs, found, patches = gather(session, epic, repos)
         others = other_issues(
             epic,
@@ -390,11 +438,25 @@ class Refresh:
     def lines(self, found: Iterable[provider.Details]) -> list[str]:
         return ["- " + item_name(item, self.epic.repo) for item in found]
 
+    def waiting(self) -> list[str]:
+        """The listed lines of Needs attention."""
+        held = {found.issue.key: found for found in self.judged[0]}
+        out = []
+        for item in (
+            *(sub for sub in self.sub_items if sub.state == "open"),
+            *self.others,
+            *(pull for pull in self.open_prs if pull.state == "draft"),
+        ):
+            if item.key in held or body.pending(item.body):
+                out += self.lines([item])
+            if item.key in held:
+                out.append(QUIET.format(held[item.key].since[:10], held[item.key].owner))
+        return out
+
     def edit(self, text: str) -> str:
         """An empty list reads `None open.` or `Nothing open.`."""
         try:
             own = own_needs(body.marked(text, MARKER) or "")
-            waiting = {item.key for item in self.waiting}
             lists = [
                 "## Open PRs",
                 "",
@@ -402,12 +464,12 @@ class Refresh:
                 "",
                 f"## {body.NEEDS_ATTENTION}",
                 "",
-                *(body.blocks(own, self.lines(self.waiting)) or [body.EMPTY_AGAIN]),
+                *(body.blocks(own, self.waiting()) or [body.EMPTY_AGAIN]),
                 "",
                 "## Open items",
                 "",
                 *(
-                    self.lines(issue for issue in self.others if issue.key not in waiting)
+                    self.lines(issue for issue in self.others if not body.pending(issue.body))
                     or [body.EMPTY_AGAIN]
                 ),
             ]
@@ -450,8 +512,25 @@ def unled(session: provider.Session, epic: provider.Details) -> str | None:
     )
 
 
-def take_lead(session: provider.Session, epic: provider.Details, out: TextIO) -> None:
-    """Writes this orchestrator's name into the epic's Owner line.
+def overwritten(
+    session: provider.Session, epic: provider.Details, held: str | None, former: str | None
+) -> tracking.Owned:
+    """The refusal of a take whose Owner line another write replaced with held.
+    former: the name the take replaced, whose late write a rerun covers."""
+    from epicycle import tracking
+
+    take = f"run `{tracking.lead_command(session, epic)}` again"
+    stands = (
+        f"{held or 'no name'} stands in the Owner line of {epic.reference} "
+        "after this command's write"
+    )
+    if (held or "").lower() == (former or "").lower():
+        return tracking.Owned(f"{take}: {stands}")
+    return tracking.Owned(f"{stands}; leave the epic to its lead, or at the user's word {take}")
+
+
+def take_lead(session: provider.Session, epic: provider.Details, out: TextIO) -> str | None:
+    """Writes this orchestrator's name into the epic's Owner line, and returns the name it replaced.
     Refuses unless the line reads back with that name."""
     from epicycle import tracking
 
@@ -461,21 +540,20 @@ def take_lead(session: provider.Session, epic: provider.Details, out: TextIO) ->
             f"this folder is in no workspace, whose orchestrator would lead {epic.reference}; "
             f"run `{tracking.lead_command(session, epic)}` inside the lead's workspace"
         )
-    wrote = session.edit_body(
-        epic.repo,
-        epic.number,
-        lambda text: tracking.with_owner(text, tracking.claim_name(session)),
-        claim=True,
-    )
+    former = None
+
+    def edit(text: str) -> str:
+        nonlocal former
+        former = tracking.owner_of(text)
+        return tracking.with_owner(text, tracking.claim_name(session))
+
+    wrote = session.edit_body(epic.repo, epic.number, edit, claim=True)
     held = tracking.owner_of(session.details(epic.repo, epic.number).body)
     if not orchestrator.same(held, tracking.own_name(session)):
-        raise tracking.Owned(
-            f"{held or 'no name'} stands in the Owner line of {epic.reference} after this "
-            "command's write; leave the epic to its lead, or at the user's word run "
-            f"`{tracking.lead_command(session, epic)}` again"
-        )
+        raise overwritten(session, epic, held, former)
     if wrote:
         print(f"{epic.reference} Owner: {held}", file=out)
+    return former
 
 
 def refresh(
@@ -496,12 +574,17 @@ def refresh(
 
     with provider.item_lock(f"{repo}#{number}"):
         epic = epic_issue(session, repo, number)
+        refusal = None if take else unled(session, epic)
+        if refusal:
+            own_milestones(session, epic, counted(epic.repo, repos))
+            raise tracking.Owned(refusal)
         lists = Refresh.read(session, epic, repos)
-        if take and session.app():
-            take_lead(session, epic, out)
+        former = take_lead(session, epic, out) if take and session.app() else None
 
         def edit(text: str) -> str:
             refusal = unled(session, replace(epic, body=text))
+            if refusal and take:
+                raise overwritten(session, epic, tracking.owner_of(text), former)
             if refusal:
                 raise tracking.Owned(refusal)
             return lists.edit(text)
@@ -558,13 +641,54 @@ def stale(session: provider.Session, epic: provider.Details, repos: list[str]) -
     return Refresh.read(session, epic, repos).differs()
 
 
+def unlisted(
+    session: provider.Session,
+    epic: provider.Details,
+    lead: str,
+    pulls: dict[str, list[provider.Details]],
+) -> list[provider.Details]:
+    """The features quiet for a day more that the epic, which another orchestrator leads,
+    does not list as quiet.
+    The lead's own count, a change of the epic's text as one of its writes.
+    pulls: repo in lower case -> its open PRs, filled as it reads."""
+    from epicycle import quiet
+    from epicycle import watch
+
+    subs = [sub for sub in session.sub_issues(epic.repo, epic.number) if sub.key != epic.key]
+    opened = [sub for sub in subs if sub.state == "open"]
+    if session.now is None or all(
+        sub.updated > watch.shifted(session.now, -2 * quiet.DAY) for sub in opened
+    ):
+        return []
+    for sub in opened:
+        if sub.repo.lower() not in pulls:
+            pulls[sub.repo.lower()] = session.open_pulls(sub.repo)
+    held = quiet_features(
+        session,
+        subs,
+        {sub.key: claims(session, sub, pulls[sub.repo.lower()]) for sub in opened},
+        (*subs, *itertools.chain(*pulls.values())),
+        quiet.DAY,
+        {lead.lower(): epic.updated},
+    )[0]
+    lines = [line.rstrip() for line in body.lines_of(epic.body)[0]]
+    listed = {
+        line.removeprefix("- ")
+        for line, below in zip(lines, lines[1:])
+        if LISTED.fullmatch(line) and QUIET_LINE.fullmatch(below)
+    }
+    return [found.issue for found in held if item_name(found.issue, epic.repo) not in listed]
+
+
 def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[str]:
     """Names each epic of the repos' open milestones whose lists differ, with its fix.
-    With the agents' app, names an epic no orchestrator leads, and leaves out another's.
+    With the agents' app, names the take of an epic no orchestrator leads,
+    and that of another's epic where its list lacks a feature quiet for two days.
     Returns the failures."""
     from epicycle import tracking
 
     failed, epics = [], []
+    pulls: dict[str, list[provider.Details]] = {}
     for repo in repos:
         try:
             for milestone in session.milestones(repo, "open"):
@@ -576,16 +700,28 @@ def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[
         except provider.HostError as error:
             failed.append(f"the milestones of {repo}: {error}; run `epc sync` again")
     for epic_repo, number in epics:
-        rerun = f"epc epic refresh {epic_repo}#{number}"
+        fix = f"epc epic refresh {epic_repo}#{number}"
+        rerun = "epc sync"  # Only the lead may run fix.
         try:
             epic = epic_issue(session, epic_repo, number)
             refusal = unled(session, epic)
             if refusal:
-                if not orchestrator.names(tracking.owner_of(epic.body)):
+                lead = tracking.owner_of(epic.body)
+                if lead is None or not orchestrator.names(lead):
                     print(refusal, file=out, flush=True)
-            elif stale(session, epic, repos):
+                elif left := unlisted(session, epic, lead, pulls):
+                    named = ", ".join(item_name(issue, epic.repo) for issue in left)
+                    print(
+                        f"{epic.reference}: its lead {lead} does not list {named}, quiet for two "
+                        f"days; at the user's word run `{tracking.lead_command(session, epic)}`",
+                        file=out,
+                        flush=True,
+                    )
+                continue
+            rerun = fix
+            if stale(session, epic, repos):
                 print(
-                    f"{epic_repo}#{number}: its lists differ from the host's issues and PRs; run `{rerun}`",
+                    f"{epic_repo}#{number}: its lists differ from the host's issues and PRs; run `{fix}`",
                     file=out,
                     flush=True,
                 )

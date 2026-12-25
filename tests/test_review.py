@@ -1621,7 +1621,7 @@ class TaskTakeRecordTest(ReviewCase):
         """Returns the task branch's start."""
         self.host.app(installed=True)
         self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
         start = self.head("feat/x")
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary)
