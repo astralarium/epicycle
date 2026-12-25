@@ -960,6 +960,11 @@ def record(
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
+            # Another command may have changed the item since its first read.
+            holder = review.session.details(review.holder.repo, review.holder.number)
+            refusal = tracking.owned_body(review.session, holder)
+            if refusal:
+                raise Failure(refusal)
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None

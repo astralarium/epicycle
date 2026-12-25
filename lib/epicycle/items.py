@@ -1189,7 +1189,8 @@ def reply(
 ) -> int:
     """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
     prints the reply's URL.
-    Refuses an id naming no review comment of that PR."""
+    Refuses an id naming no review comment of that PR,
+    and a PR whose body fails tracking.owned_body."""
     if (text is None) == (file is None):
         raise Failure("pass the reply's <text> or --file <file>, not both or neither")
     text = file_text(file, "the reply") if file is not None else text
@@ -1200,6 +1201,9 @@ def reply(
     try:
         session = provider.session_of(host, cwd)
         details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <issue>")
+        from epicycle import tracking
+
+        tracking.check_owner(session, details)
         thread = session.review_thread(repo, number, comment)
         if thread is None:
             raise Failure(

@@ -16,7 +16,9 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_epic import in_process  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -257,7 +259,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_a_file_whose_title_branch_is_outside_type_slug_naming_it_and_posting_none(
         self,
     ) -> None:
-        for branch in ("feature-x", "wip/x", "feat/", "feat/a b"):
+        for branch in ("wip/x", "feat/", "feat/a b"):
             with self.subTest(branch=branch):
                 run = self.post(
                     self.file("a.md", "`feat/a`: one"),
@@ -427,6 +429,38 @@ class PlanAddTest(unittest.TestCase):
         out = self.post(self.file("a.md", "`feat/a`: one")).stdout
         self.assertIn(MARK, self.entry(33)["body"])
         self.assertIn(f"{EPIC} refreshed", out)
+
+    def test_epc_plan_add_leaves_the_lists_of_an_epic_it_does_not_lead_naming_the_lead_or_the_take(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.scratch, "22222222")
+        for number, line, said in (
+            (34, f"- Owner: `{NAME}`\n\n", NAME),
+            (35, "", "`epc epic refresh 33 --take`"),
+        ):
+            with self.subTest(line=line):
+                held = f"{line}## Aim\n\nThe aim."
+                self.host.edit(REPO, 33, body=held)
+                file = self.file("a.md", f"`feat/{number}`: one")
+                out = self.epc("plan", "add", EPIC, file, env=self.host.app_env()).stdout
+                self.assertIn(f"{REPO}#{number} posted", out)
+                self.assertIn(number, self.subs())
+                self.assertEqual(self.entry(33)["body"], held)
+                self.assertIn(said, out)
+
+    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_reads_of_its_lists_fail(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.scratch, "22222222")
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim.")
+        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
+        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
+        file = self.file("a.md", "`feat/a`: one")
+        run = self.epc("plan", "add", EPIC, file, env=self.host.app_env())
+        self.assertIn(34, self.subs())
+        self.assertIn(NAME, run.stdout)
 
     def test_epc_plan_add_stops_at_a_failed_host_step_naming_the_issues_posted_and_the_files_left(
         self,
@@ -1027,12 +1061,18 @@ class PlanAddPullTest(HostCase):
         commit = self.finished_patch()
         self.host.app(installed=True)
         self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        held = (self.ws / ".epicycle" / "orchestrator").read_text().strip()
         self.assertEqual(
             self.host.issues[REPO][41]["body"],
-            f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [x] `#41.1` y: "
+            f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]/{held}`\n\n## Tasks\n\n- [x] `#41.1` y: "
             f"{commit}\n\n" + block("Decisions", "- **one.** A Decision.", "  Its second line."),
         )
         self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
+        primary = self.ws / "main" / "repo"
+        self.commit(primary, "chore: move the base", name="moved.txt")
+        git("push", "-q", "origin", "main", cwd=primary)
+        run = self.epc("next", env=self.host.app_env())
+        self.assertIn("`epc worktree merge --clean-only fix/y`", run.stdout)
 
     def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(
         self,

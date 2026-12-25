@@ -113,6 +113,11 @@ imports the kit's `core` block where no managed repo's `AGENTS.md` holds it,
 then each managed repo's `AGENTS.md`
 and each unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
 which the deliver skill writes.
+With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
+which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
+Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+A copy of a workspace that holds the file is the same orchestrator:
+delete the file in a copy that runs beside its original.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
 An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
 (`skills/deliver/adopt.md`).

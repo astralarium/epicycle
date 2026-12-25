@@ -90,6 +90,7 @@ class Details:
     # Whether a PR conflicts with its base, from its own read:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
+    updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
 
     @property
     def reference(self) -> str:
@@ -1648,6 +1649,7 @@ class GitHub:
             node=(pull or {}).get("node_id") or "",
             association=association(issue),
             conflicts=conflict_of(pull),
+            updated=issue.get("updated_at") or "",
         )
 
     def status_name(self, issue: dict[str, Any]) -> str:
@@ -1676,6 +1678,7 @@ class GitHub:
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
+            updated=pull.get("updated_at") or "",
             node=pull.get("node_id") or "",
             association=association(pull),
             conflicts=conflict_of(pull),
@@ -2018,6 +2021,16 @@ class Session:
         issue = self.get(self.host.item_url(repo, number))[0]
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
+
+    def item(self, repo: str, number: int) -> Details | None:
+        """From one request, which leaves out a PR's base and head;
+        None where the host holds none."""
+        try:
+            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+        except HostError as error:
+            if error.status not in (404, 410):
+                raise
+            return None
 
     def pull(self, repo: str, number: int) -> Details:
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
@@ -2908,7 +2921,7 @@ class Session:
         and marks the run where another's change may be lost.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
-        With the agents' app, a body another bot owns raises tracking.Owned;
+        With the agents' app, a body another orchestrator owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
@@ -2923,9 +2936,8 @@ class Session:
         written = edit(before)
         if normalised(written) == normalised(before):
             return False
-        refusal = None if claim else tracking.owned_body(self, item)
-        if refusal:
-            raise tracking.Owned(refusal)
+        if not claim:
+            tracking.check_owner(self, item)
         for count in range(1, WRITES + 1):
             try:
                 self.get(url, "PATCH", {"body": written})
@@ -2946,9 +2958,8 @@ class Session:
                 overwrote(item.reference)
                 break
             try:
-                refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
-                if refusal:
-                    raise tracking.Owned(refusal)
+                if not claim:
+                    tracking.check_owner(self, replace(item, body=other))
                 repaired = edit(other)
             except Exception:
                 self.write_back(url, item.reference, other)

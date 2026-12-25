@@ -348,10 +348,9 @@ def folder_removals(
 
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
-    A folder todo keeps stays, reported."""
+    A folder todo keeps stays."""
     folder = layout.folder(ws, branch)
     if branch in todo.kept:
-        print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
     tasks, features = todo.removals[branch]
     failed = worktree.remove_all(ws, tasks, "epc sync")
@@ -362,6 +361,20 @@ def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[s
     failed = worktree.remove_all(ws, features, "epc sync")
     worktree.remove_empty(folder, ws.root)
     return failed, True
+
+
+def print_kept(ws: layout.Workspace, todo: Work, elsewhere: set[tuple[str, str]]) -> None:
+    """Prints why each folder todo keeps stays.
+    elsewhere: the (owner/repo, branch) of each feature another orchestrator owns,
+    whose tasks only that one finishes or cancels."""
+    for branch, why in todo.kept.items():
+        for task in task_names(ws, branch, todo.listed):
+            found = layout.task(task)
+            if found is None or found.repo not in ws.repos:
+                continue
+            if (tracking.served(ws, found.repo)[1], branch) in elsewhere:
+                why = why.replace(f"; {worktree.task_fixes(task, branch)}", "")
+        print(f"epc: kept {layout.folder(ws, branch)}: {why}")
 
 
 class Work:
@@ -711,10 +724,13 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     return list(dict.fromkeys(failed))
 
 
-def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str]:
+def host_steps(
+    ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
+) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     and sets each stale PR base again.
     `epc:` lines report the work done.
+    elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
     a limit one for each end."""
     failed = []
@@ -730,7 +746,7 @@ def host_steps(ws: layout.Workspace, features: dict[str, list[str]]) -> list[str
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
         found = epic.sync_host(session, repos, sys.stdout)
-        found += tracking.check_features(ws, session, repos, features)
+        found += tracking.check_features(ws, session, repos, features, elsewhere)
         found += set_stale_bases(ws, session)
         sys.stdout.flush()
         found += items.check_assignees(session, repos, sys.stdout)
@@ -871,7 +887,9 @@ def sync(cwd: str | Path | None = None) -> int:
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
-    failed += host_steps(ws, features)
+    elsewhere: set[tuple[str, str]] = set()
+    failed += host_steps(ws, features, elsewhere)
+    print_kept(ws, todo, elsewhere)
     failed += task_lines(ws, primaries)
     sys.stdout.flush()
     failed += delete_unused_versions(ws)

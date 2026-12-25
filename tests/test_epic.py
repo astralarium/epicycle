@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,8 +22,11 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_tracking import ENV  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
@@ -34,6 +38,7 @@ from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import tracking  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 MARK = "<!-- epc-lists -->"
@@ -64,7 +69,7 @@ def in_process(
         ):
             try:
                 if given.command == "epic":
-                    status = epic.main(given.item, given.repo, out=out)
+                    status = epic.main(given.item, given.repo, given.take, out=out)
                 elif given.action == "move":
                     status = plan.move(given.item, given.epic, given.before, given.backlog, out=out)
                 elif given.action == "cancel":
@@ -558,6 +563,16 @@ class EpicTest(unittest.TestCase):
             "name an issue as the epic\n",
         )
 
+    def test_epc_epic_refresh_refuses_an_issue_no_milestone_names_as_its_epic(self) -> None:
+        self.host.issue(REPO, 20, "alice", title="A question", body="Why?", milestone="01 Kit")
+        self.host.sub_issues(REPO, 20)
+        run = self.epc("epic", "refresh", f"{REPO}#20", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"{REPO}#20", run.stderr)
+        self.assertIn(f"{REPO}, {LIB}", run.stderr)
+        self.assertIn("`epc repo add <url>`", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def primaries(self) -> None:
         for name in ("repo", "lib"):
             remote = self.scratch / f"{name}.git"
@@ -837,6 +852,219 @@ class EpicTest(unittest.TestCase):
         )
         self.assertIn((EPIC, {"status": "In progress"}), self.host.writes)
         self.assertEqual(self.statuses(33), ["Backlog"])
+
+
+class LeadTest(HostCase):
+    """Two workspaces of one agents' app: the first lists owner/repo, the second owner/lib,
+    whose milestone names the epic too."""
+
+    TAKE = ("epic", "refresh", f"{REPO}#33", "--take")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.second = self.ws / "second"
+        self.second.mkdir()
+        self.first, self.ws = self.ws, self.second
+        self.workspace("lib")
+        self.ws = self.first
+        self.workspace("repo")
+        orchestrator(self.second, "22222222")
+        self.host.app(installed=True)
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nThe aim.")
+        self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
+        self.host.issue(REPO, 20, "alice", title="A question", milestone="01 Kit")
+        self.host.issue(LIB, 21, "alice", title="Another", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        self.host.set_status(REPO, 33, "Backlog")
+        self.host.set_status(REPO, 12, "Todo")
+
+    def run_in(self, ws: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        env = {**ENV, **self.host.env(), **self.host.app_env()}
+        if args[0] == "epic":
+            run = in_process(args, epc_env(env), ws)
+        else:
+            self.ws = ws
+            run = self.epc(*args, ok=None, env=self.host.app_env())
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def written(self) -> list[str]:
+        """The path of each write but those that mint the app's tokens."""
+        return [path for path, _ in self.host.writes if not path.startswith("/app/")]
+
+    def lead(self) -> str:
+        return f"agents[bot]/{(self.first / '.epicycle/orchestrator').read_text().strip()}"
+
+    def test_a_take_writes_the_leads_line_above_the_lists_and_another_workspaces_refresh_writes_nothing(
+        self,
+    ) -> None:
+        self.run_in(self.first, *self.TAKE)
+        text = self.body(EPIC)
+        owner = f"- Owner: `{self.lead()}`\n"
+        self.assertEqual(text.count(owner), 1)
+        self.assertLess(text.index(owner), text.index(MARK))
+        self.assertIn("## Open items\n\n- #20\n", text)
+        # The feature merged and the question closed: the lead's refresh closes the epic.
+        self.host.edit(REPO, 12, state="closed")
+        self.host.edit(REPO, 20, state="closed")
+        self.host.set_status(REPO, 12, "Done")
+        del self.host.writes[:]
+        run = self.run_in(self.second, "epic", "refresh", f"{REPO}#33", ok=False)
+        self.assertIn(self.lead(), run.stderr)
+        self.assertIn(f"`epc epic refresh '{REPO}#33' --take`", run.stderr)
+        self.assertEqual((self.body(EPIC), self.written()), (text, []))
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.run_in(self.first, "epic", "refresh", "33")
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+        self.assertEqual(self.body(EPIC).count(owner), 1)
+
+    def test_an_epic_without_a_lead_is_refreshed_by_nobody_and_epc_sync_names_the_take(
+        self,
+    ) -> None:
+        for held in ("", "- Owner: `agents[bot]`\n\n"):
+            with self.subTest(held=held):
+                self.host.edit(REPO, 33, body=f"{held}## Aim\n\nThe aim.")
+                del self.host.writes[:]
+                run = self.run_in(self.first, "epic", "refresh", "33", ok=False)
+                self.assertIn("`epc epic refresh 33 --take`", run.stderr)
+                lines = self.run_in(self.first, "sync").stdout.splitlines()
+                named = [line for line in lines if line.startswith(f"{REPO}#33: ")]
+                self.assertEqual(len(named), 1, lines)
+                self.assertIn("`epc epic refresh 33 --take`", named[0])
+                self.assertEqual(self.written(), [])
+        self.assertFalse((self.first / ".epicycle/orchestrator").exists())
+
+    def test_a_take_whose_line_reads_back_with_another_name_fails_naming_it(self) -> None:
+        self.run_in(self.first, *self.TAKE)
+        # The lists are current, so only the line's read can refuse.
+        text = self.body(EPIC)
+        taken = text.replace(self.lead(), NAME)
+        self.host.edit(REPO, 33, body=text.replace(self.lead(), "agents[bot]/33333333"))
+
+        def followed(data: dict[str, Any]) -> tuple[int, object]:
+            self.host.patch(EPIC, data)
+            del self.host.server.patches[EPIC]
+            self.host.edit(REPO, 33, body=taken)
+            return 200, self.host.answers[EPIC]
+
+        self.host.server.patches[EPIC] = followed
+        run = self.run_in(self.first, *self.TAKE, ok=False)
+        self.assertIn(NAME, run.stderr)
+        self.assertEqual(self.body(EPIC), taken)
+
+    def test_a_take_overwritten_ahead_of_its_lists_names_its_rerun_which_leaves_one_lead(
+        self,
+    ) -> None:
+        former = "- Owner: `agents[bot]/22222222`\n\n## Aim\n\nThe aim."
+        self.host.edit(REPO, 33, body=former)
+        taken = []
+
+        def late() -> None:
+            # The former lead's write lands, then finds the take in the history and restores it.
+            taken.append(self.body(EPIC))
+            self.host.edit(REPO, 33, body=former)
+            self.host.after_read(EPIC, lambda: self.host.edit(REPO, 33, body=taken[0]))
+
+        def followed(data: dict[str, Any]) -> tuple[int, object]:
+            self.host.patch(EPIC, data)
+            del self.host.server.patches[EPIC]
+            # The next read is the take's own, of the line it wrote.
+            self.host.after_read(EPIC, late)
+            return 200, self.host.answers[EPIC]
+
+        self.host.server.patches[EPIC] = followed
+        run = self.run_in(self.first, *self.TAKE, ok=False)
+        self.assertIn("run `epc epic refresh 33 --take` again", run.stderr)
+        self.assertEqual(self.body(EPIC), taken[0])
+        self.run_in(self.first, *self.TAKE)
+        self.assertEqual(tracking.owner_of(self.body(EPIC)), self.lead())
+        self.assertIn(MARK, self.body(EPIC))
+
+    def test_a_take_overwritten_by_a_third_orchestrator_leaves_its_rerun_to_the_users_word(
+        self,
+    ) -> None:
+        former = "- Owner: `agents[bot]/22222222`\n\n## Aim\n\nThe aim."
+        third = former.replace("22222222", "33333333")
+
+        def write() -> None:
+            self.host.edit(REPO, 33, body=third)
+
+        for name, late in (
+            ("ahead of the take's read of its line", write),
+            ("ahead of its lists", lambda: self.host.after_read(EPIC, write)),
+        ):
+            with self.subTest(name):
+                self.host.edit(REPO, 33, body=former)
+
+                def followed(
+                    data: dict[str, Any], late: Callable[[], None] = late
+                ) -> tuple[int, object]:
+                    self.host.patch(EPIC, data)
+                    del self.host.server.patches[EPIC]
+                    late()
+                    return 200, self.host.answers[EPIC]
+
+                self.host.server.patches[EPIC] = followed
+                run = self.run_in(self.first, *self.TAKE, ok=False)
+                self.assertIn("agents[bot]/33333333", run.stderr)
+                self.assertIn("at the user's word run `epc epic refresh 33 --take`", run.stderr)
+                self.assertEqual(self.body(EPIC), third)
+
+    def test_a_refresh_of_an_issue_that_is_no_epic_names_the_milestone_and_no_take(self) -> None:
+        run = self.run_in(self.first, "epic", "refresh", "20", ok=False)
+        self.assertIn(f"{REPO}#20: no milestone in {REPO}", run.stderr)
+        self.assertNotIn("--take", run.stderr)
+        self.assertEqual(self.written(), [])
+
+    def test_a_refresh_under_way_while_another_orchestrator_takes_the_epic_refuses_at_its_write(
+        self,
+    ) -> None:
+        self.run_in(self.first, *self.TAKE)
+        led = self.body(EPIC)
+        taken = led.replace(self.lead(), NAME)
+
+        def refused() -> None:
+            self.host.edit(REPO, 33, body=led)
+            self.host.after_read(EPIC, lambda: self.host.edit(REPO, 33, body=taken))
+            del self.host.writes[:]
+            run = self.run_in(self.first, "epic", "refresh", "33", ok=False)
+            self.assertIn(f"led by {NAME},", run.stderr)
+            self.assertEqual((self.body(EPIC), self.written()), (taken, []))
+
+        with self.subTest("the lists are current and the epic's features merged"):
+            self.host.edit(REPO, 12, state="closed")
+            self.host.edit(REPO, 20, state="closed")
+            self.host.set_status(REPO, 12, "Done")
+            self.run_in(self.first, "epic", "refresh", "33")
+            led = self.body(EPIC)
+            taken = led.replace(self.lead(), NAME)
+            self.host.edit(REPO, 33, state="open")
+            self.host.set_status(REPO, 33, "In progress")
+            refused()
+            self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        with self.subTest("the lists differ"):
+            self.host.issue(REPO, 22, "alice", title="A later question", milestone="01 Kit")
+            refused()
+
+    def test_a_take_outside_a_workspace_refuses_writing_nothing(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as outside:
+            run = self.run_in(Path(outside), *self.TAKE, ok=False)
+        self.assertIn("workspace", run.stderr)
+        self.assertEqual(self.written(), [])
+
+
+class TitleTest(unittest.TestCase):
+    def test_a_title_names_a_branch_where_its_code_span_holds_a_slash(self) -> None:
+        for title, branch in (
+            ("`feat/a`: a feature", "feat/a"),
+            ("`epc sync`: it stops", None),
+            ("`main`: `feat/a`: it stops", None),
+            ("feat/a: a feature", None),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(tracking.title_branch(title), branch)
 
 
 if __name__ == "__main__":

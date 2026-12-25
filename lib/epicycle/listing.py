@@ -7,7 +7,12 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import agent
+from . import epic
+from . import items
 from . import layout
+from . import orchestrator
+from . import provider
 from . import sync
 from . import tracking
 from . import worktree
@@ -18,6 +23,7 @@ from .git import task_branch
 from .layout import folder_task
 
 TROUBLE = "checkouts in trouble"
+OTHERS = "other orchestrators"
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> tuple[str, str]:
@@ -169,6 +175,45 @@ def pull_requests(rows: list[Row]) -> None:
             row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
 
 
+def orchestrator_line(ws: layout.Workspace) -> str | None:
+    """None without the agents' app, where nothing is owned."""
+    if not agent.has_app(ws.root):
+        return None
+    try:
+        held = orchestrator.read_id(ws.root)
+    except items.Failure as error:
+        return f"orchestrator: {error}"
+    if held is None:
+        return "orchestrator: none yet; the first claim of a feature names it"
+    try:
+        session = provider.session_of(provider.PROVIDERS[0], ws.root)
+        return f"orchestrator: {tracking.own_name(session)}"
+    except provider.HostError as error:
+        return f"orchestrator: {held}, its login unread: {error}"
+
+
+def other_rows(ws: layout.Workspace) -> list[Row]:
+    """The open issues of the workspace's repos whose Owner line names another orchestrator,
+    each with its owner and the date of its last change; a repo that goes unread says so."""
+    if not agent.has_app(ws.root):
+        return []
+    host, rows = provider.PROVIDERS[0], []
+    try:
+        session = provider.session_of(host, ws.root)
+    except provider.HostError as error:
+        return [Row("open issues", [f"unread: {error}"])]
+    for repo in epic.workspace_repos(ws.root, host):
+        try:
+            for issue in session.open_issues(repo):
+                held = tracking.other_owner(session, issue.body)
+                if held is not None and session.trusted(repo, issue.author):
+                    owner = held if orchestrator.names(held) else f"no orchestrator ({held})"
+                    rows.append(Row(issue.reference, [owner, f"last change {issue.updated}"]))
+        except (provider.HostError, items.Failure) as error:
+            rows.append(Row(repo, [f"its open issues went unread: {error}"]))
+    return rows
+
+
 def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]) -> str | None:
     """Why folder, judged by its task worktrees, is no feature's; None where it is one's."""
     held = all(
@@ -180,7 +225,8 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
 
 
 def list_worktrees(cwd: str | Path | None = None) -> int:
-    """Prints primary checkouts, feature folders, then "checkouts in trouble".
+    """Prints the orchestrator's name, primary checkouts, feature folders,
+    then "checkouts in trouble" and "other orchestrators".
     Paths are relative to the workspace root; worktrees outside the layout stay out."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
@@ -225,6 +271,12 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
         lines += [branch] + [("  ", row) for row in rows]
     if unresolved or apart:
         lines += [TROUBLE] + unresolved + apart
+    others = other_rows(ws)
+    if others:
+        lines += [OTHERS] + [("  ", row) for row in others]
+    named = orchestrator_line(ws)
+    if named is not None:
+        lines.insert(0, named)
     shown = [line for line in lines if not isinstance(line, str)]
     pull_requests([row for _, row in shown])
     width = max((len(indent + row.path) for indent, row in shown), default=0)
