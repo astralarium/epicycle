@@ -1945,6 +1945,107 @@ class WatchTest(unittest.TestCase):
                 ],
             )
 
+    def fail_build(self, number: int, sha: str | None = None) -> None:
+        self.host.check_run(REPO, sha or f"{number:040x}", "build", conclusion="failure")
+
+    def test_epc_watch_prints_a_drafts_failed_checks_to_its_owner_once_for_each_head(
+        self,
+    ) -> None:
+        self.feature(1, NAME, pull=3)
+        self.host.check_run(REPO, f"{3:040x}", "build", status="in_progress")
+        line = "owner/repo#3 pr draft: checks failed (build failure)"
+
+        def push_and_fail() -> None:
+            self.host.push(REPO, 3, "a" * 40, BOT)
+            self.fail_build(3, "a" * 40)
+
+        def push_and_pass() -> None:
+            self.host.push(REPO, 3, "b" * 40, BOT)
+            self.host.check_run(REPO, "b" * 40, "build")
+
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.fail_build(3)), [line])
+            self.assertEqual(self.changes(push_and_fail), [line])
+            self.assertWaits(since=T0, prs=("3",), repo=REPO)
+            self.assertWaits(push_and_pass)
+
+    def test_epc_watch_prints_a_drafts_check_that_fails_after_another_passed_on_the_same_head(
+        self,
+    ) -> None:
+        self.feature(1, NAME, pull=3)
+        self.host.check_run(REPO, f"{3:040x}", "lint", time=at(-50))
+
+        def fail_and_stamp() -> None:
+            self.fail_build(3)
+            self.host.edit(REPO, 3)
+
+        with self.app():
+            self.assertEqual(
+                self.changes(fail_and_stamp),
+                ["owner/repo#3 pr draft: checks failed (lint success, build failure)"],
+            )
+
+    def test_epc_watch_reports_a_failure_made_beside_a_pending_check_in_the_next_run(
+        self,
+    ) -> None:
+        self.feature(1, NAME, pull=3)
+        for name in ("lint", "coverage"):
+            self.host.check_run(REPO, f"{3:040x}", name, status="in_progress")
+        with self.app():
+            status, lines, err = self.watch(
+                lambda: self.host.check_run(REPO, f"{3:040x}", "lint", conclusion="failure"),
+                lambda: self.host.comment(REPO, 3, "bob", "A question.", self.host.now),
+            )
+            assert lines is not None, err
+            self.assertEqual(lines[:-1], ["owner/repo#3 pr draft: comment by bob (core)"])
+            self.host.now = at(3)
+            self.host.check_run(REPO, f"{3:040x}", "coverage")
+            self.assertEqual(
+                self.changes(since=lines[-1].split()[1]),
+                ["owner/repo#3 pr draft: checks failed (lint failure, coverage success)"],
+            )
+
+    def test_epc_watch_leaves_a_drafts_failed_checks_to_its_owner_alone(self) -> None:
+        self.feature(1, NAME, base=2)
+        self.feature(2, SECOND, pull=4)
+        self.feature(5, SECOND, pull=6)
+        second = self.other_workspace(SECOND)
+
+        def fail_both() -> None:
+            self.fail_build(4)
+            self.fail_build(6)
+
+        with self.app():
+            self.assertWaits(fail_both)
+            self.assertCountEqual(
+                self.changes(since=T0, ws=second),
+                [f"owner/repo#{n} pr draft: checks failed (build failure)" for n in (4, 6)],
+            )
+
+    def test_epc_watch_prints_a_patch_drafts_failed_checks_where_its_branch_is_held(
+        self,
+    ) -> None:
+        self.checkout(self.ws, "fix/y")
+        second = self.other_workspace(SECOND)
+        self.host.pull(REPO, 3, BOT, draft=True, head="fix/y", body="A patch.\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.fail_build(3), ws=second)
+            self.assertEqual(
+                self.changes(since=T0), ["owner/repo#3 pr draft: checks failed (build failure)"]
+            )
+
+    def test_epc_watch_since_a_time_ahead_of_the_host_prints_what_changes_after_it_starts(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        self.assertEqual(
+            self.changes(
+                lambda: self.host.comment(REPO, 3, "bob", "A question.", self.host.now),
+                since=at(5),
+            ),
+            ["owner/repo#3 pr draft: comment by bob (core)"],
+        )
+
     def test_epc_watch_reports_to_the_taker_the_verdicts_the_host_reaches_on_a_head_without_runs(
         self,
     ) -> None:

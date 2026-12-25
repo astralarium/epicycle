@@ -174,7 +174,7 @@ A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
 or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
-and the checks that finish on a ready PR, a draft PR's checks left out;
+the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
 then print `since <time>` for the next watch's --since.

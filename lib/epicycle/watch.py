@@ -245,6 +245,8 @@ class Watch:
         target.start = {details.number: details for details in found}
         if self.began is None:
             self.began = self.host_time(session.started)
+            # A caller's clock may run ahead of the host's.
+            self.given = self.given and min(self.given, self.began)
             self.since = self.given or self.began
         target.read = self.host_time(session.now)
 
@@ -642,8 +644,9 @@ class Watch:
     ) -> provider.Checks:
         """checks as kept: a finish, or a turn to ready, dated at or after upper stays pending,
         for the next lists.
-        Appends the line of a ready PR's checks that finished since before, or at or after lower,
-        or whose PR holding them failed turned ready (at ready).
+        Appends the line of checks that finished since before, or at or after lower,
+        on a ready PR or, conflicting or failed, on a draft;
+        a PR holding failed checks prints too where it turned ready (at ready).
         A head without runs that the host judged keeps its verdict while the host judges it anew,
         and prints a line where a later judgement differs from it,
         none where its date precedes the --since given."""
@@ -658,14 +661,16 @@ class Watch:
         if checks.verdict == "pending" or max(checks.finished, ready) >= upper:
             return replace(checks, verdict="pending")
         finished = before is not None and (
-            before.verdict == "pending" or before.head != checks.head
+            before.verdict == "pending"
+            or before.head != checks.head
+            or (before.verdict, checks.verdict) == ("passed", "failed")
         )
         if judged and before.verdict in ("conflicting", "passed"):
             finished = checks.verdict != before.verdict
         if judged and self.given and checks.finished < self.given:
             finished = False
         since = lower is not None and checks.finished >= lower
-        shown = details.state == "open" or checks.verdict == "conflicting"
+        shown = details.state == "open" or checks.verdict in ("conflicting", "failed")
         # Without runs, finished dates the head or the PR, no verdict.
         ran = checks.finished if checks.runs else ""
         if (
@@ -679,9 +684,12 @@ class Watch:
     def counted(self, details: provider.Details, checks: provider.Checks, time: str) -> bool:
         """time: of the runs' finish, or of the turn to ready, that brings the line;
         "" for now."""
+        draft_failed = details.state == "draft" and checks.verdict == "failed"
         if self.bot is None or self.asked(details):
-            return True
+            return not draft_failed
         whose = self.whose(details, time or None)
+        if draft_failed:
+            return whose == MINE
         if whose != NOBODY:
             return whose in (MINE, BASE)
         key = (details.repo.lower(), checks.head)
@@ -702,7 +710,11 @@ class Watch:
             counts = collections.Counter(run.result for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
         fix = ""
-        if checks.verdict == "failed" and self.trusted(details, details.author):
+        if (
+            details.state == "open"
+            and checks.verdict == "failed"
+            and self.trusted(details, details.author)
+        ):
             fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
         return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
 
