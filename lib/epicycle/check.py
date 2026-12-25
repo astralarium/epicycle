@@ -119,6 +119,32 @@ def outside_code(lines: list[str]) -> list[tuple[int, str]]:
     return split_code(lines)[0]
 
 
+def is_kit(root: Path) -> bool:
+    return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
+
+
+# The fix for a block epc install does not write.
+COPY_BLOCK = "copy the block's text from the kit's blocks/ between its markers"
+
+
+def block_fix(
+    primary: Path, rel: str, lacks: bool, of: str | None = None, own: bool = False
+) -> str:
+    """What puts right a marked block of the file rel in the repo whose primary checkout is primary.
+    lacks, for a block the kit has none of;
+    of names the task worktree's owner, the repo by default;
+    own, a head compared with its own blocks/ as the kit's is.
+    epc install refuses in the kit's own checkout and a lacked block,
+    and skips a git-ignored file."""
+    own = own or is_kit(primary)
+    where = "" if own else f" in a task worktree of {of or primary.name}"
+    if lacks:
+        return f"delete its markers{where}"
+    if own or read_git("check-ignore", "-q", rel, cwd=primary) is not None:
+        return COPY_BLOCK
+    return f"run `epc install`{where}"
+
+
 def find_blocks(rel: str, lines: list[str]) -> list[Block]:
     """Raises on an unpaired or crossed marker."""
     found, open_at = [], None
@@ -131,14 +157,15 @@ def find_blocks(rel: str, lines: list[str]) -> list[Block]:
         elif match.group(1) != open_at[0]:
             raise config.ConfigError(
                 f"{rel}:{open_at[1] + 1}: block {open_at[0]} is closed by a "
-                f"{match.group(1)} marker at line {i + 1}"
+                f"{match.group(1)} marker at line {i + 1}; make the two markers name one block"
             )
         else:
             found.append(Block(open_at[0], open_at[1], i))
             open_at = None
     if open_at:
         raise config.ConfigError(
-            f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker"
+            f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker; "
+            "add it after the block's text"
         )
     return found
 
@@ -184,18 +211,26 @@ def read_lines(root: str | Path, rel: str, why: str = "") -> list[str]:
 
 
 def block_problems(
-    rel: str, lines: list[str], found: list[Block], texts: dict[str, str], at: str
+    rel: str,
+    lines: list[str],
+    found: list[Block],
+    texts: dict[str, str],
+    at: str,
+    fix: Callable[[str, bool], str] | None = None,
 ) -> list[str]:
+    """fix, block_fix for a repo, ends each line from (rel, whether the kit lacks the block)."""
     problems = []
     for block in found:
         where = f"{rel}:{block.start + 1}"
         if block.name not in texts:
-            problems.append(f"{where}: block {block.name} is not in {at}")
+            end = f"; {fix(rel, True)}" if fix else ""
+            problems.append(f"{where}: block {block.name} is not in {at}{end}")
             continue
         kit, here = words(texts[block.name]), words("".join(lines[block.start + 1 : block.end]))
         if kit != here:
+            end = f"; {fix(rel, False)}" if fix else ""
             problems.append(
-                f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}"
+                f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}{end}"
             )
     return problems
 
@@ -333,6 +368,7 @@ def verification(
     root: str | Path,
     kit: str | Path | Callable[[], tuple[dict[str, str], str]] = KIT,
     commit: str | None = None,
+    fix: Callable[[str, bool], str] | None = None,
 ) -> list[str]:
     """kit: a kit tree; or a function returning (the block texts, the kit's name),
     called once a file holds a marked block."""
@@ -356,7 +392,7 @@ def verification(
             else f"the kit's blocks/ at {kit}"
         )
     for rel, lines, found in marked:
-        problems += block_problems(rel, lines, found, texts, at)
+        problems += block_problems(rel, lines, found, texts, at, fix)
     return problems
 
 

@@ -82,22 +82,20 @@ from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
 """
-# Required Claude permissions: ask before edits to
-# .epicycle/, the kit config, the agent settings and the gh shim.
+# Required Claude permissions: ask before edits to .epicycle/, the kit config, each repo's config
+# in every checkout, the agent settings and the gh shim. An Edit rule covers every edit tool.
 ASK = tuple(
-    f"{tool}({path})"
+    f"Edit({path})"
     for path in (
         "/.epicycle/**",
         "/epicycle.json",
+        "/**/epicycle.json",
         "/.claude/settings.json",
         "/.claude/settings.local.json",
         "/.codex/hooks.json",
         f"/{GH_SHIM}",
     )
-    for tool in ("Edit", "Write")
 )
-# The workspace also asks before edits to each repo's config, in every checkout.
-WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "Write"))
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {
     ".claude/skills": ("skills", ""),
@@ -239,7 +237,7 @@ def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
     if claude:
         allowed = member(data, "permissions", dict, rel, {})
         present = member(allowed, "ask", list, f"{rel}: permissions", [])
-        present += [entry for entry in WORKSPACE_ASK if entry not in present]
+        present += [entry for entry in ASK if entry not in present]
     return data
 
 
@@ -253,9 +251,7 @@ def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
         allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
         present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
         gaps += [
-            f"lacks the permissions.ask entry {entry}"
-            for entry in WORKSPACE_ASK
-            if entry not in present
+            f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present
         ]
     return gaps
 
