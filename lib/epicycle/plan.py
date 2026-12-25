@@ -200,7 +200,7 @@ def read_file(path: str | Path) -> Plan:
     branch = title_branch(title)
     if branch is None:
         raise items.Failure(
-            f"{path}: its title names no branch; open it with `<branch>`: <summary>"
+            f"{path}: its title names no branch; open it with `<type>/<slug>`: <summary>"
         )
     check_branch(branch, path)
     text = "\n".join(lines[2:]).strip("\n") + "\n"
@@ -576,6 +576,17 @@ def put_status(
         )
 
 
+def refresh_epic(
+    session: provider.Session, ref: tuple[str, int], repos: list[str], out: TextIO
+) -> None:
+    """Refreshes the epic where this orchestrator leads it.
+    Else prints whose it is, and for an item that is no epic why."""
+    try:
+        epic.refresh(session, *ref, repos, out)
+    except (tracking.Owned, epic.Misdirected) as error:
+        print(error, file=out)
+
+
 def post(
     session: provider.Session,
     place: tuple[str, int] | None,
@@ -586,7 +597,8 @@ def post(
     out: TextIO = sys.stdout,
     made: provider.Details | None = None,
 ) -> list[provider.Details]:
-    """Posts plans as sub-issues of place (None: the backlog), then refreshes the epic.
+    """Posts plans as sub-issues of place (None: the backlog),
+    then refreshes the epic (refresh_epic).
     Each issue's body is issue_text's; the issue number fills its task ids.
     A rerun completes a failed post; a failure names each step left and the rerun.
     tracking.Owned stops the post with its own message.
@@ -635,7 +647,7 @@ def post(
         if place is not None:
             todo[named(place)] = [f"its lists: run `epc epic refresh {named(place)}`"]
             failing = f"{epic_name}: its lists"
-            epic.refresh(session, *place, repos, out)
+            refresh_epic(session, place, repos, out)
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:
@@ -1287,6 +1299,9 @@ def in_place(
 
 
 def moved_body(text: str, epic_ref: str | None, base: str | None) -> str:
+    """epic_ref None, a move to the backlog, drops the Epic line and the Owner line."""
+    if epic_ref is None:
+        text = tracking.without_owner(text)
     lines, newline = body.lines_of(text)
     text = with_epic("\n".join(lines), epic_ref)
     index = base_index(text)
@@ -1335,7 +1350,7 @@ def write_move(
         put_status(session, issue, found.status, rerun, out)
         for ref in [*found.left, *([place] if place else [])]:
             step = f"the lists of {named(ref)}"
-            epic.refresh(session, *ref, epic.served_repos(names), out)
+            refresh_epic(session, ref, epic.served_repos(names), out)
             refreshed.append(ref)
     except tracking.Owned:
         raise
@@ -1435,6 +1450,7 @@ def move(
                 f"{issue.reference} is closed; a move takes an open feature issue: run "
                 f"`gh issue reopen {issue.number} -R {issue.repo}`"
             )
+        tracking.check_owner(session, issue)
         found = moving(session, issue, target, ahead, dependents_of(session, issue, branch), names)
         if found.base is not None or found.left:
             check_open_pull(session, issue, branch)
@@ -1464,6 +1480,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         if issue.state != "open":
             print(f"{issue.reference} is closed, already", file=out)
             return 0
+        tracking.check_owner(session, issue)
         check_open_pull(session, issue, branch)
         check_dependents(
             session, issue, dependents_of(session, issue, branch), names, None, cancelling=True

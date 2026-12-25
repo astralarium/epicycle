@@ -273,7 +273,7 @@ each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes.
-With the agents' app, a feature another orchestrator owns refuses."""
+With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
@@ -289,30 +289,38 @@ in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
+Where another orchestrator leads the epic, or none does, add names the lead
+and leaves the epic's lists as they are.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
 its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
-its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins.
+its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
+that this workspace leads, and name the lead of any other.
 Within its own epic a status of In progress or In review stays.
 Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
 A move keeps each feature after the feature its Base names.
-The move refuses a local worktree or an open PR where the Base or the epic changes."""
+The move refuses a local worktree or an open PR where the Base or the epic changes.
+With the agents' app it refuses another orchestrator's feature,
+and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
-It refuses an open PR."""
+It refuses an open PR and, with the agents' app, another orchestrator's feature."""
 EPIC_REFRESH = """Rewrite the epic's lists
 (Open PRs, its features with their PRs, the finished ones collapsed,
 and its milestones' other open issues)
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
-once all merged."""
+once all merged.
+It refuses an issue no milestone names as its epic.
+With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
+--take, at the user's word, writes this workspace's name into the line first."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
@@ -913,6 +921,9 @@ def parser() -> Root:
     actions = add_group(top, "epic", "Epics")
     command = add_command(actions, "refresh", "Update epic status", EPIC_REFRESH)
     command.argument("item", metavar="<epic>", help="the epic issue")
+    command.argument(
+        "--take", action="store_true", help="make this workspace's orchestrator the epic's lead"
+    )
     repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
     add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(

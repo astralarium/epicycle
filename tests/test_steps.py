@@ -165,7 +165,7 @@ class StepsCase(HostCase):
 
     def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
         self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
-        self.epc("epic", "refresh", f"owner/{repo}#33")
+        self.epc("epic", "refresh", f"owner/{repo}#33", "--take")
 
     def default_head(self) -> str:
         """The head the host holds for main, with no checks yet."""
@@ -399,6 +399,31 @@ class EpicStepTest(StepsCase):
         self.make("feat/x", 12, pull=13)
         self.epic(("repo", 12))
         self.assertEqual(self.next(), [])
+
+
+class LeadStepTest(StepsCase):
+    repos = ("repo", "lib")
+
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def test_epc_next_and_epc_sync_name_the_refresh_of_an_epic_to_its_lead_alone(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, pull=13, owner=NAME)
+        self.host.epic("owner/repo", 33, ("owner/repo", 12))
+        self.host.milestone("owner/lib", 1, "01 Kit", "Epic: owner/repo#33")
+        text = f"- Owner: `{NAME}`\n\n## Aim\n\nAn aim."
+        self.host.edit("owner/repo", 33, body=text)
+        refresh = "epc epic refresh 'owner/repo#33'"
+        self.assertEqual(self.commands(), [refresh])
+        self.assertIn("owner/repo#33: ", self.epc("sync", env=self.host.app_env()).stdout)
+        self.ws = self.ws / "second"
+        self.ws.mkdir()
+        self.workspace("lib")
+        orchestrator(self.ws, "22222222")
+        self.assertEqual(self.next(), [])
+        self.assertNotIn("owner/repo#33", self.epc("sync", env=self.host.app_env()).stdout)
 
 
 class EpicElsewhereTest(StepsCase):

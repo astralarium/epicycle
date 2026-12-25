@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import TextIO
@@ -13,6 +14,7 @@ from epicycle import config
 from epicycle import fields
 from epicycle import items
 from epicycle import layout
+from epicycle import orchestrator
 from epicycle import provider
 from epicycle.membership import belongs
 from epicycle.membership import feature_named
@@ -25,7 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MARKER = "<!-- epc-lists -->"
-FEATURE_TITLE = re.compile(r"`([^`]+)`:")
+# A code span without a `/` names no branch.
+FEATURE_TITLE = re.compile(r"`([^`]*/[^`]*)`:")
 ENTRY = re.compile(r"[0-9]+\.\s+(.*)")
 NESTED = re.compile(r"(\s+)-\s+(.*)")
 HEAD_ITEM = re.compile(
@@ -250,13 +253,20 @@ def ordered(
     return [pull for part in parts for pull in part]
 
 
+def counted(repo: str, repos: Iterable[str]) -> list[str]:
+    """The repos whose PRs and milestones an epic of repo counts: repo, then the rest of repos."""
+    return [repo, *(other for other in repos if other.lower() != repo.lower())]
+
+
 class Refresh:
     """The epic's Open PRs, Features and Open items lists.
     Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue.
-    A public epic lists no item of a private repo."""
+    A public epic lists no item of a private repo.
+    named: whether a milestone, open or closed, names the epic."""
 
     def __init__(self, session: provider.Session, epic: provider.Details, repos: list[str]) -> None:
+        repos = counted(epic.repo, repos)
         self.session, self.epic, self.notes = session, epic, []
         self.public = session.public(epic.repo)
         self.known = {}
@@ -271,11 +281,12 @@ class Refresh:
         self.patches = [pull.key for pull in patches]
         self.remember(patches)
         self.open_prs = [pull.key for pull in ordered(session, found, subs, patches)]
-        self.open_items = []
+        self.open_items, self.named = [], False
         for repo in repos:
             for milestone in session.milestones(repo):
                 if epic.key not in map(key, epics_named(milestone.description)):
                     continue
+                self.named = True
                 for issue in sorted(
                     session.milestone_issues(repo, milestone.number), key=lambda item: item.number
                 ):
@@ -499,7 +510,7 @@ def entries(text: str) -> list[tuple[bool, str, list[str]]]:
 
 
 class Misdirected(items.Failure):
-    """Refuses a misdirected Epic line; the message ends in the fix."""
+    """Refuses an item that is no epic; the message ends in the fix."""
 
 
 def epic_issue(session: provider.Session, repo: str, number: int) -> provider.Details:
@@ -517,18 +528,83 @@ def epic_issue(session: provider.Session, repo: str, number: int) -> provider.De
     return epic
 
 
+def unled(session: provider.Session, epic: provider.Details) -> str | None:
+    """Why this orchestrator may not write the epic's text, naming the take;
+    None where it leads the epic, and without the agents' app."""
+    from epicycle import tracking
+
+    if not session.app():
+        return None
+    if orchestrator.names(tracking.owner_of(epic.body)):
+        return tracking.owned_body(session, epic)
+    return (
+        f"{epic.reference}: no orchestrator leads it; at the user's word run "
+        f"`{tracking.lead_command(session, epic)}` in the lead's workspace"
+    )
+
+
+def take_lead(session: provider.Session, epic: provider.Details, out: TextIO) -> None:
+    """Writes this orchestrator's name into the epic's Owner line.
+    Refuses unless the line reads back with that name."""
+    from epicycle import tracking
+
+    assert session.tokens is not None
+    if session.tokens.root is None:
+        raise items.Failure(
+            f"this folder is in no workspace, whose orchestrator would lead {epic.reference}; "
+            f"run `{tracking.lead_command(session, epic)}` inside the lead's workspace"
+        )
+    wrote = session.edit_body(
+        epic.repo,
+        epic.number,
+        lambda text: tracking.with_owner(text, tracking.claim_name(session)),
+        claim=True,
+    )
+    held = tracking.owner_of(session.details(epic.repo, epic.number).body)
+    if not orchestrator.same(held, tracking.own_name(session)):
+        raise tracking.Owned(
+            f"{held or 'no name'} stands in the Owner line of {epic.reference} after this "
+            "command's write; leave the epic to its lead, or at the user's word run "
+            f"`{tracking.lead_command(session, epic)}` again"
+        )
+    if wrote:
+        print(f"{epic.reference} Owner: {held}", file=out)
+
+
 def refresh(
-    session: provider.Session, repo: str, number: int, repos: list[str], out: TextIO = sys.stdout
+    session: provider.Session,
+    repo: str,
+    number: int,
+    repos: list[str],
+    out: TextIO = sys.stdout,
+    take: bool = False,
 ) -> None:
     """Prints whether the lists changed.
+    With the agents' app, an epic this orchestrator does not lead raises tracking.Owned,
+    unless take makes it the lead first.
     repos: those whose PRs and milestones count.
     Holds the epic throughout, so a later refresh reads the host after an earlier one's writes."""
+    from epicycle import tracking
+
     with provider.item_lock(f"{repo}#{number}"):
         epic = epic_issue(session, repo, number)
-        lists = Refresh(
-            session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
-        )
-        written = session.edit_body(repo, number, lists.edit)
+        lists = Refresh(session, epic, repos)
+        if not lists.named:
+            raise Misdirected(
+                f"{epic.reference}: no milestone in {', '.join(counted(repo, repos))} names it as "
+                "its epic; name an epic, or run `epc repo add <url>` for the repo that holds its "
+                "milestone"
+            )
+        if take and session.app():
+            take_lead(session, epic, out)
+
+        def edit(text: str) -> str:
+            refusal = unled(session, replace(epic, body=text))
+            if refusal:
+                raise tracking.Owned(refusal)
+            return lists.edit(text)
+
+        written = session.edit_body(repo, number, edit)
         for note in lists.notes:
             print(note, file=out)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
@@ -555,30 +631,35 @@ def workspace_names(root: str | Path | None, host: provider.GitHub) -> dict[str,
 
 
 def main(
-    text: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
+    text: str,
+    repo_option: str | None = None,
+    take: bool = False,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
 ) -> int:
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host)
-        refresh(session, repo, number, workspace_repos(layout.find_workspace(Path(cwd)), host), out)
+        repos = workspace_repos(layout.find_workspace(Path(cwd)), host)
+        refresh(session, repo, number, repos, out, take)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     return 0
 
 
-def stale(session: provider.Session, repo: str, number: int, repos: list[str]) -> bool:
+def stale(session: provider.Session, epic: provider.Details, repos: list[str]) -> bool:
     """Returns whether the lists differ from the host; writes nothing.
     repos: as for refresh."""
-    epic = epic_issue(session, repo, number)
-    lists = Refresh(
-        session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())]
-    )
+    lists = Refresh(session, epic, repos)
     return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
 
 
 def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[str]:
     """Names each epic of the repos' open milestones whose lists differ, with its fix.
+    With the agents' app, names an epic no orchestrator leads, and leaves out another's.
     Returns the failures."""
+    from epicycle import tracking
+
     failed, epics = [], []
     for repo in repos:
         try:
@@ -593,7 +674,12 @@ def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[
     for epic_repo, number in epics:
         rerun = f"epc epic refresh {epic_repo}#{number}"
         try:
-            if stale(session, epic_repo, number, repos):
+            epic = epic_issue(session, epic_repo, number)
+            refusal = unled(session, epic)
+            if refusal:
+                if not orchestrator.names(tracking.owner_of(epic.body)):
+                    print(refusal, file=out, flush=True)
+            elif stale(session, epic, repos):
                 print(
                     f"{epic_repo}#{number}: its lists differ from the host's issues and PRs; run `{rerun}`",
                     file=out,

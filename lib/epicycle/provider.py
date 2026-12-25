@@ -2836,9 +2836,8 @@ class Session:
         written = edit(before)
         if normalised(written) == normalised(before):
             return False
-        refusal = None if claim else tracking.owned_body(self, item)
-        if refusal:
-            raise tracking.Owned(refusal)
+        if not claim:
+            tracking.check_owner(self, item)
         for count in range(1, WRITES + 1):
             self.get(url, "PATCH", {"body": written})
             other = self.other_body(repo, number, before, written)
@@ -2848,9 +2847,8 @@ class Session:
                 overwrote(item.reference)
                 break
             try:
-                refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
-                if refusal:
-                    raise tracking.Owned(refusal)
+                if not claim:
+                    tracking.check_owner(self, replace(item, body=other))
                 repaired = edit(other)
             except Exception:
                 self.write_back(url, item.reference, other)

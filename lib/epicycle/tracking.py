@@ -691,6 +691,12 @@ def with_owner(text: str, name: str) -> str:
     return out + newline if text.endswith(newline) and not out.endswith(newline) else out
 
 
+def without_owner(text: str) -> str:
+    lines, newline = body.lines_of(text)
+    held = {index for index in body.preamble(lines) if fields.OWNER.fullmatch(lines[index])}
+    return newline.join(line for index, line in enumerate(lines) if index not in held)
+
+
 def with_base(text: str, line: str) -> str:
     lines, newline = body.lines_of(text)
     head = body.preamble(lines)
@@ -741,8 +747,16 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     )
 
 
+def lead_command(session: provider.Session, issue: provider.Details) -> str:
+    """The take of the epic issue."""
+    root = session.tokens.root if session.tokens is not None else None
+    item = items.fix_item(issue, root) if root is not None else issue.reference
+    return shlex.join(["epc", "epic", "refresh", item, "--take"])
+
+
 class Owned(items.Failure):
-    """Refuses a write to a body another orchestrator owns (owned_body)."""
+    """Refuses a write to a body another orchestrator owns (owned_body),
+    or to the text of an epic this one does not lead (epic.unled)."""
 
 
 def owned_after(failed: Iterable[str]) -> None:
@@ -754,8 +768,8 @@ def owned_after(failed: Iterable[str]) -> None:
 
 def owned_body(session: provider.Session, item: provider.Details) -> str | None:
     """Returns None unless, with the agents' app, another orchestrator owns the body of item:
-    a feature issue whose Owner line names it, or a PR whose Closes line
-    by a core author names one."""
+    an issue whose Owner line names it, or a PR whose Closes line
+    by a core author names a feature issue."""
     if not session.app():
         return None
     if item.kind == "pr":
@@ -763,9 +777,22 @@ def owned_body(session: provider.Session, item: provider.Details) -> str | None:
         if feature is None:
             return None
         item = feature
+    held = other_owner(session, item.body)
+    if held is None:
+        return None
     branch = title_branch(item.title)
-    held = other_owner(session, item.body) if branch else None
-    return owned_issue(session, held, branch, item) if held and branch else None
+    if branch is not None:
+        return owned_issue(session, held, branch, item)
+    return (
+        f"{item.reference} is led by {held}, its Owner line says; leave its text to the lead, or "
+        f"at the user's word run `{lead_command(session, item)}`"
+    )
+
+
+def check_owner(session: provider.Session, item: provider.Details) -> None:
+    refusal = owned_body(session, item)
+    if refusal:
+        raise Owned(refusal)
 
 
 def pull_feature(session: provider.Session, pull: provider.Details) -> provider.Details | None:

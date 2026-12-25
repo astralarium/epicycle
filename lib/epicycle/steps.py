@@ -296,10 +296,9 @@ class Reading:
             for sub in subs
         }
         claimed = {pull.key for pulls in found.values() for pull in pulls}
-        named = [repo, *(other for other in repos if other.lower() != repo.lower())]
         patches = [
             pull
-            for name in named
+            for name in epic.counted(repo, repos)
             for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)
         ]
         return Epic(session, issue, subs, found, patches)
@@ -317,6 +316,7 @@ def listed_pulls(text: str) -> list[str]:
 
 
 def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
+    """A step for each epic this orchestrator may refresh whose Open PRs list differs."""
     return [
         Step(
             REFRESH,
@@ -326,6 +326,7 @@ def refreshes(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
         )
         for held in epics
         if listed_pulls(held.issue.body) != epic.open_pr_lines(held.session, held.issue, held.pulls)
+        and epic.unled(held.session, held.issue) is None
     ]
 
 

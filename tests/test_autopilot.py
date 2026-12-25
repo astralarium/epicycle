@@ -115,6 +115,12 @@ class PilotCase(StepsCase):
     ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
 
+    def epic_led(self, *subs: tuple[str, int]) -> None:
+        """An open epic of REPO that this workspace leads, its sub-issues subs."""
+        self.host.epic(REPO, 33, *subs)
+        text = self.host.answers[f"/repos/{REPO}/issues/33"]["body"]
+        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n{text}")
+
     def pilot(
         self,
         *moves: Callable[[], object],
@@ -184,7 +190,7 @@ class RunTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         sha = self.advance(fetch=False)
         run = self.pilot()
         head = git("rev-parse", "feat/x", cwd=self.primary)
@@ -399,7 +405,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.advance(fetch=False)
         run = self.pilot()
         self.assertIn("epc epic refresh 33", run.ran())
@@ -425,7 +431,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.host.set_status(REPO, 33, "In progress")
         self.host.set_status(REPO, 12, "In progress")
         self.epc("epic", "refresh", f"{REPO}#33")
@@ -638,7 +644,7 @@ class StateTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.epic(REPO, 33, (REPO, 12))
+        self.epic_led((REPO, 12))
         self.epc("epic", "refresh", f"{REPO}#33")
 
         def own() -> None:
@@ -1034,7 +1040,7 @@ class WaitingTest(WaitingCase):
     ) -> None:
         self.waiting()
         self.make("feat/c", 16, pull=17)
-        self.host.epic(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
+        self.epic_led((REPO, 12), (REPO, 14), (REPO, 16))
         self.epc("pr", "ready", "15")
         self.advance()
         self.epc("sync")
@@ -1122,7 +1128,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
         self.make("feat/c", 16, pull=17)
-        self.host.epic(REPO, 33, (REPO, 16), (REPO, 12), (REPO, 14))
+        self.epic_led((REPO, 16), (REPO, 12), (REPO, 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
         self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)

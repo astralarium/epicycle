@@ -1478,6 +1478,30 @@ class BodyCheckTest(WriteCase):
 
 
 class DecideTest(WriteCase):
+    def test_epc_issue_decide_on_an_epic_another_orchestrator_leads_refuses_naming_the_lead(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch, "22222222")
+        led = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
+        self.host.issue(REPO, 33, "alice", title="The epic", body=led)
+        path = self.scratch / "decision.md"
+        path.write_text("An outcome.")
+        run = self.epc(
+            "issue",
+            "decide",
+            f"{REPO}#33",
+            "one",
+            "--file",
+            str(path),
+            env={"PATH": self.path, **self.host.app_env()},
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"led by {NAME},", run.stderr)
+        self.assertIn("`epc epic refresh 33 --take`", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), led)
+
     def decide(
         self, item: str, name: str, text: str, *args: str, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
