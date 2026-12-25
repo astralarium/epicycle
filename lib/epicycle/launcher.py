@@ -59,7 +59,7 @@ GUARD = "guard"
 # The command that gives the user's answer, which runs where no kit may.
 MANAGE = "repo manage"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-NEWEST = ("setup", "init", "clone", "convert")
+NEWEST = ("init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -517,6 +517,14 @@ def running_tree(releases: Releases | None = None) -> Path:
     """The tree this launcher runs from; for one installed as a package, the newest release's."""
     own = Path(__file__).resolve().parents[2]
     return own if (own / COMMAND).is_file() else cached_release(releases=releases)
+
+
+def epc_argv() -> list[str]:
+    """The command prefix running epc: PATH's, else this tree's."""
+    found = shutil.which("epc")
+    return (
+        [found] if found else [sys.executable, str(Path(__file__).resolve().parents[2] / COMMAND)]
+    )
 
 
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:

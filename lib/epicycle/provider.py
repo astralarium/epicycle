@@ -3132,9 +3132,6 @@ class Session:
             return False
         return True
 
-    def close_pull(self, repo: str, number: int) -> None:
-        self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
-
     def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
