@@ -406,10 +406,11 @@ Commands that change a workspace need git @git@+.""",
     )
 ).replace("@git@", ".".join(map(str, config.GIT_FLOOR)))
 
-USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]"
+USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]\n       epc --version"
 USAGE_NOTE = (
     "  Bare epc lists the commands; epc <command> -h, its usage and description;"
-    " --kit runs that release."
+    " --kit runs that release;\n"
+    "  --version prints the installed version and the workspace's pin."
 )
 
 

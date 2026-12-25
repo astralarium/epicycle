@@ -355,7 +355,7 @@ class ShimTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "bad", cwd=beside)
         self.assertEqual(self.logged(), [])
 
-    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self) -> None:
+    def test_epc_hook_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         project = self.dir / "project"
         self.git("init", "-q", "-b", "main", project, cwd=self.dir)
         self.pin(project, "v1.0.0")
@@ -370,7 +370,7 @@ class ShimTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc convert`\n")
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc setup`\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(

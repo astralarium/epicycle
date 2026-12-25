@@ -701,7 +701,7 @@ def plan(
 def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     for step in due(config.load_workspace(root)):
         print(step.line(), file=out)
     return 0

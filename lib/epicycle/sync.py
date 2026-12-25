@@ -91,6 +91,8 @@ def delete_unused_versions(ws: layout.Workspace) -> list[str]:
                 return [f"kept every version folder: {'; '.join(unread)}"]
             for folder in unused:
                 try:
+                    # First, so a deletion cut short leaves no folder that passes for a release.
+                    (folder / launcher.COMMAND).unlink(missing_ok=True)
                     shutil.rmtree(folder)
                 except OSError as error:
                     failed.append(f"cannot delete the version folder {folder}: {error}")
@@ -809,7 +811,7 @@ def sync(cwd: str | Path | None = None) -> int:
     Refuses as shared_line says, first."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     ws = config.load_workspace(root)
     refuse_shared(ws)
     sessions = {}

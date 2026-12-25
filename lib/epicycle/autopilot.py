@@ -318,7 +318,7 @@ def main(
     epc: the command prefix of each step; built receives the Autopilot."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
-        raise Failure(launcher.CONVERT)
+        raise Failure(launcher.OUTSIDE)
     if epc is None:
         from . import setup
 
