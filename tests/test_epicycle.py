@@ -251,6 +251,32 @@ def without_blocks(text: str) -> str:
 SECOND_NOTES = "- block-one names a third bullet\n- skill-one adds reference.md"
 
 
+TEMPLATE: Path | None = None
+
+
+def template() -> Path:
+    """The folder holding ws/ and cache/ that a test copies,
+    built at the first call under TMP, and again once that is gone.
+    Its workspace root holds no harness: a harness names the lock folder of its cache.
+    """
+    global TEMPLATE
+    if TEMPLATE is None or not TEMPLATE.is_dir():
+        builder = KitTest()
+        builder.dir = TMP.resolve() / "template"
+        builder.dir.mkdir()
+        builder.env = served(REMOTE, ARCHIVES, builder.dir / "cache")
+        ws = builder.consumer().parent.parent
+        for item in ws.iterdir():
+            if item.name in ("epicycle.json", "main", ".epicycle"):
+                continue
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        TEMPLATE = builder.dir
+    return TEMPLATE
+
+
 def setUpModule() -> None:
     global TMP, KIT, KIT_FIRST, KIT_SECOND, REMOTE, ARCHIVES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-test."))

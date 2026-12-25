@@ -16,27 +16,9 @@ from . import environment
 from . import launcher
 from . import style
 
-SETUP = """Print the folder's state and the questions, each with its default and JSON key.
---plan and --apply read JSON on stdin:
-{"dir": <dir>, "move": {<entry>: <path>}, "repos": {<name>: {"url": <url>,
-"adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here,
-adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
-Plain setup and --plan write nothing and stop on a missing prerequisite.
-In a workspace they run `epc doctor`, and --apply runs `epc doctor --fix`.
---apply builds the workspace, adds and moves what the answers name,
-then names the session's restart.
-In the workspace it opens each adopted repo's issue, commits its task,
-then prints the action items and the next step.
-A rerun resumes.
-It stops with one line at a failing checkout setup, check or commit,
-or at origin's chore/epicycle from a past adoption.
-It refuses empty stdin and stale answers, naming --plan.
-Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
-It refuses an adopted repo outside the app's installation.
-Each mode stops at a repo with several open adoption issues,
-a repo GitHub leaves unread,
-or an open adoption issue in a repo it converts or adds by URL.
---end refuses a repo whose PR merged and a repo with no open adoption issue."""
+SETUP = """Print what holds in this folder and the next step, with who takes it.
+Setup changes nothing: run it again after each step.
+In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace pinned at the newest release."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
@@ -548,15 +530,7 @@ def parser() -> Root:
         dest="command", required=True, metavar="<command>", parser_class=Parser
     )
     root.children = top.choices
-    command = add_command(top, "setup", "Set up a folder as an epicycle workspace", SETUP)
-    mode = command.exclusive()
-    mode.argument("--plan", action="store_true", help="print the steps and command --apply runs")
-    mode.argument(
-        "--apply", action="store_true", help="build the workspace from the answers on stdin"
-    )
-    mode.argument(
-        "--end", metavar="<repo>", help="end the repo's adoption and close its issue as not planned"
-    )
+    add_command(top, "setup", "Print the next step in setting up a folder", SETUP)
     add_command(top, "init", "Initialize an empty workspace", INIT).argument(
         "dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here"
     )
