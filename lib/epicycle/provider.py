@@ -171,6 +171,7 @@ class Settings:
     # A name ending in * is that of each setting beginning so.
     standing: tuple[tuple[str, str | None], ...] = ()
     barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
+    strangers: tuple[str, ...] = ()  # the listed accounts that are no GitHub users
 
 
 @dataclass(frozen=True)
@@ -2118,20 +2119,15 @@ class Session:
     def access(
         self,
         repo: str,
-        listed: Sequence[str],
         agents: Sequence[str],
         app: str | None,
         team: Team | None = None,
-        unknown: str = "",
     ) -> Settings:
         """Reads only: the agent accounts' roles on repo, and for an organization's repo
         the team approval its default branch asks.
-        listed: the machine accounts of repo's epicycle.json.
-        agents: those of every repo of its owner, which an organization's repo is judged on.
+        agents: the machine accounts the workspace lists.
         app: the agents' app's bot login where the app is installed on repo.
-        team: the team the user chose to approve where repo asks none.
-        unknown: the files of its owner's repos whose accounts are unread, in words;
-        while there is one, no team gets a role or an approval."""
+        team: the team the user chose to approve where repo asks none."""
         data = self.repo(repo)
         repo = self.host.full_name(data, repo)
         owner = self.host.owner_of(data)
@@ -2140,18 +2136,10 @@ class Session:
             unread = (("agent accounts", why),) if app or agents else ()
             return Settings((), unread, standing=(("*", why),))
         org, organization = owner
-        accounts = agents if organization else listed
-        differs, unreads, changes, standing = [], [], [], []
+        differs, unreads, changes, standing, strangers = [], [], [], [], []
         page = self.host.access_page(repo)
-        held = [*([app] if app else ()), *accounts]
-        if not organization and len(held) > 1:
-            differs.append(
-                f"{repo} is a person's repo with {len(held)} agent accounts, {', '.join(held)}; "
-                "it takes one: move it to an organization, or take a listed account's access away in "
-                f"Settings > Collaborators, {page}, and remove it from accounts"
-            )
-        writes, own = app is not None, {account.lower() for account in listed}
-        for account in accounts:
+        writers, writes = [app] if app else [], app is not None
+        for account in agents:
             if organization and self.membership(org, account) == "owner":
                 standing.append((f"{repo} role of {account}", None))
                 writes = True
@@ -2159,11 +2147,7 @@ class Session:
             url = self.host.permission_url(repo, account)
             found = self.lookup(url)
             if isinstance(found, Absent) and "is not a user" in found.detail:
-                if account.lower() in own:
-                    differs.append(
-                        f"{repo}'s accounts holds {account}, which is no GitHub user; "
-                        "correct it in epicycle.json"
-                    )
+                strangers.append(account)
                 continue
             role = self.host.role(found)
             if role is None:
@@ -2173,16 +2157,19 @@ class Session:
                 writes = True
                 continue
             name, can_write = role
-            writes = writes or can_write
-            if name == "write" or not can_write and account.lower() not in own:
+            if not can_write:
                 continue
-            kept = self.kept(account) if organization and can_write else ""
+            writes = True
+            writers.append(account)
+            if name == "write":
+                continue
+            kept = self.kept(account) if organization else ""
             differs.append(
                 f"{repo} gives the agent account {account} the role {name}; give it Write in "
                 f"{page}{kept}"
             )
             standing.append((f"{repo} role of {account}", None))
-            if organization and can_write and not kept:
+            if organization and not kept:
                 changes.append(
                     Change(
                         f"{repo}: lower the agent account {account}'s role from {name} to Write",
@@ -2193,20 +2180,22 @@ class Session:
                         ("PUT", self.host.collaborator_url(repo, account), {"permission": "push"}),
                     )
                 )
+        if not organization and len(writers) > 1:
+            differs.append(
+                f"{repo} is a person's repo with {len(writers)} agent accounts, {', '.join(writers)}; "
+                "it takes one: move it to an organization, or take a listed account's access away in "
+                f"Settings > Collaborators, {page}"
+            )
         found = Settings((), ())
         if organization and writes:
             found = self.team_approval(repo, data.get("default_branch"), org, agents, team)
-            if unknown:
-                first = f"; first correct {unknown}, whose accounts are unread"
-                standing += [(change.setting, None) for change in found.changes]
-                lines = tuple(line + first for line in found.differs)
-                found = replace(found, differs=lines, changes=(), unruled=False)
         return replace(
             found,
             differs=(*differs, *found.differs),
             unread=(*unreads, *found.unread),
             changes=(*found.changes, *changes),
             standing=(*standing, *found.standing),
+            strangers=tuple(strangers),
         )
 
     def team_approval(
@@ -2417,11 +2406,13 @@ class Session:
         if not own:
             differs.append(f"your own login is unread, so no team {name} is made for you")
         elif own in lowered:
-            differs.append(f"the team {name} would hold you, {own}, whom a repo lists in accounts")
+            differs.append(
+                f"the team {name} would hold you, {own}, whom the workspace lists in accounts"
+            )
         for member in members:
             found = self.lookup(self.host.membership_url(org, member))
             if member.lower() in lowered:
-                differs.append(f"{member} is an agent account that a repo lists in accounts")
+                differs.append(f"{member} is an agent account that the workspace lists in accounts")
             elif isinstance(found, Unread) and not isinstance(found, Absent):
                 differs.append(f"{member}'s membership of {org} is unread: {found.reason}")
             elif not isinstance(found, dict) or found.get("state") != "active":
