@@ -915,29 +915,6 @@ class NeedsTest(WriteCase):
             "- **release.** Ship 0.2\n",
         )
 
-    def test_epc_issue_needs_33_done_release_ship_0_2_refuses_where_the_decisions_hold_groups_naming_them_and_checks_nothing(
-        self,
-    ) -> None:
-        held = (
-            f"{NEEDS}- [ ] **release.** Which version ships?\n\n## Decisions\n\n"
-            "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n\n</details>\n"
-        )
-        self.host.issue(REPO, 33, "alice", assignees=["alice"], body=held)
-        run = self.needs("issue", "33", "--done", "release", "Ship 0.2", "-R", REPO, ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn(
-            "owner/repo#33: the Decisions hold the topic groups Kit, Hosting; pass --topic <topic>",
-            run.stderr,
-        )
-        self.assertEqual(self.host.writes, [])
-        self.needs("issue", "33", "--done", "release", "Ship 0.2", "--topic", "Kit", "-R", REPO)
-        self.assertIn(
-            "- **a.** A\n- **release.** Ship 0.2\n\n</details>",
-            self.body(f"/repos/{REPO}/issues/33"),
-        )
-        self.assertIn("- [x] **release.**", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_epc_pr_needs_done_with_an_answer_on_a_features_pr_writes_the_decision_on_its_feature_issue(
         self,
     ) -> None:
@@ -989,14 +966,6 @@ class NeedsTest(WriteCase):
             f"{NEEDS}- [x] **release.** Which version ships?\n\n## Decisions\n\n"
             "- **old.** Kept\n- **release.** Ship 0.2\n\n## Notes\n\n- Clean.",
         )
-
-    def test_epc_pr_needs_refuses_topic_without_an_answer(self) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] **a.** A")
-        run = self.needs("pr", f"{REPO}#8", "--done", "a", "--topic", "Kit", ok=False)
-        self.assertIn(
-            "--topic places an answer's Decision; pass it with --done <name> <answer>", run.stderr
-        )
-        self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_needs_refuses_a_closed_pr_naming_its_state(self) -> None:
         self.host.pull(REPO, 8, "alice", merged=True)
@@ -1666,32 +1635,6 @@ class DecideTest(WriteCase):
             "owner/repo#7 already decided: Budgets\n",
         )
 
-    def test_epc_issue_decide_puts_a_new_name_into_the_details_group_topic_names_and_refuses_a_new_name_without_topic_where_the_decisions_hold_groups_naming_the_groups(
-        self,
-    ) -> None:
-        held = (
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n\n</details>\n"
-        )
-        self.host.issue(REPO, 33, "alice", body=held)
-        for args, said in (
-            ((), "the Decisions hold the topic groups Kit, Hosting; pass --topic <topic>"),
-            (("--topic", "Docs"), "no topic group is named Docs; the groups: Kit, Hosting"),
-        ):
-            with self.subTest(args=args):
-                run = self.decide(f"{REPO}#33", "c", "C", *args, ok=False)
-                self.assertEqual(run.returncode, 1)
-                self.assertIn(f"owner/repo#33: {said}", run.stderr)
-                self.assertEqual(self.host.writes, [])
-        self.decide(f"{REPO}#33", "c", "C", "--topic", "Hosting")
-        self.assertEqual(
-            self.body(f"/repos/{REPO}/issues/33"),
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-            "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n- **c.** C\n\n</details>\n",
-        )
-        self.decide(f"{REPO}#33", "a", "A2")
-        self.assertIn("- **a.** A2\n\n</details>", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_epc_issue_decide_refuses_an_issue_an_author_outside_the_core_trust_level_opened(
         self,
     ) -> None:
@@ -1739,13 +1682,13 @@ class DecideTest(WriteCase):
         self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body="- Closes #7\n")
         path = self.scratch / "decision.md"
-        run = self.decide(f"{REPO}#8", "two words", "A", "--topic", "Kit", ok=False)
+        run = self.decide(f"{REPO}#8", "two words", "A", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
                 "epc issue decide: owner/repo#8 is a PR; epc issue decide takes an issue; run "
-                f"`epc issue decide owner/repo#7 'two words' --file {path} --topic Kit`\n",
+                f"`epc issue decide owner/repo#7 'two words' --file {path}`\n",
             ),
         )
         (self.scratch / "epicycle.json").write_text(
@@ -1965,33 +1908,6 @@ class PrBodyTest(WriteCase):
         self.assertIn(f"epc pr body: --file {self.scratch / 'sections.md'} ", run.stderr)
         self.assertIn("section Needs attention", run.stderr)
         self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_body_puts_a_new_decision_into_the_topic_group_topic_names(self) -> None:
-        groups = (
-            "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
-        )
-        self.host.pull(
-            REPO,
-            8,
-            "alice",
-            head="fix/y",
-            draft=True,
-            body="- Epic: #33\n\n" + NEEDS + "Nothing.\n\n" + groups,
-        )
-        text = SECTIONS + "\n## Decisions\n\n- **b.** B\n"
-        run = self.write(text, ok=False)
-        self.assertEqual(
-            run.stderr,
-            "epc pr body: owner/repo#8: the Decisions hold the topic groups Kit; pass --topic "
-            "<topic>\n",
-        )
-        self.write(text, "--topic", "Kit")
-        self.assertEqual(
-            self.body(),
-            "- Epic: #33\n\n" + NEEDS + "Nothing.\n\n## Delivers\n\n- The fix.\n\n"
-            "## Decisions\n\n"
-            "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n",
-        )
 
     def test_epc_pr_body_refuses_a_pr_an_author_outside_the_core_trust_level_opened(self) -> None:
         self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")

@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-OURS = "ours"
 # The seconds before each further run of a git command that met another process's lock.
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
 # git's words for a lock another process holds, with the path of the lock or of the config.
@@ -283,27 +282,3 @@ def plain_commit(primary: str | Path, tree: str, *parents: str) -> str:
         "merge",
         cwd=primary,
     )
-
-
-def steps_clean(
-    primary: str | Path,
-    head: str,
-    steps: list[tuple[str, str | None]],
-    env: dict[str, str] | None = None,
-) -> list[str]:
-    """The paths the first conflicting step conflicts in, none for a clean list.
-    steps: (commit, strategy) pairs, strategy OURS or None, merged in order.
-    Each step merges into a commit object of the steps before it;
-    an OURS step keeps its first parent's tree."""
-    current = head
-    for at, (theirs, strategy) in enumerate(steps):
-        if strategy == OURS:
-            tree = git("rev-parse", f"{current}^{{tree}}", cwd=primary)
-        else:
-            tree, paths = merge_tree(primary, current, theirs, env=env)
-            if paths:
-                return paths
-        if at == len(steps) - 1:
-            break
-        current = plain_commit(primary, tree, current, theirs)
-    return []

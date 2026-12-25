@@ -401,7 +401,6 @@ def write_decision(
     holder: provider.Details,
     name: str,
     text: str,
-    topic: str | None,
     out: TextIO,
 ) -> None:
     from epicycle import epic
@@ -410,7 +409,7 @@ def write_decision(
     written = session.edit_body(
         holder.repo,
         holder.number,
-        Edit(holder.reference, body.put_decision, name, text, topic, feature),
+        Edit(holder.reference, body.put_decision, name, text, feature),
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
@@ -421,7 +420,6 @@ def needs(
     ask: str | None = None,
     done: str | None = None,
     text: str | None = None,
-    topic: str | None = None,
     repo_option: str | None = None,
     assign: bool = False,
     cwd: str | Path = ".",
@@ -453,8 +451,6 @@ def needs(
         text = None
     if ask is None and done is None and text is not None:
         raise Failure("pass --ask <name> <text>: the item's name, then its text")
-    if topic is not None and (ask is not None or text is None):
-        raise Failure("--topic places an answer's Decision; pass it with --done <name> <answer>")
     name = (
         item_name(ask, "--ask", "--ask <name> <text>")
         if ask is not None
@@ -492,7 +488,7 @@ def needs(
                 needed_user(session)
             if text is not None:
                 assert name is not None
-                write_decision(session, decision_holder(session, details), name, text, topic, out)
+                write_decision(session, decision_holder(session, details), name, text, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
             before, left = edit.result
@@ -549,7 +545,6 @@ def decide(
     item: str,
     name: str,
     path: str | Path,
-    topic: str | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
@@ -560,9 +555,7 @@ def decide(
 
     def on_pr(pull: provider.Details) -> str:
         holder = decision_holder(session, pull)
-        rest = shlex.join(
-            [name, "--file", str(path), *(["--topic", topic] if topic is not None else [])]
-        )
+        rest = shlex.join([name, "--file", str(path)])
         if holder is pull:
             return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <issue> {rest}`"
         return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
@@ -574,7 +567,6 @@ def decide(
             opened(session, "issue", repo, number, "decide", cwd, on_pr),
             name,
             text,
-            topic,
             out,
         )
     except provider.HostError as error:
@@ -659,7 +651,7 @@ class Sections:
             for name, held in self.decisions.items():
                 body.decision_lines(name, held)
             span = body.section(lines, body.DECISIONS)
-            names = [name for name, _, _ in body.decisions(lines, span)[1] if name] if span else []
+            names = [name for name, _, _ in body.decisions(lines, span) if name] if span else []
         except ValueError as error:
             raise Failure(f"{flag}: {error}") from None
         twice = next((name for name in names if names.count(name) > 1), None)
@@ -671,10 +663,9 @@ class Sections:
                 "- **<name>.** <text>"
             )
 
-    def __call__(self, text: str, topic: str | None = None, draft: bool = False) -> str:
+    def __call__(self, text: str, draft: bool = False) -> str:
         """text with these sections, and for a draft Needs attention where text lacks one.
-        These Decisions replace those of their names;
-        a new one goes in the topic group topic names.
+        These Decisions replace those of their names.
         Further Closes lines replace those of text."""
         if self.closes:
             text = with_closes(text, self.closes)
@@ -683,7 +674,7 @@ class Sections:
         if "Delivers" in self.sections:
             text = body.with_section(text, "Delivers", self.sections["Delivers"])
         for name, held in self.decisions.items():
-            text = body.put_decision(text, name, held, topic)
+            text = body.put_decision(text, name, held)
         return text
 
     def names(self) -> list[str]:
@@ -717,7 +708,6 @@ def with_closes(text: str, closes: list[str]) -> str:
 def pr_body(
     item: str,
     path: str | Path,
-    topic: str | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
@@ -743,7 +733,7 @@ def pr_body(
                 f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
                 "<name> --file <file>` for each"
             )
-        edit = Edit(pull.reference, sections, topic, pull.state == "draft")
+        edit = Edit(pull.reference, sections, pull.state == "draft")
         written = session.edit_body(repo, number, edit)
     except provider.HostError as error:
         again = shlex.join(
@@ -754,7 +744,6 @@ def pr_body(
                 item,
                 "--file",
                 str(path),
-                *(["--topic", topic] if topic is not None else []),
                 *(["-R", repo_option] if repo_option else []),
             ]
         )

@@ -58,7 +58,6 @@ from .git import read_git
 from .git import run_git
 from .git import same_files
 from .git import stale_base
-from .git import steps_clean
 from .git import task_branch
 from .git import uncommitted_lines
 from .layout import TASK_FORM
@@ -3485,12 +3484,6 @@ def merge_message(base: str, feature: str) -> str:
     return f"Merge branch '{base}' into {feature}"
 
 
-def merge_steps(ref: str) -> list[tuple[str, str | None]]:
-    """The merges epc worktree merge makes,
-    in order: (commit, strategy) pairs for git.steps_clean."""
-    return [(ref, None)]
-
-
 def merge(
     feature: str,
     base: str | None = None,
@@ -3701,7 +3694,7 @@ def merge_base_steps(
     with replacing(primary, squashes) as env:
         if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
             raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
-        paths = steps_clean(primary, head, merge_steps(ref), env) if clean_only else []
+        paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
         raise Failure(
@@ -3720,25 +3713,20 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        steps = merge_steps(ref)
         with replacing(primary, squashes) as env:
-            for number, (theirs, strategy) in enumerate(steps, 1):
-                strategy_args = ["-s", strategy] if strategy else []
-                last = number == len(steps)
-                shown(
-                    *CONFLICT_STYLE,
-                    "merge",
-                    "-q",
-                    "--no-ff",
-                    *(["--no-commit"] if last else []),
-                    *strategy_args,
-                    "-m",
-                    message,
-                    theirs,
-                    cwd=checkout,
-                    echo=True,
-                    env=env,
-                )
+            shown(
+                *CONFLICT_STYLE,
+                "merge",
+                "-q",
+                "--no-ff",
+                "--no-commit",
+                "-m",
+                message,
+                ref,
+                cwd=checkout,
+                echo=True,
+                env=env,
+            )
     except Failure:
         unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
         if not unmerged:
