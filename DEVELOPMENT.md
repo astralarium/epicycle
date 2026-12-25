@@ -155,6 +155,10 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   so do `epc task finish`, for a commit holding the files it checked,
   and `epc worktree merge --continue`.
 
+A pass of `check.feature` or `check.pr` counts for files that stood still:
+the command fails where `HEAD`, the index or a file changed during the check.
+So the check leaves no uncommitted file: have git ignore what the check writes.
+
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
 A check reads these variables:

@@ -2744,7 +2744,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertEqual(self.head("feat/x", primary), head)
         out = self.finish("app#1.1", "feat/x").stdout
         self.assertIn(f"epc: task app#1.1 is on feat/x as {commit[:12]} already", out)
-        self.assertIn(f"git -C {checkout} switch -q --detach {commit}", out)
+        self.assertIn(
+            f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {commit}",
+            out,
+        )
         self.assertEqual(self.head("HEAD", feature), commit)
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
@@ -2830,17 +2833,23 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
         self.assertNotIn(str(peer), git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib"))
 
+    @staticmethod
+    def built(out: list[str]) -> str:
+        """The commit the first switch a finish prints goes to."""
+        return next(line for line in out if " switch " in line).split()[-1]
+
     def test_epc_task_finish_prints_each_git_command_that_changes_a_ref_the_index_or_a_worktree(
         self,
     ) -> None:
         ws, feature, checkout = self.task()
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout.splitlines()
         primary, commit = ws / "main" / "app", self.head("HEAD", feature)
+        built = self.built(out)
         self.assertEqual(
             [line for line in out if line.startswith("git ")],
             [
-                f"git -C {checkout} switch -q --detach feat/x",
-                f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
+                f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
@@ -2854,15 +2863,14 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
         self.edit(checkout, 5, "task")
-        start = self.head("HEAD~", checkout)
         self.edit(feature, 3, "rewritten", amend=True)
         out = self.finish("app#1.2", "feat/x", "-m", "feat: land more work").stdout.splitlines()
-        commit = self.head("HEAD", feature)
+        commit, built = self.head("HEAD", feature), self.built(out)
         self.assertEqual(
             [line for line in out if line.startswith("git ")],
             [
-                f"git -C {checkout} switch -q --detach feat/x",
-                f"git -C {primary} diff-tree -p --binary {start} task/feat/x/app-1.2 | git -C {checkout} apply --3way --index",
+                f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only {commit}",
@@ -2909,8 +2917,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             b"\r\n".join(lines[:1] + [b"rewritten"] + lines[2:]) + b"\r\n",
             amend=True,
         )
-        out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
-        self.assertIn(f"| git -C {checkout} apply --3way --index", out)
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(
             (feature / "crlf.txt").read_bytes(),
             b"\r\n".join(lines[:1] + [b"rewritten"] + lines[2:4] + [b"task"] + lines[5:]) + b"\r\n",
@@ -3039,8 +3046,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.edit(checkout, 5, "task")
         self.edit(feature, 3, "rewritten", amend=True)
         head = self.head("HEAD", feature)
-        out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
-        self.assertIn(f"| git -C {checkout} apply --3way --index", out)
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature), "lines.txt")
         self.assertEqual(
@@ -3128,8 +3134,244 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         )
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn("CONFLICT", stderr)
+        self.assertIn("README.md", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
+
+    def test_work_done_during_the_check_of_a_finish_stands_in_the_task_worktree_and_refuses_it(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        self.publish(feature)
+        head = self.head("HEAD", feature)
+        commit = "git -c core.hooksPath=/dev/null commit -qm 'feat: mine'"
+        several = (
+            "echo edited >>README.md; echo new >new.txt; "
+            f"echo mine >mine.txt; git add mine.txt; {commit} mine.txt"
+        )
+        cases = (
+            (f"{several}; exit 1", {"README.md", "new.txt", "mine.txt"}),
+            (several, {"README.md", "new.txt", "mine.txt"}),
+            ("echo again >>work.txt; git add work.txt", {"work.txt"}),
+        )
+        for check, paths in cases:
+            with self.subTest(check):
+                self.checking(checkout, check)
+                task = self.head("HEAD", checkout)
+                args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+                stderr = self.finish(*args, ok=False).stderr
+                self.assertEqual(len(stderr.splitlines()), 1, stderr)
+                for path in paths:
+                    self.assertIn(path, stderr)
+                self.assertEqual(self.head("task/feat/x/app-1.1", checkout), task)
+                self.assertEqual(
+                    git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1"
+                )
+                status = git("status", "--porcelain", cwd=checkout).splitlines()
+                self.assertEqual({line.split()[-1] for line in status}, paths)
+                if "mine.txt" in paths:
+                    self.assertEqual((checkout / "README.md").read_text(), "# app\nedited\n")
+                    self.assertEqual((checkout / "mine.txt").read_text(), "mine\n")
+                    found = git("log", "-g", "--format=%H %s", "HEAD", cwd=checkout).splitlines()
+                    mine = next(line.split()[0] for line in found if line.endswith("feat: mine"))
+                    self.assertIn(mine[:12], stderr)
+                self.assertEqual(self.head("HEAD", feature), head)
+                self.assertEqual(self.head("feat/x", self.dir / "app.git"), head)
+                git("reset", "-q", "--hard", cwd=checkout)
+                git("clean", "-qfd", cwd=checkout)
+
+    def test_a_finish_whose_switch_an_ignored_file_blocks_leaves_the_file_and_the_task_branch(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        (feature / "notes.log").write_text("the feature's\n")
+        git("add", "-f", "notes.log", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: notes", cwd=feature)
+        (checkout / "notes.log").write_text("mine\n")
+        head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
+        args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertIn("notes.log", self.finish(*args, ok=False).stderr)
+        self.assertEqual((checkout / "notes.log").read_text(), "mine\n")
+        self.assertEqual(self.head("HEAD", checkout), task)
+        self.kept(ws, feature, checkout, head)
+
+    def test_the_commands_a_refused_return_prints_bring_the_work_to_the_task_branch(self) -> None:
+        ws, feature, checkout = self.lines_task()
+        self.commit(checkout)
+        once = shlex.quote(str(self.dir / "once"))
+        self.checking(checkout, f"mkdir {once} 2>/dev/null && echo mine >>lines.txt; true")
+        # The file differs on the feature, so git refuses to carry its edit to the task branch.
+        self.edit(feature, 2, "feature")
+        args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+        refused = self.finish(*args, ok=False).stderr
+        self.assertIn("lines.txt", refused)
+        self.assertEqual((checkout / "lines.txt").read_text().splitlines()[-1], "mine")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: mine", cwd=checkout)
+        mine = self.head("HEAD", checkout)
+        stderr = self.finish(*args, ok=False).stderr
+        commands = re.findall(r"`(git -C [^`]+)`", stderr)
+        self.assertIn("cherry-pick", commands[-1])
+        self.assertEqual(
+            commands,
+            [
+                command.replace("<commit>", mine[:12])
+                for command in re.findall(r"`(git -C [^`]+)`", refused)
+            ],
+        )
+        for command in commands:
+            run("sh", "-c", command, cwd=self.ws, env=self.env)
+        self.finish(*args)
+        lines = (feature / "lines.txt").read_text().splitlines()
+        self.assertEqual((lines[1], lines[-1]), ("feature", "mine"))
+        self.assertEqual((feature / "work.txt").read_text(), "work.txt\n")
+
+    def test_a_return_an_ignored_file_blocks_prints_a_switch_that_keeps_the_file(self) -> None:
+        ws, feature = self.feature()
+        self.commit(feature, "out.txt")
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        self.commit(checkout)
+        self.checking(checkout, "echo mine >out.txt; exit 1")
+        git("rm", "-q", "out.txt", cwd=feature)
+        (feature / ".gitignore").write_text("*.log\nout.txt\n")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: ignore it", cwd=feature)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("out.txt", stderr)
+        command = re.findall(r"`(git -C [^`]+)`", stderr)[0]
+        refused = run("sh", "-c", command, cwd=self.ws, env=self.env, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual((checkout / "out.txt").read_text(), "mine\n")
+        (checkout / "out.txt").rename(self.dir / "out.txt")
+        run("sh", "-c", command, cwd=self.ws, env=self.env)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+
+    def test_a_task_beside_a_submodule_its_feature_moved_lands_and_keeps_the_submodules_files(
+        self,
+    ) -> None:
+        local = ("-c", "protocol.file.allow=always")
+        quiet = ("-c", "core.hooksPath=/dev/null")
+        library = self.dir / "library"
+        run("git", "init", "-q", "-b", "main", library, cwd=self.dir)
+        self.commit(library, "a.txt")
+        old = self.head("HEAD", library)
+        ws, feature = self.feature()
+        git(*local, "submodule", "--quiet", "add", str(library), "sub", cwd=feature)
+        git(*quiet, "commit", "-qm", "feat: add the submodule", cwd=feature)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        git(*local, "submodule", "--quiet", "update", "--init", cwd=checkout)
+        self.commit(checkout)
+        self.commit(feature / "sub", "b.txt")
+        git(*quiet, "commit", "-qam", "feat: move the submodule", cwd=feature)
+        new = self.head("HEAD", feature / "sub")
+        args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+        with self.subTest("a gitlink staged during the check"):
+            self.checking(checkout, f"git update-index --cacheinfo 160000,{'1' * 40},sub")
+            self.assertIn("sub changed during the check", self.finish(*args, ok=False).stderr)
+            git("update-index", "--cacheinfo", f"160000,{new},sub", cwd=checkout)
+            git("switch", "-q", "task/feat/x/app-1.1", cwd=checkout)
+        self.checking(checkout, "echo edited >>sub/a.txt")
+        for key, value in (("submodule.recurse", "true"), ("push.recurseSubmodules", "no")):
+            git("config", key, value, cwd=ws / "main" / "app")
+        # The removal then keeps the worktree for the edit in its submodule.
+        self.assertIn("uncommitted changes", self.finish(*args, ok=False).stderr)
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
+        self.assertEqual(self.head("HEAD:sub", feature), new)
+        self.assertEqual(self.head("HEAD", checkout / "sub"), old)
+        self.assertEqual((checkout / "sub" / "a.txt").read_text(), "a.txt\nedited\n")
+
+    def test_an_index_locked_after_the_check_fails_the_finish_with_gits_message(self) -> None:
+        ws, feature, checkout = self.task()
+        self.checking(checkout, 'touch "$(git rev-parse --git-path index.lock)"')
+        head = self.head("HEAD", feature)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("write-tree", stderr)
+        self.assertIn("index.lock", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def test_a_hook_that_changes_the_files_or_commits_during_the_finish_refuses_it(self) -> None:
+        ws, feature, checkout = self.task()
+        head = self.head("HEAD", feature)
+        hooks_at = Path(git("rev-parse", "--git-path", "hooks", cwd=ws / "main" / "app"))
+        hooks_at = ws / "main" / "app" / hooks_at
+        once = f'mkdir "{self.dir / "once"}" 2>/dev/null || exit 0\n'
+        commit = "git -c core.hooksPath=/dev/null commit -qm 'feat: mine'"
+        for name, script in (
+            ("post-checkout", "echo loose >loose.txt\n"),
+            ("post-commit", f"{once}echo loose >loose.txt; git add loose.txt; {commit}\n"),
+        ):
+            with self.subTest(name):
+                hook = hooks_at / name
+                hook.write_text(f"#!/bin/sh\n{script}")
+                hook.chmod(0o755)
+                args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+                result = self.finish(*args, ok=False)
+                hook.unlink()
+                self.assertIn("loose.txt", result.stderr)
+                self.assertEqual("running the check" in result.stdout, name == "post-commit")
+                self.assertEqual((checkout / "loose.txt").read_text(), "loose\n")
+                self.assertEqual(
+                    git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1"
+                )
+                self.assertEqual(self.head("HEAD", feature), head)
+                self.assertEqual(git("branch", "--list", "feat/x", cwd=self.dir / "app.git"), "")
+                git("rm", "-qf", "--cached", "--ignore-unmatch", "loose.txt", cwd=checkout)
+                (checkout / "loose.txt").unlink()
+
+    def test_a_refused_push_after_a_commit_hook_staged_a_file_leaves_the_task_worktree_clean(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
+        self.checking(checkout, {"commit": stage, "feature": "true"})
+        head = self.head("HEAD", feature)
+        self.deny_pushes(self.dir / "app.git")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
+        self.kept(ws, feature, checkout, head)
+
+    def test_a_file_staged_during_the_first_push_refuses_the_rebuild_and_is_not_pushed(
+        self,
+    ) -> None:
+        ws, feature, checkout = self.task()
+        self.publish(feature)
+        bare = self.dir / "app.git"
+        hook = bare / "hooks" / "pre-receive"
+        hook.write_text(f"""#!/bin/sh
+mkdir "{self.dir / "once"}" 2>/dev/null || exit 0
+unset $(git rev-parse --local-env-vars) GIT_QUARANTINE_PATH
+echo staged >"{checkout}/staged.txt" && git -C "{checkout}" add staged.txt
+{shlex.quote(self.mover(1))}
+exit 1
+""")
+        hook.chmod(0o755)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("origin/feat/x moved", stderr)
+        self.assertIn("staged.txt", stderr)
+        self.assertEqual(self.message("feat/x", bare).strip(), "feat: move 0")
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  staged.txt")
+
+    def test_a_task_and_its_feature_appending_to_a_file_of_the_union_merge_both_land(self) -> None:
+        ws, feature = self.feature()
+        (feature / ".gitattributes").write_text("log.md merge=union\n")
+        self.commit(feature, "log.md")
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+        for at, line in ((checkout, "task"), (feature, "feature")):
+            (at / "log.md").write_text(f"log.md\n{line}\n")
+            git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "docs: log", cwd=at)
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(
+            (feature / "log.md").read_text().splitlines(), ["log.md", "feature", "task"]
+        )
+
+    def test_a_finish_whose_push_passes_and_answers_nothing_finishes_the_task(self) -> None:
+        ws, feature, checkout = self.task()
+        hook = self.dir / "app.git" / "hooks" / "post-receive"
+        hook.write_text("#!/bin/sh\nkill -9 $PPID\n")
+        hook.chmod(0o755)
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(self.head("feat/x", self.dir / "app.git"), self.head("HEAD", feature))
+        self.assertFalse((ws / ".tasks").exists())
 
 
 class MergeTest(WorktreeTestCase):
@@ -3232,6 +3474,23 @@ class MergeTest(WorktreeTestCase):
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "app"),
             self.head("HEAD", feature),
         )
+
+    def test_a_file_edited_during_the_check_of_a_merge_refuses_the_merge_and_records_no_pass(
+        self,
+    ) -> None:
+        feature, head, _, checkout, _ = self.conflicted()
+        (checkout / "README.md").write_text("both\n")
+        data = json.loads((checkout / "epicycle.json").read_text())
+        data["check"] = "echo edited >>README.md"
+        (checkout / "epicycle.json").write_text(json.dumps(data))
+        git("add", "README.md", "epicycle.json", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        self.assertIn("README.md", self.merge("--continue", "feat/x", ok=False).stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "app"), ""
+        )
+        self.assertEqual((checkout / "README.md").read_text(), "both\nedited\n")
 
     def refused_merge(
         self, feature: Path, head: str, checkout: Path, waiting: bool = False
@@ -4707,6 +4966,27 @@ class WorktreeCheckTest(WorktreeTestCase):
             "plain, which stays unchecked; finish a fix task, then run `epc worktree check feat/x` again\n",
         )
         self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_a_change_during_epc_worktree_check_records_no_pass_and_names_the_path(self) -> None:
+        edits = {
+            "an edit": "echo edited >>work.txt",
+            "a new file": "echo new >new.txt",
+            "a staged edit": "echo edited >>work.txt && git add work.txt",
+            "a commit": "git -c core.hooksPath=/dev/null commit -q --allow-empty -m 'feat: more'",
+        }
+        feature, primary = self.checked()
+        head, data = self.head("HEAD", feature), json.loads((self.ws / "epicycle.json").read_text())
+        for name, edit in edits.items():
+            with self.subTest(name):
+                data["repos"]["plain"]["check"] = {"pr": edit}
+                (self.ws / "epicycle.json").write_text(json.dumps(data))
+                stderr = self.refused("feat/x", cwd=self.ws, action="check")
+                self.assertEqual(self.branch_config(self.KEY, primary), "")
+                changed = {"a new file": "new.txt", "a commit": self.head("HEAD", feature)[:12]}
+                self.assertIn(changed.get(name, "work.txt"), stderr)
+                self.assertIn("run `epc worktree check feat/x` again", stderr)
+                git("reset", "-q", "--hard", head, cwd=feature)
+                git("clean", "-qfd", cwd=feature)
 
     def test_epc_worktree_check_passes_a_config_error_through_unchanged(self) -> None:
         feature, primary = self.checked()
@@ -6489,6 +6769,21 @@ class AgentCommitTest(HostCase):
         )
         self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_epcs_push_reads_the_prs_of_its_feature_in_its_last_request(self) -> None:
+        self.app()
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\n! grep -q refs/heads/feat/x\n")
+        hook.chmod(0o755)
+        self.task()
+        self.host.pull(REPO, 10, "alice", head="feat/x", draft=True)
+        pulls = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
+        self.finish(ok=False)
+        self.assertEqual(self.host.requests[-1], pulls)
+        self.epc("worktree", "remove", "repo#18.1", ok=None)
+        self.moved_main()
+        self.assertIn("pre-receive", self.epc("worktree", "merge", "feat/x", ok=False).stderr)
+        self.assertEqual(self.host.requests[-1], pulls)
 
     def checked(self, step: str) -> Path:
         cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
