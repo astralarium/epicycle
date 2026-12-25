@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import hoststub
 import test_epicycle
@@ -66,6 +67,10 @@ class AccessCase(SessionCase):
 
     def setUp(self) -> None:
         super().setUp()
+        # A read of a denied path is repeated after a wait.
+        waits = mock.patch.object(provider.time, "sleep")
+        waits.start()
+        self.addCleanup(waits.stop)
         self.host.organization(ORG)
         self.host.member(ORG, AGENT)
         self.host.permission(REPO, AGENT, "write")

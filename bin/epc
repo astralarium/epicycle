@@ -182,16 +182,16 @@ def main() -> int:
 
 def refused_writes(label: str, status: int) -> int:
     """status, or 1 where a command exited 0 past a refused host write, printing the refusal,
-    or past an edit that overwrote another writer's."""
+    or past an edit that overwrote another writer's or went unchecked."""
     provider = sys.modules.get("epicycle.provider")
-    overwritten = provider is not None and bool(provider.OVERWRITTEN)
-    if overwritten:
-        provider.OVERWRITTEN.clear()
+    unsettled = provider is not None and bool(provider.UNSETTLED)
+    if unsettled:
+        provider.UNSETTLED.clear()
     agent = sys.modules.get("epicycle.agent")
     if status == 0 and agent is not None and agent.REFUSED:
         refuse(label, agent.REFUSED[0])
         return 1
-    return status or int(overwritten)
+    return status or int(unsettled)
 
 
 def dispatch(args: argparse.Namespace, label: str) -> int:

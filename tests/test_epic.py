@@ -67,7 +67,7 @@ def in_process(
         with (
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(agent, "REFUSED", []),
-            mock.patch.object(provider, "OVERWRITTEN", []),
+            mock.patch.object(provider, "UNSETTLED", []),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -86,9 +86,9 @@ def in_process(
                 for line in filter(None, str(error).splitlines()):
                     print(f"epc {given.command} {given.action}: {line}", file=err)
                 status = 1
-            # bin/epc exits 1 after a refused write or an overwritten one.
+            # bin/epc exits 1 after a refused write or an unsettled one.
             assert status or not agent.REFUSED, agent.REFUSED
-            assert status or not provider.OVERWRITTEN, provider.OVERWRITTEN
+            assert status or not provider.UNSETTLED, provider.UNSETTLED
     finally:
         os.chdir(held)
     return subprocess.CompletedProcess(args, status, out.getvalue(), err.getvalue())

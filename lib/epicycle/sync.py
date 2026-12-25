@@ -34,6 +34,7 @@ from .git import is_ancestor
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
+from .git import uncommitted_lines
 
 ORIGIN_TIMEOUT = 60
 
@@ -750,7 +751,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
                 continue
             try:
                 ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
-                changed = git("status", "--porcelain", cwd=place)
+                changed = uncommitted_lines(place)
             except Failure as error:
                 failed.append(f"{task} in {place} went unread: {worktree.one_line(error)}")
                 continue

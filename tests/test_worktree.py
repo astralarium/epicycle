@@ -56,7 +56,8 @@ from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
-TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
+# Runs KIT_TEST_TEARDOWN, a shell command a test sets, after logging the teardown.
+TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"; eval "${KIT_TEST_TEARDOWN:-}"'
 # Runs KIT_TEST_STOP, a shell command a test sets, then logs the setup.
 STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
@@ -502,6 +503,27 @@ exec "$real" "$@"
                 self.assertEqual(self.head("HEAD", target), held)
                 self.assertEqual((target / "README.md").read_text(), "changed\n")
                 self.assertTrue((target / "untracked.txt").exists())
+
+    def test_epc_sync_adds_no_peer_to_a_folder_whose_first_worktree_is_still_in_its_setup(
+        self,
+    ) -> None:
+        ws, folder = self.prepared(self.ADD)
+        said = self.dir / "said"
+        sync = shlex.join(
+            ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
+            + [sys.executable, "-B", str(EPC), "sync"]
+        )
+        then = (
+            f"(cd {ws} && {sync}) >{said} 2>&1; echo $? >>{said}; "
+            f"[ ! -e {folder}/lib ] || echo filled >>{said}"
+        )
+        added = self.stop(self.ADD, ws, then=then, at="setup app")
+        assert added is not None
+        self.assertEqual(added.returncode, 0, added.stderr)
+        *lines, status = said.read_text().splitlines()
+        self.assertEqual(status, "0", lines)
+        self.assertRegex(lines[-1], rf"{folder} as it is: process \d+ is adding {folder}/app$")
+        self.assert_done(self.ADD, ws, folder)
 
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
         cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
@@ -1177,7 +1199,10 @@ class WorktreeTakeTest(WorktreeTestCase):
         self.publish(feature)
         tip = self.advance()
         out = self.take().stdout
-        self.assertIn(f"git -C {feature} merge -q --ff-only refs/remotes/origin/feat/x\n", out)
+        self.assertIn(
+            f"git -C {feature} merge -q --ff-only --no-overwrite-ignore refs/remotes/origin/feat/x\n",
+            out,
+        )
         self.assertEqual(self.head("HEAD", feature), tip)
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
@@ -1239,7 +1264,7 @@ class WorktreeTakeTest(WorktreeTestCase):
         (feature / "draft.txt").write_text("draft\n")
         self.assertEqual(
             self.refused("feat/x", "--take", cwd=ws),
-            f"epc worktree add: {feature} holds uncommitted changes; the user moves or discards the changes\n",
+            f"epc worktree add: {feature} holds uncommitted changes; the user moves or discards the changes: draft.txt\n",
         )
         self.assertEqual(self.head("HEAD", feature), head)
 
@@ -1611,7 +1636,7 @@ class PeerTest(WorktreeTestCase):
         (lib / "draft.txt").write_text("draft\n")
         self.assertEqual(
             self.refused("feat/x", "--repo", "lib", cwd=ws),
-            f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards the changes\n",
+            f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards the changes: draft.txt\n",
         )
         (lib / "draft.txt").unlink()
         out = self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws).stdout
@@ -1634,7 +1659,7 @@ class PeerTest(WorktreeTestCase):
 
         with self.subTest("uncommitted changes, which the user discards"):
             (lib / "draft.txt").write_text("draft\n")
-            refusal = f"the peer {lib} holds uncommitted changes; the user discards the changes\n"
+            refusal = f"the peer {lib} holds uncommitted changes; the user discards the changes: draft.txt\n"
             self.assertIn(refusal, self.refused("feat/x", cwd=ws, action="remove"))
             self.assertEqual(
                 self.refused("feat/x", "--repo", "lib", cwd=ws), f"epc worktree add: {refusal}"
@@ -1811,6 +1836,92 @@ class WorktreeRemoveTest(WorktreeTestCase):
         )
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
+    def test_a_commit_made_during_the_teardown_keeps_the_worktree_and_its_branch(self) -> None:
+        hookless = "git -c core.hooksPath=/dev/null"
+        late = f"echo late >late.txt; git add late.txt; {hookless} commit -qm 'feat: late'"
+        for command in (
+            ("sync",),
+            ("worktree", "remove", "feat/x"),
+            ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work"),
+        ):
+            with self.subTest(command=command):
+                self.setUp()
+                if command[0] == "task":
+                    ws, _, checkout = self.task()
+                    branch, tip = "task/feat/x/app-1.1", self.head("HEAD", checkout)
+                else:
+                    ws, checkout = self.feature()
+                    self.commit(checkout)
+                    git("push", "-q", "-u", "origin", "feat/x", cwd=checkout)
+                    self.publish(checkout, "HEAD:main")
+                    branch, tip = "feat/x", None
+                self.env["KIT_TEST_TEARDOWN"] = late
+                result = self.epc(*command, cwd=ws, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                head = self.head("HEAD", checkout)
+                self.assertEqual(git("log", "-1", "--format=%s", cwd=checkout), "feat: late")
+                self.assertEqual(self.head(branch, checkout), tip or head)
+                again = re.escape(" ".join(["epc", *command[:3]]))
+                self.assertRegex(
+                    result.stderr, rf"{checkout} .*{branch}.*{head[:12]}.*`{again}.*` again"
+                )
+
+    def test_a_worktree_another_command_removes_during_the_teardown_counts_as_removed(self) -> None:
+        ws, feature = self.feature()
+        self.env["KIT_TEST_TEARDOWN"] = f"cd {ws}; git -C main/app worktree remove {feature}"
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        self.assertFalse(feature.exists())
+        self.assertEqual(self.branches(ws), ["main"])
+
+    def test_an_uncommitted_file_the_teardown_leaves_keeps_the_worktree_and_an_ignored_one_does_not(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        self.env["KIT_TEST_TEARDOWN"] = "echo late >late.txt"
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertRegex(stderr, rf"{feature} .*late\.txt.*`epc worktree remove feat/x` again")
+        self.assertIn("feat/x", self.branches(ws))
+        (feature / "late.txt").unlink()
+        self.env["KIT_TEST_TEARDOWN"] = "echo late >late.log"
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        self.assertFalse(feature.exists())
+
+    def test_epc_worktree_remove_keeps_untracked_files_that_the_users_git_status_hides(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        git("config", "status.showUntrackedFiles", "no", cwd=feature)
+        (feature / "draft.txt").write_text("draft\n")
+        self.assertRegex(
+            self.refused("feat/x", cwd=ws, action="remove"), f"{feature} holds .*draft.txt"
+        )
+        self.assertTrue((feature / "draft.txt").exists())
+
+    def test_the_rerun_epc_worktree_remove_names_removes_the_one_folder_it_kept(self) -> None:
+        ws, first = self.feature("feat/a")
+        ws, second = self.feature("feat/b")
+        self.env["KIT_TEST_TEARDOWN"] = 'case "$PWD" in */feat/b/*) echo late >late.txt;; esac'
+        stderr = self.refused("feat/a", "feat/b", cwd=ws, action="remove")
+        self.assertFalse(first.exists())
+        (second / "late.txt").unlink()
+        del self.env["KIT_TEST_TEARDOWN"]
+        self.epc(*shlex.split(re.findall("`([^`]+)`", stderr)[-1])[1:], cwd=ws)
+        self.assertFalse(second.exists())
+
+    def test_a_branch_another_worktree_has_checked_out_stays_with_that_worktree(self) -> None:
+        ws, feature, task = self.task()
+        branch, other = "task/feat/x/app-1.1", self.dir / "other"
+        git("merge", "-q", "--ff-only", branch, cwd=feature)
+        git("switch", "-q", "--detach", cwd=task)
+        git("worktree", "add", "-q", other, branch, cwd=feature)
+        stderr = self.refused("app#1.1", cwd=ws, action="remove")
+        self.assertRegex(
+            stderr, f"{branch} .*{other}.*`git -C {ws / 'main' / 'app'} branch -D {branch}`"
+        )
+        self.assertFalse(task.exists())
+        self.assertIn(branch, self.branches(ws))
+        self.assertEqual(self.head("HEAD", other), self.head(branch, feature))
+
     def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_naming_the_user_as_moving_or_discarding_them(
         self,
     ) -> None:
@@ -1821,7 +1932,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(
             self.refused("feat/x", cwd=ws, action="remove"),
             f"epc worktree remove: {feature} holds uncommitted changes; the user moves or discards "
-            f"the changes\n",
+            f"the changes: README.md, draft.txt\n",
         )
         self.assertTrue((feature / "draft.txt").exists())
         self.assertFalse(self.log.exists())
@@ -1902,7 +2013,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
             (task / "draft.txt").write_text("draft\n")
             self.assertEqual(
                 self.refused("app#1.1", cwd=ws, action="remove"),
-                f"epc worktree remove: {task} holds uncommitted changes; commit or discard the changes\n",
+                f"epc worktree remove: {task} holds uncommitted changes; commit or discard the changes: draft.txt\n",
             )
             self.assertTrue((task / "draft.txt").exists())
             kept()
@@ -2120,7 +2231,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.log.unlink()
         self.assertEqual(
             self.refused("feat/x", "feat/y", cwd=ws, action="remove"),
-            f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards the changes\n",
+            f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards the changes: scratch.txt\n",
         )
         self.assertFalse(self.log.exists())
         self.assertTrue((feature / ".git").exists())
@@ -2587,7 +2698,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.publish(feature)
         moved = self.advance()
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
-        self.assertIn(f"git -C {feature} merge -q --ff-only refs/remotes/origin/feat/x", out)
+        self.assertIn(
+            f"git -C {feature} merge -q --ff-only --no-overwrite-ignore refs/remotes/origin/feat/x",
+            out,
+        )
         self.assertEqual(self.head("HEAD~", feature), moved)
         self.assertEqual(
             git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature)
@@ -2747,10 +2861,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertEqual(self.head("feat/x", primary), head)
         out = self.finish("app#1.1", "feat/x").stdout
         self.assertIn(f"epc: task app#1.1 is on feat/x as {commit[:12]} already", out)
-        self.assertIn(
-            f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {commit}",
-            out,
-        )
         self.assertEqual(self.head("HEAD", feature), commit)
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
@@ -2825,6 +2935,203 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature)
         )
 
+    def commands(self, stderr: str, **values: str) -> list[str]:
+        """The commands stderr names, each `<name>` as values gives it."""
+        found = re.findall("`([^`]+)`", stderr)
+        for name, value in values.items():
+            found = [command.replace(f"<{name}>", value) for command in found]
+        return found
+
+    def test_work_made_after_the_tasks_commit_reaches_a_new_task_by_the_commands_named(
+        self,
+    ) -> None:
+        commit = "git -c core.hooksPath=/dev/null commit -q"
+        add = "echo late >late.txt; git add late.txt; "
+        late = f"{add}{commit} -m late"
+        side = f"git switch -q -c side HEAD~; {late}; git switch -q -; git merge -q --no-edit side"
+        for name, task, moves in (
+            ("a commit", "app#1.1", late),
+            ("a commit of a patch", "app#0.1", late),
+            ("an amended commit", "app#1.1", f"{add}{commit} --amend --no-edit"),
+            ("a merge", "app#1.1", side),
+            ("an undo", "app#1.1", f"git rm -q work.txt; {commit} -m late"),
+            ("a conflict", "app#1.1", f"echo late >>work.txt; {commit} -am late"),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                ws, feature, checkout = self.task(task)
+                branch, later = f"task/feat/x/{task.replace('#', '-')}", self.dir / "later"
+                self.checking(checkout, f"git update-ref refs/heads/{branch} $(cat {later})")
+                built = self.head("HEAD", checkout)
+                run("sh", "-ec", moves, cwd=checkout, env=self.env)
+                moved = self.head("HEAD", checkout)
+                later.write_text(moved)
+                git("reset", "-q", "--hard", built, cwd=checkout)
+                stderr = self.finish(task, "feat/x", "-m", "feat: land the work", ok=False).stderr
+                self.assertEqual(self.head(branch, checkout), moved)
+                self.assertEqual(self.finish(task, "feat/x", ok=False).stderr, stderr)
+                *starts, merge, last, show = self.commands(stderr, branch="feat/y", k="2")
+                for command in starts:
+                    self.epc(*shlex.split(command)[1:], cwd=ws)
+                patch = task == "app#0.1"
+                new = ws / ".tasks" / ("feat/y/app-0.1" if patch else "feat/x/app-1.2") / "app"
+                shown = run("sh", "-c", show, cwd=new, env=self.env).stdout
+                self.assertIn(
+                    "work.txt" if name in ("an undo", "a conflict") else "late.txt", shown
+                )
+                merged = run("sh", "-c", merge, cwd=new, env=self.env, check=False)
+                self.assertEqual(merged.returncode, int(name == "a conflict"), merged.stderr)
+                if name == "a conflict":
+                    (new / "work.txt").write_text("resolved\n")
+                    hookless = ("-c", "core.hooksPath=/dev/null")
+                    git(*hookless, "commit", "-qam", "chore: take the late work", cwd=new)
+                elif name != "an undo":
+                    self.assertTrue((new / "late.txt").exists())
+                self.epc(*shlex.split(last)[1:], cwd=ws)
+                self.assertFalse(checkout.parent.exists())
+                self.assertNotIn(branch, self.branches(ws))
+                self.assertTrue(new.exists())
+
+    def test_a_commit_made_during_the_removal_goes_only_once_another_branch_holds_it(self) -> None:
+        ws, feature, checkout = self.task()
+        hookless = "git -c core.hooksPath=/dev/null"
+        self.env["KIT_TEST_TEARDOWN"] = (
+            f"echo late >late.txt; git add late.txt; {hookless} commit -qm late"
+        )
+        first = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        del self.env["KIT_TEST_TEARDOWN"]
+        late = self.head("HEAD", checkout)
+        rerun = shlex.split(self.commands(first)[-1])[1:]
+        stderr = self.epc(*rerun, cwd=ws, check=False).stderr
+        self.assertIn(late[:12], stderr)
+        self.assertEqual(self.head("HEAD", checkout), late)
+        removal = self.refused("app#1.1", cwd=ws, action="remove")
+        self.assertEqual(self.commands(removal), self.commands(stderr))
+        # The task branch takes the feature and the commit.
+        git("switch", "-q", "task/feat/x/app-1.1", cwd=checkout)
+        for command in (("merge", "-q", "feat/x"), ("cherry-pick", late)):
+            git("-c", "core.hooksPath=/dev/null", *command, cwd=checkout)
+        start, merge, last, _ = self.commands(self.finish(*rerun[2:], ok=False).stderr, k="2")
+        self.epc(*shlex.split(start)[1:], cwd=ws)
+        run("sh", "-c", merge, cwd=ws / ".tasks/feat/x/app-1.2/app", env=self.env)
+        self.finish("app#1.2", "feat/x", "-m", "feat: land the late work")
+        self.commit(checkout, "later.txt")
+        self.assertIn(
+            self.head("HEAD", checkout)[:12], self.epc(*rerun, cwd=ws, check=False).stderr
+        )
+        git("reset", "-q", "--hard", "HEAD~", cwd=checkout)
+        self.epc(*shlex.split(last)[1:], cwd=ws)
+        self.assertFalse((ws / ".tasks").exists())
+        self.assertEqual((feature / "late.txt").read_text(), "late\n")
+
+    def test_a_task_commit_of_another_clone_leaves_the_work_a_failed_push_kept(self) -> None:
+        ws, feature, checkout = self.task()
+        self.publish(feature)
+        tip = self.head("HEAD", checkout)
+        hook = self.dir / "app.git" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        args = ("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish(*args, ok=False)
+        hook.unlink()
+        clone = self.scratch()
+        git("checkout", "-q", "feat/x", cwd=clone)
+        (clone / "else.txt").write_text("else\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-qm", "feat: land elsewhere", "-m", "Task: #1.1", cwd=clone)
+        git("push", "-q", "origin", "feat/x", cwd=clone)
+        git("pull", "-q", "--ff-only", "origin", "feat/x", cwd=feature)
+        for stderr in (
+            self.finish(*args, ok=False).stderr,
+            self.refused("app#1.1", cwd=ws, action="remove"),
+        ):
+            self.assertIn(f"git merge {tip[:12]}", stderr)
+            self.assertEqual(self.head("task/feat/x/app-1.1", checkout), tip)
+            self.assertTrue((checkout / "work.txt").exists())
+
+    def test_an_undo_made_during_the_removal_stays_beside_an_open_task(self) -> None:
+        for undone in ("work.txt", "other.txt"):
+            with self.subTest(undone):
+                self.setUp()
+                ws, feature, checkout = self.task()
+                self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
+                # The feature gains a file that the task's branch lacks.
+                self.commit(feature, "other.txt")
+                undo = f"git rm -q {undone}; git -c core.hooksPath=/dev/null commit -qm undo"
+                self.env["KIT_TEST_TEARDOWN"] = undo
+                self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
+                del self.env["KIT_TEST_TEARDOWN"]
+                late = self.head("HEAD", checkout)
+                stderr = self.finish("app#1.1", "feat/x", ok=False).stderr
+                self.assertIn(f"git merge {late[:12]}", stderr)
+                self.assertEqual(self.head("HEAD", checkout), late)
+
+    def test_epc_worktree_remove_keeps_a_task_whose_commit_origin_alone_holds(self) -> None:
+        ws, feature, checkout = self.task()
+        (self.dir / "mine.txt").write_text("mine\n")
+        hook = self.dir / "app.git" / "hooks" / "post-receive"
+        hook.write_text(f'#!/bin/sh\nmv "{self.dir / "mine.txt"}" "{feature / "work.txt"}"\n')
+        hook.chmod(0o755)
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
+        hook.unlink()
+        stderr = self.refused("app#1.1", cwd=ws, action="remove")
+        self.assertTrue(checkout.is_dir())
+        (feature / "work.txt").unlink()
+        self.epc(*shlex.split(self.commands(stderr)[-1])[1:], cwd=ws)
+        self.assertTrue((feature / "work.txt").exists())
+        self.assertFalse(checkout.exists())
+
+    def test_a_fast_forward_keeps_an_ignored_file_of_the_feature_worktree(self) -> None:
+        ws, feature, checkout = self.task()
+        (checkout / "local.log").write_text("task\n")
+        git("add", "-f", "local.log", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add it", cwd=checkout)
+        (feature / "local.log").write_text("mine\n")
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("local.log", stderr)
+        self.assertEqual((feature / "local.log").read_text(), "mine\n")
+        # A rerun and a merge move the feature to origin's head.
+        for command in (("task", "finish", "app#1.1", "feat/x"), ("worktree", "merge", "feat/x")):
+            with self.subTest(command=command):
+                self.assertIn("local.log", self.epc(*command, cwd=ws, check=False).stderr)
+                self.assertEqual((feature / "local.log").read_text(), "mine\n")
+        (feature / "local.log").unlink()
+        self.epc(*shlex.split(self.commands(stderr)[-1])[1:], cwd=ws)
+        self.assertEqual((feature / "local.log").read_text(), "task\n")
+        self.assertFalse(checkout.exists())
+
+    def test_a_fast_forward_an_ignored_file_blocks_moves_no_feature_without_origin(self) -> None:
+        ws, feature, checkout = self.task()
+        git("remote", "remove", "origin", cwd=ws / "main" / "app")
+        (checkout / "local.log").write_text("task\n")
+        git("add", "-f", "local.log", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add it", cwd=checkout)
+        (feature / "local.log").write_text("mine\n")
+        head = self.head("HEAD", feature)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("local.log", stderr)
+        self.assertNotIn("moved", stderr)
+        self.assertEqual((feature / "local.log").read_text(), "mine\n")
+        self.kept(ws, feature, checkout, head)
+
+    def test_a_merge_of_the_base_keeps_an_ignored_file_of_the_feature_worktree(self) -> None:
+        ws, feature = self.feature()
+        self.commit(feature)
+        self.push_commit("app", path="local.txt")
+        (ws / "main" / "app" / ".git" / "info" / "exclude").write_text("local.txt\n")
+        (feature / "local.txt").write_text("mine\n")
+        stderr = self.refused("feat/x", cwd=ws, action="merge")
+        self.assertIn("local.txt", stderr)
+        self.assertEqual((feature / "local.txt").read_text(), "mine\n")
+
+    def test_a_check_that_leaves_many_files_names_the_first_and_the_count(self) -> None:
+        ws, feature, checkout = self.task()
+        self.checking(checkout, "for n in $(seq 100 199); do echo >made$n.txt; done")
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("made100.txt", stderr)
+        self.assertIn("92 more", stderr)
+        self.assertNotIn("made199.txt", stderr)
+
     def test_epc_task_finish_removes_the_task_folders_locked_peers(self) -> None:
         self.workspace("app", "lib")
         ws, feature = self.feature("feat/x", "--repo", "app")
@@ -2845,6 +3152,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature, checkout = self.task()
+        tip = self.head("HEAD", checkout)
         out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout.splitlines()
         primary, commit = ws / "main" / "app", self.head("HEAD", feature)
         built = self.built(out)
@@ -2855,9 +3163,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
-                f"git -C {feature} merge -q --ff-only {commit}",
+                f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} worktree remove {checkout}",
-                f"git -C {primary} branch -q -D task/feat/x/app-1.1",
+                f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.1 {tip}",
+                f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.1",
             ],
         )
         (feature / "lines.txt").write_text("".join(f"line {n}\n" for n in range(1, 11)))
@@ -2867,6 +3176,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
         self.edit(checkout, 5, "task")
         self.edit(feature, 3, "rewritten", amend=True)
+        tip = self.head("HEAD", checkout)
         out = self.finish("app#1.2", "feat/x", "-m", "feat: land more work").stdout.splitlines()
         commit, built = self.head("HEAD", feature), self.built(out)
         self.assertEqual(
@@ -2876,9 +3186,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
-                f"git -C {feature} merge -q --ff-only {commit}",
+                f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} worktree remove {checkout}",
-                f"git -C {primary} branch -q -D task/feat/x/app-1.2",
+                f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.2 {tip}",
+                f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.2",
             ],
         )
 
@@ -5028,7 +5339,7 @@ class WorktreeCheckTest(WorktreeTestCase):
             self.assertEqual(
                 refused(),
                 f"epc worktree check: {feature} holds uncommitted changes; the user moves or "
-                "discards the changes\n",
+                "discards the changes: loose.txt\n",
             )
             kept()
         (feature / "loose.txt").unlink()

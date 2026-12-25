@@ -5,50 +5,116 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 from . import config
 from .layout import task_folder
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 OURS = "ours"
+# The seconds before each further run of a git command that met another process's lock.
+LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
+# git's words for a lock another process holds, with the path of the lock or of the config.
+HELD = re.compile(r"(?:Unable to create '(.*\.lock)'|could not lock config file (.*)): File exists")
 
 
 class Failure(Exception):
     """The message is the user-facing reason; the command exits 1."""
 
 
+def english(env: dict[str, str]) -> dict[str, str]:
+    """env with git's messages untranslated and the rest of its locale kept."""
+    every = env.get("LC_ALL")
+    if every:
+        env = {name: value for name, value in env.items() if not name.startswith("LC_")}
+        env["LANG"] = every
+    return {**env, "LC_MESSAGES": "C"}
+
+
+def met_lock(args: Sequence[str], cwd: str | Path, env: dict[str, str], said: str) -> bool:
+    """Whether the git that failed saying said met a held lock inside its repo's git folder,
+    or, for a fetch, a ref that another process moved.
+    Never for commit and push, whose hooks would run again."""
+    if args[0] in ("commit", "push"):
+        return False
+    if args[0] == "fetch" and "cannot lock ref " in said:
+        return True
+    paths = [lock or held for lock, held in HELD.findall(said)]
+    if not paths:
+        return False
+    command = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
+    run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, env=env)
+    folder = Path(run.stdout.strip()).resolve()
+    return run.returncode == 0 and any(
+        folder in Path(cwd, path).resolve().parents for path in paths
+    )
+
+
+def run_git(
+    args: Sequence[str],
+    cwd: str | Path,
+    env: dict[str, str] | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Runs git, again after each of LOCK_WAITS while it fails as met_lock says.
+    env: variables added to git's environment; errors: as for open.
+    A run that fails otherwise after a lock may only refuse what the run before it half did,
+    so its stderr starts with that run's.
+    An interrupt waits for git, which clears a half-made worktree before it ends."""
+    command, met = ["git", *args], ""
+    env = english(dict(config.project_env(), **(env or {})))
+    for wait in (*LOCK_WAITS, None):
+        run = subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors=errors,
+            env=env,
+        )
+        try:
+            out, err = run.communicate()
+        except KeyboardInterrupt:
+            run.communicate()
+            raise
+        locked = run.returncode != 0 and met_lock(args, cwd, env, err)
+        if not locked or wait is None:
+            break
+        met = err
+        time.sleep(wait)
+    if err and not locked:
+        err = met + err
+    return subprocess.CompletedProcess(command, run.returncode, out, err)
+
+
 def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
     """git's stdout; a failing git raises Failure with its stderr.
-    env: variables added to git's environment.
-    An interrupt waits for git, which clears a half-made worktree before it ends."""
-    run = subprocess.Popen(
-        ["git", *args],
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=dict(config.project_env(), **(env or {})),
-    )
-    try:
-        out, err = run.communicate()
-    except KeyboardInterrupt:
-        run.communicate()
-        raise
+    env: variables added to git's environment."""
+    run = run_git(args, cwd, env)
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {err.strip()}")
-    return out.strip()
+        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+    return run.stdout.strip()
 
 
 def read_git(*args: str, cwd: str | Path) -> str | None:
-    run = subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
+    run = run_git(args, cwd)
     return run.stdout.strip() if run.returncode == 0 else None
+
+
+def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
+    """What checkout holds uncommitted, ignored files aside: a line of git status for each file,
+    whatever the user's status.showUntrackedFiles hides."""
+    args = ("status", "--porcelain", "--untracked-files=all")
+    run = run_git(args, checkout)
+    if run.returncode != 0:
+        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+    return tuple(run.stdout.splitlines())
 
 
 def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
@@ -195,13 +261,7 @@ def merge_tree(
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs]
-    run = subprocess.run(
-        ["git", *args],
-        cwd=primary,
-        capture_output=True,
-        text=True,
-        env=dict(config.project_env(), **(env or {})),
-    )
+    run = run_git(args, primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
         said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"

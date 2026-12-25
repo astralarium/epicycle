@@ -1687,7 +1687,7 @@ class TaskCancelTest(TaskStartCase):
             "repo#12.2",
             "--reason",
             "x",
-            said=f"the peer {peer} holds uncommitted changes; the user discards the changes",
+            said=f"the peer {peer} holds uncommitted changes; the user discards the changes: draft.txt",
         )
         self.kept()
         self.assertTrue((peer / "draft.txt").exists())
@@ -1940,6 +1940,94 @@ class TaskCancelTest(TaskStartCase):
             [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
             ["x"],
         )
+
+    def test_epc_task_cancel_keeps_a_branch_that_moved_after_its_worktree_went_naming_it(
+        self,
+    ) -> None:
+        self.patch("closed")
+        primary, branch = self.ws / "main" / "repo", "task/fix/y/repo-0.1"
+        git("worktree", "remove", str(self.checkout("repo#0.1", "fix/y")), cwd=primary)
+        judged, moved = (git("rev-parse", ref, cwd=primary) for ref in (branch, "main"))
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["checkout"] = {"teardown": f"git branch -f {branch} main"}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        cancel = ("repo#0.1", "fix/y", "--reason", "x")
+        run = self.cancel(*cancel, ok=False)
+        self.assertIn(f"epc: dropping {branch} of repo at {judged}\n", run.stdout)
+        self.assertRegex(
+            run.stderr,
+            f"{branch} .*{primary}.*{judged[:12]}.*{moved[:12]}.*`epc task cancel {' '.join(cancel)}`",
+        )
+        self.assertFalse((self.ws / "fix/y").exists())
+        self.assertEqual(git("rev-parse", branch, cwd=primary), moved)
+        run = self.cancel(*cancel)
+        self.assertIn(f"epc: dropping {branch} of repo at {moved}\n", run.stdout)
+        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=primary), "main")
+
+    def test_epc_task_cancel_keeps_a_file_its_teardown_adds_to_an_untracked_folder(self) -> None:
+        checkout = self.cancelled()
+        (checkout / "new").mkdir()
+        (checkout / "new" / "a.txt").write_text("a\n")
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["checkout"] = {"teardown": "echo late >new/late.txt"}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("new/late.txt", run.stderr)
+        self.assertNotIn("new/a.txt", run.stderr)
+        self.assertTrue((checkout / "new" / "late.txt").exists())
+        self.kept()
+        self.cancel("repo#12.2", "--reason", "x")
+        self.no_task()
+
+    def test_epc_task_cancel_fetches_no_submodule_whatever_the_users_git_config_says(self) -> None:
+        self.patch("closed")
+        primary, library = self.ws / "main" / "repo", self.ws / "library"
+        library.mkdir()
+        git("init", "-q", "-b", "main", cwd=library)
+        self.commit(library, "lib")
+        allow = ("-c", "protocol.file.allow=always")
+        git(*allow, "submodule", "--quiet", "add", str(library), "sub", cwd=primary)
+        shutil.rmtree(library)
+        git("config", "submodule.recurse", "true", cwd=primary)
+        git("config", "protocol.file.allow", "never", cwd=primary)
+        self.cancel("repo#0.1", "fix/y", "--reason", "x")
+        self.assertFalse((self.ws / "fix/y").exists())
+        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=primary), "main")
+
+    def test_epc_task_cancel_refuses_a_branch_another_worktree_uses_before_it_drops_or_posts(
+        self,
+    ) -> None:
+        self.patch("closed")
+        primary, other = self.ws / "main" / "repo", self.ws / "other"
+        branch, checkout = "task/fix/y/repo-0.1", self.checkout("repo#0.1", "fix/y")
+        git("switch", "-q", "--detach", cwd=checkout)
+        git("worktree", "add", "-q", str(other), branch, cwd=primary)
+        cancel = ("repo#0.1", "fix/y", "--reason", "x")
+
+        def refused(said: str) -> str:
+            run = self.cancel(*cancel, ok=False)
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertRegex(run.stderr, said)
+            self.assertNotIn("dropping", run.stdout)
+            self.assertTrue(checkout.is_dir())
+            self.assertEqual(self.host.writes, [])
+            return run.stderr
+
+        used = f"{branch} .*{other}.*`epc task cancel {' '.join(cancel)}`"
+        with self.subTest("checked out"):
+            refused(used)
+        with self.subTest("in a rebase"):
+            git("-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "HEAD~1", cwd=other)
+            self.assertEqual(git("branch", "--show-current", cwd=other), "")
+            refused(used)
+            git("rebase", "--abort", cwd=other)
+        with self.subTest("a worktree whose folder is gone"):
+            shutil.rmtree(other)
+            commands = re.findall("`([^`]+)`", refused(used))
+            git(*shlex.split(commands[-2])[1:], cwd=primary)
+            self.cancel(*cancel)
+            self.assertEqual(git("branch", "--format=%(refname:short)", cwd=primary), "main")
 
 
 EPIC = "## Decisions\n\n- **Epic rule.** The epic decides.\n"

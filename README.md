@@ -2,7 +2,7 @@
 
 Agentic development with the human outside the loop.
 
-- epicycle is a workflow for coding agents (Claude Code and Codex) on GitHub repos.
+- epicycle is a workflow for Claude Code on GitHub repos.
 - Agents plan in issues, work each task in its own worktree and review it.
 - Hooks check each commit, and a guard blocks risky git and GitHub commands.
 - The pull requests are the status board.
@@ -12,35 +12,64 @@ Agentic development with the human outside the loop.
 
 Requirements: git 2.39+, Python 3.9+, pipx, gh, openssl.
 
+Run in a terminal:
+
 ```sh
 pipx install epicycle
+gh auth login
+epc agent setup
 ```
 
-Then open an agent session in a repo's clone, a folder of clones or an empty folder, and prompt:
+If the shell does not find `epc`, run `pipx ensurepath` and open a new terminal.
+
+`epc agent setup` opens your browser and creates a GitHub App on your account, `<user>-epicycle`.
+Agents write to GitHub as the app's bot,
+so you see what they wrote and can approve their pull requests.
+Install the app on the repos the agents work in.
+Its key stays on your machine.
+
+Then open a Claude Code session in a repo's clone, a folder of clones or an empty folder,
+and prompt:
 
 ```
 Use `epc setup` to set up this folder
 ```
 
+The folder becomes a workspace, and each repo joins through a pull request that you merge.
+Then run `epc doctor --fix` in a terminal.
+It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
+From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
+and pull requests merge by squash.
+
+To join a project that uses epicycle, install as above, once a machine,
+and have the owner of its repos install your app on them.
+A repo of a personal account takes one person's app; an organization's repo takes several.
+Then run `epc clone <url>`.
+It makes a workspace and runs the setup command the repo names.
+
 ## Usage
 
+Open Claude Code in the workspace's folder and ask for work:
+
+```
+Plan a CSV export of the monthly report
+Deliver #12
+Fix the typo on the login page
+```
+
+- A plan becomes issues, each a feature with its decisions and tasks.
+- Agents implement, check and review one task at a time, on a draft pull request.
+- A question for you stands under Needs attention, at the top of the issue or the pull request.
+  Answer in the session, or there in a comment, which a running session picks up.
+- A pull request marked ready has passed its reviews and the check on the agents' machine.
+  Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+
+`epc sync` brings the workspace up to date and removes the worktrees of merged features.
+`epc doctor` names what is wrong and how to fix it.
+`epc update` in the workspace's folder takes a new release; then ask an agent to update the repos.
+`epc repo add <url>` adds a repo, with `--fork` your fork of it,
+and `epc repo combine <path>` brings in another clone.
 List commands with `epc`; print usage with `epc <command> -h`.
-
-A workspace holds a project once.
-To bring a second clone of a repo into it, run `epc repo combine <path of the clone>` there.
-The run brings the clone's branches and tags
-and names what stays only in the clone, such as uncommitted files and stashes.
-Do what each line says and run it again, until it names the folders to delete.
-
-To bring your fork's clone into a repo of its upstream,
-run `epc repo combine <path of the clone> --remote origin`:
-the fork becomes `origin` and the upstream stays as `upstream`.
-From then on `epc` reads the fork's issues and PRs, and the open ones stay on the upstream,
-so add the fork before a feature opens.
-Turn on the fork's Issues on GitHub.
-Without a clone of the fork, run `epc repo add --fork <upstream URL>`.
-To bring the upstream's clone into a repo of your fork,
-run `epc repo combine <path of the clone> --remote upstream`.
 
 ## Configure
 
@@ -53,20 +82,20 @@ the work goes to an lg-size agent.
 The `xl` model may bill as usage credits.
 Accounts under zero data retention lack the model,
 and a cloud provider needs its own setting for the model.
-To run xl-size agents on another model, add this field to `epicycle.json` in your workspace,
-the folder `epc setup` sets up, with an alias that Claude Code takes:
+To run xl-size agents on another model, add this field to the workspace's `epicycle.json`,
+with an alias that Claude Code takes:
 
 ```json
 "models": {"claude": {"xl": "<alias>"}}
 ```
 
-The `models` field takes effect in the next session.
+The field takes effect in the next session.
 
 The kit's rules for writing prose and comments are opt-in.
 To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
 in a repo's `AGENTS.md` and run `epc install`.
 
-To keep names out of your repos, list them in your workspace's `.epicycle/private-terms`,
+To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A term matches in any case as whole words: `acme-portal` matches `AcmePortal` and `acme_portal`,
 `acme` leaves `acmes`, and a push that holds a term is refused.
@@ -77,8 +106,14 @@ The kit installs its skills, agents and guard hook for Codex too, untested in a 
 Approve the hook with `/hooks`, again after each change to it.
 Codex sessions have these limits:
 
-- The agents' own `gh` commands write to GitHub as you.
-  With a GitHub app set up for the agents, `epc` writes as the app's bot.
+- The repos' rules do not load:
+  [#28](https://github.com/astralarium/epicycle/issues/28).
+- The agents' own `gh` commands write to GitHub as you; `epc` writes as the app's bot.
   The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
 - Sizes have no effect: each agent runs on the session's model.
 - Agents have no tool limits: a reviewer can edit files.
+
+## Contribute
+
+To work on epicycle itself, read
+[DEVELOPMENT.md](https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md).

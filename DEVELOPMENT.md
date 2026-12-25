@@ -161,7 +161,8 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
   and `epc worktree merge --continue`.
 
 A pass of `check.feature` or `check.pr` counts for files that stood still:
-the command fails where `HEAD`, the index or a file changed during the check.
+`epc task finish`, `epc worktree merge --continue` and `epc worktree check` fail
+where `HEAD`, the index or a file changed during the check.
 So the check leaves no uncommitted file: have git ignore what the check writes.
 
 A plain `"check": "<command>"` names `check.feature`.
