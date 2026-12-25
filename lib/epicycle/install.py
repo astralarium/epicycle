@@ -317,8 +317,13 @@ def install_checkout(
 def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
     """Returns (text, config).
     In a task worktree without epicycle.json, text is None and config a starter
-    holding the check and checkout of the workspace's entry."""
-    assert place.root
+    holding the check and checkout of the workspace's entry.
+    Refuses an unmanaged repo."""
+    assert place.root and place.repo
+    if not kit_config.managed(place.workspace, place.repo):
+        raise Failure(
+            f"{place.repo} is unmanaged; the user runs `{kit_config.MANAGE.format(repo=place.repo)}`"
+        )
     if (place.root / CONFIG).is_file():
         text, config = kit_config.read(place.root)
         if not isinstance(config, dict):
@@ -426,7 +431,7 @@ def lay_out(
     for line in done:
         print(f"epc: {line}")
     if config.get("check") is None and not in_setup:
-        kit_config.warn_no_check("epc", root.name, root)
+        kit_config.warn_no_check("epc", root.name, True)
     return 0
 
 

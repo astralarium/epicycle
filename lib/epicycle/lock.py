@@ -69,7 +69,8 @@ def lock_paths() -> tuple[Path, Path, Path]:
 def open_files(folder: Path, paths: tuple[Path, ...], fds: list[int]) -> None:
     """Appends each path's descriptor to fds, so the caller closes them."""
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        lock_paths()[0].mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, exist_ok=True)
         for path in paths:
             fds.append(os.open(path, os.O_RDWR | os.O_CREAT, 0o666))
     except OSError as error:

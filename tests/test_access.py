@@ -915,7 +915,10 @@ class DoctorCase(HostCase):
         other = self.ws / "main" / "other"
         test_epicycle.copy_tree(self.primary, other)
         workspace = json.loads((self.ws / "epicycle.json").read_text())
-        workspace["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{ORG}/other"}}
+        workspace["repos"]["other"] = {
+            "remotes": {"origin": f"https://github.com/{ORG}/other"},
+            "managed": True,
+        }
         (self.ws / "epicycle.json").write_text(json.dumps(workspace))
         self.harness(self.primary)
         self.host.repo(OTHER)
@@ -976,11 +979,8 @@ class DoctorAccessTest(DoctorCase):
         self.host.team_approval(OTHER, 1)
         self.host.team_repo(OTHER, "captains", "write")
         page = f"https://github.com/{OTHER}/settings/access"
-        for case in ("epicycle.json in place", "epicycle.json deleted in the working tree"):
-            with self.subTest(case):
-                [line] = [line for line in self.found() if page in line]
-                holds([line], OTHER, AGENT, "admin")
-            (self.ws / "main" / "other" / "epicycle.json").unlink(missing_ok=True)
+        [line] = [line for line in self.found() if page in line]
+        holds([line], OTHER, AGENT, "admin")
 
     def test_epc_doctor_names_a_login_of_no_user_once_for_the_workspace(self) -> None:
         self.second_repo()

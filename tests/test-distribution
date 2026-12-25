@@ -91,6 +91,11 @@ git clone -q --bare "$work" "$T/consumer.git" || die "consumer origin"
 (cd "$T" && epc clone "$T/consumer.git" --dir build >/dev/null) || die "build workspace"
 build=$T/build/main/consumer
 cp -R "$fixtures/consumers/consumer/." "$build/"
+manage() { # <dir>: the user's own command, outside an agent's session
+  (cd "$1" && env -u EPICYCLE_AGENT -u CLAUDECODE -u CODEX_SESSION_ID -u CODEX_THREAD_ID \
+    epc repo manage consumer >/dev/null) || die "manage consumer"
+}
+manage "$build"
 (cd "$build" && epc install v0.1.0 >/dev/null) || die "install v0.1.0"
 if ! { git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" &&
   git -C "$build" push -q origin main; }; then
@@ -98,7 +103,8 @@ if ! { git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycl
 fi
 
 # --- 1. a fresh workspace and its primary checkout ----------------------------------------------
-(cd "$T" && epc clone "$T/consumer.git" --dir ws >/dev/null) || die "clone"
+(cd "$T" && epc clone "$T/consumer.git" --dir ws >/dev/null 2>&1) || die "clone"
+manage "$T/ws"
 ws=$T/ws
 main=$ws/main/consumer
 t "1 clone: the workspace pins the repo's v0.1.0 and holds its version folder" \

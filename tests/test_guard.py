@@ -1299,6 +1299,17 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
+    def test_the_guard_blocks_epc_repo_manage_and_unmanage_and_names_them_for_the_user(
+        self,
+    ) -> None:
+        for action in ("manage", "unmanage"):
+            for cwd in (MAIN, TASK, WS, PLAIN):
+                command = f"epc repo {action} app lib"
+                self.assert_blocked_naming(command, cwd, f"ask the user to run `epc repo {action} ")
+        self.assert_verdicts(
+            [(0, "epc repo manage -h", TASK), (0, "echo epc repo unmanage app", TASK)]
+        )
+
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self) -> None:
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <pr>`")
