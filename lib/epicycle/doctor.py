@@ -402,7 +402,7 @@ class Checked:
 class Organization:
     session: provider.Session
     login: str
-    agents: tuple[str, ...]  # the accounts its repos list
+    agents: tuple[str, ...]  # the accounts the workspace lists
     # The teams that approve whose members are at fault, by number.
     teams: dict[int, provider.Team] = field(default_factory=dict)
     unruled: list[str] = field(default_factory=list)  # the repos that need a team and ask none
@@ -485,20 +485,24 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
     return lines + [(kind, f"{label}{line}") for line in unread_lines(name, found)]
 
 
-def access_repo(workspace: layout.Workspace, repo: str) -> tuple[Path, provider.GitHub, str] | None:
-    """(primary checkout, host, name there) of a repo that has an origin on a host,
+def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
+    """(host, name there) of a repo holding epicycle.json that has an origin on a host,
     whose agent accounts doctor checks unless it is a fork; None also for an unmanaged one."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
     primary = layout.path(workspace, repo)
-    if kit_config.repo_problems(repo, entry) or harness.unmanaged(primary):
+    if (
+        kit_config.repo_problems(repo, entry)
+        or not (primary / ".git").exists()
+        or harness.unmanaged(primary)
+    ):
         return None
     host, name = provider.provider(kit_config.origin(entry))
     if host is None:
         return None
     assert name is not None
-    return primary, host, name
+    return host, name
 
 
 def access_checks(
@@ -508,54 +512,44 @@ def access_checks(
     teams: dict[str, provider.Team],
 ) -> tuple[dict[str, Checked], dict[str, Organization]]:
     """The agent accounts' settings of each repo holding epicycle.json that is no fork,
-    and by its login lowercased each organization owning one with an agent account.
+    and by its login lowercased each organization owning one, where there is an agent account.
     teams: the team the user chose to approve, by its organization's login lowercased.
     Leaves out a repo that fails to read, which its settings' notice names,
-    and one whose accounts do, which its config's problem names."""
+    and every repo where the workspace's accounts do, which its config's problem names."""
     from epicycle import provider
 
-    repos, agents, unknown = [], {}, {}
+    accounts, checks, organizations = None, {}, {}
+    with contextlib.suppress(Failure):
+        accounts = kit_config.accounts(kit_config.read_object(workspace.root))
+    if accounts is None:
+        return checks, organizations
+    agents = tuple(accounts)
     for repo in workspace.repos:
         place = access_repo(workspace, repo)
         if place is None:
             continue
-        primary, host, name = place
-        accounts = None
-        with contextlib.suppress(Failure):
-            accounts = kit_config.accounts(kit_config.read_object(primary))
-        # The accounts of a repo that fails to read still count for its organization.
-        owner, organization, read = name.split("/")[0], False, False
-        with contextlib.suppress(provider.HostError):
+        host, origin = place
+        try:
             session = user_session(host, sessions)
-            data = session.repo(name)
-            owner, organization = host.owner_of(data) or (owner, False)
-            read = not host.fork(data)
-            name = host.full_name(data, name)
-        if accounts is None:
-            file = Path(os.path.relpath(primary / CONFIG, workspace.root)).as_posix()
-            unknown.setdefault(owner.lower(), []).append(file)
+            data = session.repo(origin)
+        except provider.HostError:
             continue
-        held = agents.setdefault(owner.lower(), {})
-        held.update((account.lower(), account) for account in accounts)
-        if read:
-            repos.append((repo, session, place[2], name, accounts, owner, organization))
-    checks, organizations = {}, {}
-    for repo, session, origin, name, accounts, owner, organization in repos:
-        held = tuple(agents[owner.lower()].values())
+        if host.fork(data):
+            continue
+        name = host.full_name(data, origin)
+        owner, organization = host.owner_of(data) or (origin.split("/")[0], False)
         bot = app.bot if app is not None and origin in app.repos else None
         judge = partial(
             provider.Session.access,
             repo=name,
-            listed=accounts,
-            agents=held,
+            agents=agents,
             app=bot,
             team=teams.get(owner.lower()),
-            unknown=" and ".join(unknown.get(owner.lower(), ())),
         )
         found = judge(session)
         checks[repo] = Checked(session, name, judge, found)
-        if organization and (held or bot):
-            org = organizations.setdefault(owner.lower(), Organization(session, owner, held))
+        if organization and (agents or bot):
+            org = organizations.setdefault(owner.lower(), Organization(session, owner, agents))
             org.teams.update((team.number, team) for team in found.teams)
             org.unruled.extend([name] if found.unruled else [])
     return checks, organizations
@@ -883,6 +877,14 @@ def workspace_doctor(
         forked = fork_lines(workspace, repo, rel, sessions)
         problems += forked[0]
         notices += forked[1]
+    strangers = dict.fromkeys(login for held in access.values() for login in held.found.strangers)
+    notices += [
+        (
+            style.NEEDS,
+            f"the workspace's {CONFIG} lists {login} in accounts, which is no GitHub user; correct it",
+        )
+        for login in strangers
+    ]
     for org in organizations.values():
         found = org.judge(org.session)
         notices += judged_lines(org.login, found)
