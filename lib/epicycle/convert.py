@@ -37,10 +37,12 @@ from .workspace import drop_folder
 from .workspace import finish
 from .workspace import folder_clash
 from .workspace import is_relative_path
+from .workspace import load_for
 from .workspace import local_pin
 from .workspace import merged_config
+from .workspace import own_pin
+from .workspace import refuse_newer
 from .workspace import repo_name
-from .workspace import resolved_pin
 from .workspace import same_path
 from .workspace import setup
 from .workspace import spec
@@ -1253,12 +1255,13 @@ def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
 
 
 def joined(
-    specs: list[Spec], directory: str | Path | None, cwd: Path
+    specs: list[Spec], directory: str | Path | None, cwd: Path, command: str
 ) -> tuple[Path | None, layout.Workspace | None, list[Move], list[Refusal]]:
     """(the workspace root or None where none is known, the workspace it holds or None,
     a Move per checkout, the Refusals found)
     of the checkouts of specs joining one workspace at directory.
-    directory defaults to the folder each sits in."""
+    directory defaults to the folder each sits in.
+    command: as load_for takes it."""
     refusals, found = [], {}  # found: checkout's root -> its Spec
     for item in specs:
         target = (cwd / item.value).resolve()
@@ -1289,7 +1292,7 @@ def joined(
     unfit = folder_refusals(root)
     refusals += unfit
     held = layout.find_workspace(root)
-    workspace = config.load_workspace(root) if held == root else None
+    workspace = load_for(root, command) if held == root else None
     if held and held != root:
         refusals.append(
             Refusal(
@@ -1378,7 +1381,7 @@ class Plan:
     bases      the suggested base of each feature a stray becomes
     peers      branch -> the repos whose peers the feature folder a stray fills takes
     updates    what the user updates by hand after the moves
-    pinned     the local_pin of a new workspace
+    pinned     the pin of a new workspace: its local_pin, else the running release
     relay      the folder is the workspace already
     """
 
@@ -1391,7 +1394,9 @@ class Plan:
         worktrees: bool = False,
         rerun: str = "epc convert --worktrees",
         relay: bool = False,
+        command: str = "convert",
     ) -> None:
+        """command: the one that runs, without `epc`."""
         self.root, self.workspace, self.moves, self.refusals = (
             root,
             workspace,
@@ -1401,6 +1406,9 @@ class Plan:
         self.relay = relay
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
+        pinned = local_pin([move.source for move in moves])
+        refuse_newer(pinned, command)
+        self.pinned = None if workspace else pinned or launcher.own_release()
         shared, twins = shared_refusals(self.new)
         self.refusals += shared + twins
         self.refusals += move_refusals(self.new)
@@ -1456,7 +1464,6 @@ class Plan:
             )
         self.bases = base_lines(self.strays, trees)
         self.peers = self.folder_peers()
-        self.pinned = None if workspace else local_pin([move.source for move in moves])
         self.updates = self.hand_updates()
         self.refusals = list({str(refusal): refusal for refusal in self.refusals}.values())
 
@@ -1580,9 +1587,8 @@ class Plan:
         if self.remotes:
             assert self.root
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
-        if self.workspace is None:
-            version = self.pinned or "the newest release"
-            out.append(f"pin the workspace at {version}")
+        if self.pinned:
+            out.append(f"pin the workspace at {self.pinned}")
         for branch, repos in self.peers.items():
             assert self.root
             folder = layout.folder(layout.Workspace(self.root, {}), branch)
@@ -1593,13 +1599,13 @@ class Plan:
         out += [f"by hand: {line}" for line in self.bases + self.updates]
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
-    def move(self, root: Path, version: str | None) -> None:
+    def move(self, root: Path) -> None:
         """Places the version folder of the version a new workspace at root pins,
         and moves the checkouts and the worktrees, as place does;
         a signal while place holds rolls back,
         and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
-            stage = stage_version(root, version) if self.workspace is None and version else None
+            stage = stage_version(root, self.pinned) if self.pinned else None
             try:
                 leaving = [(move.source, move.target) for move in self.new if move.moves]
                 leaving += [(tree.path, tree.target) for tree in self.strays if tree.path.exists()]
@@ -1612,11 +1618,11 @@ class Plan:
                         )
                 place(self.moves, self.strays, self.linked)
                 self.placed = True
-                if stage is not None and version:
-                    placed = root / layout.VERSIONS / version
+                if stage is not None and self.pinned:
+                    placed = root / layout.VERSIONS / self.pinned
                     if not placed.exists():
                         placed.parent.mkdir(exist_ok=True)
-                        os.rename(stage / version, placed)
+                        os.rename(stage / self.pinned, placed)
             finally:
                 if stage is not None:
                     shutil.rmtree(stage, ignore_errors=True)
@@ -1639,11 +1645,12 @@ class Plan:
     def run(self) -> int:
         root = self.root
         assert root
-        version = resolved_pin(self.pinned, None) if self.workspace is None else None
+        if self.pinned:
+            launcher.Releases().check(self.pinned)
         self.placed = False
         with self.listing(root):
             try:
-                self.move(root, version)
+                self.move(root)
             except KeyboardInterrupt:
                 if not self.placed:
                     raise Failure("interrupted; moved none") from None
@@ -1657,7 +1664,7 @@ class Plan:
                 ) from None
             remove_emptied(root, self.strays, [move.target for move in self.moves])
             if self.workspace is None:
-                if write_config(root, self.remotes, version):
+                if write_config(root, self.remotes, self.pinned):
                     print(f"epc: wrote {root / CONFIG}")
             elif self.remotes:
                 add_to_config(root, self.remotes)
@@ -1713,8 +1720,8 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
     return out
 
 
-def relay(held: Path, target: Path, worktrees: bool, rerun: str) -> Plan:
-    workspace = config.load_workspace(held)
+def relay(held: Path, target: Path, worktrees: bool, rerun: str, command: str = "convert") -> Plan:
+    workspace = load_for(held, command)
     primaries = [(repo, layout.path(workspace, repo)) for repo in workspace.repos]
     moves = [Move(repo, primary, primary) for repo, primary in primaries if is_primary(primary)]
     return Plan(
@@ -1725,6 +1732,7 @@ def relay(held: Path, target: Path, worktrees: bool, rerun: str) -> Plan:
         worktrees=worktrees,
         rerun=rerun,
         relay=True,
+        command=command,
     )
 
 
@@ -1733,28 +1741,40 @@ def convert(
     directory: str | None = None,
     dry_run: bool = False,
     worktrees: bool = False,
+    command: str | None = None,
 ) -> int:
     """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
     One path without directory becomes a workspace in place; several, or a directory, join one.
     Without worktrees, a linked worktree outside the layout refuses.
-    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands.
+    command: the one, without `epc`, that a refusal names for another release; default: this one."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
-    rerun = shlex.join(
-        ["epc", "convert", *paths, *(["--dir", directory] if directory else []), "--worktrees"]
-    )
+    given = ["convert", *paths, *(["--dir", directory] if directory else [])]
+    rerun = shlex.join(["epc", *given, "--worktrees"])
+    flags = [*(["--worktrees"] if worktrees else []), *(["--dry-run"] if dry_run else [])]
+    command = command or shlex.join([*given, *flags])
     if len(specs) == 1 and directory is None:
         target = (cwd / specs[0].value).resolve()
         if not target.is_dir():
             raise Failure(f"{target} is no git checkout; name a checkout's folder")
         held = layout.find_workspace(target)
         if held:
-            plan = relay(held, target, worktrees, rerun)
+            plan = relay(held, target, worktrees, rerun, command)
         else:
             root, moves, refusals = in_place(target, specs[0].name)
-            plan = Plan(root, None, moves, refusals, worktrees=worktrees, rerun=rerun)
+            plan = Plan(
+                root, None, moves, refusals, worktrees=worktrees, rerun=rerun, command=command
+            )
     else:
-        plan = Plan(*joined(specs, directory, cwd), worktrees=worktrees, rerun=rerun)
+        plan = Plan(
+            *joined(specs, directory, cwd, command),
+            worktrees=worktrees,
+            rerun=rerun,
+            command=command,
+        )
+    if plan.workspace is None and not plan.pinned and not plan.refusals:
+        own_pin(command)
     if dry_run:
         for line in plan.lines():
             print(f"epc: {line}")

@@ -20,7 +20,6 @@ from typing import Any
 
 import test_worktree
 from hoststub import HostStub
-from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import ROOT
 from test_epicycle import git
@@ -312,7 +311,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         )
 
     def epc_argv(self, *args: object) -> list[object]:
-        return [sys.executable, "-B", EPC, *args]
+        return [sys.executable, "-B", test_worktree.EPC, *args]
 
     def finish(
         self,

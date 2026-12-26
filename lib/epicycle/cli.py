@@ -19,7 +19,7 @@ from . import style
 SETUP = """Print what holds in this folder and the next step, with who takes it.
 Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
-INIT = """Build an empty workspace pinned at the newest release."""
+INIT = """Build an empty workspace pinned at the release of this `epc`."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""

@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import unittest
 from collections.abc import Generator
 from collections.abc import Mapping
@@ -17,16 +18,18 @@ from unittest import mock
 
 import test_epicycle
 from hoststub import HostStub
+from test_bootstrap import INSTALLED
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
 from epicycle import hooks  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle import setup  # noqa: E402
 
 FEATURE = setup.FEATURE
@@ -43,8 +46,14 @@ SETTINGS = {
 }
 
 
+# release_epc's epc.
+EPC: Path
+
+
 def setUpModule() -> None:
+    global EPC
     test_epicycle.setUpModule()
+    EPC = release_epc(test_epicycle.KIT)
 
 
 def tearDownModule() -> None:
@@ -80,6 +89,10 @@ class SetupTest(KitTest):
         self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
         self.outside = self.dir / "outside"
         self.outside.mkdir()
+        # setup.main in this process runs the release too.
+        running = mock.patch.object(launcher, "KIT", EPC.parent.parent)
+        running.start()
+        self.addCleanup(running.stop)
 
     def printed(self, cwd: Path, env: Mapping[str, str] | None = None, status: int = 0) -> str:
         out, err = io.StringIO(), io.StringIO()
@@ -175,6 +188,48 @@ class FolderTest(SetupTest):
                 line = self.step(folder)
                 self.assertTrue(line.startswith("agent: once the user agrees"), line)
                 self.assertIn(command, line)
+
+    def test_the_commands_epc_names_lead_from_an_epc_that_cannot_pin_the_folder_to_a_workspace(
+        self,
+    ) -> None:
+        newer = self.dir / "cache" / "kit" / "v0.11.0"
+        test_epicycle.copy_tree(EPC.parent.parent, newer)
+        (newer / "releases.json").write_text(json.dumps([{"version": "v0.11.0", "notes": ""}]))
+        self.offline()
+        for name, pin, lib in (
+            ("older", "v0.11.0", EPC.parent.parent / "lib"),
+            ("checkout", None, test_epicycle.ROOT / "lib"),
+        ):
+            with self.subTest(name):
+                source = self.source(name)
+                if pin:
+                    (source / "epicycle.json").write_text(json.dumps({"version": pin}))
+                    commit(source, "chore: take epicycle")
+                clone = self.clone(source, self.outside / name)
+                env = dict(self.env, PYTHONPATH=str(lib))
+                command, ran = "epc setup", []
+                while not (clone / "epicycle.json").exists() or (clone / ".git").exists():
+                    self.assertNotIn(command, ran)
+                    ran.append(command)
+                    args = shlex.split(command.replace("<version>", "v0.11.0"))[1:]
+                    result = run(
+                        sys.executable, "-B", *INSTALLED, *args, cwd=clone, env=env, check=False
+                    )
+                    said = result.stdout + result.stderr
+                    named = re.findall(r"run `(epc [^`]+)`", said)
+                    if named:
+                        command = named[0]
+                version = pin or "<version>"
+                self.assertEqual(
+                    ran,
+                    [
+                        "epc setup",
+                        f"epc --kit {version} setup",
+                        "epc convert --worktrees",
+                        f"epc --kit {version} convert --worktrees",
+                    ],
+                )
+                self.assertEqual(config.load_workspace(clone).version, "v0.11.0")
 
     def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")

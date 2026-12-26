@@ -174,24 +174,24 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
     pinned = launcher.pinned_version(config)
     releases = launcher.Releases()
     from_pin = not requested and not update and bool(pinned)
-    newest = not requested and (
-        update or not (pinned or RELEASE.fullmatch(place.workspace.version or ""))
-    )
-    problems = pin_field_problems(config, pinned=True) if newest and update else []
+    newest = update and not requested
+    problems = pin_field_problems(config, pinned=True) if newest else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    if (from_pin or newest and update) and not RELEASE.fullmatch(pinned or ""):
+    if (from_pin or newest) and not RELEASE.fullmatch(pinned or ""):
         raise Failure(
             f"{CONFIG} pins {pinned}, which is no release version (vMAJOR.MINOR.PATCH); "
             f"run `epc update <version>` in a task worktree of {place.repo}"
         )
+    held = place.workspace.version
     version = requested or (
-        pinned if from_pin else releases.update(pinned) if newest else place.workspace.version
+        releases.update(pinned)
+        if newest
+        else pinned or (held if held and RELEASE.fullmatch(held) else workspace.own_pin("install"))
     )
-    assert version is not None  # the last case: the workspace pins a release
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
-    if newest and update and pinned == version:
+    if newest and pinned == version:
         print(f"epc: already on the newest release {version}")
         update = False  # go on as epc install at this pin
     moves = pinned not in (None, version)

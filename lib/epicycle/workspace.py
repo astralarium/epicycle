@@ -108,18 +108,40 @@ def local_pin(primaries: Iterable[str | Path]) -> str | None:
     return max(pins, key=launcher.release_order) if pins else None
 
 
-def resolved_pin(found: str | None, releases: launcher.Releases | None = None) -> str:
-    """The pin of a new workspace: found, a local_pin that the cache or the index must have,
-    else the newest release."""
-    releases = releases or launcher.Releases()
-    if found is None:
-        return releases.newest()
-    releases.check(found)
-    return found
+class OtherKit(Failure):
+    """A refusal of the running kit, whose fix is a command that another release runs."""
 
 
-def pin(primaries: Iterable[str | Path], releases: launcher.Releases | None = None) -> str:
-    return resolved_pin(local_pin(primaries), releases)
+def refuse_newer(pinned: str | None, command: str) -> None:
+    """Refuses pinned, the pin of a repo or a workspace, where the running release is older:
+    the epicycle.json there may hold a field that this release does not know.
+    command: the one that runs, without `epc`."""
+    own = launcher.own_release()
+    if pinned and own and launcher.release_order(pinned) > launcher.release_order(own):
+        raise OtherKit(
+            f"{pinned} is pinned, and this epc is {own}; run `epc --kit {pinned} {command}`"
+        )
+
+
+def load_for(root: Path, command: str) -> layout.Workspace:
+    """config.load_workspace, once refuse_newer passes the pin of the workspace at root
+    and that of each primary checkout it holds.
+    command: as refuse_newer takes it."""
+    held = layout.read_workspace(root)
+    primaries = (layout.path(held, repo) for repo in held.repos)
+    refuse_newer(local_pin([root, *primaries]), command)
+    return config.load_workspace(root)
+
+
+def own_pin(command: str) -> str:
+    """The running release, which a workspace pins where no repo names one.
+    command: the one that runs, without `epc`."""
+    own = launcher.own_release()
+    if own is None:
+        raise OtherKit(
+            f"this epc runs from a checkout and is no release; run `epc --kit <version> {command}`"
+        )
+    return own
 
 
 def write_config(root: str | Path, repos: dict[str, dict[str, str]], version: str | None) -> bool:
@@ -423,8 +445,9 @@ def init(
         raise Failure(f"{root} exists and is no folder")
     if (root / CONFIG).exists():
         raise Failure(f"{root / CONFIG} exists and holds no repos; move it aside, then init")
+    pinned = own_pin(shlex.join(["init", *([str(path)] if path else [])]))
     root.mkdir(parents=True, exist_ok=True)
-    if not write_config(root, {}, pin([], releases)):
+    if not write_config(root, {}, pinned):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
@@ -439,14 +462,22 @@ def clone(
 ) -> int:
     """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add.
     path defaults to the repo's name with one URL.
-    The pin: the newest release a repo pins, else the newest release.
+    The pin: the newest release a repo pins, else the running one.
     A workspace already holding each repo keeps its checkouts and config.
     With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(url) for url in urls]
     given = " ".join(found.given for found in specs)
     add = f"epc repo add {'--fork ' if fork else ''}{given}"
-    rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
+    command = shlex.join(
+        [
+            "clone",
+            *(["--fork"] if fork else []),
+            *(found.given for found in specs),
+            *(["--dir", str(path)] if path else []),
+        ]
+    )
+    rerun = f"epc {command}"
     around = layout.find_workspace(cwd)
     if around:
         raise Failure(f"this folder is in the workspace {around}; to add to it, run `{add}`")
@@ -464,7 +495,7 @@ def clone(
     if held and held != root:
         raise Failure(f"{root} sits in the workspace {held}; run `{add}` there")
     if held:
-        workspace = config.load_workspace(root)
+        workspace = load_for(root, command)
         unlisted = [found.given for found in specs if found.name not in workspace.repos]
         if unlisted:
             raise Failure(
@@ -476,7 +507,7 @@ def clone(
                 f"; run `epc repo add --fork {other_name(found.value, found.name)}={found.value}`"
             )
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
-            listed_repo(workspace, found.name, url, cwd, root)
+            listed_repo(workspace, found.name, url, cwd, root, command=command)
         return finish(root, releases)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise Failure(
@@ -488,8 +519,9 @@ def clone(
     made = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
     try:
-        added = clone_all(specs, root, cwd, {}, upstreams)
-        pinned = pin([root / layout.PRIMARY / found.name for found in specs], releases)
+        added = clone_all(specs, root, cwd, {}, upstreams, command)
+        pinned = local_pin(root / layout.PRIMARY / name for name in added) or own_pin(command)
+        (releases or launcher.Releases()).check(pinned)
     except BaseException:
         shutil.rmtree(root if made else root / layout.PRIMARY, ignore_errors=True)
         raise
@@ -514,15 +546,17 @@ def listed_repo(
     cwd: str | Path,
     holder: str | Path,
     hint: str = "",
+    command: str | None = None,
 ) -> None:
     """Keeps the primary checkout of the repo name, which the workspace lists,
     cloning url into its place where it is missing; refuses url as another origin,
-    naming the workspace as holder and the way out as hint."""
+    naming the workspace as holder and the way out as hint.
+    command: as checked_clone takes it."""
     check_listed(workspace, name, url, cwd, holder, hint)
     primary = layout.path(workspace, name)
     if not (primary / ".git").exists():
         primary.parent.mkdir(parents=True, exist_ok=True)
-        clone_into(url, primary, cwd)
+        checked_clone(url, primary, name, cwd, {}, command)
         print(f"epc: cloned {url} into {primary}")
 
 
@@ -659,7 +693,7 @@ def install(
 ) -> int:
     """Pins the workspace at root and writes its harness: at version where given;
     else update moves to the newest release and install keeps the pin,
-    else takes the newest release.
+    else takes the running one.
     Places the version folder; each repo keeps its own pin."""
     root = Path(root).resolve()
     workspace = config.load_workspace(root)
@@ -674,7 +708,7 @@ def install(
     releases = releases or launcher.Releases()
     given = version
     if not version:
-        version = before if before and not update else releases.update(before)
+        version = releases.update(before) if update else before or own_pin("install")
     tree = launcher.workspace_release(workspace, version, releases)
     with notes.shown(tree, before, version if update else None):
         if before == version:
@@ -1013,10 +1047,18 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
         layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
 
 
-def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[str, str]) -> str:
+def checked_clone(
+    url: str,
+    path: Path,
+    name: str,
+    cwd: str | Path,
+    held: dict[str, str],
+    command: str | None = None,
+) -> str:
     """Clones url into path as the repo name and returns its origin;
     a clone without a commit, whose own epicycle.json or hooks the shims refuse,
-    or whose origin held, origin -> repo name, holds, is removed, naming the repo."""
+    or whose origin held, origin -> repo name, holds, is removed, naming the repo.
+    With command, so is a clone that refuse_newer refuses."""
     origin = clone_into(url, path, cwd)
     try:
         if origin in held:
@@ -1025,6 +1067,8 @@ def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[s
             raise config.ConfigError(
                 "its default branch holds no commit; push a first one, such as a README"
             )
+        if command:
+            refuse_newer(local_pin([path]), command)
         if (path / CONFIG).is_file():
             config.load(path)
             own = hooks.own_hook(path)
@@ -1045,18 +1089,20 @@ def clone_all(
     cwd: str | Path,
     held: dict[str, str],
     upstreams: dict[str, str] | None = None,
+    command: str | None = None,
 ) -> dict[str, dict[str, str]]:
     """Clones each of specs into <root>/main/<name> and returns
     name -> {remote: URL as git reads it}.
     One failure removes every clone made.
     held: origin -> name of the repos already listed, which no clone may repeat.
-    upstreams: name -> the URL to add and fetch as the remote `upstream`."""
+    upstreams: name -> the URL to add and fetch as the remote `upstream`.
+    command: as checked_clone takes it."""
     held, entries, made, upstreams = dict(held), {}, [], upstreams or {}
     try:
         for found in specs:
             target = root / layout.PRIMARY / found.name
             target.parent.mkdir(parents=True, exist_ok=True)
-            origin = checked_clone(found.value, target, found.name, cwd, held)
+            origin = checked_clone(found.value, target, found.name, cwd, held, command)
             made.append(target)
             entries[found.name] = {"origin": origin}
             if found.name in upstreams:

@@ -188,7 +188,7 @@ class CoreBlockTest(unittest.TestCase):
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent.parent, "install")
+        self.epc(path.parent.parent, "install", "v0.1.0")
         return path
 
     def epc(
@@ -236,7 +236,7 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
         commit(path, "docs: drop the core markers")
         ws = path.parent.parent
-        self.epc(ws, "install")
+        self.epc(ws, "install", "v0.1.0")
         self.assertIn("/blocks/core.md\n", (ws / "AGENTS.md").read_text())
         self.epc(path, "install", "v0.1.0")
         self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())

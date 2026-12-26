@@ -140,6 +140,18 @@ is the lock of the commands that write that workspace, repo, issue or PR
 (`alone` in `lib/epicycle/lock.py`).
 These files stay: a deleted one would let two commands in.
 
+The installed `epc` holds a whole release.
+It puts that release into the cache ahead of each command but `epc guard` and `epc lock`,
+so a workspace that pins it needs no download.
+A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
+Inside a workspace the release that the workspace pins runs every command.
+Outside a workspace the installed release runs,
+and `epc init`, `clone` and `convert` pin it where no repo names a release.
+`epc clone` and `epc convert` refuse a repo or a workspace that needs a newer release than runs,
+before they change anything.
+An `epc` installed from a checkout is no release and never pins itself:
+name one, as in `epc --kit <version> init`.
+
 An adopted repo holds the items below.
 `epc install` writes a missing `core` block and `CLAUDE.md`,
 and, in a task worktree, a missing config:

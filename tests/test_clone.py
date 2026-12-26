@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,11 +18,12 @@ from unittest import mock
 
 from hoststub import HostStub
 from test_epicycle import ENV
-from test_epicycle import EPC
+from test_epicycle import EPC as CHECKOUT_EPC
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import git_reporting
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import serve
 
@@ -50,15 +52,17 @@ def release_kit(tmp: Path) -> Path:
     return serve(kit, tmp)
 
 
-# setUpModule's folder, and the index page that has the fixture kit's releases.
+# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
 TMP: Path
 INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-clone-test.")).resolve()
     INDEX = release_kit(TMP)
+    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -100,6 +104,10 @@ class CloneCase(unittest.TestCase):
         )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
+
+    def unread_index(self) -> None:
+        """An index that fails a command which reads it."""
+        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
 
     def remote(
         self,
@@ -230,7 +238,7 @@ class CloneTest(CloneCase):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
 
-    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_newest_release_without_shims(
+    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_running_release_without_shims(
         self,
     ) -> None:
         template = self.dir / "template"
@@ -240,7 +248,7 @@ class CloneTest(CloneCase):
         (template / "hooks" / "pre-commit").write_text(own)
         self.clone(self.remote(), "--dir", "ws", env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
         ws = self.outside / "ws"
-        with self.subTest("the workspace is pinned at the newest release"):
+        with self.subTest("the workspace is pinned at the running release"):
             self.assertEqual(
                 {k: v for k, v in self.config(ws).items() if k != "repos"},
                 {"version": "v0.10.0"},
@@ -331,6 +339,47 @@ class CloneTest(CloneCase):
         for harness in ("AGENTS.md", "CLAUDE.md", ".claude", ".codex"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
+
+    def test_epc_install_in_a_workspace_that_pins_nothing_pins_the_running_release_offline(
+        self,
+    ) -> None:
+        self.unread_index()
+        (self.outside / "epicycle.json").write_text(json.dumps({"repos": {}}))
+        run(EPC, "install", cwd=self.outside, env=self.env)
+        self.assertEqual(self.config(self.outside), {"repos": {}, "version": "v0.10.0"})
+
+    def test_an_epc_of_a_checkout_refuses_to_pin_itself_and_names_kit(self) -> None:
+        self.unread_index()
+        plain = self.remote()
+        for args in (("init", "ws"), ("clone", str(plain), "--dir", "ws")):
+            with self.subTest(args[0]):
+                result = run(CHECKOUT_EPC, *args, cwd=self.outside, env=self.env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"run `epc --kit <version> {shlex.join(args)}`\n", result.stderr)
+                self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_epc_clone_of_a_repo_that_pins_a_newer_release_names_the_command_and_leaves_nothing(
+        self,
+    ) -> None:
+        ahead = self.remote({"version": "v0.11.0", "future": True}, name="ahead")
+        app = self.pinned()
+        index = self.env["EPICYCLE_INDEX"]
+        self.unread_index()
+        stderr = self.refused(app, ahead, "--dir", "my ws")
+        command = f"clone {app} {ahead} --dir 'my ws'"
+        self.assertRegex(stderr, r"\Aepc clone: [^\n]*v0\.11\.0[^\n]*v0\.10\.0[^\n]*\n\Z")
+        self.assertIn(f"run `epc --kit v0.11.0 {command}`\n", stderr)
+        self.assertEqual(list(self.outside.iterdir()), [])
+        with self.subTest("into its missing primary checkout"):
+            self.env["EPICYCLE_INDEX"] = index
+            self.clone(app)
+            shutil.rmtree(self.outside / "app" / "main" / "app")
+            source = self.dir / "app-source"
+            (source / "epicycle.json").write_text(json.dumps({"version": "v0.11.0", "future": 1}))
+            git("commit", "-qam", "chore: update epicycle", cwd=source)
+            git("push", "-q", app, "main", cwd=source)
+            self.assertIn(f"`epc --kit v0.11.0 clone {app}`", self.refused(app))
+            self.assertFalse((self.outside / "app" / "main" / "app").exists())
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
         app, lib = self.pinned(), self.remote(name="lib")

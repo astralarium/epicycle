@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 import re
 import shutil
@@ -28,6 +29,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+# The kit this module is in: the installed one for the installed epc.
+KIT = Path(__file__).resolve().parents[2]
+# A release's file of [{"version", "notes"}] for each release up to its own, newest first.
+RELEASES = "releases.json"
 COMMAND = Path("bin") / "epc"
 # The folder of a release's wheel that holds the kit.
 PACKAGE = "epicycle_kit"
@@ -69,7 +74,6 @@ LOCK_UNKNOWN = (
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-NEWEST = ("init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 INSTALLER = environment.INSTALLER.name
@@ -103,6 +107,14 @@ def release_order(version: object) -> tuple[int, ...]:
     key = release_key(version)
     assert key is not None
     return key
+
+
+def own_release() -> str | None:
+    """The release this kit is; None for a checkout."""
+    try:
+        return json.loads((KIT / RELEASES).read_text(encoding="utf-8"))[0]["version"]
+    except FileNotFoundError:
+        return None
 
 
 class Releases:
@@ -142,7 +154,6 @@ class Releases:
     @functools.cached_property
     def wheels(self) -> dict[str, tuple[str, str | None, str | bool]]:
         """version -> (URL, SHA-256, yanked: whether, or the reason) of each release's wheel."""
-        import json
         import urllib.parse
 
         if "@" in self.index:
@@ -194,8 +205,8 @@ class Releases:
         return self.cache / "kit" / version
 
     def check(self, version: str) -> None:
-        """Refuses a release that neither the cache nor the index has."""
-        if not (self.folder(version) / COMMAND).is_file():
+        """Refuses a release that this kit is not, and neither the cache nor the index has."""
+        if version != own_release() and not (self.folder(version) / COMMAND).is_file():
             self.listed(version)
 
     def listed(self, version: str) -> tuple[str, str | None, str | bool]:
@@ -224,7 +235,14 @@ class Releases:
         return data
 
     def unpack(self, version: str, target: Path) -> None:
-        """Writes the kit in the release's wheel to target, with its lib/ compiled."""
+        """Writes the release to target, with its lib/ compiled:
+        this kit where it is that release, else the kit in the release's wheel."""
+        if version == own_release():
+            shutil.copytree(KIT, target, ignore=shutil.ignore_patterns("__pycache__"))
+            target.chmod(target.stat().st_mode | 0o200)  # a rename needs it
+            compile_library(target)
+            return
+
         import io
         import zipfile
         import zlib
@@ -253,18 +271,17 @@ class Releases:
         compile_library(target)
 
     def cached(self, version: str) -> Path:
-        """The release's folder in the cache, fetched where it is missing."""
+        """The release's folder in the cache, placed where it is missing."""
         return place(self.folder(version), lambda target: self.unpack(version, target))
 
-    def newest_cached(self) -> Path | None:
-        """The folder of the newest cached release, read only from disk;
-        None where the cache has none."""
-        held = [
-            folder
-            for folder in (self.cache / "kit").glob("v*")
-            if release_key(folder.name) and (folder / COMMAND).is_file()
-        ]
-        return max(held, key=lambda folder: release_order(folder.name), default=None)
+    def keep_own(self) -> None:
+        """Puts the release this kit is into the cache, where a workspace that pins it
+        finds it after an upgrade of the package.
+        Silent where the cache cannot be written: a command may run without it."""
+        version = own_release()
+        if version:
+            with contextlib.suppress(OSError):
+                self.cached(version)
 
 
 def compile_library(tree: Path) -> None:
@@ -422,15 +439,15 @@ def pinned_tree(workspace: layout.Workspace) -> Path:
     return tree
 
 
-def guard_tree(directory: str | Path, releases: Releases | None = None) -> Path | None:
-    """The workspace's pinned tree; outside a workspace, the newest cached release.
+def guard_tree(directory: str | Path) -> Path | None:
+    """The workspace's pinned tree; outside a workspace, this kit.
     Reads only from disk.
-    None where the guard passes: an empty cache, or a workspace whose config or pin fails,
+    None where the guard passes: a workspace whose config or pin fails,
     with a warning on stderr."""
     try:
         root = layout.find_workspace(Path(directory).resolve())
         if root is None:
-            return (releases or Releases()).newest_cached()
+            return KIT
         return pinned_tree(layout.read_workspace(root))
     except (Failure, layout.LayoutError) as error:
         print(GUARD_WARNING.format(error=error), file=sys.stderr)
@@ -486,14 +503,12 @@ def hook_place(directory: str | Path) -> layout.Place | None:
 def epc_argv() -> list[str]:
     """The command prefix running epc: PATH's, else this tree's."""
     found = shutil.which("epc")
-    return (
-        [found] if found else [sys.executable, str(Path(__file__).resolve().parents[2] / COMMAND)]
-    )
+    return [found] if found else [sys.executable, str(KIT / COMMAND)]
 
 
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
-    Outside a workspace, the newest release's.
+    Outside a workspace, and in one that pins nothing, this kit.
     A listed repo's checkout picks it for its hooks: by its pin,
     or in a workspace that pins main, as its own tree where the repo is the kit's."""
     directory = Path(directory).resolve()
@@ -501,23 +516,20 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
     if command == HOOK and found is None:
         raise Failure(OUTSIDE)
     root = found.workspace.root if found else layout.find_workspace(directory)
-    releases = releases or Releases()
     if root is None:
-        return releases.cached(releases.newest())
+        return KIT
     workspace = layout.read_workspace(root)
     picking = found.root if found and found.repo else None
     if workspace.version == layout.MAIN:
         primary = kit_primary(workspace)
         own = picking if found and found.repo == primary.name else None
         return own if own and is_own_kit(own) else primary
-    if command in NEWEST:
-        return releases.cached(releases.newest())
     if found and picking:
         pinned = read_pin(picking)
         if pinned:
             return pinned_release(workspace, pinned, found.repo, releases)
     if not workspace.version:
-        return releases.cached(releases.newest())
+        return KIT
     return pinned_release(workspace, workspace.version, releases=releases)
 
 
@@ -591,10 +603,13 @@ def main(argv: list[str] | None = None) -> int:
         if guarding and not version:
             tree = guard_tree(Path.cwd())
             return 0 if tree is None else run_guard(tree / COMMAND, arguments)
+        releases = Releases()
+        if not guarding:
+            releases.keep_own()
         if version:
-            tree = Releases().cached(version)
+            tree = releases.cached(version)
         else:
-            tree = kit_tree(Path.cwd(), arguments[0] if arguments else None)
+            tree = kit_tree(Path.cwd(), arguments[0] if arguments else None, releases)
         command = tree / COMMAND
         if guarding:
             return run_guard(command, arguments)

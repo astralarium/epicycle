@@ -229,6 +229,22 @@ def serve(kit: Path, folder: Path) -> Path:
     return page
 
 
+def release_epc(kit: Path) -> Path:
+    """The bin/epc of this checkout's code as the release v0.10.0, in a folder beside kit
+    with the other files of the fixture kit's checkout kit, which serve has served."""
+    release = kit.parent / "release"
+    copy_tree(kit, release)
+    shutil.rmtree(release / ".git")
+    for name in ("bin", "lib"):
+        copy_tree(ROOT / name, release / name)
+    (release / "blocks").mkdir(exist_ok=True)
+    shutil.copy2(ROOT / "blocks" / "workspace.md", release / "blocks")
+    wheel = kit.parent / f"{kit.name}-index" / "epicycle-0.10.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel) as packed:
+        (release / "releases.json").write_bytes(packed.read("epicycle_kit/releases.json"))
+    return release / "bin" / "epc"
+
+
 def index_entry(wheel: Path) -> dict[str, Any]:
     """The entry of wheel in the index page beside it."""
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
@@ -523,11 +539,14 @@ class EpicycleTest(KitTest):
                     before,
                 )
 
-    def test_epc_install_without_a_version_in_a_workspace_pinning_no_release_pins_the_newest_release(
+    def test_epc_install_without_a_version_in_a_workspace_pinning_no_release_pins_the_running_release(
         self,
     ) -> None:
         path = self.consumer("consumer-two", install=False, workspace_pin=None)
-        result = self.epc(path, "install")
+        self.offline()
+        refused = self.epc(path, "install", ok=False)
+        self.assertIn("run `epc --kit <version> install`\n", refused.stderr)
+        result = run(release_epc(KIT), "install", cwd=path, env=self.env)
         self.assertIn("installed v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 
@@ -1151,14 +1170,11 @@ class DefaultVersionTest(KitTest):
         self.assertIn("updated v0.9.0 to v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 
-    def test_a_default_version_is_refused_by_an_index_without_a_release(self) -> None:
-        pinned = self.consumer(ws="pinned")
-        unpinned = self.consumer(install=False, ws="unpinned", workspace_pin=None)
+    def test_epc_update_without_a_version_is_refused_by_an_index_without_a_release(self) -> None:
+        pinned = self.consumer()
         page = self.index({"v0.9.0": None, "v0.10.0": None})
-        for path, command in ((unpinned, "install"), (pinned, "update")):
-            result = self.epc(path, command, ok=False)
-            self.assertIn(f"{page.as_uri()} has no release\n", result.stderr)
-        self.assertEqual(self.versions(unpinned), [])
+        result = self.epc(pinned, "update", ok=False)
+        self.assertIn(f"{page.as_uri()} has no release\n", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
 
 

@@ -26,9 +26,9 @@ from test_clone import release_kit
 from test_clone import snapshot
 from test_convert import unstamped
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_tracking import overtaken
 
@@ -44,15 +44,17 @@ FORK = "https://github.com/alice/lib.git"
 USER_TOKEN = "usertoken"
 
 
-# setUpModule's folder, and the index page that has the fixture kit's releases.
+# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
 TMP: Path
 INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-repo-add-test.")).resolve()
     INDEX = release_kit(TMP)
+    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -409,6 +411,7 @@ class RepoAddTest(RepoAddCase):
                     "workspace",
                     str(ws),
                     lambda ws=ws: (ws / "epicycle.json").write_text(json.dumps(theirs)),
+                    EPC,
                 )
                 self.assertEqual(refused.returncode, 1, refused.stdout)
                 self.assertIn("`epc repo add ", refused.stderr)

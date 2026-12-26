@@ -16,10 +16,10 @@ from pathlib import Path
 from test_bootstrap import INSTALLED
 from test_bootstrap import STUB
 from test_bootstrap import checkout
+from test_bootstrap import install
 from test_bootstrap import workspace
 from test_epicycle import ENV
 from test_epicycle import EPC
-from test_epicycle import ROOT
 from test_epicycle import copy_tree
 from test_epicycle import served
 
@@ -109,13 +109,14 @@ class StartupTest(unittest.TestCase):
     def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self) -> None:
         kit = checkout(self.dir / "kit", kit="v0.9.0")
         env = dict(
-            served(self.dir / "absent.json", self.dir / "cache"), PYTHONPATH=str(ROOT / "lib")
+            served(self.dir / "absent.json", self.dir / "cache"),
+            PYTHONPATH=str(install(self.dir / "installed", "v0.11.0")),
         )
         payload = json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.dir)}
         )
         for label, cwd, args, stdin in (
-            ("guard with no release cached", self.dir, ("guard",), payload),
+            ("guard outside a workspace", self.dir, ("guard",), payload),
             ("hook outside a workspace", self.dir, ("hook", "pre-commit"), None),
         ):
             with self.subTest(label):
@@ -141,7 +142,11 @@ class StartupTest(unittest.TestCase):
         shutil.copy2(STUB, folder / "bin" / "epc")
         (folder / "lib" / "release").write_text("v0.9.0\n")
         (self.primary / "epicycle.json").write_text(json.dumps({"check": {"commit": "true"}}))
-        env = dict(ENV, PYTHONPATH=str(ROOT / "lib"), EPICYCLE_CACHE=str(self.dir / "cache"))
+        env = dict(
+            ENV,
+            PYTHONPATH=str(install(self.dir / "installed", "v0.11.0")),
+            EPICYCLE_CACHE=str(self.dir / "cache"),
+        )
         payload = json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.primary)}
         )

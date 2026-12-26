@@ -25,13 +25,13 @@ from test_clone import SETUP
 from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import contents
 from test_epicycle import copy_tree
 from test_epicycle import epc_branch
 from test_epicycle import git
 from test_epicycle import git_reporting
+from test_epicycle import release_epc
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -69,19 +69,21 @@ STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
-# setUpModule's folder, and the index page that has the fixture kit's releases.
+# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
 TMP: Path
 INDEX: Path
+EPC: Path
 # For each set of repo names built: the folder each workspace of those repos copies,
 # and the files under that folder that name the folder.
 TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, TEMPLATES
+    global TMP, INDEX, EPC, TEMPLATES
     TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
     INDEX = release_kit(TMP)
+    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:

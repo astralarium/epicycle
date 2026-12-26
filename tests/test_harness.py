@@ -19,10 +19,10 @@ from unittest import mock
 from test_clone import STUB
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import serve
 from test_epicycle import update_worktree
@@ -41,16 +41,17 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 
 TMP: Path
 INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
     shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
     (kit / "bin").mkdir()
-    shutil.copy2(EPC, kit / "bin" / "epc")
+    shutil.copy2(ROOT / "bin" / "epc", kit / "bin" / "epc")
     shutil.copytree(
         ROOT / "lib" / "epicycle",
         kit / "lib" / "epicycle",
@@ -67,6 +68,7 @@ def setUpModule() -> None:
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
     INDEX = serve(kit, TMP)
+    EPC = release_epc(kit)
 
 
 def tearDownModule() -> None:
@@ -632,33 +634,6 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("epc: .claude/agents/agent-one.md ", out)
         self.assertFalse(mine.is_symlink())
         self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
-
-    def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(
-        self,
-    ) -> None:
-        env = dict(self.env, EPICYCLE_INDEX=(self.dir / "absent.json").as_uri())
-        guard = [
-            sys.executable,
-            "-B",
-            "-c",
-            LAUNCHER,
-            "guard",
-            "--cwd",
-            self.outside,
-            "--",
-            "git stash",
-        ]
-        passed = self.piped(guard, self.outside, "", env)
-        self.assertEqual((passed.returncode, passed.stderr), (0, ""))
-        for version, verdict in (("v0.9.0", 0), ("v0.10.0", 2)):
-            stub = self.dir / "cache" / "kit" / version / "bin" / "epc"
-            stub.parent.mkdir(parents=True)
-            stub.write_text(f'#!/bin/sh\necho "{version} $*" >&2\nexit {verdict}\n')
-            stub.chmod(0o755)
-        ran = self.piped(guard, self.outside, "", env)
-        self.assertEqual(
-            (ran.returncode, ran.stderr), (2, f"v0.10.0 guard --cwd {self.outside} -- git stash\n")
-        )
 
     def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self) -> None:
         ws = self.workspace()

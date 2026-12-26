@@ -27,15 +27,17 @@ from test_clone import STUB
 from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC
+from test_epicycle import EPC as CHECKOUT_EPC
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import convert  # noqa: E402
 from epicycle import hooks  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle.convert import Plan  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
@@ -47,15 +49,17 @@ Snapshot = dict[str, tuple[str | bytes | None, int, int]]
 Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
-# setUpModule's folder, and the index page that has the fixture kit's releases.
+# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
 TMP: Path
 INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-convert-test.")).resolve()
     INDEX = release_kit(TMP)
+    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -99,6 +103,10 @@ class ConvertTest(unittest.TestCase):
         )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
+        # A Plan made in this process pins the release too.
+        running = mock.patch.object(launcher, "KIT", EPC.parent.parent)
+        running.start()
+        self.addCleanup(running.stop)
 
     def remote(
         self,
@@ -849,8 +857,6 @@ class ConvertTest(unittest.TestCase):
         root, moves, refusals = convert.in_place(app)
         plan = convert.Plan(root, None, moves, refusals, worktrees=True)
         with (
-            mock.patch.object(convert, "resolved_pin", return_value="v0.9.0"),
-            mock.patch.object(convert, "stage_version", return_value=None),
             mock.patch.object(convert, "place", side_effect=KeyboardInterrupt),
         ):
             with self.assertRaises(Failure) as raised:
@@ -875,8 +881,6 @@ class ConvertTest(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
-            mock.patch.object(convert, "resolved_pin", return_value="v0.9.0"),
-            mock.patch.object(convert, "stage_version", return_value=None),
             mock.patch.object(convert, "place", side_effect=signalled),
         ):
             with self.assertRaises(Failure) as raised:
@@ -1652,7 +1656,7 @@ class ConvertTest(unittest.TestCase):
             },
         )
 
-    def test_epc_convert_of_a_checkout_holding_bin_epc_and_no_version_pins_the_newest_release(
+    def test_epc_convert_of_a_checkout_holding_bin_epc_and_no_version_pins_the_running_release(
         self,
     ) -> None:
         remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
@@ -1662,6 +1666,60 @@ class ConvertTest(unittest.TestCase):
             {k: v for k, v in self.config(kit).items() if k != "repos"},
             {"version": "v0.10.0"},
         )
+
+    def test_epc_convert_of_a_repo_that_pins_a_newer_release_names_the_command_and_changes_nothing(
+        self,
+    ) -> None:
+        ahead = self.remote({"version": "v0.11.0", "future": True}, name="ahead")
+        joining = self.checkout(ahead, self.outside / "joining")
+        self.convert(cwd=self.checkout(self.pinned(), self.outside / "ws"))
+        alone = self.checkout(ahead, self.outside / "alone")
+        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
+        before = snapshot(self.outside)
+        for args, cwd in (
+            ((), alone),
+            (("--worktrees", "--dry-run"), alone),
+            ((str(joining), "--dir", "ws"), self.outside),
+        ):
+            with self.subTest(args=args):
+                stderr = self.refused(*args, cwd=cwd)
+                command = shlex.join(["convert", *args])
+                self.assertRegex(stderr, r"\Aepc convert: [^\n]+\n\Z")
+                self.assertIn(f"run `epc --kit v0.11.0 {command}`\n", stderr)
+                self.assertEqual(snapshot(self.outside), before)
+
+    def test_a_workspace_that_needs_a_newer_release_is_left_as_it_is_naming_the_command(
+        self,
+    ) -> None:
+        app = self.pinned()
+        ws = self.checkout(app, self.outside / "ws")
+        self.convert(cwd=ws)
+        join = self.checkout(self.remote(name="plain"), self.outside / "join")
+        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
+        for name, folder in (("the workspace", ws), ("a repo it holds", ws / "main" / "app")):
+            path = folder / "epicycle.json"
+            text = path.read_text()
+            path.write_text(json.dumps({**json.loads(text), "version": "v0.11.0", "future": True}))
+            before = snapshot(self.outside)
+            for args, cwd in (
+                (("convert",), ws),
+                (("convert", str(join), "--dir", "ws"), self.outside),
+                (("clone", str(app), "--dir", "ws"), self.outside),
+            ):
+                with self.subTest(pins=name, args=args):
+                    result = run(EPC, *args, cwd=cwd, env=self.env, check=False)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"run `epc --kit v0.11.0 {shlex.join(args)}`\n", result.stderr)
+                    self.assertEqual(snapshot(self.outside), before)
+            path.write_text(text)
+
+    def test_epc_convert_by_an_epc_of_a_checkout_refuses_to_pin_itself_and_names_kit(self) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        before = snapshot(app)
+        result = run(CHECKOUT_EPC, "convert", cwd=app, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("run `epc --kit <version> convert`\n", result.stderr)
+        self.assertEqual(snapshot(app), before)
 
     def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(
         self,

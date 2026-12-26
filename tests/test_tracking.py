@@ -86,13 +86,14 @@ def overtaken(
     kind: str,
     name: str,
     act: Callable[[], object],
+    epc: Path = ROOT / "bin" / "epc",
 ) -> subprocess.CompletedProcess[str]:
     """`epc <args>`, started while this process holds name of kind.
     act runs once the command says that it waits for name, ahead of the release."""
     env = epc_env(env)
     with mock.patch.dict(os.environ, env, clear=True), lock.alone(kind, name):
         process = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+            [sys.executable, "-B", str(epc), *args],
             cwd=cwd,
             env=env,
             stdout=subprocess.PIPE,

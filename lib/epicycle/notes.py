@@ -9,9 +9,6 @@ from pathlib import Path
 
 from . import launcher
 
-# A release's file of [{"version", "notes"}] for each release up to its own, newest first.
-RELEASES = "releases.json"
-
 
 def since(kit: Path, before: str | None, version: str | None) -> list[tuple[str, str]]:
     """[(release, its notes)] of each release after before up to version, oldest first,
@@ -21,7 +18,7 @@ def since(kit: Path, before: str | None, version: str | None) -> list[tuple[str,
         return []
     return [
         (entry["version"], entry["notes"])
-        for entry in reversed(json.loads((kit / RELEASES).read_text(encoding="utf-8")))
+        for entry in reversed(json.loads((kit / launcher.RELEASES).read_text(encoding="utf-8")))
         if start < (launcher.release_key(entry["version"]) or ()) <= end
     ]
 
