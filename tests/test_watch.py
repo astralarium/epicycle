@@ -688,7 +688,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, body="- Closes #1\n", mergeable=None, created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, head="fix/x", mergeable=None, created=at(-60))
         self.host.commit(REPO, "c" * 40, at(-60), workflows=["ci.yml"])
         with self.app():
             self.assertWaits(lambda: self.host.push(REPO, 3, "a" * 40, OTHER_BOT), self.judge(3))
@@ -698,7 +698,7 @@ class WatchTest(unittest.TestCase):
                 self.changes(lambda: self.host.push(REPO, 3, "b" * 40, OTHER_BOT), self.judge(3)),
                 [
                     "owner/repo#3 pr open: conflicts with main; "
-                    "run `epc pr draft 3`, then `epc feature merge feature`"
+                    "run `epc pr draft 3`, then `epc feature merge fix/x`"
                 ],
             )
 
@@ -1525,7 +1525,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
         )
-        self.host.pull(REPO, 3, "alice", draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, "alice", draft=True, head="fix/x", created=at(-60))
 
         def assign() -> None:
             self.host.edit(REPO, 3, assignees=["alice"])
@@ -1719,7 +1719,7 @@ class WatchTest(unittest.TestCase):
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
         )
         self.host.pull(
-            REPO, 3, BOT, draft=True, body="- Closes #1\n\n## Needs attention\n", created=at(-60)
+            REPO, 3, BOT, draft=True, head="fix/x", body="## Needs attention\n", created=at(-60)
         )
 
         def ready() -> None:
@@ -1746,7 +1746,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 2, "alice", title="`feat/base`: the base", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 4, OTHER_BOT, draft=True, body="- Closes #2\n", created=at(-60))
+        self.host.pull(REPO, 4, OTHER_BOT, draft=True, head="feat/base", created=at(-60))
 
         def comment() -> None:
             self.host.comment(REPO, 2, OTHER_BOT, "Landed.", self.host.now)
@@ -1793,12 +1793,24 @@ class WatchTest(unittest.TestCase):
             )
         self.assertEqual(sum(path == f"/repos/{REPO}/issues/2" for path in self.host.requests), 0)
 
+    def test_epc_watch_prints_the_changes_of_a_pr_whose_branch_two_open_issues_name(self) -> None:
+        for number in (1, 2):
+            self.host.issue(REPO, number, "alice", title="`fix/x`: a feature", created=at(-60))
+        self.host.pull(REPO, 3, "alice", head="fix/x", created=at(-60))
+        with self.app():
+            self.assertEqual(
+                self.changes(
+                    lambda: self.host.comment(REPO, 3, "bob", "A question.", self.host.now)
+                ),
+                ["owner/repo#3 pr open: comment by bob (core)"],
+            )
+
     def test_epc_watch_leaves_out_another_bots_change_on_a_feature_another_bot_owns(self) -> None:
         self.other_bot()
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, draft=True, head="fix/x", created=at(-60))
 
         def change() -> None:
             self.host.comment(REPO, 1, OTHER_BOT, "Noted.", self.host.now)
@@ -1865,8 +1877,8 @@ class WatchTest(unittest.TestCase):
             created=at(-60),
         )
         if pull is not None:
-            body = f"- Closes #{number}\n"
-            self.host.pull(REPO, pull, BOT, draft=True, body=body, created=at(-60))
+            head = f"fix/x{number}"
+            self.host.pull(REPO, pull, BOT, draft=True, head=head, created=at(-60))
 
     def other_workspace(self, name: str, branch: str | None = None) -> Path:
         """A second workspace of the agents' app, named name, holding branch where given."""
@@ -2051,7 +2063,7 @@ class WatchTest(unittest.TestCase):
     ) -> None:
         for number in (1, 2):
             self.feature(number, SECOND)
-            self.conflicted(number + 2, author=BOT, created=-60, body=f"- Closes #{number}\n")
+            self.conflicted(number + 2, author=BOT, created=-60, head=f"fix/x{number}")
 
         def take() -> None:
             for number in (1, 2):
@@ -2067,7 +2079,7 @@ class WatchTest(unittest.TestCase):
             [line.split(" (")[0] for line in lines],
             [
                 "owner/repo#3 pr open: conflicts with main; run `epc pr draft 3`, then "
-                "`epc feature merge feature`",
+                "`epc feature merge fix/x1`",
                 "owner/repo#4 pr open: checks passed",
             ],
         )
@@ -2401,7 +2413,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, draft=True, head="fix/x", created=at(-60))
         with self.app():
             self.assertWaits(
                 lambda: self.host.comment(REPO, 3, OTHER_BOT, "Landed.", self.host.now),
@@ -2425,7 +2437,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 2, "alice", title="`feat/base`: the base", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 4, OTHER_BOT, draft=True, body="- Closes #2\n", created=at(-60))
+        self.host.pull(REPO, 4, OTHER_BOT, draft=True, head="feat/base", created=at(-60))
         with self.app():
             self.assertWaits(
                 lambda: self.host.comment(REPO, 4, OTHER_BOT, "Landed.", self.host.now),
@@ -2441,7 +2453,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, draft=True, head="fix/x", created=at(-60))
         sha = "a" * 40
 
         def finish_and_take() -> None:
@@ -2459,7 +2471,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, draft=True, head="fix/x", created=at(-60))
         with self.app():
             self.assertEqual(
                 self.changes(
@@ -2512,7 +2524,7 @@ class WatchTest(unittest.TestCase):
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
         )
         self.host.pull(
-            REPO, 3, BOT, draft=True, body="- Closes #1\n\n## Needs attention\n", created=at(-60)
+            REPO, 3, BOT, draft=True, head="fix/x", body="## Needs attention\n", created=at(-60)
         )
         with self.app():
             self.assertWaits(
@@ -2540,7 +2552,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
         )
-        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, head="fix/x", created=at(-60))
         with self.app():
             self.assertEqual(
                 self.changes(
@@ -2563,7 +2575,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, head="fix/x", created=at(-60))
         sha = "a" * 40
 
         def rerun() -> None:
@@ -2597,7 +2609,7 @@ class WatchTest(unittest.TestCase):
         self.host.issue(
             REPO, 1, "alice", title="`fix/x`: a feature", body=owned(OTHER_BOT), created=at(-60)
         )
-        self.host.pull(REPO, 3, OTHER_BOT, body="- Closes #1\n", created=at(-60))
+        self.host.pull(REPO, 3, OTHER_BOT, head="fix/x", created=at(-60))
         with self.app():
             self.assertEqual(
                 self.changes(

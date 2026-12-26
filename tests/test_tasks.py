@@ -224,10 +224,15 @@ class TaskAddTest(TaskCase):
         self.host.issue(REPO, 14, "alice", title="`feat/y`: a feature", state="closed")
         self.host.issue(REPO, 15, "alice", title="A plain issue")
         self.host.pull(REPO, 16, "alice", head="feat/z")
+        unnamed = (
+            "owner/repo#16 has no open feature issue; run "
+            "`epc feature start feat/z --title <title>`, "
+            'or reopen its issue or title it "`feat/z`: <summary>"'
+        )
         for item, said in (
             ("13", "owner/repo#13 is a PR; run `epc task add 12`"),
-            ("16", "owner/repo#16 is a PR; name its feature issue, or run `epc task add feat/z`"),
-            ("owner/repo#16", "owner/repo#16 is a PR; name its feature issue"),
+            ("16", unnamed),
+            ("owner/repo#16", unnamed),
             (
                 "14",
                 "owner/repo#14 is closed; a task takes an open feature issue: reopen owner/repo#14",
@@ -847,7 +852,7 @@ class TaskStartTest(TaskStartCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         self.refused(
             "start",
             "repo#0.1",
@@ -1280,7 +1285,7 @@ class TaskFinishTest(TaskStartCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         self.refused(
             "finish",
             "repo#0.1",
@@ -1295,7 +1300,7 @@ class TaskFinishTest(TaskStartCase):
     ) -> None:
         self.workspace("repo")
         for branch in ("fix/y", "fix/z"):
-            self.epc("feature", "start", branch)
+            self.start_patch(branch)
             self.epc("task", "start", "repo#0.1", branch)
         self.refused(
             "finish",
@@ -1314,7 +1319,7 @@ class PatchFeatureTest(TaskStartCase):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 
@@ -1427,7 +1432,7 @@ class PatchFeatureTest(TaskStartCase):
         self,
     ) -> None:
         epc_branch(self.ws / "main" / "repo", "<b>", "main")
-        self.epc("feature", "start", "<b>")
+        self.start_patch("<b>")
         self.epc("task", "start", "repo#0.1", "<b>")
         self.commit(self.checkout("repo#0.1", "<b>"), "wip")
         path = self.section("sections.md", PATCH_SECTIONS)
@@ -1547,7 +1552,7 @@ class PatchFeatureTest(TaskStartCase):
         self,
     ) -> None:
         first = self.converted()[1]
-        self.epc("feature", "start", "fix/w")
+        self.start_patch("fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
         self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
         second = self.converted("fix/w")[1]
@@ -1567,7 +1572,7 @@ class PatchFeatureTest(TaskStartCase):
         self,
     ) -> None:
         self.converted()
-        self.epc("feature", "start", "fix/w")
+        self.start_patch("fix/w")
         self.epc("task", "start", "repo#0.1", "fix/w")
         self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
         self.finish_patch("fix/w", "fix: w")
@@ -1585,7 +1590,7 @@ class PatchFeatureTest(TaskStartCase):
     def test_epc_task_add_on_a_patch_whose_task_never_started_names_epc_task_start_or_epc_plan_add_file(
         self,
     ) -> None:
-        self.epc("feature", "start", "fix/z")
+        self.start_patch("fix/z")
         self.refused(
             "add",
             "fix/z",
@@ -1658,7 +1663,7 @@ class TaskCancelTest(TaskStartCase):
     def test_epc_task_cancel_keeps_the_record_of_another_worktree_moved_with_mv(self) -> None:
         self.cancelled()
         primary, moved = self.ws / "main" / "repo", self.ws / "elsewhere"
-        self.epc("feature", "start", "feat/y")
+        self.start_patch("feat/y")
         (self.ws / "feat/y" / "repo").rename(moved)
         self.cancel("repo#12.2", "--reason", "x")
         self.no_task()
@@ -1775,7 +1780,7 @@ class TaskCancelTest(TaskStartCase):
 
     def patch(self, state: str | None) -> None:
         self.workspace("repo")
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         feature = self.ws / "fix/y" / "repo"
         self.commit(feature, "fix: y")
         self.epc("task", "start", "repo#0.1", "fix/y")
@@ -2238,7 +2243,7 @@ class TaskViewTest(TaskStartCase):
 
     def patch(self) -> None:
         self.workspace("repo")
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
 

@@ -964,7 +964,7 @@ class PlanAddPullTest(HostCase):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {EPIC}")
         self.host.issue(REPO, 33, "alice", title="The epic", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
-        self.epc("feature", "start", "fix/y")
+        self.start_patch("fix/y")
         self.feature = self.ws / "fix/y" / "repo"
 
     def finished_patch(self, **fields: Any) -> str:

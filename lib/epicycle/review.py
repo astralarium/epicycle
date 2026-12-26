@@ -791,13 +791,17 @@ def merged_refusal(
             f"{closed}; review it in the epic review: run "
             f"`epc review record {items.fix_item(epic_issue, cwd)} {flags('epic', rounds)}`"
         )
+    if holder is pull:
+        return (
+            f"{closed}; name its feature issue: run `epc review record <issue> {flags('feature')}`"
+        )
     try:
         repo = repo_of(ws, pull.repo)
     except Failure:
         repo = "<repo>"
     return (
-        f"{closed}; further work on it is a patch: run `epc feature start <type>/<slug>`, then "
-        f"`epc task start {tracking.patch_task(repo)} <type>/<slug>`"
+        f"{closed}; further work on it is a patch: run "
+        f"`epc feature start <type>/<slug> --title <title>`, then `epc task start {repo}#<n>.1`"
     )
 
 
@@ -1483,7 +1487,7 @@ def breaking_commits(
             found.append((tasks_named, f"{short(commit)} `{header}`"))
     if not found:
         return []
-    feature = items.feature_of(session, pull)
+    feature = tracking.pull_feature(session, pull)
     own = feature.number if feature else 0
     lines = body.lines_of(feature.body)[0] if feature else []
     # A patch's commit that a feature issue gained is named by its task line.

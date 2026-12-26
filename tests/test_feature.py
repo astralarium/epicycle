@@ -1864,7 +1864,7 @@ class MergeTest(WorktreeTestCase):
             state="closed",
         )
         host.issue("example/app", 19, "alice", title="`feat/x`: a feature", body="- Base: #17")
-        host.pull("example/app", 40, "alice", head="feat/parent", body="- Closes #17", merged=True)
+        host.pull("example/app", 40, "alice", head="feat/parent", base="feat/mid", merged=True)
         return feature, head, self.head("feat/mid", ws / "main" / "app"), host
 
     def test_epc_feature_merge_of_a_feature_whose_recorded_base_merged_takes_the_feature_holding_it(
@@ -2253,7 +2253,17 @@ class SquashTest(WorktreeTestCase):
     def taken(self, name: str) -> Path:
         """The feature worktree of the branch name, origin's where it holds one."""
         on_origin = git("branch", "--list", name, cwd=self.bare)
-        self.epc("feature", "take" if on_origin else "start", name, cwd=self.ws)
+        return self.started(name, verb="take" if on_origin else "start")
+
+    def started(self, name: str, *args: str, verb: str = "start") -> Path:
+        """The feature worktree of a branch without a feature issue, which only a host
+        epc cannot read lets start."""
+        served = self.env
+        self.env = dict(served, EPICYCLE_GITHUB_API="http://127.0.0.1:1")
+        try:
+            self.epc("feature", verb, name, *args, cwd=self.ws)
+        finally:
+            self.env = served
         return self.ws / name / "app"
 
     def squash(self, number: int, clone: Path, fork: bool = False) -> str:
@@ -2355,7 +2365,7 @@ class SquashTest(WorktreeTestCase):
                     self.revert(squash)
                 refused = self.merge("feat/parent", ok=False).stderr
                 self.assertIn("example/app#7", refused)
-                self.assertIn("`epc feature start <branch>`", refused)
+                self.assertIn("`epc feature start <branch> --title <title>`", refused)
                 self.assertEqual(self.head("HEAD", own), head)
                 before = self.head("HEAD", child)
                 refused = self.merge("feat/x", "feat/parent", ok=False).stderr
@@ -2581,7 +2591,7 @@ class SquashTest(WorktreeTestCase):
             cwd=parent,
         )
         git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
-        self.epc("feature", "start", "fix/c", "--base", "fix/p", cwd=self.ws)
+        self.started("fix/c", "--base", "fix/p")
         self.epc("task", "start", "app#0.1", "fix/c", cwd=self.ws)
         task = self.ws / ".tasks" / "fix/c" / "app-0.1" / "app"
         self.commit(task, "c.txt")
@@ -2662,7 +2672,7 @@ class SquashTest(WorktreeTestCase):
         git("add", "-A", cwd=parent)
         git("commit", "-qm", message, cwd=parent)
         git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
-        self.epc("feature", "start", "fix/c", "--base", "fix/p", cwd=self.ws)
+        self.started("fix/c", "--base", "fix/p")
         child = self.ws / "fix/c" / "app"
         (child / "c.txt").write_text("child\n")
         git("add", "-A", cwd=child)

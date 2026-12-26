@@ -19,7 +19,7 @@ Scope takes the smallest form that fits:
 - a new feature;
 - an epic: features planned together, as an increment where `AGENTS.md` names increments.
 
-A patch started right away has a PR and no issue.
+A patch started right away gets its issue from `epc feature start <branch> --title <title>`.
 A patch planned for later gets an issue of one task, in the epic or the backlog:
 an epic's features merge in the order of their issues.
 

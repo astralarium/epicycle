@@ -676,7 +676,7 @@ def hold_waits(
         commit = None
         if held_issue.key != issue.key and held_issue.state != "open":
             try:
-                commit = merge_commit(held_session, held_issue, held_branch)
+                commit = merge_commit(held_session, held_issue)
             except provider.HostError as error:
                 raise Failure(
                     f"the PRs of {held_branch}, which {task} waits on, went unread: {error}; run `{rerun}` "
@@ -710,13 +710,9 @@ def hold_waits(
     )
 
 
-def merge_commit(session: provider.Session, issue: provider.Details, branch: str) -> str | None:
+def merge_commit(session: provider.Session, issue: provider.Details) -> str | None:
     """Returns None until a PR merges."""
-    pulls = [
-        pull
-        for pull in session.head_pulls(issue.repo, branch)
-        if pull.state == "merged" and membership.belongs(session, pull, issue)
-    ]
+    pulls = [pull for pull in epic.feature_pulls(session, issue) if pull.state == "merged"]
     return (pulls[-1].merge_commit_sha or None) if pulls else None
 
 
@@ -739,34 +735,30 @@ def stack_of(
 ) -> list[tuple[str, str]]:
     """Returns (branch, ref) of each branch in the stack of issue's feature in the repo of primary:
     its Base, each Base below, then the repo's base branch.
-    A Base is skipped where its feature issue closed, its PR merged (tracking.merged_base)
+    A Base is skipped where its feature issue closed, it gives way (tracking.merged_base)
     or the repo lacks it."""
-    issues, names, seen, current = tracking.Issues(session, [issue.repo]), [], {issue.key}, issue
+    issues, names, seen, current = tracking.Issues(session, [issue.repo]), [], set(), issue
+    default = default_base(primary, repo)
     try:
-        while current is not None:
-            named = tracking.base_named(issues, current)
-            if named is None:
-                break
+        named = tracking.base_named(issues, issue)
+        while named is not None and named[0] not in {*seen, default[0]}:
             branch, found = named
-            gone = found is not None and found.state != "open"
-            if not gone:
-                merged = tracking.merged_base(issues, issue.repo, branch, found)
-                gone, found = (True, merged[1]) if merged is not None else (False, found)
-            if not gone:
+            seen.add(branch)
+            onto = tracking.merged_base(issues, issue.repo, branch, primary)
+            if onto is not None:
+                named = onto, issues.feature(onto, issue.repo)
+                continue
+            if found is None or found.state == "open":
                 names.append(branch)
-            current = found if found is not None and found.key not in seen else None
-            if current is not None:
-                seen.add(current.key)
+            current = found or current
+            named = tracking.base_named(issues, found) if found is not None else None
     except provider.HostError as error:
         raise Failure(
             f"the Base of {current.reference} went unread: {error}; run `{rerun}` "
             "again once the host answers"
         ) from None
-    default = default_base(primary, repo)
     out = []
-    for name in dict.fromkeys(names):
-        if name == default[0]:
-            continue
+    for name in names:
         try:
             out.append((name, worktree.base_of(primary, repo, name)[1]))
         except Failure:

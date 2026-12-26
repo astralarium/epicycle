@@ -76,7 +76,7 @@ write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
-A feature or patch whose base merged moves to that base's own base,
+A feature or patch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, PR base, issue,
@@ -114,6 +114,9 @@ FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joini
 A local branch that start or take began in this workspace resumes.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
+A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
+with the task `#<n>.1`, in each repo named.
+A rerun completes the issue; start refuses a branch whose issue has another title.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
 With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
 the sessions of one workspace, as `<login>/<id>`.
@@ -126,6 +129,7 @@ other repos joining as peers.
 Take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
 It takes a local branch whose commits origin's holds, and refuses one diverged from origin's.
 It refuses a branch no origin holds, unless an orchestrator owns it.
+A branch without a feature issue takes --title, as in epc feature start.
 With the agents' app, take writes this workspace's orchestrator into the feature issue's Owner line,
 another orchestrator's line included.
 Where the line goes unread or unwritten, it refuses and names the rerun."""
@@ -136,7 +140,7 @@ Where a check.feature is named, the merge holds the check turn from its build to
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so --continue works after the base's branch goes.
-A held base whose feature merged gives way to that feature's base.
+A held base whose PR merged gives way to that PR's base.
 So does a base that holds the commits of its own squash-merged PR, to the default branch.
 A branch holding the commits of its own squash-merged PR refuses, as <branch> or as <base>:
 new work takes a new branch, and reverted work the Revert button of the PR that reverted it.
@@ -792,7 +796,14 @@ def parser() -> Root:
             summary,
             description,
             run=lambda a, take=take: epicycle.feature.start(
-                a.branch, a.repos, a.base, a.peers, take=take
+                a.branch,
+                a.repos,
+                a.base,
+                a.peers,
+                take=take,
+                title=a.title,
+                epic=a.epic,
+                section=a.file,
             ),
         )
         command.argument(
@@ -817,6 +828,17 @@ def parser() -> Root:
         )
         command.argument(
             "--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all"
+        )
+        command.text(
+            "--title", metavar="<title>", help="open the branch's feature issue, of one task"
+        )
+        command.argument(
+            "--epic",
+            metavar="<epic>",
+            help="with --title: the epic the issue joins last; default: the backlog",
+        )
+        command.file(
+            "--file", metavar="<section>", help="with --title: a file with the task's section"
         )
     command = add_command(
         actions,

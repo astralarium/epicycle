@@ -1239,7 +1239,9 @@ class RuleTest(unittest.TestCase):
             ):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
-                    self.assert_blocked_naming(command, cwd, "; run `epc feature start <branch>`")
+                    self.assert_blocked_naming(
+                        command, cwd, "; run `epc feature start <branch> --title <title>`"
+                    )
         hint = "for a path, add `--`"
         self.assert_blocked_naming("git checkout notes.md", MAIN, hint)
         self.assertNotIn(hint, judged("git checkout -b fix/x", MAIN).stderr)
@@ -1260,7 +1262,7 @@ class RuleTest(unittest.TestCase):
                         command,
                         peer,
                         "changes the checkout's branch in a peer; "
-                        "run `epc feature start <branch> --repo <repo>`",
+                        "run `epc feature start <branch> --repo <repo> --title <title>`",
                     )
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self) -> None:
@@ -1476,7 +1478,7 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     command,
                     FEATURE_PEER,
-                    "in a peer; run `epc feature start <branch> --repo <repo>`",
+                    "in a peer; run `epc feature start <branch> --repo <repo> --title <title>`",
                 )
 
     def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(

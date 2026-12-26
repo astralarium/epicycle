@@ -70,7 +70,9 @@ Wait only when everything left needs the user.
 
 - Start a feature: `epc feature start <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
-- Start a patch without an issue: `epc feature start <branch>`.
+- Start a patch without an issue: `epc feature start <branch> --title <title>`,
+  with `--epic <epic>` in an epic and `--file <section>` for the task's goal and acceptance tests.
+  It opens the issue, and the patch is its task `#<n>.1`.
 - If `epc feature start` refuses a name in use, take another name at once and say so.
   For a feature with an issue, put that name in the issue's title first.
   Take a branch over or remove it only with the user's word.

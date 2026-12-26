@@ -51,6 +51,7 @@ from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import listing  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import tracking  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -978,7 +979,7 @@ class FeatureStartTest(WorktreeTestCase):
             with self.subTest(name):
                 stderr = self.refused(f"feat/{name}", cwd=self.ws)
                 self.assertEqual(stderr.count("\n"), 1, stderr)
-                self.assertEqual(f"`epc feature take feat/{name}`" in stderr, takes, stderr)
+                self.assertEqual(f"`epc feature take feat/{name}" in stderr, takes, stderr)
                 page = f"https://github.com/example/app/branches/all?query=feat%2F{name}"
                 self.assertEqual(page in stderr, removes, stderr)
                 if reference:
@@ -1612,6 +1613,7 @@ class FeatureStartItemTest(WorktreeTestCase):
     def based(self) -> tuple[Path, str]:
         """Returns the head of feat/w."""
         ws = self.hosted("app")
+        self.host.issue("example/app", 11, "alice", title="`feat/w`: the base")
         self.epc("feature", "start", "feat/w", cwd=ws)
         self.commit(ws / "feat/w" / "app", "base.txt")
         self.host.issue(
@@ -1640,8 +1642,11 @@ class FeatureStartItemTest(WorktreeTestCase):
 
     def test_epc_feature_start_run_again_writes_the_base_line_a_stopped_run_left_out(self) -> None:
         ws = self.hosted("app")
+        served = self.env
+        self.env = dict(served, EPICYCLE_GITHUB_API="http://127.0.0.1:1")
         for branch, base in (("feat/w", "main"), ("feat/x", "feat/w")):
             self.epc("feature", "start", branch, "--base", base, cwd=ws)
+        self.env = served
         self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", body="Text")
         self.epc("feature", "start", "feat/x", "--base", "feat/w", cwd=ws)
         body = self.host.answers["/repos/example/app/issues/12"]["body"]
@@ -1654,7 +1659,7 @@ class FeatureStartItemTest(WorktreeTestCase):
         self.host.issue("example/app", 11, "alice", title="`feat/x`: a feature")
         self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", state="closed")
         self.host.pull("example/app", 13, "alice", head="feat/x", body="- Closes #11")
-        self.host.pull("example/app", 14, "alice", head="feat/x")
+        self.host.pull("example/app", 14, "alice", head="feat/z")
         self.host.issue("example/app", 15, "mallory", title="`feat/x`: a feature")
         self.host.issue("example/app", 16, "alice", title="A plain issue")
         before = self.folders(ws)
@@ -1674,7 +1679,9 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "14",
                 "a PR naming no issue",
-                "example/app#14 is a PR; name its feature issue, or run `epc feature start feat/x`",
+                "example/app#14 has no open feature issue; run "
+                "`epc feature start feat/z --title <title>`, "
+                'or reopen its issue or title it "`feat/z`: <summary>"',
             ),
             (
                 "15",
@@ -1718,9 +1725,14 @@ class FeatureStartItemTest(WorktreeTestCase):
         self.host.issue("example/app", 12, "alice", title="`feat/y`: a feature")
         self.host.issue("example/lib", 12, "alice", title="`feat/x`: a feature")
         self.host.pull("example/app", 13, "alice", head="feat/x", body="- Closes #11")
-        self.host.pull("example/lib", 13, "alice", head="feat/x", body="- Closes #11")
-        self.host.pull("example/lib", 14, "alice", head="feat/x")
+        self.host.pull("example/lib", 13, "alice", head="feat/x")
+        self.host.pull("example/lib", 14, "alice", head="feat/z")
         before = self.folders(ws)
+        unnamed = (
+            "example/lib#14 has no open feature issue; run "
+            "`epc feature start feat/z --repo lib --title <title>`, "
+            'or reopen its issue or title it "`feat/z`: <summary>"'
+        )
         for shown, args, cwd, said in (
             (
                 "an issue of the checkout's repo with --repo naming another",
@@ -1745,27 +1757,25 @@ class FeatureStartItemTest(WorktreeTestCase):
                 "a PR under --repo that closes an issue",
                 ("13", "--repo", "lib"),
                 ws,
-                "example/lib#13 is a PR; run `epc feature start example/lib#11`",
+                "example/lib#13 is a PR; run `epc feature start example/lib#12`",
             ),
             (
                 "a PR under --repo that names no issue",
                 ("14", "--repo", "lib"),
                 ws,
-                "example/lib#14 is a PR; name its feature issue, or run "
-                "`epc feature start feat/x --repo lib`",
+                unnamed,
             ),
             (
                 "a qualified PR that closes an issue",
                 ("example/lib#13",),
                 app,
-                "example/lib#13 is a PR; run `epc feature start example/lib#11`",
+                "example/lib#13 is a PR; run `epc feature start example/lib#12`",
             ),
             (
                 "a PR's URL that names no issue",
                 ("https://github.com/example/lib/pull/14",),
                 app,
-                "example/lib#14 is a PR; name its feature issue, or run "
-                "`epc feature start feat/x --repo lib`",
+                unnamed,
             ),
         ):
             with self.subTest(shown):
@@ -1784,7 +1794,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 fixes,
                 [
                     "epc feature start 11",
-                    "epc feature start example/lib#11",
+                    "epc feature start example/lib#12",
                     "epc feature start 12",
                     "epc feature start example/lib#12",
                 ],
@@ -2751,7 +2761,7 @@ class WorktreeRemoveClosedPullTest(HostCase):
     def setUp(self) -> None:
         super().setUp()
         self.workspace("repo")
-        self.epc("feature", "start", "feat/x")
+        self.start_patch("feat/x")
         self.checkout = self.ws / "feat/x" / "repo"
         self.head = self.commit(self.checkout, "feat: x")
 
@@ -4440,8 +4450,10 @@ class NameRulesTest(unittest.TestCase):
     def test_the_take_command_of_a_several_repo_workspace_names_the_repo(self) -> None:
         ws = layout.Workspace("ws", {"app": {}, "lib": {}})
         self.assertEqual(
-            feature.take_command(ws, "app", "feat/x", based=True),
-            "epc feature take feat/x --repo app --base <branch>",
+            tracking.add_command(
+                ws, "app", "feat/x", take=True, base=tracking.BRANCH, titled=tracking.UNTITLED
+            ),
+            "epc feature take feat/x --repo app --base <branch> --title <title>",
         )
 
     def test_an_issues_url_names_its_repo_and_number(self) -> None:

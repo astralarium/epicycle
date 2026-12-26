@@ -2327,19 +2327,6 @@ class ReadyTest(WriteCase):
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_ready_moves_the_status_of_the_issue_its_closes_line_names_to_in_review(
-        self,
-    ) -> None:
-        for number in (12, 13):
-            self.host.issue(REPO, number, "alice", title="`feat/x`: a feature")
-            self.host.set_status(REPO, number, "In progress")
-        self.pull(
-            8, head="feat/x", draft=True, body=f"- Closes #12\n- Epic: #33\n\n{NEEDS}Nothing."
-        )
-        self.ready(f"{REPO}#8")
-        self.assertEqual(self.host.status_name(REPO, 12), "In review")
-        self.assertEqual(self.host.status_name(REPO, 13), "In progress")
-
     def test_a_feature_issue_whose_pr_holds_no_closes_line_turns_in_review_through_its_branch(
         self,
     ) -> None:
@@ -2601,15 +2588,37 @@ class ReplyTest(WriteCase):
         self.reply(str(self.first), "  ", ok=False)
         self.assertEqual(self.posted(), [])
 
-    def test_epc_pr_reply_refuses_a_pr_whose_feature_another_orchestrator_owns(self) -> None:
+    def test_epc_pr_reply_and_needs_refuse_a_pr_of_a_feature_another_orchestrator_owns_open_or_closed(
+        self,
+    ) -> None:
         self.workspace("repo")
         self.host.app(installed=[REPO])
         body = "- Owner: `other[bot]`\n\n## Tasks\n"
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body)
-        self.host.edit(REPO, 8, body="- Closes #18")
-        run = self.reply(str(self.first), "Done.", ok=False, **self.host.app_env())
-        self.assertIn("epc feature take feat/x", run.stderr)
+        self.host.pulls[REPO][8]["head"]["ref"] = "feat/x"
+        env = self.host.app_env()
+        needs = ("pr", "needs", f"{REPO}#8", "--ask", "name", "Pick one")
+        for state in ("open", "closed"):
+            with self.subTest(state):
+                self.host.answers[f"/repos/{REPO}/issues/18"]["state"] = state
+                run = self.reply(str(self.first), "Done.", ok=False, **env)
+                self.assertIn("epc feature take feat/x", run.stderr)
+                run = self.epc(*needs, env={"PATH": self.path, **env})
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("epc feature take feat/x", run.stderr)
+        self.host.answers[f"/repos/{REPO}/issues/18"]["state"] = "open"
+        self.host.issue(REPO, 30, "alice", title="`feat/x`: another feature")
+        for run in (
+            self.reply(str(self.first), "Done.", ok=False, **env),
+            self.epc(*needs, env={"PATH": self.path, **env}),
+        ):
+            self.assertEqual(run.returncode, 1, run.stdout)
+            for number in (18, 30):
+                self.assertIn(f"{REPO}#{number}", run.stderr)
+        self.host.deny(f"/repos/{REPO}/issues", 500)
+        self.reply(str(self.first), "Done.", ok=False, **env)
         self.assertEqual(self.posted(), [])
+        self.assertFalse([path for path, _ in self.host.writes if path.startswith("/repos/")])
 
     def test_epc_pr_reply_refuses_an_issue_writing_nothing(self) -> None:
         self.host.issue(REPO, 12, "alice", title="An issue")
@@ -3332,7 +3341,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pull(
             REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n"
         )
-        self.epc("feature", "start", "feat/y", "--base", "feat/x")
+        self.start_patch("feat/y", "--base", "feat/x")
         child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
         read = self.head("feat/y")

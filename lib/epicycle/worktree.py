@@ -1843,13 +1843,15 @@ def check_late(
     if not late:
         return heads
     named = shlex.quote(feature)
+    host, own = tracking.served(ws, repo)
     if task.patch:
+        start = f"epc feature start <branch> --repo {repo} --base {named}"
         new = (
-            f"`epc feature start <branch> --repo {repo} --base {named}`, "
-            f"then `epc task start {task} <branch>`"
+            f"`{start} --title <title>`, then `epc task start {repo}#<n>.1`"
+            if host
+            else f"`{start}`, then `epc task start {task} <branch>`"
         )
     else:
-        host, own = tracking.served(ws, repo)
         add = f"`epc task add {own}#{task.number} --title <title>`, then " if host else ""
         new = f"{add}`epc task start {repo}#{task.number}.<k> {named}`"
     merges = ", then ".join(f"`git merge {head[:12]}`" for head in late)
@@ -2122,7 +2124,7 @@ def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squas
 
 NEW_BRANCH = (
     "bring reverted work back with the Revert button of the PR that reverted it, "
-    "and put other work on a new branch: run `epc feature start <branch>`"
+    "and put other work on a new branch: run `epc feature start <branch> --title <title>`"
 )
 
 

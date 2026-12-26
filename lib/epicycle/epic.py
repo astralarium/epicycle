@@ -200,10 +200,7 @@ def claims(
         (
             pull
             for pull in pulls
-            if head is not None
-            and pull.head == head
-            and not pull.fork
-            and belongs(session, pull, issue)
+            if head is not None and pull.head == head and belongs(session, pull, issue)
         ),
         key=lambda pull: pull.number,
     )

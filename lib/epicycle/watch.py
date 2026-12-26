@@ -170,7 +170,7 @@ class Target:
     # The host's time once the start state is read. The state holds each change up to then,
     # so until the window passes it a start item's events are read too.
     read: str = ""
-    # With --pr and the agents' app: the numbers of the feature issues the PRs' Closes lines name,
+    # With --pr and the agents' app: the numbers of the PRs' feature issues,
     # read only for their Owner line.
     features: set[int] = field(default_factory=set)
 
@@ -269,7 +269,10 @@ class Watch:
             if target.prs is None:
                 continue
             for details in target.start.values():
-                issue = tracking.pull_feature(self.session, details)
+                try:
+                    issue = tracking.pull_feature(self.session, details)
+                except WorkspaceRefusal:
+                    continue
                 if issue is not None:
                     target.features.add(issue.number)
 
@@ -398,8 +401,8 @@ class Watch:
             # A patch is followed by no feature issue.
             return not self.own(writer) and (
                 not self.other_bot(details, writer)
-                or self.feature(details) is not None
-                and self.whose(details, time) in (MINE, BASE)
+                or self.whose(details, time) in (MINE, BASE)
+                and self.feature(details) is not None
             )
         whose = self.whose(details, time)
         if whose == BASE:
@@ -423,7 +426,10 @@ class Watch:
         if details.kind == "issue":
             issue = details if self.trusted(details, details.author) else None
         else:
-            issue = self.feature(details)
+            try:
+                issue = self.feature(details)
+            except WorkspaceRefusal:  # two issues name its branch
+                return NOBODY
             if issue is None and self.own(details.author):
                 return MINE if self.holds(details) else ELSEWHERE
         if issue is None:
@@ -562,7 +568,7 @@ class Watch:
         return self.histories[issue.key]
 
     def feature(self, pull: provider.Details) -> provider.Details | None:
-        """The feature issue the PR's Closes line names."""
+        """The feature issue of pull; Failure where two issues name its branch."""
         if pull.key not in self.feature_issues:
             listed = cast("provider.Session", self.listing(pull.repo))
             self.feature_issues[pull.key] = tracking.pull_feature(listed, pull)

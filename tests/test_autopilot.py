@@ -1321,7 +1321,7 @@ class SquashedParentTest(WaitingCase):
                 self.make("feat/c", 16, pull=17)
                 self.on_reused()
                 for number, fix in (
-                    (19, "`epc feature start <branch>`"),
+                    (19, "`epc feature start <branch> --title <title>`"),
                     (17, "`gh pr edit 17 -R owner/repo --base main`"),
                 ):
                     refused = self.epc("pr", "ready", str(number), ok=False)

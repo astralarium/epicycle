@@ -382,16 +382,10 @@ def decision_holder(session: provider.Session, details: provider.Details) -> pro
     for a patch's PR or an issue, itself."""
     if details.kind != "pr":
         return details
-    from epicycle import membership
     from epicycle import tracking
 
     try:
-        found = tracking.named_feature(session, membership.feature_named(details), details.head)
-        return (
-            found
-            or tracking.Issues(session, [details.repo]).feature(details.head, details.repo)
-            or details
-        )
+        return tracking.pull_feature(session, details) or details
     except WorkspaceRefusal as error:
         raise Failure(str(error)) from None
 
@@ -1157,21 +1151,12 @@ def request_review(
     print(f"{pull.reference} requested the review of {user}", file=out)
 
 
-def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
-    """The feature issue of pull: the one its Closes line names,
-    else its branch's in its repo;
-    None for a patch's PR."""
-    from epicycle import membership
-    from epicycle import tracking
-
-    found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
-    return found or tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
-
-
 def in_review(session: provider.Session, pull: provider.Details) -> None:
     """Moves the status of pull's feature issue to In review, best effort."""
+    from epicycle import tracking
+
     try:
-        found = feature_of(session, pull)
+        found = tracking.pull_feature(session, pull)
         if found is not None:
             session.advance(found, "In review")
     except (provider.HostError, WorkspaceRefusal):
@@ -1253,7 +1238,7 @@ def draft(
         if refusal:
             raise tracking.Owned(refusal)
         drafted = details.state == "draft"
-        feature = None if drafted else feature_of(session, details)
+        feature = None if drafted else tracking.pull_feature(session, details)
         lines = body.lines_of(details.body)[0]
         lacks = body.section(lines, body.NEEDS_ATTENTION) is None
         if not drafted or lacks or awaited(details.body):

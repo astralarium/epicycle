@@ -33,13 +33,21 @@ def feature_named(pull: provider.Details) -> tuple[str, int] | None:
     return reference(named, pull.repo) if named else None
 
 
+def ours(session: provider.Session, pull: provider.Details) -> bool:
+    """Whether a core author opened pull from a branch of its own repo:
+    a fork names its branches as it likes."""
+    return not pull.fork and session.trusted(pull.repo, pull.author)
+
+
 def belongs(session: provider.Session, pull: provider.Details, issue: provider.Details) -> bool:
-    if pull.state in ("open", "draft"):
-        return issue.state == "open" and session.trusted_open(pull)
-    if not session.trusted(pull.repo, pull.author):
-        return False
-    named = feature_named(pull)
-    return named is not None and key(named) == issue.key
+    """Whether pull, a PR of the branch issue names, is one of issue's:
+    it was open at some time while issue was."""
+    return (
+        pull.repo.lower() == issue.repo.lower()
+        and (not issue.closed or pull.created < issue.closed)
+        and (not pull.closed or issue.created < pull.closed)
+        and ours(session, pull)
+    )
 
 
 def patch_pull(

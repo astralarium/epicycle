@@ -92,7 +92,7 @@ class StepsCase(HostCase):
 
     def patch(self, branch: str, pull: int, draft: bool = True, base: str = "main") -> None:
         """An open patch of the epic; a ready one is another session's, with no worktree here."""
-        self.epc("feature", "start", branch, "--base", base, "--peers", "none")
+        self.start_patch(branch, "--base", base, "--peers", "none")
         checkout = self.ws / branch / "repo"
         self.commit(checkout, f"fix: {branch}", name=branch.replace("/", "-") + ".txt")
         git("push", "-q", "-u", "origin", branch, cwd=checkout)

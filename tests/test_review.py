@@ -1264,18 +1264,16 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(13, "feature")
         self.assertEqual(self.spans(data), [((start, head),)])
 
-    def test_epc_review_record_of_a_merged_pr_names_the_epic_review(self) -> None:
+    def test_epc_review_record_of_a_merged_feature_names_the_epic_review(self) -> None:
         self.epic()
         said = (
             "owner/repo#13 is merged, its feature review closed; review it in the epic review: "
             "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file> --lg <file>`"
         )
-        for number in ("13", "12"):
-            with self.subTest(number=number):
-                self.refused("record", number, "--md", self.file("f", FINDINGS), said=said)
+        self.refused("record", "12", "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_review_record_of_a_merged_pr_names_the_epic_reviews_strongest_size_once_it_holds_a_round(
+    def test_epc_review_record_of_a_merged_feature_names_the_epic_reviews_strongest_size_once_it_holds_a_round(
         self,
     ) -> None:
         self.epic()
@@ -1284,7 +1282,7 @@ class ReviewRecordTest(ReviewCase):
             "owner/repo#13 is merged, its feature review closed; review it in the epic review: "
             "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file>`"
         )
-        self.refused("record", "13", "--md", self.file("g", FINDINGS), said=said)
+        self.refused("record", "12", "--md", self.file("g", FINDINGS), said=said)
 
     def test_epc_review_record_of_a_task_with_no_output_names_epc_review_record_the_task_md_file(
         self,
@@ -1402,15 +1400,25 @@ class ReviewRecordTest(ReviewCase):
             f"run `epc review record {pull} --commit <sha> --lg <file> --md <file>`",
         )
 
-    def test_epc_review_record_of_a_merged_feature_without_an_epic_names_a_patch(self) -> None:
+    def test_epc_review_record_of_a_merged_feature_names_a_patch_and_of_its_pr_the_issue(
+        self,
+    ) -> None:
         self.merged(REPO, 12, 13, "feat/x")
-        said = (
-            "owner/repo#13 is merged, its feature review closed; further work on it is a patch: "
-            "run `epc feature start <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`"
-        )
-        for number in ("13", "12"):
+        merged = "owner/repo#13 is merged, its feature review closed; "
+        for number, fix in (
+            (
+                "13",
+                "name its feature issue: run `epc review record <issue> "
+                "--commit <sha> --lg <file> --md <file>`",
+            ),
+            (
+                "12",
+                "further work on it is a patch: run `epc feature start <type>/<slug> "
+                "--title <title>`, then `epc task start repo#<n>.1`",
+            ),
+        ):
             with self.subTest(number=number):
-                self.refused("record", number, "--md", self.file("f", FINDINGS), said=said)
+                self.refused("record", number, "--md", self.file("f", FINDINGS), said=merged + fix)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_an_epic_names_the_route_of_a_merged_prs_base_into_the_default_branch(
@@ -1494,7 +1502,7 @@ class ReviewRecordTest(ReviewCase):
             "--file",
             self.file("r", "1. fixed\n"),
             said=f"owner/repo#{pull} is merged, its feature review closed; further work on it is a patch: "
-            "run `epc feature start <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`",
+            "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`",
         )
 
     def test_epc_review_record_refuses_a_feature_issue_without_an_open_pr_naming_its_first_finish(

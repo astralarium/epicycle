@@ -291,6 +291,7 @@ class EpicTest(unittest.TestCase):
         self,
     ) -> None:
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b", state="closed")])
+        self.host.issues[REPO][13]["closed_at"] = "2025-12-31T00:00:00Z"
         self.host.set_status(REPO, 33)
         self.host.set_status(REPO, 12, "Todo")
         self.host.set_status(REPO, 13, "Not planned")

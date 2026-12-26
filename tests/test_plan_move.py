@@ -748,6 +748,7 @@ class PlanCancelTest(InProcessCase):
         self.host.pull(
             REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #99\n"
         )
+        self.host.pulls[REPO][40]["closed_at"] = "2025-12-31T00:00:00Z"
         self.epc("plan", "cancel", "13", "--reason", "x")
         self.assertEqual(self.entry(13)["state"], "closed")
 

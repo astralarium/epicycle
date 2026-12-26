@@ -1022,7 +1022,7 @@ def take_forks(
 def await_fork(session: provider.Session, fork: str, upstream: str, rerun: str) -> None:
     branch = session.default_branch(fork) or session.default_branch(upstream)
     began, pause = time.monotonic(), FORK_PAUSE
-    while not session.serves(fork, branch):
+    while session.branch_head(fork, branch) is None:
         if time.monotonic() - began >= FORK_WAIT:
             raise Failure(
                 f"{session.host.name} serves no fork {fork} of {upstream} after {FORK_WAIT} s; run `{rerun}` "
