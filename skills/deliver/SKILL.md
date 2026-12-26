@@ -27,6 +27,7 @@ Where `epc` refuses, do what the refusal says.
 | Resolution review | `reviewer` | lg | medium |
 
 Use this table for every launch; the text below names only the role.
+Pass the Effort as the launch's effort, where the harness takes one.
 For a plan review, run the smaller reviewer on another model family where the harness has one.
 Security-sensitive code is what `AGENTS.md` names so.
 Where it names none, it is code that handles credentials, keys or permissions, or runs unattended.
@@ -69,7 +70,7 @@ Wait only when everything left needs the user.
 
 - Start a feature: `epc worktree add <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
-- Start a patch: `epc worktree add <branch>`.
+- Start a patch without an issue: `epc worktree add <branch>`.
 - If `epc worktree add` refuses a name in use, take another name at once and say so.
   For a feature with an issue, put that name in the issue's title first.
   Run `--take` or remove a branch only with the user's word.
@@ -100,7 +101,7 @@ and run the tests it touches.
 2. **Check.** Run any check that `epc task finish` does not run.
    Give the implementer a failure word for word.
 3. **Review.** Brief a fresh reviewer, the range in shas.
-   Record its output: `epc review record <task> --commit <sha> --md <output>`.
+   Record its file: `epc review record <task> --commit <sha> --md <output>`.
    `<sha>` is the end of the range in the brief.
    If the task's Verified by is `user`, also raise an item that says what to test.
 4. **Settle.** The implementer answers each finding.
@@ -112,23 +113,27 @@ and run the tests it touches.
    `fixed`, `confirmed` or `documented`, or another round first.
 
 A brief names the task, `<repo>#<n>.<k>`; `epc task view` prints the rest.
-A fix brief lists a round's findings as a numbered list, its numbers the findings'.
+A fix brief gives the round's numbers of the findings to fix; `epc task view` prints them.
 A review brief gives the goal and the scope, never your own opinion of the code.
+It names a file in your scratchpad for the reviewer's output.
 Resume an agent only while its context is small; otherwise brief a fresh one.
 
-If a finish fails, the implementer merges the feature branch into the task branch
-and fixes the failure there.
-A resolution review covers that merge; then finish again.
+If a finish says to merge the feature into the task,
+the implementer merges and fixes the failure there.
+A resolution review covers the merge; then finish again.
 A clean base merge ran no `check.feature`:
 `epc check` in the feature worktree shows whether the failure is the feature's.
 
 ### A patch
 
-A patch is the task `<repo>#0.1`, and its commands also take its branch.
-Its brief carries its goal and acceptance tests.
-Review and settle it before its finish.
+Review a patch once, as the table says, and settle it before its finish.
 After the finish, record its review, rulings and fix review on the PR, in order,
 each naming the finished commit.
+For the rest, a patch with an issue is delivered as a feature.
+
+A patch without an issue is the task `<repo>#0.1`, and its commands also take its branch.
+Its brief carries its goal and acceptance tests,
+and a fix brief names the reviewer's file.
 The first finish also writes the PR, with sections in the order of `templates/pr.md.tmpl`:
 `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`,
 without the last option for a patch outside an epic.
@@ -185,7 +190,7 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 2. Run `epc worktree check <branch>`.
 3. Run the feature review: two reviewers, in parallel,
    briefed with the range `epc review view <pr>` prints.
-   Record both outputs, each under its size:
+   Record both files, each under its size:
    `epc review record <pr> --commit <sha> --lg <output> --md <output>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc worktree check <branch>` again.
