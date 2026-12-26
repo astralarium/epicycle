@@ -73,9 +73,12 @@ Without --fix, doctor writes nothing in the workspace or on the host.
 asks which team approves where an organization's repos ask none, making a new one once agreed,
 asks each change of an organization and its required team's members, one question each,
 applies the repos' settings and roles after one question, then reports.
+Where a repo's default branch holds epicycle.json, only branches without it still use the check
+and checkout of its workspace entry: doctor names them, and --fix removes them.
 --yes applies the repos' changes unasked and changes no organization.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
-The user runs --fix; an agent runs `epc sync` for the same local fixes."""
+The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix.
+Only --fix removes an entry's commands."""
 WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch is taken as it is.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.

@@ -1112,7 +1112,9 @@ def judge(
     if form and folder and place() and not checkouts.app(folder):
         from . import agent
 
-        return f"gh {form} {NO_APP_REASON}; {agent.SETUP}", here, stack
+        account = agent.account_refusal(folder)
+        reason = f"writes to the host; {account}" if account else f"{NO_APP_REASON}; {agent.SETUP}"
+        return f"gh {form} {reason}", here, stack
     return None, here, stack
 
 

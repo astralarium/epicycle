@@ -178,7 +178,8 @@ REPO_FIELDS = (
 )
 APP = Field("app", "the app ID, a positive integer")
 KEY = Field("key", "the path to the app's key")
-AGENT_FIELDS = (APP, KEY)
+APP_FIELDS = (APP, KEY)
+ACCOUNT = Field("account", "the GitHub login of a machine account, in place of app and key")
 MODELS = Field(
     "models",
     "harness -> size -> model name or alias at launch; overrides the kit's tables",
@@ -195,9 +196,11 @@ MODELS = Field(
 )
 
 AGENT = Field(
-    "agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS
+    "agent",
+    "app and key, or account; over $XDG_CONFIG_HOME/epicycle/agent.json",
+    OPTIONAL,
+    tuple(Field(field.name, field.help, OPTIONAL) for field in (*APP_FIELDS, ACCOUNT)),
 )
-ACCOUNTS = Field("accounts", "the GitHub logins of the machine accounts agents use", OPTIONAL)
 REPOS = Field(
     "repos",
     "the workspace's repos",
@@ -214,7 +217,6 @@ WORKSPACE_FIELDS = (
     ),
     Field("commit", "the pinned version's commit", OPTIONAL),
     AGENT,
-    ACCOUNTS,
     MODELS,
 )
 
@@ -281,30 +283,24 @@ def problems(data: dict[str, Any]) -> list[str]:
     return out + group_problems(data)
 
 
-ACCOUNTS_SHAPE = '["octo-agent"]'
-LOGIN = re.compile(r"[A-Za-z0-9_-]+")
+def origin_holds_config(root: str | Path) -> bool | None:
+    """Whether the commit at origin/HEAD of the checkout at root holds an epicycle.json;
+    None without that ref."""
+    from . import git
 
-
-def accounts(data: dict[str, Any]) -> list[str] | None:
-    """The accounts of a workspace's config, each once ignoring case;
-    None for a value that is no list of logins."""
-    value = data.get(ACCOUNTS.name, [])
-    if not isinstance(value, list) or not all(
-        isinstance(name, str) and LOGIN.fullmatch(name) for name in value
-    ):
+    head = "refs/remotes/origin/HEAD"
+    if not git.has_ref(root, head):
         return None
-    return list({name.lower(): name for name in value}.values())
+    return git.read_git("cat-file", "-e", f"{head}:{CONFIG}", cwd=root) is not None
 
 
 def default_holds_config(place: layout.Place) -> bool:
     """Whether the default branch of the repo of place holds an epicycle.json:
     read at origin/HEAD, else in the primary checkout."""
-    from . import git
-
     assert place.root is not None and place.repo is not None
-    head = "refs/remotes/origin/HEAD"
-    if git.has_ref(place.root, head):
-        return git.read_git("cat-file", "-e", f"{head}:{CONFIG}", cwd=place.root) is not None
+    held = origin_holds_config(place.root)
+    if held is not None:
+        return held
     return (layout.path(place.workspace, place.repo) / CONFIG).is_file()
 
 
@@ -398,19 +394,51 @@ def load(root: str | Path) -> Config:
 
 
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
+ACCOUNT_SHAPE = '{"account": "<login>"}'
+LOGIN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def agent_field_problems(value: object) -> list[str]:
+    """The problems of a workspace's agent field."""
+    if not isinstance(value, dict):
+        return [f"agent must be an object: {AGENT_SHAPE} or {ACCOUNT_SHAPE}"]
+    if ACCOUNT.name not in value:
+        if any(field.name in value for field in APP_FIELDS):
+            return agent_problems(value)
+        forms = f"{AGENT_SHAPE} or {ACCOUNT_SHAPE}"
+        unknown = [f"unknown field 'agent.{key}'; agent holds {forms}" for key in value]
+        return unknown or [f"agent is empty; it holds {forms}"]
+    held = " and ".join(field.name for field in APP_FIELDS if field.name in value)
+    if held:
+        return [f"agent holds account beside {held}; remove account, or remove {held}"]
+    out = [
+        f"unknown field 'agent.{key}'; {ACCOUNT_SHAPE} holds account"
+        for key in value
+        if key != ACCOUNT.name
+    ]
+    login = value[ACCOUNT.name]
+    if not isinstance(login, str) or not LOGIN.fullmatch(login):
+        out.append(f"agent.account must be a GitHub login: {ACCOUNT_SHAPE}")
+    return out
+
+
+def agent_account(data: dict[str, Any]) -> str | None:
+    """The machine account a workspace's config names, its agent field checked."""
+    return (data.get(AGENT.name) or {}).get(ACCOUNT.name)
 
 
 def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
+    """The problems of an app and its key: the agent field's, or with no prefix agent.json's."""
     if not isinstance(entry, dict):
         label = prefix.rstrip(".") or "the agents' app"
         return [f"{label} must be an object: {AGENT_SHAPE}"]
-    known = field_names(AGENT_FIELDS)
+    known = field_names(APP_FIELDS)
     out = [
         f"unknown field '{prefix}{key}'; {AGENT_SHAPE} holds {' and '.join(known)}"
         for key in entry
         if key not in known
     ]
-    for field in AGENT_FIELDS:
+    for field in APP_FIELDS:
         value = entry.get(field.name)
         if value is None:
             out.append(f"{prefix}{field.name} is required: {AGENT_SHAPE}")
@@ -540,7 +568,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         if key not in known
     ]
     for field in WORKSPACE_FIELDS:
-        if not field.fields and field is not ACCOUNTS:
+        if not field.fields:
             out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
     if data.get("commit") is not None:
         if data.get("version") is None:
@@ -548,9 +576,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         elif data.get("version") == layout.MAIN:
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     if AGENT.name in data:
-        out += agent_problems(data[AGENT.name])
-    if ACCOUNTS.name in data and accounts(data) is None:
-        out.append(f"{ACCOUNTS.name} must be a list of GitHub logins: {ACCOUNTS_SHAPE}")
+        out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
         out += models_problems(data[MODELS.name])
     repos = data.get(REPOS.name)

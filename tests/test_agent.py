@@ -463,6 +463,69 @@ class RefusalTest(AgentCase):
         self.assertIn(f"chmod 600 {self.key}", self.refused(REPO))
 
 
+class AccountTest(AgentCase):
+    ACCOUNT = "octo-agent"
+
+    def account_workspace(self) -> Path:
+        return self.workspace("one", agent={"account": self.ACCOUNT})
+
+    def assert_names_the_account_and_no_app(self, line: str) -> None:
+        self.assertIn(self.ACCOUNT, line)
+        for asked in ("epc agent setup", "EPICYCLE_APP", "agents' app"):
+            self.assertNotIn(asked, line)
+
+    def test_a_workspace_with_an_account_takes_no_app_whatever_the_machine_holds(self) -> None:
+        ws = self.account_workspace()
+        self.host.app(installed=["owner/one"])
+        key = {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()}
+
+        def unreadable() -> None:
+            (self.user_config / "agent.json").write_text("{nope")
+
+        for held, make, env in (
+            ("nothing", lambda: None, {}),
+            ("a sound agent.json", self.configure, {}),
+            ("an unreadable agent.json", unreadable, {}),
+            ("the variables", lambda: None, key),
+        ):
+            make()
+            with self.subTest(held=held), mock.patch.dict(os.environ, dict(self.env, **env)):
+                with self.assertRaises(agent.NamesAccount) as caught:
+                    agent.token("owner/one", ws)
+                self.assert_names_the_account_and_no_app(str(caught.exception))
+                self.assertFalse(agent.has_app(ws))
+                self.assertIsNone(agent.app_problem(ws))
+                self.assertEqual(agent.doctor(ws, [("main/one", "owner/one")]), ([], [], None))
+        self.assertEqual(self.host.requests, [])
+
+    def test_an_agent_sessions_write_in_a_workspace_with_an_account_names_the_account(
+        self,
+    ) -> None:
+        ws = self.account_workspace()
+        with mock.patch.dict(os.environ, dict(self.env, EPICYCLE_AGENT="1")):
+            with mock.patch.object(provider.GitHub, "token", return_value="user"):
+                tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+                self.assertEqual(tokens.token("owner/one", write=False), "user")
+                with self.assertRaises(provider.HostError) as caught:
+                    tokens.token("owner/one", write=True)
+        self.addCleanup(agent.REFUSED.clear)
+        self.assert_names_the_account_and_no_app(str(caught.exception))
+
+    def test_the_guard_blocks_a_gh_write_in_a_workspace_with_an_account_naming_it(self) -> None:
+        ws = self.account_workspace()
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "guard", "--cwd", str(ws)]
+            + ["--", "gh pr comment 3 -b hi"],
+            cwd=ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assert_names_the_account_and_no_app(run.stderr)
+
+
 class MissingAppTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -884,7 +947,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, commit, agent, accounts, models", found)
+        self.assertIn("repos, version, commit, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,
