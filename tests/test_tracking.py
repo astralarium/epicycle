@@ -1184,7 +1184,7 @@ class TrackingTest(HostCase):
 
 
 class EpicOfTest(unittest.TestCase):
-    def test_an_issue_belongs_to_its_parent_and_a_patch_to_its_epic_lines_epic(self) -> None:
+    def test_an_issue_belongs_to_its_parent_where_a_milestone_names_that_as_an_epic(self) -> None:
         class Session:
             def milestones(self, repo: str, state: str) -> list[provider.Milestone]:
                 return [provider.Milestone(1, "01", "Epic: owner/repo#33")]
@@ -1193,20 +1193,18 @@ class EpicOfTest(unittest.TestCase):
                 return True
 
         named, other = ("owner/repo", 33), ("owner/repo", 30)
-        cases: list[tuple[str, tuple[str, int] | None, str, tuple[str, int] | None]] = [
-            ("issue", named, "", named),
-            ("issue", other, "- Epic: #33", None),
-            ("issue", None, "- Epic: #33", None),
-            ("pr", None, "- Epic: #33", named),
-            ("pr", None, "- Epic: #30", None),
+        cases: list[tuple[tuple[str, int] | None, tuple[str, int] | None]] = [
+            (named, named),
+            (other, None),
+            (None, None),
         ]
-        for kind, parent, text, found in cases:
+        for parent, found in cases:
             item = provider.Details(
-                *("owner/repo", 18, kind, "open", "alice", "title", text),
+                *("owner/repo", 18, "issue", "open", "alice", "title", ""),
                 *((), "01", "", "", False),
                 parent=parent,
             )
-            with self.subTest(kind=kind, parent=parent, body=text):
+            with self.subTest(parent=parent):
                 self.assertEqual(tracking.epic_of(cast(provider.Session, Session()), item), found)
 
 
@@ -1417,20 +1415,18 @@ class FeaturePullTest(HostCase):
             [path for path, _ in self.host.writes if "/pulls" in path or path.endswith("/30")], []
         )
 
-    def test_epc_task_finish_writes_the_closes_line_into_a_pr_opened_by_hand_for_the_branch_and_makes_no_second(
+    def test_epc_task_finish_leaves_a_pr_opened_by_hand_for_the_branch_as_it_is_and_makes_no_second(
         self,
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
         self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, body="By hand.")
-        run = self.finish_task()
+        self.finish_task()
         self.epc("sync")
         self.assertEqual(list(self.pulls()), [30])
-        self.assertEqual(self.host.pulls[REPO][30]["body"], "- Closes #18\n\nBy hand.")
-        self.assertIn("owner/repo#30 Closes #18", run.stdout)
+        self.assertEqual(self.host.pulls[REPO][30]["body"], "By hand.")
         self.assertEqual(
-            [path for path, _ in self.host.writes if "/pulls" in path or path.endswith("/30")],
-            [f"/repos/{REPO}/issues/30"],
+            [path for path, _ in self.host.writes if "/pulls" in path or path.endswith("/30")], []
         )
 
     def test_an_open_pr_of_the_branch_into_its_base_by_an_author_outside_the_core_trust_level_is_named_with_its_fix_and_no_pr_is_made(
@@ -1759,79 +1755,15 @@ class FeaturePullTest(HostCase):
         self.assertEqual(list(self.pulls()), [30])
         self.assertIn("run `epc task finish repo#18.1 feat/x`", run.stdout)
 
-    def test_a_patchs_open_pr_gains_closes_12_at_the_finish_of_a_feature_task_and_epc_sync_writes_none(
-        self,
-    ) -> None:
-        head = self.pushed_unissued()
-        self.host.pull(
-            REPO,
-            30,
-            "alice",
-            head="feat/x",
-            draft=True,
-            sha=head,
-            body="- Epic: #33\n\n## Needs attention",
-        )
-        self.feature_issue(body="## Tasks\n\n- [ ] `#12.1` Second: Planned", number=12)
-        self.epc("sync")
-        self.assertEqual(self.host.writes, [])
-        run = self.finish_task("1", number=12)
-        self.assertEqual(
-            self.host.pulls[REPO][30]["body"], "- Closes #12\n- Epic: #33\n\n## Needs attention"
-        )
-        self.assertIn("owner/repo#30 Closes #12", run.stdout)
-        self.assertEqual(list(self.pulls()), [30])
-
-    def test_a_patchs_pr_opening_with_closes_40_draws_no_line_naming_an_author_outside_the_core_trust_level_and_gains_closes_12_first(
-        self,
-    ) -> None:
-        head = self.pushed_unissued()
-        self.host.pull(
-            REPO,
-            30,
-            "alice",
-            head="feat/x",
-            draft=True,
-            sha=head,
-            body="Closes #40\n- Epic: #33\n\n## Needs attention",
-        )
-        self.feature_issue(body="## Tasks\n\n- [ ] `#12.1` Second: Planned", number=12)
-        run = self.finish_task("1", number=12)
-        self.assertNotIn(
-            "opened by an author outside the core trust level", run.stdout + run.stderr
-        )
-        self.assertEqual(
-            self.host.pulls[REPO][30]["body"],
-            "- Closes #12\n\nCloses #40\n- Epic: #33\n\n## Needs attention",
-        )
-        self.assertEqual(list(self.pulls()), [30])
-
     def test_epc_sync_reports_a_merged_features_issue_the_host_left_open_naming_gh_issue_close_and_closes_nothing(
         self,
     ) -> None:
         head = self.pushed_unissued()
-        self.host.pull(
-            REPO,
-            30,
-            "alice",
-            head="feat/x",
-            draft=True,
-            sha=head,
-            body="- Epic: #33\n\n## Needs attention",
-        )
         self.feature_issue(body="## Tasks\n\n- [ ] `#18.1` Second: Planned")
         self.finish_task("1")
-        self.assertEqual(
-            self.host.pulls[REPO][30]["body"], "- Closes #18\n- Epic: #33\n\n## Needs attention"
-        )
+        ((number, pull),) = self.pulls().items()
         self.host.pull(
-            REPO,
-            30,
-            "alice",
-            head="feat/x",
-            sha=head,
-            merged=True,
-            body=self.host.pulls[REPO][30]["body"],
+            REPO, number, "alice", head="feat/x", sha=head, merged=True, body=pull["body"]
         )
         self.host.writes.clear()
         run = self.epc("sync")

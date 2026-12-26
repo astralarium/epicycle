@@ -133,9 +133,8 @@ def waits_of(
         out.append((ref, ""))
     for named in tasks.waits_for(lines, task):
         entry = fields.WAIT.fullmatch(named)
-        number = int(entry["name"][1:].split(".")[0]) if entry else 0
-        # A patch's task, #0.<k>, has no issue.
-        if entry and number:
+        if entry:
+            number = int(entry["name"][1:].split(".")[0])
             out.append(((entry["own"] or issue.repo, number), entry["name"]))
     return out
 

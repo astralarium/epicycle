@@ -90,25 +90,6 @@ class StepsCase(HostCase):
             git("config", f"branch.{branch}.{CHECKED}", sha, cwd=self.ws / "main" / repo)
             self.host.review_record(own, pull, sha)
 
-    def patch(self, branch: str, pull: int, draft: bool = True, base: str = "main") -> None:
-        """An open patch of the epic; a ready one is another session's, with no worktree here."""
-        self.start_unissued(branch, "--base", base, "--peers", "none")
-        checkout = self.ws / branch / "repo"
-        self.commit(checkout, f"fix: {branch}", name=branch.replace("/", "-") + ".txt")
-        git("push", "-q", "-u", "origin", branch, cwd=checkout)
-        self.host.pull(
-            "owner/repo",
-            pull,
-            "alice",
-            base=base,
-            head=branch,
-            draft=draft,
-            sha=git("rev-parse", "HEAD", cwd=checkout),
-            body="- Epic: #33",
-        )
-        if not draft:
-            git("worktree", "remove", str(checkout), cwd=self.primary)
-
     def advance(
         self,
         branch: str = "main",
@@ -462,6 +443,28 @@ class LeadStepTest(StepsCase):
         self.assertEqual(self.next(), [])
         self.assertNotIn("owner/repo#33", self.epc("sync", env=self.host.app_env()).stdout)
 
+    def test_epc_next_leaves_the_ready_pr_of_another_orchestrators_closed_issue_alone(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, pull=13, draft=False, owner="agents[bot]/33333333")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.assertEqual(self.next(), [])
+
+    def test_epc_next_names_the_two_issues_of_a_branch_without_a_pr_unless_one_is_anothers(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, owner=NAME)
+        self.host.issue("owner/repo", 20, "alice", title="`feat/x`: again")
+        self.advance()
+        (line,) = self.next()
+        self.assertTrue(line.startswith("feat/x: "), line)
+        self.assertIn("close all but one", line)
+        other = "- Owner: `agents[bot]/33333333`"
+        self.host.edit("owner/repo", 20, body=other)
+        self.assertEqual(self.next(), [])
+
 
 class EpicElsewhereTest(StepsCase):
     def elsewhere(self) -> None:
@@ -481,24 +484,24 @@ class EpicElsewhereTest(StepsCase):
         self.epc("epic", "refresh", "owner/meta#33")
         self.assertEqual(self.commands(), [])
 
-    def test_epc_next_names_no_refresh_of_an_epic_in_another_repo_listing_a_patch_of_that_repo(
-        self,
-    ) -> None:
-        self.elsewhere()
-        self.host.pull(
-            "owner/meta",
-            50,
-            "alice",
-            head="fix/p",
-            draft=True,
-            sha="a" * 40,
-            body="- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
-        )
-        self.epc("epic", "refresh", "owner/meta#33")
-        self.assertEqual(self.commands(), [])
-
 
 class DraftStepTest(StepsCase):
+    def test_epc_next_drafts_a_ready_pr_without_its_open_issue_then_names_the_fix(self) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        # A waiting line on the draft asks for no second step.
+        self.host.pull("owner/repo", 40, "alice", head="feat/z", draft=True)
+        waiting = "- Closes #12\n\n## Needs attention\n\n- Ready once #40 merges"
+        self.host.edit("owner/repo", 13, body=waiting)
+        for change in ({"state": "closed"}, {"state": "open", "title": "A parser"}):
+            with self.subTest(change=change):
+                self.host.edit("owner/repo", 12, **change)
+                self.assertEqual(self.commands(), ["epc pr draft 13"])
+                self.host.edit("owner/repo", 13, draft=True)
+                (left,) = self.next()
+                self.assertIn("owner/repo#13: ", left)
+                self.assertIn("epc feature start feat/x --title", left)
+                self.host.edit("owner/repo", 13, draft=False)
+
     def test_epc_next_names_epc_pr_draft_for_an_owned_ready_pr_whose_feature_holds_a_task_worktree(
         self,
     ) -> None:
@@ -626,24 +629,6 @@ class MergeStepTest(StepsCase):
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15)
         self.epic(("repo", 12), ("repo", 14))
-        self.advance()
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
-
-    def test_epc_next_names_the_clean_merge_of_a_draft_patch_ahead_of_a_features_draft_pr(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.patch("fix/p", 20)
-        self.epic(("repo", 12))
-        self.advance()
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only fix/p"])
-
-    def test_epc_next_names_the_clean_merge_of_a_draft_pr_with_a_draft_patch_on_its_branch(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.patch("fix/p", 20, base="feat/x")
-        self.epic(("repo", 12))
         self.advance()
         self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 

@@ -376,18 +376,15 @@ def opened(
     return details
 
 
-def decision_holder(session: provider.Session, details: provider.Details) -> provider.Details:
-    """The item whose Decisions hold an answer given on details:
-    for a feature's PR, its feature issue, as review finds it;
-    for a patch's PR or an issue, itself."""
-    if details.kind != "pr":
-        return details
+def feature_of(session: provider.Session, pull: provider.Details, again: str) -> provider.Details:
+    """The feature issue of pull, which holds its Decisions; refuses a PR without one.
+    again: as for tracking.no_feature."""
     from epicycle import tracking
 
-    try:
-        return tracking.pull_feature(session, details) or details
-    except WorkspaceRefusal as error:
-        raise Failure(str(error)) from None
+    issue = tracking.pull_feature(session, pull)
+    if issue is None:
+        raise Failure(tracking.no_feature(session, pull, again))
+    return issue
 
 
 def write_decision(
@@ -427,7 +424,7 @@ def needs(
     A rerun with the same text writes nothing and redoes the rest.
     assign: alone or with ask, assigns the user to an item whose Needs attention holds an
     unchecked item; refuses an item holding none.
-    done: writes text, the answer, as the Decision of that name on decision_holder's item,
+    done: writes text, the answer, as the Decision of that name on the issue, or a PR's feature_of,
     then checks the item named done and unassigns the user once no item is unchecked."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
@@ -482,7 +479,10 @@ def needs(
                 needed_user(session)
             if text is not None:
                 assert name is not None
-                write_decision(session, decision_holder(session, details), name, text, out)
+                holder = details
+                if details.kind == "pr":
+                    holder = feature_of(session, details, "epc issue decide <issue> <name>")
+                write_decision(session, holder, name, text, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
             before, left = edit.result
@@ -548,9 +548,11 @@ def decide(
     host, repo, number = resolve(item, repo_option, cwd)
 
     def on_pr(pull: provider.Details) -> str:
-        holder = decision_holder(session, pull)
+        from epicycle import tracking
+
+        holder = tracking.pull_feature(session, pull)
         rest = shlex.join([name, "--file", str(path)])
-        issue = "<issue>" if holder is pull else fix_item(holder, cwd)
+        issue = "<issue>" if holder is None else fix_item(holder, cwd)
         return f"run `epc issue decide {issue} {rest}`"
 
     try:
@@ -658,7 +660,6 @@ class Sections:
 
     def __call__(self, text: str, draft: bool = False) -> str:
         """text with these sections, and for a draft Needs attention where text lacks one.
-        These Decisions replace those of their names.
         Further Closes lines replace those of text."""
         if self.closes:
             text = with_closes(text, self.closes)
@@ -666,14 +667,11 @@ class Sections:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         if "Delivers" in self.sections:
             text = body.with_section(text, "Delivers", self.sections["Delivers"])
-        for name, held in self.decisions.items():
-            text = body.put_decision(text, name, held)
         return text
 
     def names(self) -> list[str]:
         return [
             *(["Delivers"] if "Delivers" in self.sections else []),
-            *(f"Decision {name}" for name in self.decisions),
             *(line.lstrip("- ") for line in self.closes),
         ]
 
@@ -719,8 +717,8 @@ def pr_body(
             cwd,
             usage=f"epc pr body <pr> --file {shlex.quote(str(path))}",
         )
-        holder = decision_holder(session, pull) if sections.decisions else pull
-        if holder is not pull:
+        if sections.decisions:
+            holder = feature_of(session, pull, "epc issue decide <issue> <name> --file <file>")
             raise Failure(
                 f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
                 f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
@@ -766,7 +764,10 @@ def base_pull(session: provider.Session, pull: provider.Details) -> provider.Det
 def unopened_base(session: provider.Session, pull: provider.Details) -> str:
     from epicycle import tracking
 
-    feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
+    try:
+        feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
+    except tracking.Doubled as error:
+        return f"its base {pull.base} has no open PR: {error}"
     if feature is None:
         return (
             f"its base {pull.base} has no open PR and no feature issue; run `gh pr edit {pull.number} "
@@ -937,6 +938,7 @@ def held(
     """(gates, checks): the gates epc pr ready refuses pull on, each naming its fix,
     and pull's head checks.
     The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    one open feature issue (tracking.pull_feature);
     review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
     no unchecked item in Needs attention;
@@ -944,6 +946,7 @@ def held(
     no conflict that conflict_gates names;
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
+    from epicycle import tracking
     from epicycle import worktree
 
     checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
@@ -953,7 +956,9 @@ def held(
         why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
         if why := why or worktree.finished(*place, pull.base, base, fix):
             return [why], checks
-    gates = review.ready_gates(session, pull, cwd) + task_gates(pull, cwd)
+    # A host failure raises: an issue left unread never passes.
+    gates = [] if tracking.pull_feature(session, pull) else [tracking.no_feature(session, pull, "")]
+    gates += review.ready_gates(session, pull, cwd) + task_gates(pull, cwd)
     base = base_pull(session, pull)
     if base is None and default and pull.base != default:
         gates.append(unopened_base(session, pull))
@@ -1212,7 +1217,6 @@ def draft(
     unassigns the user and removes the user's review request,
     printing one line where the host refuses the second;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
-    A patch's PR has no feature issue.
     Leaves the epic's lists alone.
     Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
     host, repo, number = resolve(item, repo_option, cwd)

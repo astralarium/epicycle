@@ -134,44 +134,6 @@ class EpicTest(unittest.TestCase):
     def refresh(self) -> str:
         return self.epc("epic", "refresh", f"{REPO}#33").stdout
 
-    def recorded(self, number: int) -> None:
-        primary = self.scratch / "main" / "lib"
-        if not primary.exists():
-            git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
-            origin = self.scratch / "lib.git"
-            git("init", "-q", "--bare", str(origin), cwd=self.scratch)
-            git("remote", "add", "origin", str(origin), cwd=primary)
-            git(
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.invalid",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "chore: start",
-                cwd=primary,
-            )
-        sha = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=primary, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        pull = self.host.pulls[LIB][number]
-        pull["head"]["sha"] = sha
-        self.host.commit(LIB, sha, "2026-01-01T00:00:00Z")
-        git("config", f"branch.{pull['head']['ref']}.epc-checked", sha, cwd=primary)
-        data = {
-            "review": "feature",
-            "rounds": [{"ranges": [{"repo": LIB, "from": sha, "to": sha}], "findings": []}],
-        }
-        self.host.comment(
-            LIB,
-            number,
-            "alice",
-            f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
-            "2026-01-01T00:00:00Z",
-        )
-
     def epic(self, body: str = "## Aim\n\nThe aim.", subs: Sequence[tuple[str, int]] = ()) -> None:
         self.host.issue(REPO, 33, "alice", title="The epic", body=body, milestone="01 Kit")
         self.host.sub_issues(REPO, 33, *subs)
@@ -226,37 +188,11 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.all_lists()[:2], ["## Open PRs", ""])
         self.assertEqual(self.open_prs(), ["- #41", "- #40"])
 
-    def test_the_open_prs_list_holds_a_patch_after_the_patch_and_the_feature_it_is_based_on(
-        self,
-    ) -> None:
-        closed = self.feature(14, "feat/c", state="closed")
-        self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b"), closed])
-        for number, head, base in (
-            (54, "fix/c", "feat/c"),
-            (52, "fix/b", "feat/b"),
-            (51, "fix/a", "feat/a"),
-            (47, "fix/l1", "fix/l2"),
-            (48, "fix/l2", "fix/l1"),
-            (46, "fix/z", "fix/y"),
-            (44, "fix/w", "fix/a"),
-            (43, "fix/v", "fix/w"),
-        ):
-            self.host.pull(REPO, number, "alice", head=head, base=base, body=f"- Epic: {REPO}#33")
-        self.host.pull(REPO, 50, "alice", head="fix/y", body=f"- Epic: {REPO}#33")
-        self.host.pull(REPO, 45, "alice", head="fix/x", body=f"- Epic: {REPO}#33")
-        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12")
-        self.refresh()
-        self.assertEqual(
-            self.open_prs(),
-            [f"- #{n}" for n in (45, 48, 47, 50, 46, 54, 40, 51, 44, 43, 52)],
-        )
-
     def test_the_open_prs_list_leaves_out_a_merged_and_a_closed_pr(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12", merged=True)
         self.host.pull(REPO, 41, "alice", head="feat/a", body="- Closes #12", state="closed")
         self.host.pull(REPO, 42, "alice", head="feat/a", body="- Closes #12")
-        self.host.pull(REPO, 43, "alice", head="fix/x", body=f"- Epic: {REPO}#33", merged=True)
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #42"])
 
@@ -287,9 +223,15 @@ class EpicTest(unittest.TestCase):
         )
         self.assertEqual(self.body().split(MARK)[-1], template.split(MARK)[-1])
 
-    def test_a_features_pr_counts_no_patch_by_its_epic_line(
-        self,
-    ) -> None:
+    def test_the_open_prs_list_holds_once_a_pr_two_sub_issues_of_its_branch_claim(self) -> None:
+        closed = self.feature(12, "feat/a", state="closed")
+        self.host.issues[REPO][12]["closed_at"] = "2030-01-01T00:00:00Z"
+        self.epic(subs=[closed, self.feature(40, "feat/a")])
+        self.host.pull(REPO, 13, "alice", head="feat/a")
+        self.refresh()
+        self.assertEqual(self.open_prs(), ["- #13"])
+
+    def test_the_open_prs_list_leaves_out_a_pr_opened_after_its_issue_closed(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b", state="closed")])
         self.host.issues[REPO][13]["closed_at"] = "2025-12-31T00:00:00Z"
         self.host.set_status(REPO, 33)
@@ -302,7 +244,7 @@ class EpicTest(unittest.TestCase):
                 "alice",
                 head=head,
                 draft=True,
-                body=f"- Closes #{issue}\n- Epic: #33\n\n## Needs attention\n\n- Nothing: agents are working",
+                body=f"- Closes #{issue}\n\n## Needs attention\n\n- Nothing: agents are working",
             )
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40"])
@@ -337,98 +279,13 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.open_items(), ["Nothing open."])
 
-    def test_epc_epic_refresh_lists_an_open_patchs_pr_naming_the_epic(self) -> None:
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n\n## Needs attention")
-        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
-        self.host.pull(REPO, 42, "alice", head="fix/d", body="- Epic: #34")
-        self.host.pull(REPO, 43, "bob", head="fix/e", body="- Epic: #33")
-        self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
-        self.host.pull(REPO, 45, "alice", head="fix/g", body="## Delivers\n\n- Epic: #33")
-        self.refresh()
-        self.assertEqual(self.open_prs(), ["- #40", "- owner/lib#41"])
-
     def test_a_refresh_lists_a_pr_whose_repos_owner_and_name_are_private_terms(self) -> None:
         (self.scratch / privacy.LIST).parent.mkdir()
         (self.scratch / privacy.LIST).write_text("owner\nlib\n")
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
+        self.epic(subs=[self.feature(4, "feat/c", repo=LIB)])
+        self.host.pull(LIB, 41, "alice", head="feat/c")
         self.refresh()
         self.assertEqual(self.open_prs(), ["- owner/lib#41"])
-
-    def test_a_patch_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(
-        self,
-    ) -> None:
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.set_status(REPO, 33)
-        self.host.pull(
-            LIB,
-            40,
-            "alice",
-            head="fix/b",
-            draft=True,
-            body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.",
-        )
-        self.recorded(40)
-        self.epc("pr", "ready", f"{LIB}#40", gh=True)
-        self.assertEqual(self.body(), "## Aim\n\nThe aim.")
-        self.refresh()
-        self.assertEqual(self.open_prs(), ["- owner/lib#40"])
-        self.assertEqual(self.host.status_name(REPO, 33), "In progress")
-
-    def test_a_pr_whose_epic_line_names_a_missing_repo_leaves_the_epics_refresh_working(
-        self,
-    ) -> None:
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.pull(LIB, 41, "alice", head="fix/b", body="- Epic: owner/gone#5")
-        self.host.pull(LIB, 42, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
-        self.refresh()
-        self.assertEqual(self.open_prs(), ["- owner/lib#42"])
-
-    def missing_repo_patch(self) -> None:
-        self.host.pull(
-            LIB,
-            40,
-            "alice",
-            head="fix/b",
-            draft=True,
-            body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.",
-        )
-        self.recorded(40)
-
-    def test_epc_pr_ready_on_a_pr_whose_epic_line_names_a_missing_repo_marks_it_ready_and_exits_0(
-        self,
-    ) -> None:
-        self.missing_repo_patch()
-        self.epc("pr", "ready", f"{LIB}#40", gh=True)
-        self.assertFalse(self.host.answers[f"/repos/{LIB}/pulls/40"]["draft"])
-
-    def test_epc_pr_needs_on_a_pr_whose_epic_line_names_a_missing_repo_exits_0(self) -> None:
-        self.missing_repo_patch()
-        self.epc("pr", "needs", f"{LIB}#40", "--ask", "question", "A question", gh=True)
-
-    def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(
-        self,
-    ) -> None:
-        self.epic(subs=[self.feature(12, "feat/a")])
-        self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")
-        self.host.set_status(LIB, 33)
-        self.host.pull(
-            LIB,
-            40,
-            "alice",
-            head="fix/b",
-            draft=True,
-            body="- Epic: #33\n\n## Needs attention\n\nNothing.",
-        )
-        self.recorded(40)
-        self.epc("pr", "ready", f"{LIB}#40", gh=True)
-        self.assertEqual(
-            [path for path, data in self.host.writes if path.startswith(f"/repos/{LIB}/issues/33")],
-            [],
-        )
-        self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")
-        self.assertEqual(self.host.status_name(LIB, 33), "Backlog")
 
     def test_epc_epic_refresh_lists_the_pr_of_each_repos_feature(self) -> None:
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
@@ -446,7 +303,6 @@ class EpicTest(unittest.TestCase):
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", body=ASKS)
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body=f"- Closes #12\n\n{ASKS}")
-        self.host.pull(REPO, 41, "alice", head="fix/c", body=f"- Epic: #33\n\n{ASKS}")
         self.refresh()
         self.assertEqual(self.waiting(), ["- #13", "- #12", "- #20", "- #40"])
         self.assertEqual(self.open_items(), ["- #21"])
@@ -657,32 +513,6 @@ class EpicTest(unittest.TestCase):
     def statuses(self, *numbers: int) -> list[str]:
         return [self.host.status_name(REPO, number) for number in numbers]
 
-    def test_epc_epic_refresh_counts_no_patch_for_a_features_pr_whose_issue_is_closed_its_epic_line_naming_the_epic(
-        self,
-    ) -> None:
-        self.statused((12, "Done"))
-        self.host.pull(
-            REPO,
-            40,
-            "alice",
-            head="feat/12",
-            body="- Closes #12\n- Epic: #33\n\n## Needs attention",
-        )
-        out = self.refresh()
-        self.assertIn("owner/repo#33 closed: its features merged\n", out)
-
-    def test_a_patch_pr_whose_body_holds_closes_40_stays_a_patch_listed_and_keeping_its_epic_open(
-        self,
-    ) -> None:
-        self.statused((12, "Done"))
-        self.host.pull(
-            REPO, 41, "alice", head="fix/b", body="Closes #40\n- Epic: #33\n\n## Needs attention"
-        )
-        out = self.refresh()
-        self.assertEqual(self.open_prs(), ["- #41"])
-        self.assertNotIn("closed: its features merged", out)
-        self.assertEqual(self.host.answers[EPIC]["state"], "open")
-
     def test_an_epic_whose_features_all_merged_is_closed_as_completed(self) -> None:
         self.statused((12, "Done"), (13, "Done"))
         self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
@@ -776,13 +606,6 @@ class EpicTest(unittest.TestCase):
         self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
         self.assertEqual(self.statuses(33, 14), ["In progress", "Todo"])
 
-    def test_a_closed_epic_holding_an_open_patch_reopens_in_progress(self) -> None:
-        self.closed_then_added()
-        self.host.pull(REPO, 40, "alice", head="fix/y", body="- Epic: #33\n\n## Needs attention")
-        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
-        self.assertEqual(self.host.answers[EPIC]["state"], "open")
-        self.assertEqual(self.statuses(33), ["In progress"])
-
     def test_an_epic_closed_as_not_planned_stays_closed_with_a_feature_open(self) -> None:
         self.closed_then_added((14, "In progress"))
         self.host.set_status(REPO, 33, "Not planned")
@@ -807,12 +630,6 @@ class EpicTest(unittest.TestCase):
         self.statused((12, "Done"), (13, "In review"))
         self.refresh()
         self.assertEqual(self.statuses(33, 13), ["In progress", "In review"])
-
-    def test_an_epic_stops_short_of_done_while_a_patch_of_it_is_open(self) -> None:
-        self.statused((12, "Done"))
-        self.host.pull(REPO, 40, "alice", head="fix/y", body="- Epic: #33\n\n## Needs attention")
-        self.refresh()
-        self.assertEqual(self.statuses(33), ["In progress"])
 
     def test_epc_epic_refresh_turns_an_epic_in_progress_once_a_feature_started_and_its_backlog_features_todo(
         self,

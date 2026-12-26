@@ -955,7 +955,7 @@ class NeedsTest(WriteCase):
             [f"/repos/{REPO}/issues/18", PULL],
         )
 
-    def test_epc_pr_needs_done_with_an_answer_on_a_patchs_pr_writes_it_under_the_pr_bodys_decisions(
+    def test_epc_pr_needs_done_with_an_answer_on_a_pr_without_an_issue_refuses_writing_nothing(
         self,
     ) -> None:
         self.host.pull(
@@ -964,15 +964,11 @@ class NeedsTest(WriteCase):
             "alice",
             head="fix/y",
             draft=True,
-            body=f"{NEEDS}- [ ] **release.** Which version ships?\n\n## Decisions\n\n- **old.** Kept\n\n"
-            "## Notes\n\n- Clean.",
+            body=f"{NEEDS}- [ ] **release.** Which version ships?",
         )
-        self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2")
-        self.assertEqual(
-            self.body(),
-            f"{NEEDS}- [x] **release.** Which version ships?\n\n## Decisions\n\n"
-            "- **old.** Kept\n- **release.** Ship 0.2\n\n## Notes\n\n- Clean.",
-        )
+        run = self.needs("pr", f"{REPO}#8", "--done", "release", "Ship 0.2", ok=False)
+        self.assertIn("epc feature start fix/y --repo repo --title", run.stderr)
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_needs_refuses_a_closed_pr_naming_its_state(self) -> None:
         self.host.pull(REPO, 8, "alice", merged=True)
@@ -1908,30 +1904,6 @@ class PrBodyTest(WriteCase):
         self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers\n")
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_body_keeps_a_decision_an_answered_item_wrote_on_a_rerun_whose_file_omits_it(
-        self,
-    ) -> None:
-        self.host.pull(
-            REPO,
-            8,
-            "alice",
-            head="fix/y",
-            draft=True,
-            body="- Epic: #33\n\n## Needs attention\n\n- [ ] **name.** Choose the name\n",
-        )
-        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n")
-        run = self.epc(
-            "pr", "needs", "8", "--done", "name", "Two words", "-R", REPO, env={"PATH": self.path}
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser and its tests.\n")
-        self.assertEqual(
-            self.body(),
-            "- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n\n"
-            "## Delivers\n\n- The fix.\n\n"
-            "## Decisions\n\n- **Scope.** The parser and its tests.\n- **name.** Two words\n",
-        )
-
     def test_epc_pr_body_refuses_a_file_holding_a_section_epc_writes_writing_nothing(
         self,
     ) -> None:
@@ -1994,9 +1966,12 @@ class ReadyTest(WriteCase):
         git("remote", "add", "origin", str(origin), cwd=self.primary)
 
     def pull(
-        self, number: int, head: str = "feature", author: str = "alice", **fields: Any
+        self, number: int, head: str = "feat/one", author: str = "alice", **fields: Any
     ) -> None:
         self.host.pull(REPO, number, author, head=head, sha=self.sha, **fields)
+        titled = f"`{head}`: "
+        if not any(held["title"].startswith(titled) for held in self.host.issues[REPO].values()):
+            self.host.issue(REPO, 100 + number, "alice", title=f"{titled}a feature")
         git("config", f"branch.{head}.epc-checked", self.sha, cwd=self.primary)
         data = {
             "review": "feature",
@@ -2032,6 +2007,29 @@ class ReadyTest(WriteCase):
         self.assertNotIn("Old", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_without_its_one_open_issue_naming_the_fix(self) -> None:
+        issue = {"title": "`feat/a`: a feature"}
+        start = "epc feature start feat/a --title"
+
+        def refused(case: str, said: str) -> None:
+            with self.subTest(case):
+                run = self.ready(f"{REPO}#8", ok=False)
+                self.assertIn(said, run.stderr)
+                self.assertTrue(self.draft())
+                self.assertEqual(self.host.writes, [])
+
+        self.host.issue(REPO, 7, "alice", **issue)
+        self.pull(8, head="feat/a", draft=True)
+        self.host.edit(REPO, 7, state="closed")
+        refused("closed", start)
+        self.host.edit(REPO, 7, state="open", title="A parser")
+        refused("retitled", start)
+        self.host.edit(REPO, 7, **issue)
+        self.host.issue(REPO, 6, "alice", **issue)
+        refused("two issues", "close all but one")
+        self.host.deny(f"/repos/{REPO}/issues", 500)
+        refused("unread", "500")
 
     def test_epc_pr_ready_marks_ready_a_pr_whose_check_is_pending_naming_the_job(self) -> None:
         self.pull(8, draft=True)
@@ -2167,7 +2165,7 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True, mergeable=False)
         self.host.check_run(REPO, self.sha, "build", time=T1)
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc feature merge feature`", run.stderr)
+        self.assertIn("conflicts with main: run `epc feature merge feat/one`", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
 
@@ -2184,7 +2182,7 @@ class ReadyTest(WriteCase):
             pull, mergeable=reads.pop(0) if reads else False
         )
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc feature merge feature`", run.stderr)
+        self.assertIn("conflicts with main: run `epc feature merge feat/one`", run.stderr)
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_the_host_has_yet_to_judge(self) -> None:
@@ -2336,7 +2334,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self) -> None:
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "Done")
         self.pull(8, head="feat/x", draft=True, body=f"- Closes #18\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
@@ -2611,8 +2609,7 @@ class ReplyTest(WriteCase):
             self.epc(*needs, env={"PATH": self.path, **env}),
         ):
             self.assertEqual(run.returncode, 1, run.stdout)
-            for number in (18, 30):
-                self.assertIn(f"{REPO}#{number}", run.stderr)
+            self.assertIn("epc feature take feat/x", run.stderr)
         self.host.deny(f"/repos/{REPO}/issues", 500)
         self.reply(str(self.first), "Done.", ok=False, **env)
         self.assertEqual(self.posted(), [])
@@ -3327,6 +3324,7 @@ class ReadyRecordsTest(ReviewCase):
             REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n"
         )
         self.start_unissued("feat/y", "--base", "feat/x")
+        self.host.issue(REPO, 15, "alice", title="`feat/y`: a child")
         child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
         read = self.head("feat/y")

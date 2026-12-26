@@ -617,7 +617,7 @@ def feature_review(
     command: str,
     ranged: bool,
 ) -> Review:
-    """The Review of the feature of pull. issue: its feature issue, None for a patch."""
+    """The Review of the feature of pull. issue: its feature issue, None without one."""
     if pull.fork:
         raise Failure(
             f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
@@ -644,24 +644,16 @@ def feature_review(
     return review
 
 
-def epic_merges(
-    ws: layout.Workspace, session: provider.Session, held: provider.Details
-) -> list[provider.Details]:
-    """The merged PRs of the epic: those of its sub-issues' features,
-    and the patches of each repo, the epic's and the workspace's, whose Epic line names it."""
-    pulls = {
-        pull.key: pull
-        for sub in session.sub_issues(held.repo, held.number)
-        for pull in epic.feature_pulls(session, sub)
-        if pull.state == "merged"
-    }
-    repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
-    for repo in {repo.lower(): repo for repo in repos}.values():
-        # No PR updated before the epic opened holds work of it.
-        merged = session.merged_pulls(repo, "", "", held.created)
-        for pull in epic.patches_of(session, held, merged, set(pulls)):
-            pulls[pull.key] = pull
-    return list(pulls.values())
+def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
+    """The merged PRs of the epic: those of its sub-issues' features."""
+    return list(
+        {
+            pull.key: pull
+            for sub in session.sub_issues(held.repo, held.number)
+            for pull in epic.feature_pulls(session, sub)
+            if pull.state == "merged"
+        }.values()
+    )
 
 
 def position(primary: Path, commit: str) -> int:
@@ -720,7 +712,7 @@ def epic_spans(
     Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
     branch; names the route of its base into the default branch where the base is another branch."""
     merged = {}
-    for pull in epic_merges(ws, session, held):
+    for pull in epic_merges(session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
     out = []
     for repo, pulls in merged.values():
@@ -767,21 +759,21 @@ def merged_refusal(
     ws: layout.Workspace,
     session: provider.Session,
     pull: provider.Details,
-    holder: provider.Details,
+    issue: provider.Details | None,
     cwd: str | Path,
 ) -> str:
     closed = f"{pull.reference} is merged, its feature review closed"
-    found = tracking.epic_of(session, holder)
+    if issue is None:
+        return (
+            f"{closed}; name its feature issue: run `epc review record <issue> {flags('feature')}`"
+        )
+    found = tracking.epic_of(session, issue)
     if found:
         epic_issue = session.details(*found)
         rounds = held_record(Review(session, epic_issue, "epic", "")).rounds
         return (
             f"{closed}; review it in the epic review: run "
             f"`epc review record {items.fix_item(epic_issue, cwd)} {flags('epic', rounds)}`"
-        )
-    if holder is pull:
-        return (
-            f"{closed}; name its feature issue: run `epc review record <issue> {flags('feature')}`"
         )
     try:
         repo = repo_of(ws, pull.repo)
@@ -796,7 +788,7 @@ def merged_refusal(
 def item_review(
     ws: layout.Workspace, text: str, cwd: str | Path, command: str, ranged: bool = True
 ) -> Review:
-    """The Review of the item text names: a feature's issue or PR, a patch's PR or an epic.
+    """The Review of the item text names: a feature's issue or PR, or an epic.
     A round (ranged, from epc review record) takes an open PR;
     a ruling or a view takes a PR in any state, else a feature issue's merged PR."""
     host, own, number = items.resolve(text, None, cwd)
@@ -817,12 +809,10 @@ def item_review(
                 f"{held.reference} is {held.state}; a round records on an open PR: run "
                 f"`gh pr reopen {number} -R {own}`"
             )
-        holder = items.decision_holder(session, held)
+        issue = tracking.pull_feature(session, held)
         if rounds and held.state == "merged":
-            raise Failure(merged_refusal(ws, session, held, holder, cwd))
-        return feature_review(
-            ws, session, held, holder if holder is not held else None, item, command, ranged
-        )
+            raise Failure(merged_refusal(ws, session, held, issue, cwd))
+        return feature_review(ws, session, held, issue, item, command, ranged)
     if tracking.title_branch(held.title) is not None:
         pulls = epic.feature_pulls(session, held)
         merged = [pull for pull in pulls if pull.state == "merged"]

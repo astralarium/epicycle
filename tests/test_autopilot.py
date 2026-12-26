@@ -337,6 +337,31 @@ class ExitTest(PilotCase):
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
         self.assertRegex(run.lines[-1], r"^since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
+    def test_epc_autopilot_returns_a_ready_pr_whose_issue_closed_to_draft_once_and_leaves_the_fix(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.host.edit(REPO, 12, state="closed")
+        run = self.pilot(polls=3)
+        self.assertEqual(run.ran(), ["epc pr draft 13"])
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
+        self.assertIn("epc feature start feat/x --title", left)
+
+    def test_epc_autopilot_goes_on_beside_a_branch_two_issues_name_drafting_its_ready_pr_once(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.make("feat/y", 14, pull=15)
+        self.host.issue(REPO, 20, "alice", title="`feat/x`: again")
+        base = self.advance()
+        run = self.pilot(polls=3)
+        self.assertEqual(run.ran(), ["epc pr draft 13", "epc feature merge --clean-only feat/y"])
+        self.assertTrue(self.contains("feat/y", base))
+        (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
+        self.assertIn("close all but one", left)
+        self.assertIn("feat/x", self.epc("pr", "view", "13").stdout)
+
     def test_epc_autopilot_exits_0_after_another_orchestrator_takes_its_feature_printing_it_once(
         self,
     ) -> None:
@@ -560,19 +585,11 @@ class LinesTest(PilotCase):
         self.assertIn("FAIL tests/test_a.py: detail", run.err)
 
     def test_epc_autopilot_prints_a_refusal_no_retry_clears_as_a_line_and_exits(self) -> None:
-        self.make("feat/x", 12, pull=13)
-
-        def twin() -> None:
-            self.host.issue(REPO, 40, "alice", title="`feat/x`: a twin", body="## Tasks\n")
-            self.advance(fetch=False)
-
-        run = self.pilot(twin, polls=3)
-        refusal = self.epc("next", ok=False)
-        self.assertEqual(refusal.returncode, 1)
+        refusal = steps.Failure("repo: the workspace refuses; run `epc sync`")
+        with mock.patch("epicycle.steps.due", side_effect=refusal):
+            run = self.pilot(polls=3)
         self.assertEqual(run.status, 0)
-        self.assertIn(
-            f"epc autopilot: {refusal.stderr.strip().removeprefix('epc next: ')}", run.lines
-        )
+        self.assertIn(f"epc autopilot: {refusal}", run.lines)
         self.assertNotIn("retrying", run.err)
 
     def test_epc_autopilot_prints_no_failure_of_a_sync_its_next_plan_lacks(self) -> None:

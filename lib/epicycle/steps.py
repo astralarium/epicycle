@@ -93,6 +93,7 @@ class Feature:
     root       the feature worktree
     pull       the newest open PR of the branch by a core author; None for none
     issue      its open feature issue; None for none
+    doubled    the refusal where two open issues name the branch, else None
     owned      whether this workspace holds the feature (see Reading.load)
     tasks      the task worktrees of the feature
     """
@@ -119,6 +120,7 @@ class Feature:
         self.primary = layout.path(ws, repo)
         self.pull: provider.Details | None = None
         self.issue: provider.Details | None = None
+        self.doubled: tracking.Doubled | None = None
         self.owned = False
 
     @property
@@ -152,12 +154,11 @@ class Epic:
         issue: provider.Details,
         subs: list[provider.Details],
         found: dict[tuple[str, int], list[provider.Details]],
-        patches: list[provider.Details],
         others: list[provider.Details],
     ) -> None:
         self.session, self.issue = session, issue
-        self.subs, self.patches, self.others = subs, patches, others
-        self.lists = epic.Refresh(session, issue, subs, found, patches, others)
+        self.subs, self.others = subs, others
+        self.lists = epic.Refresh(session, issue, subs, found, others)
 
     def contains(self, pull: provider.Details) -> bool:
         return any(held.key == pull.key for held in self.lists.open_prs)
@@ -237,7 +238,7 @@ class Reading:
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         With the agents' app, a feature issue's Owner line names its orchestrator,
-        and only an open PR holds a patch;
+        and an open PR without an open issue is this workspace's where owned_body passes it;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
         pulls = sorted(
@@ -246,11 +247,24 @@ class Reading:
         )
         feature.pull = pulls[-1] if pulls else None
         with unread(session.host, self.command):
-            feature.issue = self.issues(session, feature.own).feature(feature.branch, feature.own)
+            try:
+                feature.issue = self.issues(session, feature.own).feature(
+                    feature.branch, feature.own
+                )
+            except tracking.Doubled as error:
+                feature.doubled = error
             if not session.app():
-                feature.owned = feature.pull is not None or feature.issue is not None
+                feature.owned = any((feature.pull, feature.issue, feature.doubled))
+            elif feature.doubled:
+                feature.owned = all(
+                    tracking.other_owner(session, issue.body) is None
+                    for issue in feature.doubled.issues
+                )
             elif feature.issue is None:
-                feature.owned = feature.pull is not None
+                # Its newest closed issue may name another orchestrator.
+                feature.owned = feature.pull is not None and (
+                    tracking.owned_body(session, feature.pull) is None
+                )
             else:
                 feature.owned = orchestrator.same(
                     tracking.owner_of(feature.issue.body), tracking.own_name(session)
@@ -323,20 +337,14 @@ class Reading:
             else epic.claims(session, sub, self.pulls(session, sub.repo))
             for sub in subs
         }
-        claimed = {pull.key for pulls in found.values() for pull in pulls}
         counted = epic.counted(repo, repos)
-        patches = [
-            pull
-            for name in counted
-            for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)
-        ]
         others = epic.other_issues(
             issue,
             subs,
             epic.milestones_of(issue, counted, lambda name: self.milestones(session, name)),
             lambda name, milestone: self.milestone_issues(session, name, milestone),
         )
-        return Epic(session, issue, subs, found, patches, others)
+        return Epic(session, issue, subs, found, others)
 
 
 def refreshes(ws: layout.Workspace, epics: list[Epic], quiet_times: list[str]) -> list[Step]:
@@ -353,7 +361,7 @@ def refreshes(ws: layout.Workspace, epics: list[Epic], quiet_times: list[str]) -
             quiet_times += [fall] if fall else []
             if differs:
                 why = "its lists differ from the host's issues and PRs"
-            elif epic.state_due(held.issue, held.subs, held.patches, held.others):
+            elif epic.state_due(held.issue, held.subs, held.others):
                 why = "its features and milestones call for another state"
             else:
                 continue
@@ -579,6 +587,18 @@ def reorders(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
     return out
 
 
+def unissued(feature: Feature) -> Step:
+    """The orchestrator's step for a feature without its one issue."""
+    pull = feature.pull
+    name = pull.reference if pull else feature.branch
+    # BROKEN: the standing line of a BROKEN step holds no other feature's clean merge.
+    if feature.doubled:
+        return Step(BROKEN, name, str(feature.doubled), [], True)
+    with unread(feature.session.host):
+        why = tracking.no_feature(feature.session, feature.opened_pull, "")
+    return Step(BROKEN, name, why.removeprefix(f"{name} "), [], True)
+
+
 def waits(ws: layout.Workspace, feature: Feature) -> list[Step]:
     """The step of a draft PR whose waiting line asks for the mark, judged on what holds now;
     none while it holds another open PR.
@@ -776,7 +796,10 @@ def plan(
     waiting = [
         feature
         for feature in owned
-        if feature.pull is not None and not feature.ready() and items.awaited(feature.pull.body)
+        if feature.pull is not None
+        and feature.issue is not None
+        and not feature.ready()
+        and items.awaited(feature.pull.body)
     ]
     heads += [(feature.repo, feature.opened_pull.head) for feature in owned if feature.ready()]
     heads += [
@@ -823,6 +846,11 @@ def plan(
             steps += found
             if found:
                 named.add(feature.opened_pull.head)
+    steps += [
+        unissued(feature)
+        for feature in owned
+        if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
+    ]
     # A waiting PR with no refusal takes no clean move, which would change the checked head,
     # save the one that takes a squashed parent's commits from its base.
     kept, behind = set(), set()
@@ -836,7 +864,7 @@ def plan(
         if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
-        if not feature.ready():
+        if not feature.ready() and not feature.doubled:
             key = feature.branch + feature.repo
             found = merges(ws, feature, epics, ready[key], named, key in behind)
             if key in kept:

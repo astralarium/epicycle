@@ -205,8 +205,7 @@ A ready PR takes no commits.
 To change one, run `epc pr draft <pr>` first, then the steps from 2 that the change needs.
 If merges brought conflicts since the last review, one resolution review covers them all.
 
-The epic's features have merged once each is done or dropped, one of them merged,
-and no patch of it is open.
+The epic's features have merged once each is done or dropped, one of them merged.
 The lead then runs the epic review, before any release: one round, and one fix review.
 Brief it with the ranges `epc review view <epic>` prints, one for each repo.
 Record it: `epc review record <epic> --commit <sha> [--commit <sha>...] --xl <output> --lg <output>`,

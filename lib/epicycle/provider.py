@@ -854,8 +854,8 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        """The closed PRs into branch, or into any branch where it is empty."""
-        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        """The closed PRs into branch."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}"
         return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
@@ -3261,16 +3261,14 @@ class Session:
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED).
-        An empty branch takes those into any branch; an empty tip reads the host anew."""
+        updated at since or later (MERGED)."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            if tip:
-                MERGED[first, tip] = entries, url
+            MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]

@@ -77,7 +77,7 @@ write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
-A feature or patch whose base merged moves to the base of the merged PR,
+A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, PR base, issue,
@@ -215,7 +215,6 @@ With the agents' app, and --pr PRs aside:
 This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
-A patch held elsewhere shows its merge or close and the user's comments and reviews.
 `owner <name>` says an Owner line stopped naming this workspace.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
@@ -260,6 +259,7 @@ there, a title or description whose closing words stand ahead of an issue outsid
 a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,
+a PR without its one open issue,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
@@ -355,7 +355,7 @@ and its status.
 Needs attention names a quiet feature with its owner and the date of its last change:
 another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
 Status: In progress at a first task, Backlog features Todo.
-Done, closing it, once each feature is done or dropped, one merged and no patch open,
+Done, closing it, once each feature is done or dropped, one of them merged,
 its milestones hold no other open issue and its Needs attention no unchecked item.
 A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.

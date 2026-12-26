@@ -206,7 +206,7 @@ class Issues:
     def feature(
         self, branch: str, repo: str, named: provider.Details | None = None
     ) -> provider.Details | None:
-        """A feature is one repo's branch, issue and PR; two open issues for one branch refuse.
+        """A feature is one repo's branch, issue and PR; two for one branch raise Doubled.
         named: the branch's issue where already read, which the list may lack."""
         found = [named] if named is not None else []
         found += [
@@ -217,11 +217,19 @@ class Issues:
             and self.session.trusted(issue.repo, issue.author)
         ]
         if len(found) > 1:
-            raise Failure(
-                f"{' and '.join(issue.reference for issue in found)} are each titled for {branch}; "
-                "close all but one"
-            )
+            raise Doubled(found, branch)
         return found[0] if found else None
+
+
+class Doubled(Failure):
+    """Refuses a branch that two open feature issues name."""
+
+    def __init__(self, issues: list[provider.Details], branch: str) -> None:
+        super().__init__(
+            f"{' and '.join(issue.reference for issue in issues)} are each titled for {branch}; "
+            "close all but one"
+        )
+        self.issues = issues
 
 
 class Unread(Failure):
@@ -427,7 +435,6 @@ def finish(
             repo,
             branch,
             base_branch(issues, issue, ws, repo, branch),
-            head=commit,
         )
     except Owned as error:
         print(f"epc: {error}", flush=True)
@@ -668,10 +675,8 @@ def owned_body(session: provider.Session, item: provider.Details) -> str | None:
     if not session.app():
         return None
     if item.kind == "pr":
-        feature = last_feature(session, item)
-        if feature is None:
-            return None
-        item = feature
+        found = (owned_body(session, issue) for issue in guards(session, item))
+        return next(filter(None, found), None)
     held = other_owner(session, item.body)
     if held is None:
         return None
@@ -690,28 +695,37 @@ def check_owner(session: provider.Session, item: provider.Details) -> None:
         raise Owned(refusal)
 
 
-def last_feature(session: provider.Session, pull: provider.Details) -> provider.Details | None:
-    """The feature issue of pull (pull_feature), else the newest closed one that pull belongs to;
-    two open issues refuse."""
+def guards(session: provider.Session, pull: provider.Details) -> list[provider.Details]:
+    """The issues whose Owner lines guard pull: its feature issue (pull_feature),
+    else each of two open ones, else the newest closed one that pull belongs to."""
     pull = pull if pull.head else session.pull(pull.repo, pull.number)
-    held = pull_feature(session, pull)
+    if held := pull_feature(session, pull):
+        return [held]
+    if membership.ours(session, pull):
+        try:
+            Issues(session, [pull.repo]).feature(pull.head, pull.repo)
+        except Doubled as error:
+            return [session.details(issue.repo, issue.number) for issue in error.issues]
     # An issue closed while pull was open changed after pull opened.
     closed = [
         issue.number
         for issue, _ in session.stamped(pull.repo, pull.created)[0]
-        if held is None and issue.kind == "issue" and epic.claims(session, issue, [pull])
+        if issue.kind == "issue" and epic.claims(session, issue, [pull])
     ]
-    return session.details(pull.repo, max(closed)) if closed else held
+    return [session.details(pull.repo, max(closed))] if closed else []
 
 
 def pull_feature(session: provider.Session, pull: provider.Details) -> provider.Details | None:
     """The feature issue of pull: the one open issue whose title names the PR's branch.
-    None too for a PR from a fork or by an author outside the core trust level;
-    two issues refuse."""
+    None too for two such issues, a PR from a fork
+    or one by an author outside the core trust level."""
     pull = pull if pull.head else session.pull(pull.repo, pull.number)
     if not membership.ours(session, pull):
         return None
-    issue = read_feature(Issues(session, [pull.repo]), pull.head, pull.repo)
+    try:
+        issue = read_feature(Issues(session, [pull.repo]), pull.head, pull.repo)
+    except Doubled:
+        return None
     return issue if issue and membership.belongs(session, pull, issue) else None
 
 
@@ -725,6 +739,10 @@ def no_feature(session: provider.Session, pull: provider.Details, again: str) ->
             f"{pull.reference} is from a fork or by an author outside the core trust level; "
             f"open its PR from a branch of {pull.repo}"
         )
+    try:
+        Issues(session, [pull.repo]).feature(pull.head, pull.repo)
+    except Doubled as error:
+        return f"{pull.reference} has no one feature issue: {error}"
     held = repo_of(session, pull.repo)
     start = (
         add_command(*held, pull.head, titled=UNTITLED)
@@ -772,7 +790,7 @@ def base_branch(
     repo: str,
     branch: str | None = None,
 ) -> str:
-    """The base branch of issue's feature, or of the patch branch for issue None."""
+    """The base branch of issue's feature, or of branch for issue None."""
     primary = layout.path(ws, repo)
     primary = primary if (primary / ".git").exists() else None
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
@@ -787,7 +805,7 @@ def follow_base(
     local: bool,
     failed: list[str],
 ) -> str:
-    """The base branch of branch, whose feature issue is issue, or None for a patch,
+    """The base branch of branch, whose feature issue is issue, or None without one,
     as base_branch gives it.
     Where a base the branch names has merged, also writes that answer into the config
     of the branch, where local, and over the issue's Base line; failed gets an unwritten line."""
@@ -844,7 +862,7 @@ def rebased(text: str, written: str, line: str) -> str:
 
 
 def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
-    """The base branch of branch, a branch without a feature issue read as a patch is by
+    """The base branch of branch, a branch without a feature issue, by
     base_branch: its held base, down the chain of merged PRs;
     None where no host serves repo."""
     host, own = served(ws, repo)
@@ -853,22 +871,15 @@ def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     return base_branch(Issues(provider.session_of(host, ws.root), [own]), None, ws, repo, branch)
 
 
-def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = False) -> str:
-    """Puts line after the list opening text, or where first ahead of that list,
-    else ahead of the text.
-    Text already holding a line the pattern matches, ahead of its first heading
-    or where first as its first line, stays unchanged."""
+def with_line(text: str, pattern: re.Pattern[str], line: str) -> str:
+    """Puts line after the list opening text, else ahead of the text.
+    Text already holding a line the pattern matches, ahead of its first heading, stays unchanged."""
     lines, newline = body.lines_of(text)
-    scanned = [0] if first else body.preamble(lines)
-    if any(pattern.fullmatch(lines[index]) for index in scanned):
+    if any(pattern.fullmatch(lines[index]) for index in body.preamble(lines)):
         return text
     if lines and TOP_ITEM.match(lines[0]):
-        end = (
-            0
-            if first
-            else next(
-                (index for index, held in enumerate(lines) if not TOP_ITEM.match(held)), len(lines)
-            )
+        end = next(
+            (index for index, held in enumerate(lines) if not TOP_ITEM.match(held)), len(lines)
         )
         return newline.join(lines[:end] + [line] + lines[end:])
     kept = body.trimmed(lines)
@@ -1034,10 +1045,7 @@ class Based:
 
 
 def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int] | None:
-    """The epic a PR or issue belongs to: for an issue its parent, where an open milestone
-    names that as an epic; for a patch's PR the one its Epic line names."""
-    if item.kind == "pr":
-        return next(iter(epic.pull_epics(session, item)), None)
+    """The epic of an issue: its parent, where an open milestone names that as an epic."""
     if item.parent is None:
         return None
     named = epic.milestone_epics(session, [item.repo, item.parent[0]])
@@ -1051,27 +1059,13 @@ def open_pull(
     repo: str,
     branch: str,
     base: str,
-    head: str,
 ) -> provider.Details | None:
-    """Opens the feature's draft PR of branch, head its head commit, into base; prints the PR made.
-    Returns None where a PR of the repo belongs to issue, for the patch's PR (membership.patch_pull)
+    """Opens the feature's draft PR of branch into base; prints the PR made.
+    Returns None where a PR of the repo belongs to issue
     and for an open PR of branch by an author outside the core trust level, which it names.
-    An open patch's PR gains issue's Closes line.
     The body: `- Closes #<n>`, `## Needs attention`."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
-    lineless = [pull for pull in pulls if membership.feature_named(pull) is None]
-    patch = membership.patch_pull(session, lineless, head)
-    if patch is not None:
-        if patch.state in ("open", "draft"):
-            line = fields.closes_line(issue.number)
-            if session.edit_body(
-                own,
-                patch.number,
-                lambda text: with_line(text, fields.CLOSES, line, first=True),
-            ):
-                print(f"{patch.reference} Closes #{issue.number}", flush=True)
-        return None
     if any(membership.belongs(session, pull, issue) for pull in pulls):
         return None
     held = next(
@@ -1538,10 +1532,7 @@ def missing_pull(
         if not ahead(primary, base, ref):
             return [], None
         pulls = session.head_pulls(own, branch)
-        lineless = [pull for pull in pulls if membership.feature_named(pull) is None]
-        if membership.patch_pull(
-            session, lineless, git("rev-parse", ref, cwd=primary)
-        ) is not None or any(membership.belongs(session, pull, issue) for pull in pulls):
+        if any(membership.belongs(session, pull, issue) for pull in pulls):
             return [], None
         tasks = [task for task, _, _ in own_commits(issues, issue, ws, repo, base, branch, ref)]
     except (provider.HostError, Failure) as error:

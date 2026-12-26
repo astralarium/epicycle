@@ -2034,18 +2034,6 @@ class WatchTest(unittest.TestCase):
                 [f"owner/repo#{n} pr draft: checks failed (build failure)" for n in (4, 6)],
             )
 
-    def test_epc_watch_prints_a_patch_drafts_failed_checks_where_its_branch_is_held(
-        self,
-    ) -> None:
-        self.checkout(self.ws, "fix/y")
-        second = self.other_workspace(SECOND)
-        self.host.pull(REPO, 3, BOT, draft=True, head="fix/y", body="A patch.\n", created=at(-60))
-        with self.app():
-            self.assertWaits(lambda: self.fail_build(3), ws=second)
-            self.assertEqual(
-                self.changes(since=T0), ["owner/repo#3 pr draft: checks failed (build failure)"]
-            )
-
     def test_epc_watch_since_a_time_ahead_of_the_host_prints_what_changes_after_it_starts(
         self,
     ) -> None:
@@ -2084,11 +2072,10 @@ class WatchTest(unittest.TestCase):
             ],
         )
 
-    def test_epc_watch_pr_leaves_out_another_bots_comment_on_a_patch_whose_branch_is_held(
+    def test_epc_watch_pr_leaves_out_another_bots_comment_on_a_pr_without_an_issue(
         self,
     ) -> None:
         self.other_bot()
-        self.checkout(self.ws, "fix/y")
         self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
         with self.app():
             self.assertWaits(
@@ -2195,24 +2182,6 @@ class WatchTest(unittest.TestCase):
                 ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
             )
 
-    def test_epc_watch_reports_the_close_of_a_patch_by_the_agents_login_where_its_branch_is_not_held(
-        self,
-    ) -> None:
-        self.checkout(self.ws, "fix/y")
-        second = self.other_workspace(SECOND)
-        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
-
-        def close() -> None:
-            self.host.edit(REPO, 3, state="closed")
-            self.host.event(REPO, 3, "closed", actor=BOT)
-
-        with self.app():
-            self.assertWaits(close)
-            self.assertEqual(
-                self.changes(since=T0, ws=second),
-                ["owner/repo#3 pr closed: closed by agents[bot] (core)"],
-            )
-
     def test_epc_watch_reports_the_merge_and_the_close_of_another_orchestrators_pr_to_every_one(
         self,
     ) -> None:
@@ -2240,32 +2209,6 @@ class WatchTest(unittest.TestCase):
         self.host.issue(REPO, 2, "alice", title="An epic", body=owned(SECOND), created=at(-60))
         with self.app():
             self.assertWaits(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now))
-
-    def test_epc_watch_keeps_a_patchs_checks_and_other_writes_to_the_workspace_holding_its_branch(
-        self,
-    ) -> None:
-        self.checkout(self.ws, "fix/y")
-        second = self.other_workspace(SECOND)
-        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
-        sha = f"{3:040x}"
-        self.host.check_run(REPO, sha, "build", status="in_progress")
-
-        def change() -> None:
-            self.host.check_run(REPO, sha, "build", conclusion="failure")
-            self.host.edit(REPO, 3, assignees=["alice"])
-            self.host.comment(REPO, 3, "alice", "A question.", self.host.now)
-
-        comment = "owner/repo#3 pr open: comment by alice (core)"
-        with self.app():
-            self.assertEqual(
-                self.changes(change),
-                [
-                    "owner/repo#3 pr open: assignees alice",
-                    comment,
-                    "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
-                ],
-            )
-            self.assertEqual(self.changes(since=T0, ws=second), [comment])
 
     def test_epc_watch_reports_an_owned_feature_issues_owner_line_naming_another_bot_as_owner_login(
         self,

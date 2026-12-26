@@ -1909,23 +1909,24 @@ class EpicReposTest(ReviewCase):
         )
         self.assertEqual(self.host.writes, [])
 
-    def patched(self, squashed: bool, epic: str = f"{REPO}#33") -> tuple[str, str, str]:
-        """An epic with a feature merged in repo and a patch alone, naming epic, merged into lib.
+    def one_task(self, squashed: bool) -> tuple[str, str, str]:
+        """An epic with a feature merged in repo and a one-task feature alone merged into lib.
         Returns (repo's main after the feature's merge,
-        lib's main before the patch's merge, lib's main after it)."""
+        lib's main before the second merge, lib's main after it)."""
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
-        self.host.sub_issues(REPO, 33, (REPO, 12))
+        self.host.issue(LIB, 5, "alice", title="`fix/b`: a fix")
+        self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
         _, merged = self.merged(REPO, 12, 13, "feat/x")
         primary = self.ws / "main" / "lib"
         before = self.head("main", primary)
         git("checkout", "-q", "-b", "fix/b", cwd=primary)
-        sha = self.commit(primary, "fix: patch", name="patch.txt")
+        sha = self.commit(primary, "fix: b", name="fix.txt")
         git("checkout", "-q", "main", cwd=primary)
         merge = ("--squash",) if squashed else ("--no-ff", "-m", "Merge fix/b")
         git("merge", "-q", *merge, "fix/b", cwd=primary)
         if squashed:
-            git("commit", "-qm", "fix: patch (#6)", cwd=primary)
+            git("commit", "-qm", "fix: b (#6)", cwd=primary)
         git("push", "-q", "origin", "main", cwd=primary)
         after = self.head("main", primary)
         self.host.pull(
@@ -1934,7 +1935,7 @@ class EpicReposTest(ReviewCase):
             "alice",
             head="fix/b",
             merged=True,
-            body=f"- Epic: {epic}",
+            body="- Closes #5",
             sha=sha,
             merge_commit=after,
         )
@@ -1947,20 +1948,20 @@ class EpicReposTest(ReviewCase):
         ranges = self.record(33, "epic")[1]["rounds"][0]["ranges"]
         return [(span["from"], span["to"]) for span in ranges if span["repo"] == LIB]
 
-    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_a_merge_commit(self) -> None:
-        merged, before, after = self.patched(squashed=False)
+    def test_an_epic_review_covers_a_repo_whose_one_task_feature_alone_merged_by_a_merge_commit(
+        self,
+    ) -> None:
+        merged, before, after = self.one_task(squashed=False)
         self.assertEqual(self.lib_spans(merged, after), [(before, after)])
 
-    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_squash(self) -> None:
-        merged, before, after = self.patched(squashed=True)
+    def test_an_epic_review_covers_a_repo_whose_one_task_feature_alone_merged_by_squash(
+        self,
+    ) -> None:
+        merged, before, after = self.one_task(squashed=True)
         self.assertEqual(self.lib_spans(merged, after), [(before, after)])
-
-    def test_an_epic_review_leaves_out_a_patch_naming_another_epic(self) -> None:
-        self.patched(squashed=False, epic=f"{REPO}#34")
-        self.assertEqual(self.lib_spans(), [])
 
     def test_an_epic_review_refuses_merged_prs_that_go_unread_naming_its_rerun(self) -> None:
-        self.patched(squashed=False)
+        self.one_task(squashed=False)
         self.host.deny(f"/repos/{LIB}/pulls", 500)
         run = self.epc(
             "review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS), ok=False
@@ -2449,7 +2450,8 @@ class ReadyChecksTest(ReviewCase):
         self.finish_reviewed_task("2")
         self.checked()
         self.host.edit(REPO, 13, body="A change.\n")
-        self.host.deny(f"/repos/{REPO}/issues/12", 403)
+        # The gate on the PR's issue reads it first.
+        self.host.deny(f"/repos/{REPO}/issues/12", 403, after=1)
         refused = self.ready_refused()
         self.assertIn("repo#12.2", refused)
         self.assertIn("403 Forbidden", refused)

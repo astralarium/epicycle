@@ -27,7 +27,6 @@ from epicycle import style
 from epicycle import tracking
 from epicycle import turn
 from epicycle.git import Failure as WorkspaceRefusal
-from epicycle.git import has_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -42,7 +41,7 @@ INTERVAL = 30
 # the host may list a change this long after its date, and it is still reported, once.
 LOOKBACK = 15
 # Whose an item is (Watch.whose).
-MINE, BASE, OTHER, ELSEWHERE, NOBODY = "mine", "base", "other", "elsewhere", "nobody"
+MINE, BASE, OTHER, NOBODY = "mine", "base", "other", "nobody"
 # An issue event -> the state change it makes.
 STATE_EVENTS = {
     "closed": "closed",
@@ -269,10 +268,7 @@ class Watch:
             if target.prs is None:
                 continue
             for details in target.start.values():
-                try:
-                    issue = tracking.pull_feature(self.session, details)
-                except WorkspaceRefusal:
-                    continue
+                issue = tracking.pull_feature(self.session, details)
                 if issue is not None:
                     target.features.add(issue.number)
 
@@ -398,40 +394,30 @@ class Watch:
         Of another orchestrator's item the writer says nothing: all write as one login."""
         ending = details.kind == "pr" and kind in ("merged", "closed")
         if self.asked(details):
-            # A patch is followed by no feature issue.
             return not self.own(writer) and (
-                not self.other_bot(details, writer)
-                or self.whose(details, time) in (MINE, BASE)
-                and self.feature(details) is not None
+                not self.other_bot(details, writer) or self.whose(details, time) in (MINE, BASE)
             )
         whose = self.whose(details, time)
         if whose == BASE:
             return True
         if whose == OTHER:
             return ending
-        if whose == ELSEWHERE:
-            return ending or kind in ("comment", "review") and not is_bot(writer)
         return not self.own(writer) and (
             whose == MINE or ending or not self.other_bot(details, writer)
         )
 
     def whose(self, details: provider.Details, time: str | None) -> str:
         """Whose details is at time, else now.
-        MINE: this workspace's, by its Owner line or as a patch whose branch it holds,
+        MINE: this workspace's, by its Owner line,
         or nobody's that a feature of this workspace is based on.
         BASE: another orchestrator's that a feature of this workspace is based on.
-        OTHER: another orchestrator's. ELSEWHERE: a patch held elsewhere. NOBODY: none of these."""
+        OTHER: another orchestrator's. NOBODY: none of these, as a PR without its one issue."""
         if self.bot is None:
             return NOBODY
         if details.kind == "issue":
             issue = details if self.trusted(details, details.author) else None
         else:
-            try:
-                issue = self.feature(details)
-            except WorkspaceRefusal:  # two issues name its branch
-                return NOBODY
-            if issue is None and self.own(details.author):
-                return MINE if self.holds(details) else ELSEWHERE
+            issue = self.feature(details)
         if issue is None:
             return NOBODY
         owner = self.owner_at(issue, time)
@@ -456,21 +442,6 @@ class Watch:
             and target.repo.lower() == details.repo.lower()
             for target in self.targets
         )
-
-    def holds(self, pull: provider.Details) -> bool:
-        """Whether the workspace holds the PR's branch."""
-        root = layout.find_workspace(Path(self.cwd))
-        if root is None:
-            return False
-        try:
-            ws = config.load_workspace(root)
-        except config.ConfigError as error:
-            raise Failure(str(error)) from None
-        for name in ws.repos:
-            if tracking.served(ws, name)[1].lower() == pull.repo.lower():
-                primary = layout.path(ws, name)
-                return (primary / ".git").exists() and has_ref(primary, f"refs/heads/{pull.head}")
-        return False
 
     def compared(
         self, details: provider.Details, before: provider.Details, lower: str, upper: str
@@ -568,7 +539,7 @@ class Watch:
         return self.histories[issue.key]
 
     def feature(self, pull: provider.Details) -> provider.Details | None:
-        """The feature issue of pull; Failure where two issues name its branch."""
+        """The feature issue of pull (tracking.pull_feature)."""
         if pull.key not in self.feature_issues:
             listed = cast("provider.Session", self.listing(pull.repo))
             self.feature_issues[pull.key] = tracking.pull_feature(listed, pull)
