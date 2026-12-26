@@ -189,13 +189,13 @@ class SyncTest(BlockCase):
         self,
     ) -> None:
         folder = self.merged_update()
-        (self.dir / "cache" / f"{test_epicycle.KIT_SECOND}.tar.gz").unlink()
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        shutil.rmtree(self.dir / "cache" / "kit" / "v0.10.0")
+        self.offline()
         skill = self.ws / ".claude" / "skills" / "skill-two"
         skill.unlink()
         result = self.sync(ok=False)
         self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
-        self.assertIn(f"{self.dir}/absent/{test_epicycle.KIT_SECOND}", result.stderr)
+        self.assertIn(self.env["EPICYCLE_INDEX"], result.stderr)
         self.assertFalse(folder.exists())
         self.assertEqual(self.head(self.main), git("rev-parse", "main", cwd=self.origin))
         self.assertTrue(skill.exists())

@@ -23,6 +23,7 @@ from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import run
+from test_epicycle import serve
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
@@ -34,47 +35,30 @@ STUB = FIXTURES / "bootstrap" / "epc"
 SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
-def release_kit(tmp: Path) -> tuple[Path, Path, dict[str, str]]:
-    """(bare remote, archives folder, {version: commit})."""
+def release_kit(tmp: Path) -> Path:
+    """The page of an index in tmp that has the stub kit's releases v0.9.0 and v0.10.0."""
     kit = tmp / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=tmp)
     (kit / "bin").mkdir()
     (kit / "lib").mkdir()
     shutil.copy2(STUB, kit / "bin" / "epc")
-    archives = tmp / "archives"
-    archives.mkdir()
-    commits = {}
     for version in ("v0.9.0", "v0.10.0"):
         (kit / "lib" / "release").write_text(f"{version}\n")
         git("add", "-A", cwd=kit)
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-        commit = commits[version] = git("rev-parse", "HEAD", cwd=kit)
-        git(
-            "archive",
-            "--format=tar.gz",
-            f"--prefix=epicycle-{commit}/",
-            "-o",
-            archives / f"{commit}.tar.gz",
-            commit,
-            cwd=kit,
-        )
-    remote = tmp / "kit.git"
-    run("git", "clone", "-q", "--bare", kit, remote, cwd=tmp)
-    return remote, archives, commits
+    return serve(kit, tmp)
 
 
-# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+# setUpModule's folder, and the index page that has the fixture kit's releases.
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, INDEX
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-clone-test.")).resolve()
-    KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
+    INDEX = release_kit(TMP)
 
 
 def tearDownModule() -> None:
@@ -111,8 +95,7 @@ class CloneCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
@@ -416,7 +399,7 @@ class CloneTest(CloneCase):
     def test_epc_clone_whose_pin_cannot_be_resolved_leaves_nothing_behind(self) -> None:
         remote = self.remote({"version": "v0.8.0", "check": "true"})
         stderr = self.refused(remote, "--dir", "ws")
-        self.assertIn("has no tag v0.8.0", stderr)
+        self.assertIn("has no release v0.8.0", stderr)
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self) -> None:

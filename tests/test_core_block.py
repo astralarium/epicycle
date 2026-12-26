@@ -59,7 +59,7 @@ def setUpModule() -> None:
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
+    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:
@@ -393,7 +393,7 @@ class CoreBlockTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
         notes = "BREAKING CHANGE:\nreplace the prose block's markers with the core block's"
         git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
-        env = served(*serve(kit, folder), folder / "cache")
+        env = served(serve(kit, folder), folder / "cache")
         path = self.consumer(SHAPES / "titled")
         self.epc(path, "install", "v0.1.0", env=env)
         with open(path / "AGENTS.md", "a") as f:

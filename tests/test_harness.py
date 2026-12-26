@@ -24,6 +24,7 @@ from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_epicycle import serve
 from test_epicycle import update_worktree
 from test_tracking import overtaken
 
@@ -39,13 +40,11 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 
 
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, INDEX
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
@@ -60,9 +59,6 @@ def setUpModule() -> None:
     for block in ("core.md", "style.md"):
         shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
-    ARCHIVES = TMP / "archives"
-    ARCHIVES.mkdir()
-    COMMITS = {}
     for version in ("v0.9.0", "v0.10.0"):
         if version == "v0.10.0":
             git("rm", "-rq", "skills/skill-three", cwd=kit)
@@ -70,18 +66,7 @@ def setUpModule() -> None:
         git("add", "-A", cwd=kit)
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-        commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
-        git(
-            "archive",
-            "--format=tar.gz",
-            f"--prefix=epicycle-{commit}/",
-            "-o",
-            ARCHIVES / f"{commit}.tar.gz",
-            commit,
-            cwd=kit,
-        )
-    KIT_REMOTE = TMP / "kit.git"
-    run("git", "clone", "-q", "--bare", kit, KIT_REMOTE, cwd=TMP)
+    INDEX = serve(kit, TMP)
 
 
 def tearDownModule() -> None:
@@ -109,8 +94,7 @@ class HarnessTest(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
         )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
@@ -652,11 +636,7 @@ class HarnessTest(unittest.TestCase):
     def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(
         self,
     ) -> None:
-        env = dict(
-            self.env,
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
+        env = dict(self.env, EPICYCLE_INDEX=(self.dir / "absent.json").as_uri())
         guard = [
             sys.executable,
             "-B",
@@ -670,14 +650,11 @@ class HarnessTest(unittest.TestCase):
         ]
         passed = self.piped(guard, self.outside, "", env)
         self.assertEqual((passed.returncode, passed.stderr), (0, ""))
-        releases = launcher.Releases(remote=env["EPICYCLE_REMOTE"], cache=env["EPICYCLE_CACHE"])
         for version, verdict in (("v0.9.0", 0), ("v0.10.0", 2)):
-            commit = COMMITS[version]
-            (releases.cache / commit / "bin").mkdir(parents=True)
-            stub = releases.cache / commit / "bin" / "epc"
+            stub = self.dir / "cache" / "kit" / version / "bin" / "epc"
+            stub.parent.mkdir(parents=True)
             stub.write_text(f'#!/bin/sh\necho "{version} $*" >&2\nexit {verdict}\n')
             stub.chmod(0o755)
-            releases.store(releases.tag_entry(version), commit.encode())
         ran = self.piped(guard, self.outside, "", env)
         self.assertEqual(
             (ran.returncode, ran.stderr), (2, f"v0.10.0 guard --cwd {self.outside} -- git stash\n")

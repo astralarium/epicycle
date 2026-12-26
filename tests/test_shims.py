@@ -126,9 +126,8 @@ class ShimTest(unittest.TestCase):
             PATH=f"{tools}{os.pathsep}{ENV.get('PATH', '')}",
             KIT_TEST_LOG=str(self.log),
             KIT_TEST_LFS_LOG=str(self.lfs_log),
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+            EPICYCLE_INDEX=(self.dir / "absent.json").as_uri(),
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
         )
 
     def git(

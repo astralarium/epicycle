@@ -69,21 +69,19 @@ STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
-# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+# setUpModule's folder, and the index page that has the fixture kit's releases.
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
 # For each set of repo names built: the folder each workspace of those repos copies,
 # and the files under that folder that name the folder.
 TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS, TEMPLATES
+    global TMP, INDEX, TEMPLATES
     TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
-    KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
+    INDEX = release_kit(TMP)
 
 
 def tearDownModule() -> None:
@@ -120,8 +118,7 @@ class WorktreeTestCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.set_up_env = dict(self.env)

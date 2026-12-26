@@ -109,11 +109,12 @@ def local_pin(primaries: Iterable[str | Path]) -> str | None:
 
 
 def resolved_pin(found: str | None, releases: launcher.Releases | None = None) -> str:
-    """The pin of a new workspace: a local_pin the remote holds, else the newest release."""
+    """The pin of a new workspace: found, a local_pin that the cache or the index must have,
+    else the newest release."""
     releases = releases or launcher.Releases()
     if found is None:
         return releases.newest()
-    releases.resolve(found)
+    releases.check(found)
     return found
 
 
@@ -274,14 +275,17 @@ def place_versions(
     A workspace pinned to main runs none of them."""
     if workspace.version == layout.MAIN:
         return []
-    primaries = [layout.path(workspace, repo) for repo in workspace.repos]
-    pins = [workspace.version]
-    pins += [launcher.read_pin(primary) for primary in primaries if (primary / ".git").exists()]
+    releases = releases or launcher.Releases()
+    pins: dict[str | None, str | None] = {workspace.version: None}  # version -> a repo pinning it
+    for repo in workspace.repos:
+        primary = layout.path(workspace, repo)
+        if (primary / ".git").exists():
+            pins.setdefault(launcher.read_pin(primary), repo)
     failed = []
-    for version in dict.fromkeys(pins):
+    for version, repo in pins.items():
         if launcher.release_key(version):
             try:
-                launcher.workspace_release(workspace, version, releases)
+                launcher.pinned_release(workspace, version, repo, releases)
             except (launcher.Failure, OSError) as error:
                 failed.append(f"cannot fetch {version}: {error}")
     return failed
@@ -310,7 +314,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
     Returns the workspace."""
     workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
-        launcher.workspace_release(workspace, workspace.version, releases)
+        launcher.pinned_release(workspace, workspace.version, releases=releases)
     primaries = {
         repo: layout.path(workspace, repo)
         for repo in workspace.repos
@@ -670,9 +674,9 @@ def install(
     releases = releases or launcher.Releases()
     given = version
     if not version:
-        version = before if before and not update else releases.newest()
+        version = before if before and not update else releases.update(before)
     tree = launcher.workspace_release(workspace, version, releases)
-    with notes.shown(releases, before, version if update else None):
+    with notes.shown(tree, before, version if update else None):
         if before == version:
             print(f"epc: the workspace runs {version}")
         else:

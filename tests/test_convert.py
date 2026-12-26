@@ -47,17 +47,15 @@ Snapshot = dict[str, tuple[str | bytes | None, int, int]]
 Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
-# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+# setUpModule's folder, and the index page that has the fixture kit's releases.
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, INDEX
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-convert-test.")).resolve()
-    KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
+    INDEX = release_kit(TMP)
 
 
 def tearDownModule() -> None:
@@ -96,8 +94,7 @@ class ConvertTest(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
@@ -272,7 +269,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(config), self.outside / "app")
         before = snapshot(self.outside)
         stderr = self.refused(cwd=app)
-        self.assertRegex(stderr, r"^epc convert: .* has no tag v0\.8\.0")
+        self.assertRegex(stderr, r"^epc convert: .* has no release v0\.8\.0")
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_beside_a_folder_it_cannot_write_refuses_naming_it_before_anything_moves(
@@ -1160,7 +1157,9 @@ class ConvertTest(unittest.TestCase):
         git("worktree", "unlock", beside, cwd=lib)
         before = snapshot(self.outside)
         out = self.convert(
-            "--dry-run", cwd=app, env=dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"))
+            "--dry-run",
+            cwd=app,
+            env=dict(self.env, EPICYCLE_INDEX=(self.dir / "absent.json").as_uri()),
         ).stdout
         self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)

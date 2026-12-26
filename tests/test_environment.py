@@ -18,10 +18,10 @@ class VariableTest(unittest.TestCase):
     def test_a_variable_unset_or_empty_reads_as_its_default_and_one_holding_no_default_as_the_empty_string(
         self,
     ) -> None:
-        with mock.patch.dict(os.environ, {"EPICYCLE_REMOTE": "", "EPICYCLE_USER": ""}):
+        with mock.patch.dict(os.environ, {"EPICYCLE_INDEX": "", "EPICYCLE_USER": ""}):
             os.environ.pop("EPICYCLE_GITHUB_API", None)
             os.environ.pop("EPICYCLE_AGENT", None)
-            self.assertEqual(environment.REMOTE.read(), environment.REMOTE.default)
+            self.assertEqual(environment.INDEX.read(), environment.INDEX.default)
             self.assertEqual(environment.GITHUB_API.read(), "https://api.github.com")
             self.assertEqual(environment.USER.read(), "")
             self.assertEqual(environment.AGENT.read(), "")

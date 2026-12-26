@@ -27,7 +27,6 @@ from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
-from .launcher import release_order
 
 KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
@@ -55,19 +54,8 @@ def git(
 KIT_ENV = kit_config.project_env()
 
 
-class Releases(launcher.Releases):
-    def listed_releases(self) -> list[str]:
-        return list(self.tags("refs/tags/v*"))
-
-
 def requested_version(version: str | None) -> str | None:
     return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
-
-
-def newest_release(releases: Releases, listed: list[str]) -> str:
-    if not listed:
-        raise Failure(f"{releases.shown} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
-    return max(listed, key=release_order)
 
 
 def pin_field_problems(config: dict[str, Any], pinned: bool, repo: str | None = None) -> list[str]:
@@ -184,7 +172,7 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
         texts = kit_check.kit_blocks(primary)
         return lay_out(root, update, text, config, None, texts)
     pinned = launcher.pinned_version(config)
-    releases = Releases()
+    releases = launcher.Releases()
     from_pin = not requested and not update and bool(pinned)
     newest = not requested and (
         update or not (pinned or RELEASE.fullmatch(place.workspace.version or ""))
@@ -197,25 +185,15 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
             f"{CONFIG} pins {pinned}, which is no release version (vMAJOR.MINOR.PATCH); "
             f"run `epc update <version>` in a task worktree of {place.repo}"
         )
-    listed = releases.listed_releases() if newest else []
     version = requested or (
-        pinned
-        if from_pin
-        else newest_release(releases, listed)
-        if newest
-        else place.workspace.version
+        pinned if from_pin else releases.update(pinned) if newest else place.workspace.version
     )
     assert version is not None  # the last case: the workspace pins a release
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
-    if newest and update:
-        if pinned == version:
-            print(f"epc: already on the newest release {version}")
-            update = False  # go on as epc install at this pin
-        if release_order(pinned) > release_order(version):
-            raise Failure(
-                f"{CONFIG} pins {pinned}, past {version}, the newest release of {releases.shown}"
-            )
+    if newest and update and pinned == version:
+        print(f"epc: already on the newest release {version}")
+        update = False  # go on as epc install at this pin
     moves = pinned not in (None, version)
     if place.kind == "primary" and moves:
         command = " ".join(filter(None, ["epc", "update" if update else "install", requested]))
@@ -233,10 +211,13 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
             workspace.refuse_moved(str(root), pinned, held, version, command)
         return text, config
 
-    folder = launcher.workspace_release(place.workspace, version, releases)
+    if from_pin:
+        folder = launcher.pinned_release(place.workspace, version, place.repo, releases)
+    else:
+        folder = launcher.workspace_release(place.workspace, version, releases)
     # A handed-off epc leaves the notes to the one that called it.
     reads = update and environment.INSTALLER.read() != "1"
-    with notes.shown(releases, pinned, version if reads else None):
+    with notes.shown(folder, pinned, version if reads else None):
         if environment.INSTALLER.read() != "1" and not runs_installer(folder):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
             read_again()

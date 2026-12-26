@@ -476,11 +476,10 @@ class TwoWorkspacesTest(HostCase):
 class SetupTest(HostCase):
     def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)
-        remote, archives, commits = release_kit(self.ws)
+        index = release_kit(self.ws)
         env = {
             **self.host.app_env(),
-            "EPICYCLE_REMOTE": str(remote),
-            "EPICYCLE_ARCHIVE": f"file://{archives}/{{commit}}.tar.gz",
+            "EPICYCLE_INDEX": index.as_uri(),
         }
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)

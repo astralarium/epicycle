@@ -374,7 +374,7 @@ class SelfConsumptionTest(unittest.TestCase):
     def serve(self, version: str) -> None:
         folder = self.dir / f"served-{version}"
         folder.mkdir()
-        self.env = dict(served(*serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
+        self.env = dict(served(serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
 
     def release(self, version: str, old: str, new: str) -> None:
         run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)

@@ -45,7 +45,7 @@ def setUpModule() -> None:
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
+    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:

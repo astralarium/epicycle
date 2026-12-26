@@ -20,7 +20,8 @@ from test_bootstrap import workspace
 from test_epicycle import ENV
 from test_epicycle import EPC
 from test_epicycle import ROOT
-from test_epicycle import git
+from test_epicycle import copy_tree
+from test_epicycle import served
 
 NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
 WORKSPACE_COMMANDS = tuple(
@@ -108,51 +109,28 @@ class StartupTest(unittest.TestCase):
     def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self) -> None:
         kit = checkout(self.dir / "kit", kit="v0.9.0")
         env = dict(
-            ENV,
-            PYTHONPATH=str(ROOT / "lib"),
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(self.dir / "no-remote.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/no-archives/{{commit}}.tar.gz",
+            served(self.dir / "absent.json", self.dir / "cache"), PYTHONPATH=str(ROOT / "lib")
         )
         payload = json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.dir)}
         )
         for label, cwd, args, stdin in (
             ("guard with no release cached", self.dir, ("guard",), payload),
-            ("a checkout of the kit", kit, ("doctor",), None),
             ("hook outside a workspace", self.dir, ("hook", "pre-commit"), None),
         ):
             with self.subTest(label):
                 result, modules = imported(*INSTALLED, *args, cwd=cwd, stdin=stdin, env=env)
                 self.assertIn(result.returncode, (0, 1), result.stderr)
                 self.assertIn(LAUNCHER, modules)
-                self.assertNoneImported(modules, (*NETWORK, "tarfile"))
-        with self.subTest("a release filled from its cached archive"):
-            git("tag", "-a", "v0.9.0", "-m", "Release v0.9.0", cwd=kit)
-            commit = git("rev-parse", "HEAD", cwd=kit)
-            (self.dir / "cache").mkdir(exist_ok=True)
-            git(
-                "archive",
-                "--format=tar.gz",
-                f"--prefix=epicycle-{commit}/",
-                "-o",
-                str(self.dir / "cache" / f"{commit}.tar.gz"),
-                commit,
-                cwd=kit,
-            )
-            result, modules = imported(
-                *INSTALLED,
-                "--kit",
-                "v0.9.0",
-                "doctor",
-                cwd=self.dir,
-                env=dict(env, EPICYCLE_REMOTE=str(kit)),
-            )
+                self.assertNoneImported(modules, (*NETWORK, "zipfile"))
+        with self.subTest("a release placed from the cache"):
+            cached = self.dir / "cache" / "kit" / "v0.9.0"
+            copy_tree(kit, cached)
+            result, modules = imported(*INSTALLED, "doctor", cwd=self.ws, env=env)
             self.assertEqual(
                 (result.returncode, result.stdout), (0, "v0.9.0 doctor\n"), result.stderr
             )
-            self.assertIn("tarfile", modules)
-            self.assertNoneImported(modules, NETWORK)
+            self.assertNoneImported(modules, (*NETWORK, "zipfile"))
 
     def test_the_launcher_loads_the_lock_module_for_epc_lock_alone_and_few_modules_for_a_guard_or_hook(
         self,

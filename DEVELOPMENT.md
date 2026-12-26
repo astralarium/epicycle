@@ -91,7 +91,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
 
 A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
-since a launcher writes, and the package holds, only the entries it knows.
+since the package holds only these folders.
 
 ## The consumer interface
 
@@ -131,7 +131,8 @@ An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
-the launcher's kit releases, the locks in `lock/` and the agents' tokens in `agent/`.
+the kit's releases in `kit/<version>/`, the locks in `lock/`
+and the agents' tokens in `agent/`.
 `lock/check` and `lock/holder` are the check turn's.
 An empty file in `lock/workspace/`, `lock/repo/` or `lock/item/`,
 named by the SHA-256 of the lowered name,
@@ -503,3 +504,8 @@ The bump rules and what it refuses:
 A run failing after its tag is pushed resumes with "Re-run failed jobs".
 A new run refuses while `main`'s head carries that tag; once `main` moves,
 it releases the next version, and the failed version stays unpublished.
+
+Yank a broken release on PyPI, with a reason, and never delete it:
+a pin of a yanked release still installs, and `epc update` passes over it.
+An installed `epc` places the releases after it too, so these stay as they are:
+the wheel's name, its folder `epicycle_kit/`, `bin/epc` in it and the form of `releases.json`.

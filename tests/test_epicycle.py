@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
+import io
 import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
@@ -28,17 +35,13 @@ from epicycle import check  # noqa: E402
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import install as kit_install  # noqa: E402
-from epicycle import launcher  # noqa: E402
 from epicycle import notes  # noqa: E402
 from epicycle import workspace as kit_workspace  # noqa: E402
 
-# setUpModule's folder, fixture kit and release commits, and the remote and archives serving them.
+# setUpModule's folder and fixture kit, and the index page that has the kit's releases.
 TMP: Path
 KIT: Path
-KIT_FIRST: str
-KIT_SECOND: str
-REMOTE: Path
-ARCHIVES: Path
+INDEX: Path
 
 # The epc the fixture repos' hook shims reach: this checkout's.
 KIT_BIN = ROOT / "tests" / "bin"
@@ -196,34 +199,64 @@ def merge_update(path: Path) -> None:
     git("merge", "-q", "--ff-only", "chore/update", cwd=path)
 
 
-def serve(kit: Path, folder: Path) -> tuple[Path, Path]:
-    """(bare remote, archives folder) serving the release tags of the kit checkout kit,
-    in folder."""
-    remote = folder / f"{kit.name}.git"
-    run("git", "clone", "-q", "--bare", kit, remote, cwd=folder)
-    archives = folder / f"{kit.name}-archives"
-    archives.mkdir()
-    for tag in git("tag", "-l", "v*", cwd=kit).split():
-        sha = git("rev-parse", f"{tag}^{{commit}}", cwd=kit)
-        git(
-            "archive",
-            "--format=tar.gz",
-            f"--prefix=epicycle-{sha}/",
-            "-o",
-            archives / f"{sha}.tar.gz",
-            sha,
-            cwd=kit,
-        )
-    return remote, archives
+def serve(kit: Path, folder: Path) -> Path:
+    """The page of an index, in folder, that has a wheel of each release tag of the kit checkout
+    kit."""
+    index = folder / f"{kit.name}-index"
+    index.mkdir()
+    releases, files = [], []
+    for tag in git("tag", "-l", "v*", "--sort=version:refname", cwd=kit).split():
+        notes = git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}", cwd=kit)
+        releases.insert(0, {"version": tag, "notes": notes})
+        held = subprocess.run(
+            ["git", "archive", tag], cwd=kit, env=ENV, capture_output=True, check=True
+        ).stdout
+        wheel = index / f"epicycle-{tag[1:]}-py3-none-any.whl"
+        with (
+            zipfile.ZipFile(wheel, "w") as packed,
+            tarfile.open(fileobj=io.BytesIO(held)) as archive,
+        ):
+            for member in archive:
+                content = archive.extractfile(member)
+                if content:
+                    info = zipfile.ZipInfo(f"epicycle_kit/{member.name}")
+                    info.external_attr = (stat.S_IFREG | member.mode) << 16
+                    packed.writestr(info, content.read())
+            packed.writestr("epicycle_kit/releases.json", json.dumps(releases))
+        files.append(index_entry(wheel))
+    page = index / "index.json"
+    page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": files}))
+    return page
 
 
-def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[str, str]:
-    return dict(
-        ENV,
-        EPICYCLE_CACHE=str(cache),
-        EPICYCLE_REMOTE=str(remote),
-        EPICYCLE_ARCHIVE=f"file://{archives}/{{commit}}.tar.gz",
-    )
+def index_entry(wheel: Path) -> dict[str, Any]:
+    """The entry of wheel in the index page beside it."""
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    return {
+        "filename": wheel.name,
+        "url": wheel.name,
+        "hashes": {"sha256": digest},
+        "yanked": False,
+    }
+
+
+def served(page: Path, cache: str | Path) -> dict[str, str]:
+    return dict(ENV, EPICYCLE_CACHE=str(cache), EPICYCLE_INDEX=page.as_uri())
+
+
+def own_index(page: Path, folder: Path, changes: Mapping[str, dict[str, Any] | None]) -> Path:
+    """The page of a copy of page's index in folder.
+    changes: release -> the fields of its entry to set, or None to drop the entry."""
+    shutil.copytree(page.parent, folder)
+    own = folder / page.name
+    data = json.loads(own.read_text())
+    kept = []
+    for file in data["files"]:
+        fields = changes.get("v" + file["filename"].split("-")[1], {})
+        if fields is not None:
+            kept.append({**file, **fields})
+    own.write_text(json.dumps({**data, "files": kept}))
+    return own
 
 
 def workspace(folder: Path, name: str, pin: str | None = None) -> Path:
@@ -254,6 +287,8 @@ def without_blocks(text: str) -> str:
     return re.sub(r"(<!-- epicycle:([a-z0-9-]+) -->\n).*?\1", r"\1\1", text, flags=re.S)
 
 
+# A pin that is not a release.
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SECOND_NOTES = "- block-one names a third bullet\n- skill-one adds reference.md"
 
 
@@ -270,7 +305,7 @@ def template() -> Path:
         builder = KitTest()
         builder.dir = TMP.resolve() / "template"
         builder.dir.mkdir()
-        builder.env = served(REMOTE, ARCHIVES, builder.dir / "cache")
+        builder.env = served(INDEX, builder.dir / "cache")
         ws = builder.consumer().parent.parent
         for item in ws.iterdir():
             if item.name in ("epicycle.json", "main", ".epicycle"):
@@ -284,7 +319,7 @@ def template() -> Path:
 
 
 def setUpModule() -> None:
-    global TMP, KIT, KIT_FIRST, KIT_SECOND, REMOTE, ARCHIVES
+    global TMP, KIT, INDEX
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-test."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
@@ -306,9 +341,7 @@ def setUpModule() -> None:
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: fixture kit update", cwd=KIT)
     git("tag", "-a", "v0.10.0", "-m", SECOND_NOTES, cwd=KIT)
-    KIT_FIRST = git("rev-parse", "v0.9.0^{commit}", cwd=KIT)
-    KIT_SECOND = git("rev-parse", "v0.10.0^{commit}", cwd=KIT)
-    REMOTE, ARCHIVES = serve(KIT, TMP)
+    INDEX = serve(KIT, TMP)
 
 
 def tearDownModule() -> None:
@@ -318,7 +351,16 @@ def tearDownModule() -> None:
 class KitTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.env = served(REMOTE, ARCHIVES, self.dir / "cache")
+        self.env = served(INDEX, self.dir / "cache")
+
+    def index(self, changes: Mapping[str, dict[str, Any] | None]) -> Path:
+        """own_index of the fixture kit's, which self.env then names."""
+        page = own_index(INDEX, self.dir / "index", changes)
+        self.env["EPICYCLE_INDEX"] = page.as_uri()
+        return page
+
+    def offline(self) -> None:
+        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
 
     def epc(
         self, cwd: str | Path, *args: object, ok: bool | None = True
@@ -602,7 +644,7 @@ class EpicycleTest(KitTest):
         pinned = fixture.replace('"version": ""', '"version": "v0.9.0"')
         self.assertEqual((path / "epicycle.json").read_text(), pinned)
 
-    def test_epc_install_places_the_version_folder_from_the_tagged_commits_archive_and_caches_it(
+    def test_epc_install_places_the_version_folder_from_the_releases_wheel_and_caches_it(
         self,
     ) -> None:
         path = self.consumer(install=False)
@@ -610,17 +652,13 @@ class EpicycleTest(KitTest):
         folder = path.parent.parent / ".epicycle" / "v0.9.0"
         for rel in ("blocks/block-one.md", "skills/skill-two/notes.md", "hooks/pre-commit"):
             self.assertEqual((folder / rel).read_bytes(), (FIXTURES / "kit" / rel).read_bytes())
-        self.assertTrue((self.dir / "cache" / f"{KIT_FIRST}.tar.gz").is_file())
+        self.assertEqual(tree(self.dir / "cache" / "kit" / "v0.9.0"), tree(folder))
 
     def test_doctor_reads_the_version_folder_in_place_and_names_a_missing_one(self) -> None:
         path = self.consumer(install=False)
-        remote = self.dir / "remote.git"
-        shutil.copytree(REMOTE, remote)
-        self.env["EPICYCLE_REMOTE"] = str(remote)
         self.epc(path, "install", "v0.9.0")
         self.harness(path)
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
-        shutil.rmtree(remote)
+        self.offline()
         result = self.epc(path, "doctor")
         with self.subTest("passes with only the folder"):
             self.assertIn("epc doctor: ok: v0.9.0\n", result.stdout)
@@ -650,30 +688,6 @@ class EpicycleTest(KitTest):
         )
         self.assertIn(f"; allow writes to {lock}\n", result.stderr)
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
-
-    def test_install_falls_back_to_the_remote_for_an_unreadable_tag_cache_entry(self) -> None:
-        path = self.consumer()
-        [entry] = (self.dir / "cache").glob("*-v0.9.0.commit")
-        for corrupt in (
-            lambda: entry.write_bytes(b"\xff\xfe"),
-            lambda: (entry.unlink(), entry.mkdir()),
-        ):
-            with self.subTest():
-                corrupt()
-                shutil.rmtree(path.parent.parent / ".epicycle")
-                result = self.epc(path, "install")
-                self.assertNotIn("Traceback", result.stderr)
-
-    def test_install_refuses_an_archive_holding_another_commit(self) -> None:
-        path = self.consumer(install=False)
-        swapped = self.dir / "swapped"
-        swapped.mkdir()
-        shutil.copy(ARCHIVES / f"{KIT_SECOND}.tar.gz", swapped / f"{KIT_FIRST}.tar.gz")
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{swapped}/{{commit}}.tar.gz"
-        result = self.epc(path, "install", "v0.9.0", ok=False)
-        self.assertIn(f"archive for {KIT_FIRST[:12]} holds commit {KIT_SECOND[:12]}", result.stderr)
-        self.assertEqual(self.versions(path), [])
-        self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
     def test_install_refuses_a_marker_naming_no_kit_block_and_writes_nothing(self) -> None:
         path = self.consumer(install=False)
@@ -790,10 +804,10 @@ class EpicycleTest(KitTest):
         self,
     ) -> None:
         path = update_worktree(self.consumer())
-        self.edit_config(path, version=KIT_FIRST)
+        self.edit_config(path, version=COMMIT)
         commit(path, "chore: pin a commit")
         result = self.epc(path, "update", "v0.10.0")
-        self.assertIn(f"updated {KIT_FIRST} to v0.10.0\n", result.stdout)
+        self.assertIn(f"updated {COMMIT} to v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 
     def test_doctor_leaves_blocks_of_a_nested_consumer_to_that_consumer(self) -> None:
@@ -963,14 +977,14 @@ class DefaultVersionTest(KitTest):
 
     def test_a_pin_whose_version_is_no_release_is_named_with_epc_update_version(self) -> None:
         path = self.consumer()
-        self.edit_config(path, version=KIT_FIRST)
+        self.edit_config(path, version=COMMIT)
         commit(path, "chore: pin a commit")
         before = tree(path.parent.parent)
         fix = "run `epc update <version>` in a task worktree of consumer\n"
         with self.subTest("doctor names it"):
             result = self.epc(path, "doctor", ok=False)
             self.assertIn(
-                f"epc doctor: failed: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
+                f"epc doctor: failed: main/consumer: epicycle.json: {COMMIT} is not a release version "
                 f"(vMAJOR.MINOR.PATCH); {fix}",
                 result.stderr,
             )
@@ -979,7 +993,7 @@ class DefaultVersionTest(KitTest):
             with self.subTest(f"{command} without a version refuses it"):
                 result = self.epc(path, command, ok=False)
                 self.assertEqual(result.stdout, "")
-                self.assertIn(f"epicycle.json pins {KIT_FIRST}, ", result.stderr)
+                self.assertIn(f"epicycle.json pins {COMMIT}, ", result.stderr)
                 self.assertTrue(result.stderr.endswith(fix), result.stderr)
                 self.assertEqual(tree(path.parent.parent), before)
 
@@ -1001,14 +1015,16 @@ class DefaultVersionTest(KitTest):
             self.assertEqual(result.stderr, "epc update: epicycle.json: version must be a string\n")
         with self.subTest(pin="v0.11.0"):
             primary = self.consumer(ws="past")
-            for path in (update_worktree(primary), primary):
+            ws = primary.parent.parent
+            checkouts = (update_worktree(primary), primary, ws)
+            for path in checkouts:
                 self.edit_config(path, version="v0.11.0")
+            before = tree(ws)
+            for path in checkouts:
                 result = self.epc(path, "update", ok=False)
-                self.assertIn(
-                    f"epicycle.json pins v0.11.0, past v0.10.0, the newest release of {REMOTE}",
-                    result.stderr,
-                )
-            self.assertEqual(self.versions(primary), ["v0.9.0"])
+                for named in ("v0.11.0", INDEX.as_uri(), "run `epc update v0.10.0`"):
+                    self.assertIn(named, result.stderr)
+            self.assertEqual(tree(ws), before)
 
     def test_epc_update_to_a_version_pins_it_and_prints_notes_for_a_move_forward_alone(
         self,
@@ -1028,22 +1044,36 @@ class DefaultVersionTest(KitTest):
     def test_the_notes_of_a_move_are_those_of_each_release_after_the_pin_up_to_the_version(
         self,
     ) -> None:
-        remote = self.dir / "remote.git"
-        shutil.copytree(REMOTE, remote)
-        for tag in ("v0.11.0", "v0.12.0"):
-            git("tag", tag, "v0.10.0^{commit}", cwd=remote)
-        releases = launcher.Releases(remote=str(remote))
-        second, third = ("v0.10.0", SECOND_NOTES), ("v0.11.0", None)
+        releases = [{"version": f"v0.{n}.0", "notes": f"notes {n}"} for n in (12, 11, 10, 9)]
+        (self.dir / "releases.json").write_text(json.dumps(releases))
         for before, version, named in (
-            ("v0.9.0", "v0.11.0", [second, third]),
-            ("v0.10.0", "v0.11.0", [third]),
+            ("v0.9.0", "v0.11.0", [10, 11]),
+            ("v0.10.0", "v0.11.0", [11]),
             ("v0.10.0", "v0.10.0", []),
             ("v0.10.0", "v0.9.0", []),
             ("main", "v0.10.0", []),
             (None, "v0.10.0", []),
         ):
             with self.subTest(before=before, version=version):
-                self.assertEqual(notes.since(releases, before, version), named)
+                self.assertEqual(
+                    notes.since(self.dir, before, version),
+                    [(f"v0.{n}.0", f"notes {n}") for n in named],
+                )
+
+    def test_epc_update_passes_over_a_yanked_release_and_a_pin_of_one_installs_with_the_reason(
+        self,
+    ) -> None:
+        primary = self.consumer()
+        ws, path = primary.parent.parent, update_worktree(primary)
+        shutil.rmtree(self.dir / "cache")
+        self.index({"v0.10.0": {"yanked": "breaks\nhooks"}})
+        for where in (ws, path):
+            with self.subTest(where=where.name):
+                result = self.epc(where, "update")
+                self.assertEqual((self.pin(where), result.stderr), ("v0.9.0", ""))
+        result = self.epc(ws, "install", "v0.10.0")
+        self.assertEqual(self.pin(ws), "v0.10.0")
+        self.assertIn("v0.10.0 is yanked: breaks hooks\n", result.stderr)
 
     def test_a_primary_checkout_refuses_a_change_of_its_pin_and_changes_no_file(self) -> None:
         path = self.consumer()
@@ -1063,32 +1093,43 @@ class DefaultVersionTest(KitTest):
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(tree(ws), before)
 
-    def test_epc_update_to_a_cached_version_moves_the_pin_and_says_that_its_notes_were_not_read(
+    def test_epc_update_to_a_cached_version_prints_its_notes_offline_or_says_that_it_has_none(
         self,
     ) -> None:
-        remote = self.dir / "remote.git"
-        shutil.copytree(REMOTE, remote)
-        self.env["EPICYCLE_REMOTE"] = str(remote)
         self.epc(self.consumer(ws="cached").parent.parent, "install", "v0.10.0")
         path = self.consumer()
+        self.offline()
+        result = self.epc(path.parent.parent, "update", "v0.10.0")
+        self.assertIn("v0.10.0:\n  - block-one", result.stdout)
+        (path.parent.parent / ".epicycle" / "v0.10.0" / "releases.json").unlink()
         updated = update_worktree(path)
-        shutil.rmtree(remote)
-        for where in (path.parent.parent, updated):
-            with self.subTest(where=where.name):
-                result = self.epc(where, "update", "v0.10.0")
-                self.assertEqual(self.pin(where), "v0.10.0")
-                (line,) = [line for line in result.stdout.splitlines() if "note: " in line]
-                self.assertIn("v0.10.0", line)
+        result = self.epc(updated, "update", "v0.10.0")
+        self.assertEqual(self.pin(updated), "v0.10.0")
+        (line,) = [line for line in result.stdout.splitlines() if "note: " in line]
+        self.assertIn("v0.10.0", line)
+
+    def test_a_pin_of_a_release_nobody_has_is_refused_with_the_command_that_sets_another(
+        self,
+    ) -> None:
+        path = self.consumer()
+        ws = path.parent.parent
+        fix = "run `epc update <version>` in a task worktree of consumer"
+        self.edit_config(path, version="v7.7.7")
+        for where, command in ((path, "install"), (ws, "sync")):
+            with self.subTest(command=command):
+                result = self.epc(where, command, ok=False)
+                self.assertIn(f"{INDEX.as_uri()} has no release v7.7.7; {fix}", result.stderr)
+        self.assertEqual(self.versions(path), ["v0.9.0"])
 
     def test_place_versions_places_the_other_releases_after_one_it_cannot_fetch(self) -> None:
         path = self.consumer()
         ws = path.parent.parent
         shutil.rmtree(ws / ".epicycle")
         self.edit_config(ws, version="v7.7.7")
-        archive = self.env["EPICYCLE_ARCHIVE"]
-        releases = launcher.Releases(str(REMOTE), archive, self.dir / "cache")
-        (failed,) = kit_workspace.place_versions(kit_config.load_workspace(ws), releases)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            (failed,) = kit_workspace.place_versions(kit_config.load_workspace(ws))
         self.assertIn("v7.7.7", failed)
+        self.assertIn("epc --kit <version> install <version>", failed)
         self.assertEqual(self.versions(path), ["v0.9.0"])
 
     def test_a_repo_added_whose_pin_is_behind_the_workspaces_leaves_doctor_passing(
@@ -1110,21 +1151,14 @@ class DefaultVersionTest(KitTest):
         self.assertIn("updated v0.9.0 to v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 
-    def test_a_default_version_is_refused_by_a_remote_without_a_release(self) -> None:
+    def test_a_default_version_is_refused_by_an_index_without_a_release(self) -> None:
         pinned = self.consumer(ws="pinned")
         unpinned = self.consumer(install=False, ws="unpinned", workspace_pin=None)
-        remote = self.dir / "remote.git"
-        run("git", "clone", "-q", "--bare", "--no-tags", KIT, remote, cwd=self.dir)
-        self.env["EPICYCLE_REMOTE"] = str(remote)
-        result = self.epc(unpinned, "install", ok=False)
-        self.assertIn(
-            f"{remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version", result.stderr
-        )
+        page = self.index({"v0.9.0": None, "v0.10.0": None})
+        for path, command in ((unpinned, "install"), (pinned, "update")):
+            result = self.epc(path, command, ok=False)
+            self.assertIn(f"{page.as_uri()} has no release\n", result.stderr)
         self.assertEqual(self.versions(unpinned), [])
-        result = self.epc(pinned, "update", ok=False)
-        self.assertIn(
-            f"{remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version", result.stderr
-        )
         self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
 
 
