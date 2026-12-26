@@ -192,15 +192,18 @@ class FolderTest(SetupTest):
     def test_the_commands_epc_names_lead_from_an_epc_that_cannot_pin_the_folder_to_a_workspace(
         self,
     ) -> None:
-        newer = self.dir / "cache" / "kit" / "v0.11.0"
-        test_epicycle.copy_tree(EPC.parent.parent, newer)
-        (newer / "releases.json").write_text(json.dumps([{"version": "v0.11.0", "notes": ""}]))
+        cache = self.dir / "cache" / "kit"
+        for version in ("v0.10.0", "v0.11.0"):
+            test_epicycle.copy_tree(EPC.parent.parent, cache / version)
+            (cache / version / "releases.json").write_text(
+                json.dumps([{"version": version, "notes": ""}])
+            )
         self.offline()
         for name, pin, lib, named in (
             (
-                "older",
-                "v0.11.0",
-                EPC.parent.parent / "lib",
+                "newer",
+                "v0.10.0",
+                cache / "v0.11.0" / "lib",
                 ["epc setup", "epc convert --worktrees"],
             ),
             (
@@ -235,7 +238,7 @@ class FolderTest(SetupTest):
                     if found:
                         command = found[0]
                 self.assertEqual(ran, named)
-                self.assertEqual(config.load_workspace(clone).version, "v0.11.0")
+                self.assertEqual(config.load_workspace(clone).version, pin or "v0.11.0")
 
     def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")

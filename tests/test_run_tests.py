@@ -67,6 +67,7 @@ class Login(unittest.TestCase):
     def test_finds_no_login(self):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
+        self.assertIsNone(os.environ.get("EPICYCLE_INSTALLED"))
         self.assertRegex(os.environ["EPICYCLE_INDEX"], "^file://.*/no-index$")
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
 """
@@ -316,7 +317,9 @@ class RunTestsTest(unittest.TestCase):
             self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
             self.assertTrue(root.name.startswith("epc-tests."), cache)
 
-    def test_a_test_finds_no_login_no_agent_session_and_no_index_of_the_machine(self) -> None:
+    def test_a_test_finds_no_login_no_agent_session_no_installed_release_and_no_index_of_the_machine(
+        self,
+    ) -> None:
         (self.suite / "test_login.py").write_text(LOGIN_SUITE)
         tools = self.dir / "tools"
         tools.mkdir()
@@ -326,6 +329,7 @@ class RunTestsTest(unittest.TestCase):
         env.update(
             GH_TOKEN="token",
             EPICYCLE_AGENT="1",
+            EPICYCLE_INSTALLED="v0.1.0",
             EPICYCLE_INDEX="https://index.invalid/",
             PATH=f"{tools}{os.pathsep}{env['PATH']}",
         )
