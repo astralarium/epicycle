@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import sys
+from functools import partial
 from typing import TYPE_CHECKING
 
 from . import agent
@@ -23,6 +24,7 @@ from .git import default_base
 from .git import git
 from .git import has_ref
 from .git import is_ancestor
+from .git import read_git
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -833,10 +835,13 @@ def base_chain(
 ) -> Iterator[str]:
     """Each base is the one its Base line names, else the one the branch holds in primary,
     else the default branch (default_of);
-    then, while a base's feature merged, that feature's base."""
-    seen, current = {issue.key} if issue else set(), issue
+    then, while a base's feature merged, that feature's base,
+    and past a base that is a merged patch (patch_base), the PR's."""
+    seen, current, passed = {issue.key} if issue else set(), issue, set()
+    named = None
     while True:
-        named = base_named(issues, current) if current else None
+        if named is None:
+            named = base_named(issues, current) if current else None
         if named is None:
             held = (
                 held_base(primary, title_branch(current.title) if current else branch)
@@ -850,10 +855,35 @@ def base_chain(
             named = held, issues.feature(held, repo)
         yield named[0]
         merged = merged_base(issues, repo, *named)
-        if merged is None or merged[1].key in seen:
+        if merged is not None and merged[1].key not in seen:
+            seen.add(merged[1].key)
+            current, named = merged[1], None
+            continue
+        onto = None
+        if merged is None and named[1] is None and primary:
+            onto = patch_base(issues.session, repo, primary, named[0])
+        if onto is None or onto in passed:
             return
-        seen.add(merged[1].key)
-        current = merged[1]
+        passed.add(named[0])
+        named = onto, issues.feature(onto, repo)
+
+
+def patch_base(session: provider.Session, repo: str, primary: Path, branch: str) -> str | None:
+    """The base of the PR that merged the patch branch, a branch gone from origin, else None.
+    The newest PR of a core author decides."""
+    if has_ref(primary, f"refs/remotes/origin/{branch}"):
+        return None
+    pulls = [
+        pull for pull in session.head_pulls(repo, branch) if session.trusted(pull.repo, pull.author)
+    ]
+    if not pulls or any(map(session.trusted_open, pulls)):
+        return None
+    pull = pulls[-1]
+    # A local branch past the PR's head reuses the name.
+    tip = read_git("rev-parse", "-q", "--verify", f"refs/heads/{branch}", cwd=primary)
+    if pull.state != "merged" or membership.feature_named(pull) or tip not in (None, pull.sha):
+        return None
+    return pull.base
 
 
 def base_branch(
@@ -867,6 +897,67 @@ def base_branch(
     primary = layout.path(ws, repo)
     primary = primary if (primary / ".git").exists() else None
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
+
+
+def follow_base(
+    issues: Issues,
+    issue: provider.Details,
+    ws: layout.Workspace,
+    repo: str,
+    local: bool,
+    failed: list[str],
+) -> str:
+    """The base branch of issue's feature, as base_branch gives it.
+    Where a base the feature names has merged, also writes that answer into the config
+    of the branch, where local, and over the issue's Base line; failed gets an unwritten line."""
+    primary, branch = layout.path(ws, repo), title_branch(issue.title)
+    chain = list(base_chain(issues, issue, primary, issue.repo))
+    held = held_base(primary, branch) if local else None
+    if chain[0] == chain[-1] and held in (None, chain[-1]):
+        return chain[-1]
+    session = issues.session
+    # The list issue came from may lag behind an edit or a take.
+    issue = session.details(issue.repo, issue.number)
+    chain = list(base_chain(issues, issue, primary, issue.repo))
+    old, new = chain[0], chain[-1]
+    if owned_body(session, issue) is not None:
+        return new
+    moved, source = local and held != new, old
+    if moved and old == new:
+        # The config alone may name a merged base.
+        own = list(base_chain(issues, None, primary, issue.repo, branch))
+        source, moved = own[0], own[-1] == new
+    # The config first: the next run finds the move by the Base line.
+    if moved:
+        git("config", f"branch.{branch}.{config.BASE_KEY}", new, cwd=primary)
+    lines = body.lines_of(issue.body)[0]
+    found = (fields.base_in(lines[index]) for index in body.preamble(lines))
+    written = next((value for value in found if value is not None), None)
+    if old != new and written is not None:
+        feature = issues.feature(new, issue.repo)
+        line = fields.base_line(feature.number if feature else new)
+        edit = partial(rebased, written=written, line=line)
+        try:
+            moved = session.edit_body(issue.repo, issue.number, edit) or moved
+        except provider.HostError as error:
+            failed.append(
+                f"{issue.reference}: its Base line went unwritten, still naming the merged base {old}: "
+                f"{error}; run `epc sync` again"
+            )
+            return new
+    if moved:
+        print(f"epc: {issue.reference}: moved {branch} from its merged base {source} to {new}")
+    return new
+
+
+def rebased(text: str, written: str, line: str) -> str:
+    """text with line over its Base line, where that still names written."""
+    lines, newline = body.lines_of(text)
+    for index in body.preamble(lines):
+        if fields.base_in(lines[index]) == written:
+            lines[index] = line
+            break
+    return newline.join(lines)
 
 
 def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
@@ -1475,8 +1566,9 @@ def check_feature(
     tasks: the repo's open task folders; local: whether the repo holds the branch."""
     primary = layout.path(ws, repo)
     held_ref, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
+    failed: list[str] = []
     try:
-        base = base_branch(issues, issue, ws, repo)
+        base = follow_base(issues, issue, ws, repo, local, failed)
         ref = base_ref(primary, repo, base)
         forward = local and has_ref(primary, remote) and is_ancestor(primary, held_ref, remote)
         head = remote if forward else held_ref
@@ -1489,8 +1581,11 @@ def check_feature(
             for _, commit in squashed
             if forward and not is_ancestor(primary, commit, held_ref)
         }
-    except (provider.HostError, Failure) as error:
-        return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
+    except (provider.HostError, Failure, items.Failure) as error:
+        return [
+            *failed,
+            f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again",
+        ]
     entries = task_lines(body.lines_of(issue.body)[0], repo)
     for task in tasks:
         held = entries.get(task)
@@ -1509,9 +1604,8 @@ def check_feature(
             unfinished.append((task, commit))
         elif task.number != issue.number and not task.patch:
             print(skipped(issue, task), flush=True)
-    return check_pull(issues, issue, ws, repo, branch, ref, unfinished, lacked) + check_closed(
-        issues, issue, ws, repo, branch
-    )
+    failed += check_pull(issues, issue, ws, repo, branch, ref, unfinished, lacked)
+    return failed + check_closed(issues, issue, ws, repo, branch)
 
 
 def check_patch_branch(

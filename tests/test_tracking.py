@@ -417,10 +417,10 @@ class HostCase(unittest.TestCase):
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
 
     @contextlib.contextmanager
-    def issues(self) -> Generator[tracking.Issues]:
+    def issues(self, env: Mapping[str, str] | None = None) -> Generator[tracking.Issues]:
         """The repo's issues read in this process, as `epc` run in the workspace reads them."""
         cwd = os.getcwd()
-        with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
+        with mock.patch.dict(os.environ, {**ENV, **self.host.env(), **(env or {})}, clear=True):
             os.chdir(self.ws)
             try:
                 host, _ = provider.provider(f"https://github.com/{REPO}.git")
@@ -2469,6 +2469,145 @@ class SettleTest(HostCase):
         )
         self.assertFalse(self.closed())
         self.assertFalse(self.closed(f"/repos/{REPO}/issues/19"))
+
+
+class MergedBaseTest(HostCase):
+    ISSUE_18 = "- Base: #17\n\n## Tasks\n\n- [ ] `#18.2` Second: Planned"
+
+    def held(self) -> str:
+        return git("config", "branch.feat/y.epicycleBase", cwd=self.ws / "main" / "repo")
+
+    def gone(self, merged: bool = True, patch: bool = False, kept: bool = False) -> str:
+        """Stacks feat/y on feat/x, whose PR 40 merged or closed, and drops the branch feat/x,
+        on origin too unless kept; patch: feat/x has no feature issue.
+        Returns the commit of feat/y's task."""
+        commit = self.based("Base: `feat/x`" if patch else "Base: #17")
+        checkout = self.ws / "feat/x" / "repo"
+        if merged:
+            git("push", "-q", "origin", "feat/x:main", cwd=checkout)
+        tip = git("rev-parse", "HEAD", cwd=checkout)
+        if not kept:
+            git("push", "-q", "origin", ":feat/x", cwd=checkout)
+        self.drop_feature("feat/x")
+        issue = self.host.answers[f"/repos/{REPO}/issues/17"]
+        issue["state"] = "closed"
+        if patch:
+            issue["title"] = "a note"
+        self.host.pull(
+            REPO,
+            40,
+            "alice",
+            head="feat/x",
+            body="" if patch else "- Closes #17",
+            sha=tip,
+            merged=merged,
+            state="closed",
+        )
+        return commit
+
+    def follow(self, listed_as: str, reads: str, app: bool = False) -> str:
+        """follow_base of feat/y, whose issue the list gave as listed_as and which now reads reads;
+        returns what it printed."""
+        path = f"/repos/{REPO}/issues/18"
+        self.host.answers[path]["body"] = listed_as
+        env = self.host.app_env() if app else None
+        with self.issues(env) as issues, contextlib.redirect_stdout(io.StringIO()) as out:
+            listed = issues.feature("feat/y", REPO)
+            assert listed is not None
+            self.host.answers[path]["body"] = reads
+            failed: list[str] = []
+            tracking.follow_base(
+                issues, listed, config.load_workspace(self.ws), "repo", True, failed
+            )
+            self.assertEqual(failed, [])
+        return out.getvalue()
+
+    def test_a_listed_base_line_that_lags_behind_the_issues_moves_nothing(self) -> None:
+        self.gone()
+        self.feature_issue(number=19, branch="feat/z", body="")
+        git("push", "-q", "origin", "main:feat/z", cwd=self.ws / "main" / "repo")
+        now = self.ISSUE_18.replace("#17", "#19")
+        self.assertEqual(self.follow(self.ISSUE_18, now), "")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", now))
+
+    def test_a_take_the_list_lags_behind_moves_nothing(self) -> None:
+        self.gone()
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        owned = f"- Owner: `{OTHER}`\n{self.ISSUE_18}"
+        self.assertEqual(self.follow(self.ISSUE_18, owned, app=True), "")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", owned))
+
+    def test_epc_sync_moves_the_config_of_a_feature_without_a_base_line(self) -> None:
+        self.gone()
+        path, body = f"/repos/{REPO}/issues/18", self.ISSUE_18.partition("\n\n")[2]
+        self.host.answers[path]["body"] = body
+        run = self.epc("sync")
+        self.assertIn(f"{REPO}#18: moved feat/y", run.stdout)
+        self.assertEqual((self.held(), self.body(path)), ("main", body))
+
+    def test_epc_sync_moves_a_config_naming_a_merged_base_to_the_base_line(self) -> None:
+        self.gone()
+        path, body = f"/repos/{REPO}/issues/18", self.ISSUE_18.replace("#17", "`main`")
+        self.host.answers[path]["body"] = body
+        run = self.epc("sync")
+        self.assertIn("from its merged base feat/x to main", run.stdout)
+        self.assertEqual((self.held(), self.body(path)), ("main", body))
+
+    def test_epc_sync_moves_a_feature_off_a_merged_patch_gone_from_origin(self) -> None:
+        commit = self.gone(patch=True)
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("main", self.ISSUE_18.replace("#17", "`main`")),
+        )
+
+    def test_epc_sync_leaves_a_feature_on_a_merged_patch_origin_still_holds(self) -> None:
+        self.gone(patch=True, kept=True)
+        self.epc("sync", ok=False)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("feat/x", self.ISSUE_18.replace("#17", "`feat/x`")),
+        )
+
+    def test_epc_sync_moves_a_feature_off_its_merged_base_and_a_rerun_writes_the_line_a_failed_write_left(
+        self,
+    ) -> None:
+        commit = self.gone(merged=True)
+        path, moved = f"/repos/{REPO}/issues/18", "moved feat/y from its merged base feat/x to main"
+        self.host.refuse(path)
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f"{REPO}#18: its Base line went unwritten", run.stderr)
+        self.assertIn("run `epc sync` again", run.stderr)
+        self.assertEqual((self.held(), self.body(path)), ("main", self.ISSUE_18))
+        self.host.refuse(path, None)
+        run = self.epc("sync")
+        self.assertIn(f"{REPO}#18: {moved}", run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+        self.assertEqual(self.body(path), self.ISSUE_18.replace("#17", "`main`"))
+        run = self.epc("sync")
+        self.assertNotIn(moved, run.stdout)
+
+    def test_epc_sync_names_a_base_gone_without_a_merge_and_leaves_the_feature_on_it(self) -> None:
+        self.gone(merged=False, patch=True)
+        run = self.epc("sync", ok=False)
+        self.assertIn(f"{REPO}#18: its task lines went unread: the base feat/x ", run.stderr)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("feat/x", self.ISSUE_18.replace("#17", "`feat/x`")),
+        )
+
+    def test_epc_sync_leaves_another_orchestrators_feature_on_its_merged_base(self) -> None:
+        self.gone(merged=True)
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        owned = f"- Owner: `{OTHER}`\n{self.ISSUE_18}"
+        self.host.answers[f"/repos/{REPO}/issues/18"]["body"] = owned
+        run = self.epc("sync", env=self.host.app_env())
+        self.assertIn(OTHER, run.stdout)
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", owned))
 
 
 class BaseRuleTest(HostCase):
