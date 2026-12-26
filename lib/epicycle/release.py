@@ -62,7 +62,7 @@ def changes(revisions: str) -> tuple[str, int]:
     seen, bump = [], PATCH
     log = git("log", "--no-merges", "--reverse", "--format=%H%x00%B%x00", revisions).split("\0")
     for message in log[1::2]:
-        lines = commit_message.message_lines(message, committed=True)
+        lines = commit_message.message_lines(message)
         header = lines[0] if lines else ""
         footers, problems = commit_message.breaking_change(
             ["" if HEADING.match(line) else line for line in lines]

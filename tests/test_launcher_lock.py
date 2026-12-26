@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -214,10 +215,8 @@ class LauncherLockTest(unittest.TestCase):
         )
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: start", cwd=path)
-        for hook in hooks.NAMES:
-            shim = path / ".git" / "hooks" / hook
-            shim.write_text(f'#!/bin/sh\nexec epc hook {hook} "$@"\n')
-            shim.chmod(0o755)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            hooks.write_entries(path)
         return path
 
     def checked(self, record: Path) -> dict[str, dict[str, str]]:
@@ -407,7 +406,7 @@ class LauncherLockTest(unittest.TestCase):
         )
         self.assertEqual([found["held"] for found in self.records(record)], [True])
 
-    def test_a_commit_runs_its_check_commit_and_each_other_hook_runs_while_another_turn_is_held(
+    def test_a_commit_runs_its_check_commit_and_pre_push_runs_while_another_turn_is_held(
         self,
     ) -> None:
         record = self.dir / "record"
@@ -419,19 +418,11 @@ class LauncherLockTest(unittest.TestCase):
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual([found["held"] for found in self.records(record)], [True])
         self.assertNotEqual(git("rev-parse", "HEAD", cwd=app), head)
-        zero = "0" * 40
-        arguments = {
-            "pre-push": ["origin", "https://example.invalid/app.git"],
-            "post-checkout": [zero, zero, "1"],
-            "post-commit": [],
-            "post-merge": ["0"],
-        }
-        self.assertEqual(sorted(arguments), sorted(set(hooks.NAMES) - {"pre-commit", "commit-msg"}))
-        for name, args in arguments.items():
-            with self.subTest(hook=name):
-                result = self.run_epc("hook", name, *args, cwd=app)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(WAITING, result.stderr)
+        result = self.run_epc(
+            "hook", "pre-push", "origin", "https://example.invalid/app.git", cwd=app
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(WAITING, result.stderr)
 
     def test_epc_hook_pre_commit_reports_an_epicycle_json_that_fails_to_read(self) -> None:
         broken = self.repo("broken", '{"check": {"commit": "true"}')

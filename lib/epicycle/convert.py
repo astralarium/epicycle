@@ -19,7 +19,6 @@ from pathlib import Path
 
 from . import config
 from . import harness
-from . import hooks
 from . import launcher
 from . import layout
 from . import sync
@@ -551,9 +550,9 @@ def newer_refusal(workspace: layout.Workspace, repo: str) -> Refusal | None:
 def placement_refusals(
     move: Move, moves: list[Move], workspace: layout.Workspace | None
 ) -> list[Refusal]:
-    """Each Refusal of the primary checkout of move taking its place: its target taken,
+    """Each Refusal of the primary checkout of move taking its place: its target taken
     outside the source of each of moves, which empties as it moves,
-    its own epicycle.json or a hook of its own refused.
+    or its own epicycle.json refused.
     workspace: the one it joins."""
     out = []
     if move.moves and taken(move.target, moves):
@@ -561,14 +560,11 @@ def placement_refusals(
     if (move.source / CONFIG).is_file():
         try:
             config.load(move.source)
-            own = hooks.own_hook(move.source)
         except config.ConfigError as error:
             newer = newer_pin(workspace, move.source) if workspace else None
             if newer:
                 return out + [Refusal(f"{move.source} {newer[0]}", f"{newer[1]}, then convert")]
             return out + [Refusal(str(error), f"edit {move.source / CONFIG}, then convert")]
-        if own:
-            out.append(Refusal(f"{own} is a hook of the repo's own", "move it aside, then convert"))
     return out
 
 

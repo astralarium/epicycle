@@ -868,12 +868,13 @@ def invocation(
     return command, found, arguments, rest[0] if rest else None, target
 
 
-def sets_hooks_path(args: list[str]) -> bool:
-    """Whether `git <args>` sets core.hooksPath for its one run."""
-    ahead = read_options(args, GIT_OPTIONS, first=True)[0]
-    return any(
-        option == "-c" and value.lower().startswith("core.hookspath=") for option, value in ahead
-    )
+def set_hooks_key(args: list[str]) -> str | None:
+    """The config key, core.hooksPath or one of a hook, that `git <args>` sets for its one run."""
+    for option, value in read_options(args, GIT_OPTIONS, first=True)[0]:
+        key = value.partition("=")[0]
+        if option == "-c" and key.lower().startswith(("core.hookspath", "hook.")):
+            return key
+    return None
 
 
 def gh_help(args: list[str]) -> set[str]:
@@ -1064,10 +1065,11 @@ def judge(
         initialized = resolve(made, target)
         if initialized is not None:
             checkouts.initialized.append(initialized)
-    if command in HOOK_COMMANDS and sets_hooks_path(words[1:]):
+    hooks_key = set_hooks_key(words[1:]) if command in HOOK_COMMANDS else None
+    if hooks_key:
         kind = place()
         if kind:
-            named = f"git -c core.hooksPath {SKIPS_HOOKS} in {KIND_NAMES[kind]}"
+            named = f"git -c {hooks_key} {SKIPS_HOOKS} in {KIND_NAMES[kind]}"
             return f"{named}; {HOOK_FIX}", here, stack
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import test_worktree
+from hoststub import HOOKLESS
 from hoststub import HostStub
 from test_epicycle import KIT_BIN
 from test_epicycle import ROOT
@@ -346,7 +347,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         data = json.loads((feature / "epicycle.json").read_text())
         data["check"] = check
         (feature / "epicycle.json").write_text(json.dumps(data))
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "chore: set the check", cwd=feature)
+        git(*HOOKLESS, "commit", "-qam", "chore: set the check", cwd=feature)
 
     def standalone(self, config: Mapping[str, object] | None = None) -> Path:
         """A repository outside any workspace, config its epicycle.json."""
@@ -356,7 +357,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
             (path / "epicycle.json").write_text(json.dumps(config))
         (path / "README.md").write_text("# alone\n")
         git("add", "-A", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: start", cwd=path)
+        git("commit", "-qm", "chore: start", cwd=path)
         return path
 
     def plain(self, **entry: object) -> tuple[Path, Path]:
@@ -684,7 +685,7 @@ class MergeTurnTest(MergeAndFinishCase):
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "plain"
         (checkout / "work.txt").write_text("both\n")
         git("add", "-A", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
 
     def test_a_merge_continue_whose_merge_is_aborted_while_it_waits_refuses_in_one_line(
         self,
@@ -1364,33 +1365,6 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
 
 class CheckTurnTest(TurnCase):
-    def test_a_core_hookspath_the_check_sets_is_unset_whether_the_check_passes_or_fails(
-        self,
-    ) -> None:
-        checkout = self.standalone({"check": "true"})
-        for status in (0, 1):
-            with self.subTest(status=status):
-                check = f"git config core.hooksPath .husky/_; exit {status}"
-                (checkout / "epicycle.json").write_text(json.dumps({"check": check}))
-                result = self.epc("check", cwd=checkout, check=False)
-                self.assertEqual(result.returncode != 0, bool(status), result.stderr)
-                self.assertIn(".husky/_", result.stdout)
-                self.assertEqual(self.branch_config("core.hooksPath", checkout), "")
-
-    def test_a_core_hookspath_that_cannot_be_unset_leaves_the_checks_own_result(self) -> None:
-        checkout = self.standalone({"check": "true"})
-        lock = checkout / ".git" / "config.lock"
-        for status in (0, 1):
-            with self.subTest(status=status):
-                check = f"git config core.hooksPath .husky/_; : >{lock}; exit {status}"
-                (checkout / "epicycle.json").write_text(json.dumps({"check": check}))
-                result = self.epc("check", cwd=checkout, check=False)
-                lock.unlink()
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertNotIn("Traceback", result.stderr)
-                self.assertIn(f"git -C {checkout} config --local --unset-all", result.stderr)
-                self.assertEqual(f"(exit {status})" in result.stderr, bool(status), result.stderr)
-
     def test_epc_check_interrupted_in_its_turn_ends_the_check_before_another_request_gets_the_turn(
         self,
     ) -> None:

@@ -258,7 +258,12 @@ class ConvertTest(unittest.TestCase):
             "`epc worktree add topic`\n",
             out,
         )
-        self.assertEqual(without(snapshot(main), ".git/index"), without(before, ".git/index"))
+        # git writes the index, and epc its hooks to the config.
+        kept, after = (
+            unstamped(without(tree, ".git/index", ".git/config"), ".git")
+            for tree in (before, snapshot(main))
+        )
+        self.assertEqual(after, kept)
         self.assertEqual(git("status", "--porcelain", "--ignored", cwd=main), status)
         self.assertEqual(git("stash", "list", "--format=%s", cwd=main), "On main: kept")
         self.assertEqual(
@@ -1759,55 +1764,26 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("run `epc --kit <version> convert`\n", result.stderr)
         self.assertEqual(snapshot(app), before)
 
-    def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(
-        self,
-    ) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
-        git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
-        out = self.convert(cwd=app).stdout
-        main = app / "main" / "app"
-        self.assertIn("unset core.hooksPath, which held .githooks\n", out)
-        self.assertEqual(
-            run("git", "config", "--local", "core.hooksPath", cwd=main, check=False).stdout, ""
-        )
-        hooks_dir = self.hooks_dir(main)
-        for name in hooks.NAMES:
-            with self.subTest(hook=name):
-                self.assertEqual((hooks_dir / name).read_text(), hooks.shim(name))
-                self.assertTrue(os.access(hooks_dir / name, os.X_OK))
-
-    def test_epc_convert_builds_a_workspace_from_a_repo_holding_no_epicycle_json_and_leaves_its_git_hooks_alone(
-        self,
-    ) -> None:
-        app = self.checkout(self.remote(), self.outside / "app")
-        git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
-        hooks_dir = app / ".git" / "hooks"
-        for sample in hooks_dir.iterdir():
-            sample.unlink()
+    def test_epc_convert_writes_the_kits_hooks_beside_the_repos_own_and_leaves_those(self) -> None:
         own = "#!/bin/sh\necho own\n"
-        (hooks_dir / "pre-commit").write_text(own)
-        self.convert(cwd=app)
-        main = app / "main" / "app"
-        self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
-        self.assertEqual(
-            sorted(p.name for p in (main / ".git" / "hooks").iterdir()), ["pre-commit"]
-        )
-        self.assertEqual((main / ".git" / "hooks" / "pre-commit").read_text(), own)
+        for name, remote in (("pinned", self.pinned("pinned")), ("plain", self.remote())):
+            with self.subTest(name):
+                app = self.checkout(remote, self.outside / name)
+                git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
+                hooks_dir = app / ".git" / "hooks"
+                for sample in hooks_dir.iterdir():
+                    sample.unlink()
+                (hooks_dir / "pre-commit").write_text(own)
+                self.convert(cwd=app)
+                (main,) = (app / "main").iterdir()
+                self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
+                self.assertEqual([p.name for p in self.hooks_dir(main).iterdir()], ["pre-commit"])
+                self.assertEqual((self.hooks_dir(main) / "pre-commit").read_text(), own)
+                self.assertEqual(hooks.problems(main), [])
         self.assertEqual(
             {k: v for k, v in self.config(app).items() if k != "repos"},
             {"version": "v0.10.0"},
         )
-
-    def test_epc_convert_refuses_a_hook_of_the_repos_own_before_anything_moves(self) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
-        own = app / ".git" / "hooks" / "pre-commit"
-        own.write_text("#!/bin/sh\necho own\n")
-        before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused(cwd=app),
-            f"epc convert: {own} is a hook of the repo's own; move it aside, then convert\n",
-        )
-        self.assertEqual(snapshot(self.outside), before)
 
     def worktree(self, primary: Path, branch: str, path: Path, *options: str) -> Path:
         git("worktree", "add", "-q", *options, "-b", branch, path, cwd=primary)

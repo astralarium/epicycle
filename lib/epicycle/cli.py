@@ -43,7 +43,7 @@ Turn on the fork's Issues on GitHub.
 Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout, fetch each pinned release that is missing,
-write the hook shims and the harness,
+write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
@@ -56,8 +56,7 @@ and so does another's epic whose Needs attention lacks a feature quiet for two d
 It names each task in progress in the workspace.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
-add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
-write the hook shims.
+add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each.
 A task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
@@ -352,7 +351,7 @@ the commit to measure its change from.
 A failing check or a refusal by the lock exits 1; a checkout with no check warns,
 and one lacking the check asked for names it and exits 0.
 Check refuses outside a git checkout, and in one outside a workspace with no epicycle.json."""
-HOOK = """Run the kit's git hook; the hook shims call it."""
+HOOK = """Run the kit's git hook; the entries in each clone's git config call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
 on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
 With --cwd, pass `-- <command>`, the command one quoted argument; split words block.

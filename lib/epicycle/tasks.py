@@ -876,7 +876,7 @@ def check_trailers(
     a patch's task without path names --file <sections>."""
     if message is None:
         return
-    lines = commit_message.message_lines(message, committed=True)
+    lines = commit_message.message_lines(message)
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
     held = [line for line in lines[blank + 1 :] if blank and TASK_TRAILER.fullmatch(line)]
     if not held:

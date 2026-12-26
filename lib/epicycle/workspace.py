@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
-from typing import TypeVar
 from typing import overload
 
 from . import config
@@ -40,7 +39,6 @@ from .git import read_git
 if TYPE_CHECKING:
     from . import provider
 
-R = TypeVar("R")
 
 CONFIG = layout.CONFIG
 # Seconds --fork waits for the host to serve each fork; the first pause between reads,
@@ -147,24 +145,6 @@ def write_config(root: str | Path, repos: dict[str, dict[str, str]], version: st
     return True
 
 
-def run_keeping_shims(root: str | Path, run: Callable[[], R], passed: Callable[[R], bool]) -> R:
-    """The result of run, a command of the repo's in root, followed by hooks.keep_shims.
-    A failure of keep_shims raises Failure where passed holds for the result;
-    else it is printed, and the command's own failure stands."""
-    good = False
-    try:
-        result = run()
-        good = passed(result)
-        return result
-    finally:
-        try:
-            hooks.keep_shims(root)
-        except config.ConfigError as error:
-            if good:
-                raise Failure(str(error)) from None
-            print(f"epc: {error}", file=sys.stderr, flush=True)
-
-
 def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
@@ -180,17 +160,10 @@ def run_checkout(
     command = commands.checkout.get(key)
     if command:
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
-
-        def start() -> subprocess.CompletedProcess[bytes]:
-            said = style.escaped(command)
-            print(f"epc: running checkout.{key} of {root}: {said}", file=sys.stderr, flush=True)
-            # epc's stdout holds its own lines alone, which the autopilot reads.
-            return subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
-
-        if key == "setup":
-            run = run_keeping_shims(root, start, lambda ran: ran.returncode == 0)
-        else:
-            run = start()
+        said = style.escaped(command)
+        print(f"epc: running checkout.{key} of {root}: {said}", file=sys.stderr, flush=True)
+        # epc's stdout holds its own lines alone, which the autopilot reads.
+        run = subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
     return commands
@@ -258,23 +231,17 @@ def gh_default_problem(checkout: str | Path) -> str | None:
     )
 
 
-def match_shims(workspace: layout.Workspace, repos: Iterable[str] | None = None) -> list[str]:
-    """Writes the hook shims of each present repo that uses the kit,
-    and removes those of any other; returns the failures.
-    repos: by default every repo of the workspace."""
+def write_hooks(workspace: layout.Workspace) -> list[str]:
+    """Writes the kit's hooks to the git config of each present primary; returns the failures."""
     failed = []
-    # `epc install` writes a repo's shims and its epicycle.json under the same lock.
     with harness.alone_where_possible(workspace.root):
-        for repo in workspace.repos if repos is None else repos:
+        for repo in workspace.repos:
             primary = layout.path(workspace, repo)
             if (primary / ".git").exists():
                 try:
-                    if layout.uses_kit(primary):
-                        hooks.write_shims(primary)
-                    else:
-                        hooks.remove_shims(primary)
-                except config.ConfigError as error:
-                    failed.append(str(error))
+                    hooks.write_entries(primary)
+                except Failure as error:
+                    failed.append(f"cannot write the hooks of {primary}: {error}; run `epc sync`")
     return failed
 
 
@@ -341,7 +308,7 @@ def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
 def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
     """Completes the workspace at root around its primary checkouts:
     places the version folders its config and the primaries pin,
-    matches each present repo's shims (match_shims), writes the harness,
+    writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
     then runs each present primary's setup and makes origin gh's default repo;
     a failing setup raises Failure once every setup has run.
     Returns the workspace."""
@@ -354,7 +321,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
         if (layout.path(workspace, repo) / ".git").exists()
     }
     failed = place_versions(workspace, releases)
-    failed += match_shims(workspace)
+    failed += write_hooks(workspace)
     harness.write(workspace.root)
     for repo, primary in primaries.items():
         try:
@@ -1101,7 +1068,7 @@ def check_clone(
     workspace: layout.Workspace | None,
 ) -> None:
     """Refuses the clone of url at path as the repo name:
-    one without a commit, one whose own epicycle.json or hooks the shims refuse,
+    one without a commit, one whose own epicycle.json the kit refuses,
     and one whose origin held, origin -> repo name, holds.
     workspace: the one it joins, whose release may be older than the clone's."""
     try:
@@ -1116,9 +1083,6 @@ def check_clone(
                 config.load(path)
             except config.ConfigError as error:
                 raise config.ConfigError(unread(workspace, path, error)) from None
-            own = hooks.own_hook(path)
-            if own:
-                raise config.ConfigError(f"{own} is a hook of the repo's own")
     except config.ConfigError as error:
         raise Failure(f"the repo {name} from {url} cannot join the workspace: {error}") from None
 

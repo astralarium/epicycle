@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
+from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
@@ -50,8 +51,6 @@ class DoctorTest(KitTest):
     def task(self, path: Path, branch: str = "feat/x", task: str = "1.1") -> Path:
         folder = path.parent.parent / ".tasks" / branch / task / path.name
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -207,8 +206,6 @@ class DoctorTest(KitTest):
         for rel in ("odd/place", ".wts/dot"):
             worktree = path.parent.parent / rel
             git(
-                "-c",
-                "core.hooksPath=/dev/null",
                 "worktree",
                 "add",
                 "-q",
@@ -265,8 +262,6 @@ class DoctorTest(KitTest):
         ws = path.parent.parent
         feature = ws / "feat/x" / "consumer"
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -343,25 +338,14 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self) -> None:
+    def test_epc_doctor_names_a_clone_without_the_kits_hooks(self) -> None:
         path = self.consumer()
-        (path / ".git" / "hooks" / "pre-commit").unlink()
+        git("config", "--remove-section", "hook.epc-pre-push", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn(
-            f"epc doctor: failed: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
-            "run `epc sync`",
-            result.stderr,
-        )
-
-    def test_epc_doctor_names_core_hooks_path_set_in_a_primary_checkout_with_its_fix(self) -> None:
-        path = self.consumer()
-        git("config", "core.hooksPath", ".githooks", cwd=path)
-        result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertEqual(
-            result.stderr,
-            "epc doctor: failed: main/consumer: core.hooksPath is .githooks, which turns the shims "
-            "aside; run `epc sync`\n",
-        )
+        (line,) = result.stderr.splitlines()
+        self.assertIn("main/consumer: ", line)
+        self.assertIn("hook.epc-pre-push", line)
+        self.assertIn("run `epc sync`", line)
 
     def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(
         self,
@@ -410,6 +394,7 @@ class DoctorTest(KitTest):
         app, lib = ws / "main" / "app", ws / "main" / "lib"
         for repo in (app, lib):
             run("git", "init", "-q", "-b", "main", repo, cwd=self.dir)
+            hooks.write_entries(repo)
         shutil.copytree(test_epicycle.FIXTURES / "consumers" / "consumer", app, dirs_exist_ok=True)
         test_epicycle.commit(app, "chore: start")
         self.epc(app, "install", "v0.9.0")
@@ -434,7 +419,7 @@ class DoctorTest(KitTest):
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        git("commit", "-qm", "chore: leave epicycle", cwd=path)
         note = ws / ".notes" / "conventions" / "consumer.md"
         self.assertRegex(
             self.epc(ws, "doctor", ok=None).stdout,
@@ -450,7 +435,7 @@ class DoctorTest(KitTest):
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        git("commit", "-qm", "chore: leave epicycle", cwd=path)
         self.harness(path)
         self.assertIn("\n@.notes/conventions/consumer.md\n", (ws / "AGENTS.md").read_text())
         shutil.rmtree(path)
@@ -580,7 +565,7 @@ class DoctorTest(KitTest):
         path = self.consumer()
         file = self.entry_with_commands(path)
         git("rm", "-q", "--cached", "epicycle.json", cwd=path)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: untrack", cwd=path)
+        git("commit", "-qm", "chore: untrack", cwd=path)
         self.assertTrue((path / "epicycle.json").is_file())
         before = file.read_text()
         result = self.epc(path.parent.parent, "doctor", "--fix", ok=None)

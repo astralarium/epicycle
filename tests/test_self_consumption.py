@@ -92,7 +92,6 @@ class SelfConsumptionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit", "main")
         copy_kit(self.kit)
-        hooks.write_shims(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         self.assert_ok(self.epc("install", cwd=self.kit.parent.parent))
 
@@ -121,8 +120,6 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self) -> None:
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -238,16 +235,6 @@ class SelfConsumptionTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_a_non_conventional_message_is_refused_in_the_kit_and_a_conventional_one_passes(
-        self,
-    ) -> None:
-        run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        refused = self.commit("Update some things")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("header must be `type(scope): summary`", refused.stderr)
-        passed = self.commit("feat(hooks): change a hook")
-        self.assertEqual(passed.returncode, 0, passed.stderr)
-
     def behind_origin(
         self, path: str, old: str, new: str, repos: dict[str, str] | None = None
     ) -> Path:
@@ -337,11 +324,12 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_a_commit_in_the_kit_runs_the_hooks_of_its_working_tree(self) -> None:
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        hook = self.kit / "hooks" / "pre-commit"
-        hook.write_text("#!/bin/sh\necho 'working tree pre-commit' >&2\nexit 1\n")
+        (self.kit / "lib" / "epicycle" / "check.py").write_text(
+            "def run():\n    print('working tree pre-commit')\n    return 1\n"
+        )
         result = self.commit("feat(hooks): change a hook")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("working tree pre-commit", result.stderr)
+        self.assertIn("working tree pre-commit", result.stdout + result.stderr)
 
     def test_the_kits_guard_blocks_skipping_the_hooks(self) -> None:
         result = self.epc(
@@ -403,6 +391,23 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.stdout.count("- the installer of v0.2.0\n"), 1)
         self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
+
+    def test_a_repo_that_pins_a_release_nobody_has_takes_a_worktree_and_an_update(self) -> None:
+        consumer = self.consumer()
+        config = consumer / "epicycle.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "version": "v7.7.7"}))
+        commit(consumer, "chore: pin a release")
+        origin = self.dir / "consumer.git"
+        run("git", "clone", "-q", "--bare", consumer, origin, cwd=self.dir)
+        git("remote", "add", "origin", origin, cwd=consumer)
+        git("fetch", "-q", "origin", cwd=consumer)
+        ws = consumer.parent.parent
+        self.assert_ok(self.installed_epc(ws, "worktree", "add", "chore/update"))
+        self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#0.1", "chore/update"))
+        updated = ws / ".tasks" / "chore/update" / "consumer-0.1" / "consumer"
+        self.assert_ok(self.installed_epc(updated, "update", "v0.1.0"))
+        self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.1.0")
+        run("git", "commit", "-qam", "chore: update epicycle", cwd=updated, env=self.env)
 
     def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(
         self,
@@ -503,8 +508,8 @@ class SelfConsumptionTest(unittest.TestCase):
         kit, app = ws / "main" / "kit", ws / "main" / "app"
         for repo in (kit, app):
             run("git", "init", "-q", "-b", "main", repo, cwd=ws)
+            hooks.write_entries(repo)
         copy_kit(kit)
-        hooks.write_shims(kit)
         shutil.copytree(FIXTURES / "core-block" / "titled", app, dirs_exist_ok=True)
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")

@@ -17,6 +17,7 @@ from . import agent
 from . import config
 from . import epic
 from . import harness
+from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -578,11 +579,8 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             failed.append(str(error))
             continue
         print(f"epc: cloned {config.origin(entry)} into {primary}")
-        found = workspace.match_shims(ws, [repo])
-        if found:
-            failed += found
-            continue
         try:
+            hooks.write_entries(primary)
             workspace.setup(ws, repo, primary)
         except Failure as error:
             failed.append(str(error))
@@ -617,7 +615,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
-    failed += workspace.match_shims(ws)
+    failed += workspace.write_hooks(ws)
     failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
@@ -887,6 +885,7 @@ def sync(cwd: str | Path | None = None) -> int:
     sessions = {}
     updated = update_own_code(ws, sessions)
     failed = clone_missing(ws)
+    failed += workspace.write_hooks(ws)
     primaries = present_primaries(ws)
     unlisted_checkouts(ws)
     for repo in primaries:
@@ -936,8 +935,6 @@ def sync(cwd: str | Path | None = None) -> int:
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
-    # A removed worktree can have been the last checkout holding epicycle.json.
-    failed += workspace.match_shims(ws)
     elsewhere: set[tuple[str, str]] = set()
     failed += host_steps(ws, features, elsewhere)
     print_kept(ws, todo, elsewhere)

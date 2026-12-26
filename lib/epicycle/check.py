@@ -439,12 +439,12 @@ def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
     return env
 
 
-def run(hook: str = "pre-commit") -> int:
+def run() -> int:
     try:
         root = config.checkout_root()
         cfg = config.load(root)
     except config.ConfigError as error:
-        print(f"{hook}: {error}", file=sys.stderr)
+        print(f"pre-commit: {error}", file=sys.stderr)
         return 1
     if cfg.check_commit is None:
         return 0
@@ -452,7 +452,7 @@ def run(hook: str = "pre-commit") -> int:
         cfg.check_commit, shell=True, cwd=root, env=check_env("commit", root)
     ).returncode
     if status != 0:
-        print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
+        print(f"pre-commit: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
         return 1
     return 0
 

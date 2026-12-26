@@ -28,7 +28,7 @@ class EssentialsTest(KitTest):
             ("install", "v0.9.0"): (checkout, "install", 2),
             ("install",): (self.dir, "install", 1),
             ("worktree", "list"): (self.dir, "worktree list", 1),
-            ("hook", "bogus"): (checkout, "hook", 1),
+            ("hook",): (checkout, "hook", 1),
             ("clone",): (self.dir, "clone", 1),
             ("worktree",): (self.dir, "worktree", 1),
             ("check",): (self.dir, "check", 1),

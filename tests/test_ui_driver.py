@@ -23,7 +23,7 @@ from test_epicycle import without_blocks
 from test_epicycle import workspace
 
 SHAPES = FIXTURES / "ui-driver"
-KIT_PATHS = ("bin", "lib", "hooks", "blocks")
+KIT_PATHS = ("bin", "lib", "blocks")
 CONFIG = {"version": "", "check": "true"}
 HOLDERS = {
     "simulator": {

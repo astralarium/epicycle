@@ -33,7 +33,7 @@ from epicycle import doctor  # noqa: E402
 
 PAIR = "<!-- epicycle:core -->\n<!-- epicycle:core -->\n"
 SHAPES = FIXTURES / "core-block"
-KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
+KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
 STYLE = (ROOT / "blocks" / "style.md").read_text()
@@ -52,10 +52,9 @@ def setUpModule() -> None:
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
     for name in KIT_PATHS:
-        if (ROOT / name).is_dir():
-            shutil.copytree(
-                ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
-            )
+        shutil.copytree(
+            ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
+        )
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)

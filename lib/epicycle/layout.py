@@ -391,17 +391,6 @@ def linked_worktrees(primary: str | Path) -> list[Path]:
     return [recorded for _, recorded in admin_records(primary)]
 
 
-def uses_kit(checkout: str | Path) -> bool:
-    """Whether the repo of checkout uses the kit: a present checkout of it,
-    the primary or a linked worktree, holds epicycle.json.
-    It decides what the checkouts share: the hook shims and core.hooksPath."""
-    gitdir = gitdir_of(Path(checkout))
-    if gitdir is None:
-        return False
-    primary = common_dir(gitdir).parent
-    return any((at / CONFIG).is_file() for at in (primary, *linked_worktrees(primary)))
-
-
 def names_admin(folder: Path, admin: Path) -> bool:
     """Whether folder holds a .git file naming an admin folder of admin's name."""
     if not (folder / ".git").is_file():

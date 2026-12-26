@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import pty
@@ -797,11 +796,11 @@ class DoctorFixTest(FixLines, HostCase):
         del writes[:]
         self.assertEqual(self.doctor(), [])
 
-    def test_epc_doctor_fix_writes_a_missing_shim(self) -> None:
-        shim = self.ws / "main" / "consumer" / ".git" / "hooks" / "pre-commit"
-        shim.unlink()
+    def test_epc_doctor_fix_writes_the_kits_missing_hooks(self) -> None:
+        primary = self.ws / "main" / "consumer"
+        git("config", "--remove-section", "hook.epc-pre-commit", cwd=primary)
         self.piped()
-        self.assertIn("exec epc hook pre-commit ", shim.read_text())
+        self.assertEqual(hooks.problems(primary), [])
 
     def test_epc_doctor_fix_applies_the_changes_on_yes_in_any_case(self) -> None:
         for answer in ("yes", "YES", "Yes", "Y"):
@@ -1100,9 +1099,7 @@ class DoctorFixTest(FixLines, HostCase):
     def leave_kit(self) -> None:
         primary = self.ws / "main" / "consumer"
         git("rm", "-q", "epicycle.json", cwd=primary)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
-        with contextlib.redirect_stdout(io.StringIO()):
-            hooks.remove_shims(primary)
+        git("commit", "-qm", "chore: leave epicycle", cwd=primary)
         self.harness(primary)
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_without_epicycle_json(self) -> None:

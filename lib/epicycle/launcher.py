@@ -85,6 +85,11 @@ REPIN = (
 REPIN_SOURCE = "set `version` in the epicycle.json of {repo} to a release that exists"
 REPIN_REPO = "run `epc update <version>` in a task worktree of {repo}"
 OUTSIDE = "runs inside a workspace; run `epc setup`"
+HOOK_OUTSIDE = (
+    f"{OUTSIDE}, or remove the kit's hooks from this clone: "
+    "run `git config --remove-section hook.epc-pre-commit`, "
+    "then `git config --remove-section hook.epc-pre-push`"
+)
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -551,7 +556,7 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
     directory = Path(directory).resolve()
     found = hook_place(directory) if command == HOOK else None
     if command == HOOK and found is None:
-        raise Failure(OUTSIDE)
+        raise Failure(HOOK_OUTSIDE)
     root = found.workspace.root if found else layout.find_workspace(directory)
     if root is None:
         return KIT

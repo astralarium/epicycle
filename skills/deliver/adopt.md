@@ -29,7 +29,5 @@ After the finish, the pull request goes on.
    Where other repos are adopting on the branch,
    run `epc worktree remove` once their adoptions have merged or ended.
    Until then, the ended repo's worktree stays.
-3. Run `epc sync`, which removes the kit's hooks,
-   then the repo's own hook install where it has one.
 
 Reopening the pull request takes a closed adoption up again, in any workspace.

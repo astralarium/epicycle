@@ -30,8 +30,6 @@ MODULE_LEVEL = (
     "test_hooks",
     "test_layout",
     "test_guard",
-    "test_shims",
-    "test_commit_message",
     "test_tracking",
 )
 HOST_STUB = ("test_tracking", "test_items", "test_plan_add", "test_epic", "test_watch")

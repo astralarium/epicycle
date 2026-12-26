@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import test_epicycle
+from hoststub import HOOKLESS
 from hoststub import HostStub
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -123,8 +124,6 @@ class BlockCase(KitTest, HostedCase):
     def feature(self) -> Path:
         path = self.ws / "feat/x" / "consumer"
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -168,7 +167,7 @@ class SyncTest(BlockCase):
         self.epc_at(feature, "update", "v0.10.0")
         commit(feature, "chore: update epicycle")
         push = ("push", "-q", self.origin, "HEAD:main")
-        git("-c", "core.hooksPath=/dev/null", *push, cwd=feature)
+        git(*HOOKLESS, *push, cwd=feature)
         git("worktree", "remove", "--force", feature, cwd=self.main)
         git("branch", "-q", "-D", "feat/x", cwd=self.main)
         folder = self.ws / ".epicycle" / "v0.10.0"
@@ -229,19 +228,12 @@ class SyncTest(BlockCase):
 class DoctorTest(BlockCase):
     hosted = False
 
-    def test_epc_doctor_names_a_differing_block_and_a_differing_shim(self) -> None:
+    def test_epc_doctor_names_a_differing_block(self) -> None:
         edited(self.agents, "first bullet", "first changed bullet")
-        shim = self.main / ".git" / "hooks" / "commit-msg"
-        shim.write_text(shim.read_text() + "# edited\n")
         result = self.epc_at(self.ws, "doctor", ok=False)
         self.assertIn(
             f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit v0.9.0 "
             "at word ",
-            result.stderr,
-        )
-        self.assertIn(
-            f"epc doctor: failed: main/consumer: the shim {shim} differs from this kit version's; run "
-            "`epc sync`",
             result.stderr,
         )
 

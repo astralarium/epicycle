@@ -172,6 +172,8 @@ BLOCKED_EVERYWHERE = [
     "git -c core.hooksPath=.epicycle/hooks commit -m x",
     "git -c core.hooksPath= push",
     "git -c core.hookspath=/dev/null merge --ff-only main",
+    "git -c hook.epc-pre-commit.enabled=false commit -m x",
+    "git -c Hook.epc-pre-push.command=true push",
     "git -c user.name=x -c core.hooksPath=/dev/null checkout -b fix-x",
 ]
 

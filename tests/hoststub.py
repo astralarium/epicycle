@@ -29,6 +29,8 @@ PAGE = 30
 GIT = "/git/"
 # The tests' global git config, which git http-backend reads.
 GITCONFIG = Path(__file__).resolve().parent / "fixtures" / "gitconfig"
+# git's options that skip the kit's hooks for one command.
+HOOKLESS = ("-c", "hook.epc-pre-commit.enabled=false", "-c", "hook.epc-pre-push.enabled=false")
 # A JSON object, of a request or of an answer.
 Json = dict[str, Any]
 # A write's (status, answer).

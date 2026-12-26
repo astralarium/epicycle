@@ -865,8 +865,7 @@ def workspace_doctor(
                 notices.append((style.NOTE, f"{rel}: {note[1]}"))
         elif not harness.conventions_note(workspace, repo).is_file():
             notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
-        if layout.uses_kit(primary):
-            problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
+        problems += [f"{rel}: {p}" for p in kit_hooks.problems(primary)]
         problems += moved_worktrees(workspace, repo, rel)
         problems += [
             f"{rel}: {layout.gone_line(primary, record)}"

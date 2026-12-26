@@ -81,7 +81,7 @@ Run from the checkout root; `epicycle.json` names the first two.
 
 `epc doctor` checks the workspace and each repo's primary checkout:
 `epicycle.json`, the blocks, the verify skill, the `CLAUDE.md` import,
-the hook shims, the harness and the repo's settings on the code host.
+the kit's hooks, the harness and the repo's settings on the code host.
 In the kit, every form of `./check` verifies the marked blocks.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks,
 and `epc pr ready` a PR head's.

@@ -1,7 +1,7 @@
 # Development
 
 A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
-`releases.json`, `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+`releases.json`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
 Every other path of the kit that this file names is in the kit's repository.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
@@ -88,12 +88,11 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
 | `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `style`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
-| `hooks/` | git hooks |
-| `bin/` | `epc` and the commit checker |
+| `bin/` | `epc` |
 | `lib/` | modules behind `bin/` |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
 
-A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
+A file that commands read sits under `bin/`, `lib/`, `skills/`, `agents/` or `blocks/`,
 since the package holds only these folders.
 
 ## The consumer interface
@@ -105,9 +104,8 @@ Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
 commit rules and expected host settings hold.
 Without that file, the workspace's entry for the repo holds its check and checkout commands,
 and the repo keeps its own conventions.
-A repo's checkouts share its hooks:
-the kit's shims are on while any of them holds `epicycle.json`,
-and pass a commit in one without the file.
+Each clone's git config names the kit's hooks, which its checkouts share.
+They run only in a checkout that holds `epicycle.json`.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
 `agent` of the workspace's `epicycle.json` names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
@@ -289,23 +287,22 @@ the pinned release's `bin/epc` runs the same arguments in the process's place.
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a commit that neither `origin` nor `upstream` holds |
 
 In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
 and `epc pr ready` a PR head's.
 
-The user's override `git push --no-verify` skips `pre-push` and its Git LFS upload.
-Git LFS is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
+`epc clone`, `epc convert`, `epc repo add`, `epc sync` and `epc doctor --fix`
+write the hooks to each clone's git config, as `hook.epc-pre-commit` and `hook.epc-pre-push`.
+Each starts `epc hook <name>` of the release that the checkout pins.
+So a kit passes a hook name that it lacks.
+A checkout that holds an `epicycle.json` refuses each commit and push
+of a git that finds no `epc` on its `PATH`, such as a GUI client's.
 
-When it writes the shims, and after a `checkout.setup`, a `check.feature` or a `check.pr`,
-`epc` unsets a `core.hooksPath` of the repo's own that turns them aside,
-so the work of the hooks it named belongs in `check.commit`.
-Where a user's or system's value turns them aside,
-`epc` overrides that value by setting the repo's own to its hooks folder.
-Where no checkout of a repo holds `epicycle.json`, the repo keeps its value,
-and `epc sync` removes the kit's shims and its `core.hooksPath`.
+A repo's own hooks, `core.hooksPath` and Git LFS's hooks stay the repo's:
+git runs them after the kit's.
+The user's override `git push --no-verify` skips them all, and with them the Git LFS upload.
 
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
@@ -405,7 +402,7 @@ a test that reads a tree's bytecode unsets the variable.
 The environments `tests/test_environments.py` reads resolve the check lock in a temporary folder:
 a module-level `ENV` names one of its own,
 an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
-Tests that run fixture hooks put `tests/bin` first on `PATH`:
+Tests that commit in a workspace's clones put `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
 
 `./check --full` runs from a build venv, set up once outside the checkout:
