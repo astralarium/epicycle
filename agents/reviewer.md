@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; returns classified findings, never edits.
+description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; writes classified findings to a file, never edits the code.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -11,10 +11,6 @@ never the implementer's summary.
 Add the spec sections if `AGENTS.md` names a spec,
 and the acceptance entries if it names accepted designs.
 Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
-Without one, the check is `check.feature` of the repo's `epicycle.json`,
-or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
-Where neither the verify skill nor `check.feature` gives a check, run the tests the range adds.
-Where the repo names no check, the orchestrator raises that as the user's item.
 Without a verify skill, golden files come from `git show <revision>:<path>`
 and scratch files go in a `mktemp -d` folder.
 
@@ -22,7 +18,7 @@ and scratch files go in a `mktemp -d` folder.
 - Read the task your brief names through `epc task view <task>`,
   a feature or an epic through `epc review view (<pr> | <epic>)`:
   its current text, rulings and Decisions are the plan.
-  A patch's brief carries its plan: its goal and acceptance tests.
+  The brief of a patch without an issue carries its goal and acceptance tests.
 - Explore the code yourself; trust only what you verify.
   To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
@@ -108,7 +104,10 @@ the tasks, files and tests it leaves out are no defect.
 
 ## Output
 
-Give the findings as one numbered list, with no fence around it.
+Write the output to the file your brief names, outside the checkout.
+Where the brief names none, use a `mktemp` file.
+Return the file's path and its last line.
+The output is one numbered list, with no fence around it.
 The form:
 
 ```

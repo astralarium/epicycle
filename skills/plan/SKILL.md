@@ -15,9 +15,13 @@ Scope takes the smallest form that fits:
 
 - a Decision only;
 - a task in an open feature;
-- a patch: one task outside every open feature, without an issue;
+- a patch: one task outside every open feature;
 - a new feature;
 - an epic: features planned together, as an increment where `AGENTS.md` names increments.
+
+A patch started right away has a PR and no issue.
+A patch planned for later gets an issue of one task, in the epic or the backlog:
+an epic's features merge in the order of their issues.
 
 A task is one implementer pass: one set of files or one vertical slice.
 
@@ -133,6 +137,7 @@ A patch, an outline and a task added to an open feature take no review of their 
 
 The brief names the epic, the feature issues, any changed Decisions,
 the open features that rely on them, and a checkout of each repo at its base branch.
+It names a file in your scratchpad for each reviewer's output.
 
 One pass: merge the findings by root cause,
 write the fixes into the issues and record your rulings as Decisions.

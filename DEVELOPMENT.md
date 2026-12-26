@@ -10,6 +10,9 @@ Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
 
+A plain clone runs a test module with `tests/run-tests <module>`.
+The workspace is for work with `epc` on the kit itself.
+
 The kit runs on git 2.54 or later and Python 3.11 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
 `./check` needs `openssl` too, and the lint's tools below.
@@ -347,59 +350,14 @@ A repo whose origin is a fork, with or without `epicycle.json`,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
-`epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does.
-It then removes the unused check and checkout commands of the workspace's entries,
-which only `--fix` does, and changes the host:
-
-- First, where an organization's repos ask no team's approval, which team approves:
-  one of the organization's teams, or a new name, an empty answer skipping it.
-  A new team holds you and the members you name, is visible to the organization's members
-  and is made once you agree.
-- Then each organization change, after a question of its own:
-  the machine account out of the required team, the base permission to Write,
-  members creating no repos, and the machine account from owner to member.
-- Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
-  the first table's settings, the required team's role up to Write,
-  and the machine account's role down to Write from Admin, Maintain or a custom role that can write.
-  Where you named a team, its approval of every file joins `agent limits`,
-  once the team has Write, holds a person and no agent account.
-  Where the team cannot approve, a line says why.
-  An `agent limits` that is off, misses the default branch, asks other approval settings
-  or lets more than admins bypass it takes the team once these changes correct it.
-  Where another ruleset gives the approval they leave it as it is,
-  and doctor's line says what to do first.
-  It creates or updates the repo's rulesets `default branch rules`,
-  `required checks` and `agent limits`, and turns the Actions approvals off.
-
-Each change is read again after its write: `applied` where the setting is then right,
-`refused` where it is not, and `unread since the change` where it does not read,
-which leaves the exit status as it is.
-
-`--yes` applies the repos' changes unasked and changes no organization.
-The user runs it in a terminal;
-in an agent session, and without a terminal or `--yes`, it changes nothing on the host.
+`epc doctor --fix` makes the settings it can and prints the steps left to you.
+It judges each setting again right before its write.
 It never lowers or removes the login running it.
-
-Before it writes, it reads and judges the setting anew, and makes only a change that is still due.
-Then it judges again and prints the change as `applied`,
-`refused` with the host's reason, or `not applied`.
-It ends with doctor's report, whose lines are the steps left to the user,
-each with its value and its page.
 
 ## Tests
 
-`epicycle.json` names two checks:
-
-- `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
-  pre-commit runs it at every commit, outside the check turn.
-- `./check`, `check.feature`:
-  `epc task finish` and `epc worktree merge --continue` run it in the check turn;
-  `epc check` runs it alone.
-  It is `check.pr` too, so a finish's pass counts before a PR is marked ready.
-
-`./check --full` adds the package tests: CI runs it,
-and the `verify` skill names the changes that run it here.
+The checks `epicycle.json` names, `./check --full` and reading failures:
+the `verify` skill (`docs/skills/verify/SKILL.md`).
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` and the lint's tests with the pinned tools,
@@ -414,11 +372,9 @@ ty reads every Python source either way.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
 Fixture marker pairs stay empty;
 `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
-The check per change kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
 
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
-`KIT_TEST_JOBS` sets the jobs at a time.
 `--durations <n>` prints the slowest tests, on Python 3.12 and later.
 Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`
 and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`.
@@ -431,15 +387,11 @@ an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
 Tests that run fixture hooks put `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
 
-The package tests in `tests/test_bootstrap.py` need `build`,
-`setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;
-the run fails without them.
-Run it from a build venv set up once outside the checkout:
+`./check --full` runs from a build venv, set up once outside the checkout:
 
 ```sh
 python3 -m venv <build venv>
 <build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
-PATH="<build venv>/bin:$PATH" ./check --full
 ```
 
 ## Releases
