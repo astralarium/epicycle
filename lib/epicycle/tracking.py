@@ -226,11 +226,19 @@ class Issues:
 
 class Unread(Failure):
     """A feature issue the host leaves unread, or whose repo's origin has no provider.
-    host: the host failed, so a rerun may read it."""
+    host: the host failed, so a rerun may read it.
+    error: that failure."""
 
-    def __init__(self, text: str, reference: str, reason: str, host: bool) -> None:
+    def __init__(
+        self,
+        text: str,
+        reference: str,
+        reason: str,
+        host: bool,
+        error: provider.HostError | None = None,
+    ) -> None:
         super().__init__(text)
-        self.reference, self.reason, self.host = reference, reason, host
+        self.reference, self.reason, self.host, self.error = reference, reason, host, error
 
 
 def feature_issue(
@@ -285,6 +293,7 @@ def feature_issue(
             f"{own}#{number}",
             str(error),
             host=True,
+            error=error,
         ) from None
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind

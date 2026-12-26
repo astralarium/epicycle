@@ -542,9 +542,12 @@ class WaitError(Exception):
         unread: bool = False,
         task: layout.Task | None = None,
         fix: str | None = None,
+        error: provider.HostError | None = None,
     ) -> None:
         super().__init__(why)
         self.why, self.unread, self.task, self.fix = why, unread, task, fix
+        self.error = error
+        self.entry = ""  # the entry as judge_waits names it
 
 
 def unfenced_within(lines: list[str], start: int, end: int) -> list[str]:
@@ -584,7 +587,10 @@ def read_wait(
             read[repo, number] = tracking.feature_issue(ws, repo, number, command=None, closed=True)
         except tracking.Unread as error:
             raise WaitError(
-                f"{error.reference} went unread: {error.reason}", unread=error.host, task=waited
+                f"{error.reference} went unread: {error.reason}",
+                unread=error.host,
+                task=waited,
+                error=error.error,
             ) from None
         except Failure as error:
             raise WaitError(str(error).split("; ")[0], task=waited) from None
@@ -618,6 +624,28 @@ def waits_line(
     return f"waits for: {', '.join(shown)}" if shown else None
 
 
+def judge_waits(
+    ws: layout.Workspace,
+    task: layout.Task,
+    issue: provider.Details,
+    read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
+) -> tuple[
+    list[tuple[layout.Task, tuple[provider.Session, provider.Details, str], fields.TaskLine]],
+    list[tuple[layout.Task, fields.TaskLine]],
+]:
+    """Judges whether the Waits for of task, in its feature issue, lets it start.
+    Returns (each wait as read_wait gives it, (task, line) of each wait that is not finished).
+    read: as for read_wait. Raises WaitError."""
+    waits = []
+    for named in waits_for(body.lines_of(issue.body)[0], task):
+        try:
+            waits.append(read_wait(ws, task, named, read))
+        except WaitError as error:
+            error.entry = str(error.task or named or "an empty entry")
+            raise
+    return waits, [(waited, line) for waited, _, line in waits if line.rank != fields.DONE]
+
+
 def hold_waits(
     ws: layout.Workspace,
     task: layout.Task,
@@ -634,21 +662,17 @@ def hold_waits(
     found: the feature_issue answer of task's issue."""
     session, issue, branch = found
     repo = task.repo
-    read, waits = {(repo, issue.number): found}, []
     replan = f"run `epc task edit {task} --file <section>` to re-plan the task"
-    for named in waits_for(body.lines_of(issue.body)[0], task):
-        try:
-            waits.append(read_wait(ws, task, named, read))
-        except WaitError as error:
-            entry = error.task or named or "an empty entry"
-            if error.unread:
-                raise Failure(
-                    f"{task} waits for {entry}: {error.why}; run `{rerun}` again once the host answers"
-                ) from None
+    try:
+        waits, unmet = judge_waits(ws, task, issue, {(repo, issue.number): found})
+    except WaitError as error:
+        if error.unread:
             raise Failure(
-                f"the Waits for of {task} names {entry}: {error.why}; {error.fix or replan}"
+                f"{task} waits for {error.entry}: {error.why}; run `{rerun}` again once the host answers"
             ) from None
-    unmet = [(waited, line) for waited, _, line in waits if line.rank != fields.DONE]
+        raise Failure(
+            f"the Waits for of {task} names {error.entry}: {error.why}; {error.fix or replan}"
+        ) from None
     if unmet:
         shown = ", ".join(f"{waited} ({wait_status(line)})" for waited, line in unmet)
         struck = any(line.rank == fields.CANCELLED for _, line in unmet)

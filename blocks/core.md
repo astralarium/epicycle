@@ -65,6 +65,7 @@ Run the tests your change touches directly.
 Run a whole suite through `epc check` or `epc lock -- <command>`, which take turns on this machine.
 Run a command that may outlast its timeout in the background.
 Wait for its completion notice; never poll for it.
+Meanwhile, do what does not depend on the result.
 
 ### The host
 

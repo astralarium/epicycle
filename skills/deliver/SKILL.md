@@ -63,10 +63,10 @@ If `epc next` names a failed check of a default branch, the epic's lead repairs 
 where no epic has a lead, you do.
 If another orchestrator leads, name the failure to the user once and go on.
 Finish what is closest to a merge first: a PR's checks, reviews and fixes come before a new task.
-Then start tasks of the next few features, in the epic's order.
+Then start tasks of the next few features, in the epic's order,
+also while you wait for the user, an agent or a check: `epc next` names one that can start.
 Start a task of a later feature only if no earlier draft changes the same files
 and no check is waiting for its turn.
-Wait only when everything left needs the user.
 
 - Start a feature: `epc feature start <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
@@ -239,10 +239,11 @@ Before a feature's issue exists, the plan skill's User decisions applies.
 - For a task that is stuck, or before the PR exists: the same on the feature issue.
 
 Where a sensible default exists, take it, and ask the user to confirm.
-Keep working on everything that does not depend on the answer.
-Once nothing else can move, assign the user everywhere you hold an open item:
+Keep working on what does not depend on the answer, also where `epc next` skips the item's feature.
+A task that waits takes a task id in `Waits for`, or `epc task block <task> <issue or PR>`.
+Once nothing else can move, ask your questions in chat together,
+and assign the user everywhere you hold an open item:
 `epc pr needs <pr> --assign` and `epc issue needs <issue> --assign`.
-In chat, hold your questions until then, and ask them together.
 
 - Write an item as one short line, with details as sub-bullets.
 - To ask for a decision, give a short table of options with your recommendation first,
