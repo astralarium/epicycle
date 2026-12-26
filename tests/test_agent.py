@@ -39,6 +39,7 @@ from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 
 REPO = "owner/repo"
@@ -1063,6 +1064,55 @@ class CommandRepoTest(unittest.TestCase):
                 self.assertIn(text, str(caught.exception))
 
 
+class GhTextTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = self.enterContext(tempfile.TemporaryDirectory(prefix="epicycle-"))
+        self.enterContext(contextlib.chdir(folder))
+        Path("body.md").write_text("acme")
+        Path("data.json").write_text('{"title": "acme", "state": "closed"}')
+
+    def test_gh_text_reads_titles_bodies_and_notes_from_options_fields_and_files(self) -> None:
+        for command in (
+            "issue comment 1 --body acme",
+            "issue comment 1 --body=acme",
+            "issue comment 1 -b=acme",
+            "issue comment 1 -Fbody.md",
+            "issue close 1 -c acme",
+            "-R o/r pr edit 1 -Bmain -t acme",
+            "pr -R o/r edit 1 --body-file=body.md",
+            "pr new -dt acme",
+            "pr review 1 --comment --body acme",
+            "pr merge 1 -sdb acme",
+            "release create v1 -dn acme",
+            "discussion create -c general --title acme",
+            "api repos/o/r/issues -f title=acme",
+            "api repos/o/r/issues -Fbody=@body.md",
+            "api repos/o/r/issues --input data.json",
+            "api graphql -f query='mutation($body: String!) { x }' -f body=acme",
+        ):
+            with self.subTest(command):
+                self.assertEqual(agent.gh_text(shlex.split(command)).strip("=\n"), "acme")
+
+    def test_gh_text_leaves_out_a_read_and_what_is_no_title_body_or_note(self) -> None:
+        for command in (
+            "issue list --search acme",
+            "issue comment 1 -R acme/app",
+            "api -X=GET search/issues -f title=acme",
+            "pr create -H feat/acme -B acme -l acme",
+            "issue develop 1 -b feat/acme -n acme",
+            "discussion create -c acme",
+            "repo sync o/r -b acme",
+            "repo create o/x -t acme",
+            "secret set HOST -b x.acme.io",
+            "project close 1 --format json -t acme",
+            "api repos/o/r/pulls/1 -X PATCH -f base=feat/acme",
+            "api repos/o/r/pulls/1/merge -X PUT -f merge_method=acme",
+            "api repos/o/r/issues/1 -X PATCH -f state=acme",
+        ):
+            with self.subTest(command):
+                self.assertEqual(agent.gh_text(shlex.split(command)).strip(), "")
+
+
 class ShimTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -1106,6 +1156,64 @@ class ShimTest(AgentCase):
         token, given = run.stdout.splitlines()
         self.assertEqual(given, " ".join(args))
         return token, self.host.minted_for.get(token)
+
+    def test_the_gh_shim_refuses_a_write_holding_a_private_term_and_runs_a_read_naming_one(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/one"])
+        listed = self.ws / privacy.LIST
+        listed.parent.mkdir(exist_ok=True)
+        listed.write_text("eternal-moon\n")
+        (self.ws / "body.md").write_text("For Eternal-Moon.\n")
+
+        def refused(*args: str) -> str:
+            run = subprocess.run(
+                ["gh", *args],
+                cwd=self.ws,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual((run.returncode, run.stdout), (1, ""))
+            self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+            return run.stderr
+
+        for args in (
+            ("issue", "comment", "1", "--body", "For Eternal-Moon."),
+            ("pr", "edit", "1", "--body-file", "body.md"),
+            ("api", "repos/owner/one/issues", "-f", "title=eternal-moon"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn("'eternal-moon'", refused(*args))
+        self.assertEqual(self.host.requests, [])
+        self.gh("issue", "list", "--search", "eternal-moon")
+        self.gh("issue", "comment", "1", "--body", "eternal-moons")
+        listed.write_bytes(b"\xff\n")
+        self.assertIn(privacy.LIST, refused("issue", "comment", "1", "--body", "text"))
+        self.gh("issue", "list")
+        listed.unlink()
+        self.gh("issue", "comment", "1", "--body", "eternal-moon")
+
+    def test_the_gh_shim_leaves_a_body_on_standard_input_or_a_pipe_to_gh(self) -> None:
+        self.host.app(installed=["owner/one"])
+        listed = self.ws / privacy.LIST
+        listed.parent.mkdir(exist_ok=True)
+        listed.write_text("acme\n")
+        gh = self.scratch / "tools" / "gh"
+        gh.write_text('#!/bin/sh\nwhile [ "$1" != -F ]; do shift; done\nexec cat "$2"\n')
+        (self.ws / "body.md").write_text("acme\n")
+        for source in ("- <body.md", "/dev/stdin <body.md", "<(echo acme)"):
+            with self.subTest(source):
+                run = subprocess.run(
+                    ["bash", "-c", f"gh issue comment 1 -F {source}"],
+                    cwd=self.ws,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual((run.returncode, run.stdout), (0, "acme\n"), run.stderr)
 
     def test_the_gh_shim_on_a_python_below_3_11_is_refused_in_one_line(self) -> None:
         stubbed = (

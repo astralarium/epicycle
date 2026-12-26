@@ -93,10 +93,10 @@ class HelpTest(unittest.TestCase):
                 self.assertIn(rows, run.stdout)
                 self.assertIn("epc --version", run.stdout)
 
-    def test_h_and_help_of_a_command_a_group_guard_and_hook_exit_0_printing_a_usage_line(
+    def test_h_and_help_of_a_command_and_a_group_exit_0_printing_a_usage_line(
         self,
     ) -> None:
-        for words in (["task", "finish"], ["task"], ["guard"], ["hook"]):
+        for words in (["task", "finish"], ["task"], ["guard"], ["hook"], ["lock"]):
             for option in ("-h", "--help"):
                 with self.subTest(command=words, option=option):
                     run = epc(*words, option)
@@ -118,11 +118,16 @@ class HelpTest(unittest.TestCase):
         for summary, description in (("", "Does it."), ("Does it", " \n")):
             with self.subTest(summary=summary, description=description):
                 with self.assertRaises(ValueError):
-                    cli.add_command(commands, "it", summary, description)
+                    cli.add_command(commands, "it", summary, description, run=lambda args: 0)
+
+    def test_a_command_defined_without_a_function_fails_the_parsers_build(self) -> None:
+        commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
+        with self.assertRaises(TypeError):
+            cli.add_command(commands, "it", "Does it", "Does it.")  # ty: ignore[missing-argument]
 
     def test_an_argument_defined_with_a_blank_help_fails_the_parsers_build(self) -> None:
         commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
-        command = cli.add_command(commands, "it", "Does it", "Does it.")
+        command = cli.add_command(commands, "it", "Does it", "Does it.", run=lambda args: 0)
         group = command.exclusive()
         for blank in ("", "  \n"):
             with self.subTest(help=blank):
@@ -130,6 +135,31 @@ class HelpTest(unittest.TestCase):
                     command.argument("--a", help=blank)
                 with self.assertRaises(ValueError):
                     group.argument("--b", help=blank)
+
+
+# What the arguments of the writing commands take besides text for the host, by metavar.
+NO_TEXT = set(
+    "<issue> <pr> <epic> <task> <branch> <issue>|<branch> <issue>|<pr> <pr>|<epic>|<task> "
+    "<branch>|<task> <base> <ref> <sha> <version> <time> <n> <comment-id> <owner>/<repo> "
+    "<dir> <path> [<name>=]<path> [<name>=]<url> <name>,…|none".split()
+)
+# Names of a repo, a remote, an app and an item listed already, and the message of a commit,
+# which its push scans.
+NAMED = {"--repo", "--remote", "name of agent setup", "--done", "--message"}
+
+
+class GivenTextTest(unittest.TestCase):
+    def test_each_argument_of_a_writing_command_that_holds_text_for_the_host_is_marked(
+        self,
+    ) -> None:
+        for words, _, parser in cli.commands(cli.parser()):
+            if not parser.get_default("writes") or words[0] in ("lock", "hook", "guard"):
+                continue
+            for action in parser._actions:
+                name = (action.option_strings or [f"{action.dest} of {' '.join(words)}"])[-1]
+                if action.nargs != 0 and action.metavar not in NO_TEXT and name not in NAMED:
+                    with self.subTest(command=words, argument=name):
+                        self.assertIn(action.dest, parser.get_default("given"))
 
 
 class SinceTimeTest(unittest.TestCase):

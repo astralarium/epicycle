@@ -156,14 +156,14 @@ STASH_FIXES = {
     "task": "commit work in progress on its branch",
     OTHERWISE: "commit work in a task worktree: run `epc task start <task>`",
 }
-WORKTREE_FIX = "run `epc worktree add <branch>`"
+START_FIX = "run `epc feature start <branch>`"
 CHECKOUT_FIX = (
     "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
-    "`epc worktree add <branch> --take` to take its feature over, only at the user's word"
+    "`epc feature take <branch>` to take its feature over, only at the user's word"
 )
-BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
-PEER_FIX = "run `epc worktree add <branch> --repo <repo>`"
-BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
+BASE_FIX = "run `epc feature merge <feature> [<base>]`"
+PEER_FIX = "run `epc feature start <branch> --repo <repo>`"
+BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: START_FIX}
 PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
 READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
@@ -309,6 +309,14 @@ FIELDS = ("-F", "-f", "--field", "--raw-field")
 MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
 # GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
+# The options of a gh command that SUBCOMMAND_OPTIONS lacks, as far as a value can be free text.
+GH_TEXT = Options(
+    short="RbFnt",
+    long=frozenset(
+        ("--repo", "--body", "--body-file", "--comment", "--notes", "--notes-file")
+        + ("--subject", "--title")
+    ),
+)
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(
         short="mFCct",
@@ -372,6 +380,14 @@ SUBCOMMAND_OPTIONS = {
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr ready": GH_OPTIONS,
+    "gh pr edit": Options("RBbFmt", long=GH_TEXT.long),
+    "gh pr close": Options("Rc", long=GH_TEXT.long),
+    "gh pr reopen": Options("Rc", long=GH_TEXT.long),
+    "gh issue create": Options("RabFlmptT", long=GH_TEXT.long),
+    "gh issue close": Options("Rcr", long=GH_TEXT.long),
+    "gh issue reopen": Options("Rc", long=GH_TEXT.long),
+    "gh discussion create": Options("RbcFlt", long=GH_TEXT.long),
+    "gh discussion edit": Options("RbcFt", long=GH_TEXT.long),
     "gh pr review": Options(short="bFR", long=frozenset({"--body", "--body-file", "--repo"})),
     "gh pr create": Options(
         short="aBbFHlmprtTR",
@@ -911,7 +927,7 @@ def api_method(found: list[tuple[str, str]]) -> str:
         (value for option, value in reversed(found) if option in ("-X", "--method")), None
     )
     if method is not None:
-        return method.upper()
+        return method.removeprefix("=").upper()
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 

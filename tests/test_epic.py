@@ -32,11 +32,7 @@ from test_tracking import overtaken  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import cli  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import epic  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import plan  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
@@ -50,14 +46,12 @@ def git(*args: str, cwd: str | Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
 
 
-def in_process(
+def main_here(
     args: Sequence[str], env: Mapping[str, str], cwd: str | Path
 ) -> subprocess.CompletedProcess[str]:
-    """`epc <args>` of an epic or plan command, run in this process
-    with env and cwd, its output and refusal as bin/epc prints them."""
-    given = cli.parser().parse_args(list(args))
+    """`epc <args>` run by cli.main in this process with env and cwd."""
     out, err = io.StringIO(), io.StringIO()
-    status, held = 0, os.getcwd()
+    held = os.getcwd()
     os.chdir(cwd)
     try:
         with (
@@ -67,24 +61,7 @@ def in_process(
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            try:
-                if given.command == "epic":
-                    status = epic.main(given.item, given.repo, given.take, out=out)
-                elif given.action == "move":
-                    status = plan.move(given.item, given.epic, given.before, given.backlog, out=out)
-                elif given.action == "cancel":
-                    status = plan.cancel(given.item, given.reason, out=out)
-                else:
-                    status = plan.main(
-                        given.epic, given.before, given.files, given.backlog, given.pr, out=out
-                    )
-            except (items.Failure, config.ConfigError, layout.LayoutError) as error:
-                for line in filter(None, str(error).splitlines()):
-                    print(f"epc {given.command} {given.action}: {line}", file=err)
-                status = 1
-            # bin/epc exits 1 after a refused write or an unsettled one.
-            assert status or not agent.REFUSED, agent.REFUSED
-            assert status or not provider.UNSETTLED, provider.UNSETTLED
+            status = cli.main(list(args))
     finally:
         os.chdir(held)
     return subprocess.CompletedProcess(args, status, out.getvalue(), err.getvalue())
@@ -140,7 +117,7 @@ class EpicTest(unittest.TestCase):
             (stubs / "gh").chmod(0o755)
             env["PATH"] = f"{stubs}:{env['PATH']}"
         if args[:1] == ("epic",) and not self.spawned:
-            run = in_process(args, epc_env(env), cwd or self.scratch)
+            run = main_here(args, epc_env(env), cwd or self.scratch)
         else:
             run = subprocess.run(
                 [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
@@ -369,6 +346,14 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 45, "alice", head="fix/g", body="## Delivers\n\n- Epic: #33")
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40", "- owner/lib#41"])
+
+    def test_a_refresh_lists_a_pr_whose_repos_owner_and_name_are_private_terms(self) -> None:
+        (self.scratch / privacy.LIST).parent.mkdir()
+        (self.scratch / privacy.LIST).write_text("owner\nlib\n")
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
+        self.refresh()
+        self.assertEqual(self.open_prs(), ["- owner/lib#41"])
 
     def test_a_patch_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(
         self,
@@ -885,7 +870,7 @@ class LeadTest(HostCase):
     def run_in(self, ws: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         env = {**ENV, **self.host.env(), **self.host.app_env()}
         if args[0] == "epic":
-            run = in_process(args, epc_env(env), ws)
+            run = main_here(args, epc_env(env), ws)
         else:
             self.ws = ws
             run = self.epc(*args, ok=None, env=self.host.app_env())

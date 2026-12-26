@@ -6,7 +6,7 @@ Its pull request is the adoption's record, and the user's merge approves it.
 
 ## Steps
 
-1. Run `epc worktree add chore/epicycle --repo <repo>,...` for the repos to adopt.
+1. Run `epc feature start chore/epicycle --repo <repo>,...` for the repos to adopt.
    Then, for each repo, run `epc task start <repo>#0.1 chore/epicycle`
    and `epc install` in its task worktree.
 2. Propose `check.feature` and `checkout.setup` in the repo's `epicycle.json`,

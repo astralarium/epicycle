@@ -52,7 +52,7 @@ class LifecycleTest(HostCase):
         self.epc("plan", "add", "33", self.write("x.md", PLAN))
         issue = max(self.host.issues[REPO])
         task = f"repo#{issue}.1"
-        self.epc("worktree", "add", str(issue))
+        self.epc("feature", "start", str(issue))
         self.epc("task", "start", task)
         self.commit(self.ws / ".tasks/feat/x" / task.replace("#", "-") / "repo", "wip")
         self.epc("task", "finish", task, "-m", "feat: x")
@@ -73,7 +73,7 @@ class LifecycleTest(HostCase):
         self.assertIn("## Delivers\n\n- x", described)
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         self.epc("epic", "refresh", "33")
         self.assertIn(f"## Open PRs\n\n- #{pull}\n", self.body(f"/repos/{REPO}/issues/33"))
         self.epc("pr", "ready", str(pull), env={"PATH": self.host.cli(stubs)})
