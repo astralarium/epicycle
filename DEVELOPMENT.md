@@ -289,7 +289,7 @@ the pinned release's `bin/epc` runs the same arguments in the process's place.
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a commit that neither `origin` nor `upstream` holds |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit that neither `origin` nor `upstream` holds |
 
 In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,

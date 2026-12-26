@@ -42,6 +42,7 @@ from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import plan  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -1316,6 +1317,14 @@ class FeaturePullTest(HostCase):
             body="## Tasks\n\n- [ ] `#18.1` First: Planned",
             milestone="owner/repo 01",
         )
+
+    def test_a_feature_whose_issues_title_holds_a_private_term_gets_its_pr(self) -> None:
+        self.workspace("repo")
+        (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
+        (self.ws / privacy.LIST).write_text("feature\n")
+        self.feature_issue()
+        self.finish_task()
+        self.assertIn("a feature", self.made()["title"])
 
     def test_epc_task_finish_opens_the_features_draft_pr_after_its_push_its_body_the_closes_line_and_needs_attention_alone(
         self,

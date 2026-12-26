@@ -137,6 +137,31 @@ class HelpTest(unittest.TestCase):
                     group.argument("--b", help=blank)
 
 
+# What the arguments of the writing commands take besides text for the host, by metavar.
+NO_TEXT = set(
+    "<issue> <pr> <epic> <task> <branch> <issue>|<branch> <issue>|<pr> <pr>|<epic>|<task> "
+    "<branch>|<task> <base> <ref> <sha> <version> <time> <n> <comment-id> <owner>/<repo> "
+    "<dir> <path> [<name>=]<path> [<name>=]<url> <name>,…|none".split()
+)
+# Names of a repo, a remote, an app and an item listed already, and the message of a commit,
+# which its push scans.
+NAMED = {"--repo", "--remote", "name of agent setup", "--done", "--message"}
+
+
+class GivenTextTest(unittest.TestCase):
+    def test_each_argument_of_a_writing_command_that_holds_text_for_the_host_is_marked(
+        self,
+    ) -> None:
+        for words, _, parser in cli.commands(cli.parser()):
+            if not parser.get_default("writes") or words[0] in ("lock", "hook", "guard"):
+                continue
+            for action in parser._actions:
+                name = (action.option_strings or [f"{action.dest} of {' '.join(words)}"])[-1]
+                if action.nargs != 0 and action.metavar not in NO_TEXT and name not in NAMED:
+                    with self.subTest(command=words, argument=name):
+                        self.assertIn(action.dest, parser.get_default("given"))
+
+
 class SinceTimeTest(unittest.TestCase):
     def test_a_time_with_an_offset_reads_as_utc(self) -> None:
         self.assertEqual(cli.since_time("2026-01-01T12:00:00+02:00"), "2026-01-01T10:00:00Z")
