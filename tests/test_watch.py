@@ -516,7 +516,7 @@ class WatchTest(unittest.TestCase):
         self.conflicted(3, draft=True, head="feat/x")
         self.assertEqual(
             self.changes(self.judge(3)),
-            ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x`"],
+            ["owner/repo#3 pr draft: conflicts with main; run `epc feature merge feat/x`"],
         )
 
     def recompute(self, number: int, mergeable: bool | None) -> Callable[[], None]:
@@ -534,7 +534,7 @@ class WatchTest(unittest.TestCase):
             self.changes(self.judge(3)),
             [
                 "owner/repo#3 pr open: conflicts with main; "
-                "run `epc pr draft 3`, then `epc worktree merge feat/x`"
+                "run `epc pr draft 3`, then `epc feature merge feat/x`"
             ],
         )
 
@@ -565,7 +565,7 @@ class WatchTest(unittest.TestCase):
             lines,
             [
                 "owner/repo#3 pr open: conflicts with main; "
-                "run `epc pr draft 3`, then `epc worktree merge feature`"
+                "run `epc pr draft 3`, then `epc feature merge feature`"
             ],
         )
 
@@ -623,7 +623,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(
             self.changes(self.judge(3)),
             [
-                "owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x --repo repo`"
+                "owner/repo#3 pr draft: conflicts with main; run `epc feature merge feat/x --repo repo`"
             ],
         )
 
@@ -698,7 +698,7 @@ class WatchTest(unittest.TestCase):
                 self.changes(lambda: self.host.push(REPO, 3, "b" * 40, OTHER_BOT), self.judge(3)),
                 [
                     "owner/repo#3 pr open: conflicts with main; "
-                    "run `epc pr draft 3`, then `epc worktree merge feature`"
+                    "run `epc pr draft 3`, then `epc feature merge feature`"
                 ],
             )
 
@@ -711,7 +711,7 @@ class WatchTest(unittest.TestCase):
         assert lines is not None
         self.assertEqual(
             lines[:-1],
-            ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feature`"],
+            ["owner/repo#3 pr draft: conflicts with main; run `epc feature merge feature`"],
             err,
         )
 
@@ -2067,7 +2067,7 @@ class WatchTest(unittest.TestCase):
             [line.split(" (")[0] for line in lines],
             [
                 "owner/repo#3 pr open: conflicts with main; run `epc pr draft 3`, then "
-                "`epc worktree merge feature`",
+                "`epc feature merge feature`",
                 "owner/repo#4 pr open: checks passed",
             ],
         )

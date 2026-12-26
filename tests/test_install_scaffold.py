@@ -76,7 +76,7 @@ class InstallScaffoldTest(unittest.TestCase):
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["plain"].update(entry)
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        self.epc("worktree", "add", "feat/x", cwd=self.ws)
+        self.epc("feature", "start", "feat/x", cwd=self.ws)
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         return self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain"
 

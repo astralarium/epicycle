@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     import epicycle.convert
     import epicycle.doctor
     import epicycle.epic
+    import epicycle.feature
     import epicycle.install
     import epicycle.items
     import epicycle.listing
@@ -107,21 +108,26 @@ and checkout of its workspace entry: doctor names them, and --fix removes them.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix.
 Only --fix removes an entry's commands."""
-WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
-A local branch that add started in this workspace resumes.
-Add refuses any other local branch, and a branch that origin alone holds, naming the ways on;
---take takes a local branch whose commits origin's holds.
+FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
+A local branch that start or take began in this workspace resumes.
+Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
---take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
-It refuses a local branch diverged from origin's.
 With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
 the sessions of one workspace, as `<login>/<id>`.
-Before it adds a worktree, add writes the line where the issue has none
-and refuses another orchestrator's feature; --take rewrites the line.
-For a feature the workspace owns, add creates and fast-forwards the branch as --take does.
+Before it adds a worktree, start writes the line where the issue has none
+and refuses another orchestrator's feature.
+For a feature the workspace owns, start creates and fast-forwards the branch as take does.
 Where the line goes unread or unwritten, it refuses and names the rerun."""
-WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
+FEATURE_TAKE = """Take over the feature <branch> that origin holds, in the worktree `<branch>/<repo>`,
+other repos joining as peers.
+Take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
+It takes a local branch whose commits origin's holds, and refuses one diverged from origin's.
+It refuses a branch no origin holds, unless an orchestrator owns it.
+With the agents' app, take writes this workspace's orchestrator into the feature issue's Owner line,
+another orchestrator's line included.
+Where the line goes unread or unwritten, it refuses and names the rerun."""
+FEATURE_MERGE = """Finish a merge of <base> in a task folder.
 A clean merge runs no check.feature; --continue runs it.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
 Where a check.feature is named, the merge holds the check turn from its build to its push.
@@ -135,10 +141,10 @@ new work takes a new branch, and reverted work the Revert button of the PR that 
 A rerun pushes a finished merge that origin lacks.
 --clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
-WORKTREE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
+FEATURE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
 recording its head.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
-from this command, a finish or epc worktree merge --continue, runs nothing and is recorded."""
+from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
 A patch's `<repo>#0.1` takes its <branch>.
@@ -194,7 +200,7 @@ NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
 epc epic refresh, epc pr draft, the waiting PR's epc pr ready, view or draft,
-epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
+epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 It prints nothing where no step is due, and writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
@@ -202,7 +208,7 @@ or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
 the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
-with the epc worktree merge to run;
+with the epc feature merge to run;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
 With the agents' app, and --pr PRs aside:
@@ -257,7 +263,7 @@ for a draft, a conflict in text with a ready PR,
 a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
-a head holding files that check.pr passed on in no finish, resolved merge or epc worktree check,
+a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit with a marked block that differs from the pinned kit's,
 no feature review,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
@@ -753,48 +759,49 @@ def parser() -> Root:
         help="run the local fixes and apply the host settings, then report",
     )
     command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
-    actions = add_group(top, "worktree", "Feature worktrees")
-    command = add_command(
-        actions,
-        "add",
-        "Start a feature worktree",
-        WORKTREE_ADD,
-        run=lambda a: epicycle.worktree.add(a.branch, a.repos, a.base, a.peers, take=a.take),
-    )
-    command.argument(
-        "branch",
-        metavar="<issue>|<branch>",
-        help="an open feature issue, its title naming the branch in its repo, or a branch",
-    )
-    command.argument(
-        "--base",
-        metavar="<ref>",
-        help="where a new branch starts; "
-        "default: the feature issue's Base line, else origin's default branch",
-    )
-    command.argument(
-        "--repo",
-        dest="repos",
-        action="append",
-        default=[],
-        metavar="<name>",
-        help="a repo for the feature worktree; repeat or comma-separate; "
-        "default: the current directory's repo",
-    )
-    command.argument(
-        "--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all"
-    )
-    command.argument(
-        "--take",
-        action="store_true",
-        help="take over a branch origin holds, or a local one whose commits origin's holds",
-    )
+    actions = add_group(top, "feature", "Start, take, merge and check features")
+    for verb, summary, description, take in (
+        ("start", "Start a feature", FEATURE_START, False),
+        ("take", "Take a feature over", FEATURE_TAKE, True),
+    ):
+        command = add_command(
+            actions,
+            verb,
+            summary,
+            description,
+            run=lambda a, take=take: epicycle.feature.start(
+                a.branch, a.repos, a.base, a.peers, take=take
+            ),
+        )
+        command.argument(
+            "branch",
+            metavar="<issue>|<branch>",
+            help="an open feature issue, its title naming the branch in its repo, or a branch",
+        )
+        command.argument(
+            "--base",
+            metavar="<ref>",
+            help=("the base the branch grew from; " if take else "where a new branch starts; ")
+            + "default: the feature issue's Base line, else origin's default branch",
+        )
+        command.argument(
+            "--repo",
+            dest="repos",
+            action="append",
+            default=[],
+            metavar="<name>",
+            help="a repo for the feature worktree; repeat or comma-separate; "
+            "default: the current directory's repo",
+        )
+        command.argument(
+            "--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all"
+        )
     command = add_command(
         actions,
         "merge",
-        "Merge the base into the worktree",
-        WORKTREE_MERGE,
-        run=lambda a: epicycle.worktree.merge(
+        "Merge the base into the feature",
+        FEATURE_MERGE,
+        run=lambda a: epicycle.feature.merge(
             a.branch, a.base, a.repos, a.resume, abort=a.abort, clean_only=a.clean_only
         ),
     )
@@ -830,8 +837,8 @@ def parser() -> Root:
         actions,
         "check",
         "Run check.pr and record the head it passed on",
-        WORKTREE_CHECK,
-        run=lambda a: epicycle.worktree.check(a.branch, a.repos),
+        FEATURE_CHECK,
+        run=lambda a: epicycle.feature.check(a.branch, a.repos),
     )
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument(
@@ -842,6 +849,7 @@ def parser() -> Root:
         metavar="<name>",
         help="a repo to check; repeat or comma-separate; default: each repo of the feature",
     )
+    actions = add_group(top, "worktree", "Feature worktrees")
     add_command(
         actions,
         "remove",

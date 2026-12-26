@@ -801,9 +801,9 @@ def patch_owner(
     try:
         return tracking.claim_name(session)
     except provider.HostError as error:
-        add = tracking.add_command(ws, patch.name, pull.head)
-        steps = worktree.add_steps(ws, patch.name, pull.head, add)
-        word = "" if steps == [add] else "at the user's word "
+        args = shlex.join([pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])])
+        steps = worktree.add_steps(ws, patch.name, pull.head, args)
+        word = "" if steps == [f"epc feature start {args}"] else "at the user's word "
         print(
             f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
             f"line; {word}run {worktree.run_steps(steps)} to write the line",

@@ -552,7 +552,7 @@ class PlanAddTest(unittest.TestCase):
             (
                 1,
                 "epc plan add: feat/a is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc worktree add feat/a --take`\n",
+                "the branch, or at the user's word run `epc feature take feat/a`\n",
             ),
         )
         self.assertEqual(self.entry(34)["body"], taken)
@@ -964,7 +964,7 @@ class PlanAddPullTest(HostCase):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {EPIC}")
         self.host.issue(REPO, 33, "alice", title="The epic", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
-        self.epc("worktree", "add", "fix/y")
+        self.epc("feature", "start", "fix/y")
         self.feature = self.ws / "fix/y" / "repo"
 
     def finished_patch(self, **fields: Any) -> str:
@@ -1085,7 +1085,7 @@ class PlanAddPullTest(HostCase):
         self.commit(primary, "chore: move the base", name="moved.txt")
         git("push", "-q", "origin", "main", cwd=primary)
         run = self.epc("next", env=self.host.app_env())
-        self.assertIn("`epc worktree merge --clean-only fix/y`", run.stdout)
+        self.assertIn("`epc feature merge --clean-only fix/y`", run.stdout)
 
     def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(
         self,
@@ -1102,7 +1102,7 @@ class PlanAddPullTest(HostCase):
             )
         )
 
-    def test_epc_plan_add_pr_whose_agents_bot_goes_unread_warns_naming_epc_worktree_add_and_opens_the_issue(
+    def test_epc_plan_add_pr_whose_agents_bot_goes_unread_warns_naming_epc_feature_start_and_opens_the_issue(
         self,
     ) -> None:
         self.finished_patch()
@@ -1117,7 +1117,7 @@ class PlanAddPullTest(HostCase):
         out = self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env()).stdout
         self.assertIn(f"{REPO}#40: the agents' bot went unread: ", out)
         self.assertIn(
-            "; its feature issue opens without an Owner line; run `epc worktree add fix/y` to write the line\n",
+            "; its feature issue opens without an Owner line; run `epc feature start fix/y` to write the line\n",
             out,
         )
         self.assertTrue(
@@ -1180,8 +1180,8 @@ class PlanAddPullTest(HostCase):
             git("worktree", "remove", "--force", self.feature, cwd=primary)
             git("branch", "-q", "-D", "fix/y", cwd=primary)
             run = self.add(ok=False)
-            self.assertIn("run `epc worktree add fix/y --take`, then `epc task finish", run.stderr)
-            self.epc("worktree", "add", "fix/y", "--take")
+            self.assertIn("run `epc feature take fix/y`, then `epc task finish", run.stderr)
+            self.epc("feature", "take", "fix/y")
             self.epc("task", "finish", "repo#0.1", "fix/y")
             self.assertTrue(self.body(PULL).startswith("- Closes #20\n"), self.body(PULL))
         self.host.edit(REPO, 20, state="closed")

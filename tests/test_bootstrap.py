@@ -1296,7 +1296,7 @@ class PackageTest(unittest.TestCase):
 
         self.assertEqual(pinned(), f"v{self.TRIAL}")
         linked(f"v{self.TRIAL}")
-        run(epc, "worktree", "add", "feat/x", cwd=ws, env=env)
+        run(epc, "feature", "start", "feat/x", cwd=ws, env=env)
         commit = ("git", "commit", "-q", "--allow-empty", "-m")
         app = ws / "feat/x" / "app"
         config = app / "epicycle.json"

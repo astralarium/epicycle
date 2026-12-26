@@ -181,22 +181,22 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
 - `check.commit`, a check scoped to the change:
   the pre-commit hook runs it at each commit and takes no check turn.
 - `check.feature`, the full local check:
-  `epc task finish`, `epc worktree merge --continue` and `epc check` run it in the check turn.
+  `epc task finish`, `epc feature merge --continue` and `epc check` run it in the check turn.
   A clean base merge runs no `check.feature`.
 - `check.pr`, `check.feature` by default:
-  `epc worktree check` and `epc check --pr` run it in the check turn.
+  `epc feature check` and `epc check --pr` run it in the check turn.
   A repo whose `check.feature` selects tests, or reads `EPICYCLE_CHECK_KIND`,
   names a whole run here.
   A pass counts for each head that holds the same files.
   A pass judges its own repo's files, so it stands after another repo of the feature changes.
   Where the repo's own `epicycle.json` names the check,
-  `epc worktree check` runs nothing on a head with the files of a recorded pass.
+  `epc feature check` runs nothing on a head with the files of a recorded pass.
   It records its passes, and where `check.pr` and `check.feature` are one command,
   so do `epc task finish`, for a commit holding the files it checked,
-  and `epc worktree merge --continue`.
+  and `epc feature merge --continue`.
 
 A pass of `check.feature` or `check.pr` counts for files that stood still:
-`epc task finish`, `epc worktree merge --continue` and `epc worktree check` fail
+`epc task finish`, `epc feature merge --continue` and `epc feature check` fail
 where `HEAD`, the index or a file changed during the check.
 So the check leaves no uncommitted file: have git ignore what the check writes.
 

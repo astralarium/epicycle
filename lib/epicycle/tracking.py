@@ -236,7 +236,7 @@ def feature_issue(
     repo: str,
     number: int,
     bare: bool = True,
-    command: str | None = "worktree add",
+    command: str | None = "feature start",
     closed: bool = False,
     rerun: str | None = None,
 ) -> tuple[provider.Session, provider.Details, str]:
@@ -252,7 +252,7 @@ def feature_issue(
         reason = f"the origin of {repo} is on a host epc has no provider for"
         raise Unread(
             f"{reason}; "
-            + ("run `epc worktree add <branch>`" if command == "worktree add" else NO_PROVIDER),
+            + ("run `epc feature start <branch>`" if command == "feature start" else NO_PROVIDER),
             f"{repo}#{number}",
             reason,
             host=False,
@@ -300,14 +300,14 @@ def feature_issue(
             raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
         fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
         # A qualified item's fix needs --repo,
-        # which `epc worktree add` takes and `epc task add` does not.
-        fixable = not found.fork and (bare or command == "worktree add")
+        # which `epc feature start` takes and `epc task add` does not.
+        fixable = not found.fork and (bare or command == "feature start")
         raise Failure(
             f"{found.reference} is a PR; name its feature issue"
             + (f", or run `epc {command} {fix}`" if fixable else "")
         )
     if found.state != "open" and not closed:
-        taker = "a feature worktree" if command == "worktree add" else "a task"
+        taker = "a feature worktree" if command == "feature start" else "a task"
         raise Failure(
             f"{found.reference} is closed; {taker} takes an open feature issue: reopen {found.reference}"
         )
@@ -722,9 +722,8 @@ def add_command(
         *(["--repo", repo] if len(ws.repos) > 1 else []),
         *(["--base", base] if base is not None else []),
         *(["--peers", peers] if peers is not None else []),
-        *(["--take"] if take else []),
     ]
-    return shlex.join(["epc", "worktree", "add", branch, *flags])
+    return shlex.join(["epc", "feature", "take" if take else "start", branch, *flags])
 
 
 def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
@@ -1001,7 +1000,7 @@ def epic_line(repo: str, epic: tuple[str, int] | None) -> list[str]:
 
 
 class Based:
-    """The feature's base and owner for `epc worktree add <branch>`, read before the worktrees.
+    """The feature's base and owner for `epc feature start <branch>`, read before the worktrees.
     named: the session and feature issue of the one repo, where the command names an item.
     rerun: the command a refusal says to run again.
     bases: repo -> the base its issue's Base line gives; a differing base is refused.

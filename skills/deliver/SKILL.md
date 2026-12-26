@@ -68,12 +68,12 @@ Start a task of a later feature only if no earlier draft changes the same files
 and no check is waiting for its turn.
 Wait only when everything left needs the user.
 
-- Start a feature: `epc worktree add <issue>`, then run the first step `epc next` prints,
+- Start a feature: `epc feature start <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
-- Start a patch without an issue: `epc worktree add <branch>`.
-- If `epc worktree add` refuses a name in use, take another name at once and say so.
+- Start a patch without an issue: `epc feature start <branch>`.
+- If `epc feature start` refuses a name in use, take another name at once and say so.
   For a feature with an issue, put that name in the issue's title first.
-  Run `--take` or remove a branch only with the user's word.
+  Take a branch over or remove it only with the user's word.
 - Before the first task, the repo's check passes on the base,
   and the preconditions `AGENTS.md` names hold.
 - If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs.
@@ -89,7 +89,7 @@ A draft takes another PR's commits in two cases:
 - It builds on that PR.
 - That PR is ready and the two conflict.
 
-Take a base's new commits only when a task needs them: `epc worktree merge <branch>`.
+Take a base's new commits only when a task needs them: `epc feature merge <branch>`.
 PRs merge by squash, and only that command merges a base past a squash-merged PR:
 use neither `git merge` nor the host's Update branch button.
 Resolve a conflict `epc next` names at once, in the merge's task worktree,
@@ -187,13 +187,13 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
    If the docs do not fit, move the Decision to the epic,
    or where another leads, an issue in its milestone: `epc issue decide`.
-2. Run `epc worktree check <branch>`.
+2. Run `epc feature check <branch>`.
 3. Run the feature review: two reviewers, in parallel,
    briefed with the range `epc review view <pr>` prints.
    Record both files, each under its size:
    `epc review record <pr> --commit <sha> --lg <output> --md <output>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
-5. After a fix, run `epc worktree check <branch>` again.
+5. After a fix, run `epc feature check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
 6. Write the PR's title, `gh pr edit <n> -R <owner>/<repo> --title <title>`,
    and its sections, `epc pr body <pr> --file <sections>`.
@@ -202,13 +202,12 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    A breaking change takes `!` in the title and a `BREAKING CHANGE:` footer at the end of Delivers.
    Write no close, fix or resolve ahead of a task or an issue:
    the PR closes an issue only by its Closes line.
-7. Run `epc pr ready <pr>`.
-   It does not wait for the host's checks.
+7. Run `epc pr ready <pr>` without waiting for the host's checks: they block the merge.
 
 A PR that holds another open PR's commits stays a draft.
 Its Needs attention says `Ready once #<n> merges`.
 The autopilot marks it ready after that merge, and names one it cannot mark.
-If its files changed, run `epc worktree check <branch>`, then `epc pr ready <pr>` again.
+If its files changed, run `epc feature check <branch>`, then `epc pr ready <pr>` again.
 
 A ready PR takes no commits.
 To change one, run `epc pr draft <pr>` first, then the steps from 2 that the change needs.
@@ -265,7 +264,7 @@ One orchestrator owns a feature; its issue's Owner line names the owner.
 and ends with the issues other orchestrators own.
 Tell the user your orchestrator's name once it has one.
 
-- Take a feature over only when the user asks: `epc worktree add <branch> --take`,
+- Take a feature over only when the user asks: `epc feature take <branch>`,
   then `epc sync`, then `epc task start <task> --take` for each task in progress.
 - If your feature's Owner line names another orchestrator, stop work on the feature,
   and tell the user what your workspace alone holds.

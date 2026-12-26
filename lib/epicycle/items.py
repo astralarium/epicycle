@@ -318,13 +318,13 @@ def fix_item(details: provider.Details, cwd: str | Path) -> str:
 
 
 def merge_command(details: provider.Details, cwd: str | Path, base: str | None = None) -> str:
-    """The `epc worktree merge` of details' head, taking base where given."""
+    """The `epc feature merge` of details' head, taking base where given."""
     taken = [base] if base else []
-    return worktree_command("merge", details, cwd, *taken)
+    return feature_command("merge", details, cwd, *taken)
 
 
-def worktree_command(verb: str, details: provider.Details, cwd: str | Path, *args: str) -> str:
-    """The `epc worktree <verb>` of details' head, with --repo in a workspace of several repos."""
+def feature_command(verb: str, details: provider.Details, cwd: str | Path, *args: str) -> str:
+    """The `epc feature <verb>` of details' head, with --repo in a workspace of several repos."""
     from epicycle import tracking
 
     root = layout.find_workspace(Path(cwd))
@@ -337,7 +337,7 @@ def worktree_command(verb: str, details: provider.Details, cwd: str | Path, *arg
             if tracking.served(ws, name)[1].lower() == details.repo.lower()
         ]
         named = ["--repo", named[0]] if named else []
-    return "`" + shlex.join(["epc", "worktree", verb, details.head, *args, *named]) + "`"
+    return "`" + shlex.join(["epc", "feature", verb, details.head, *args, *named]) + "`"
 
 
 def opened(
@@ -810,7 +810,7 @@ def conflict_gates(
 ) -> list[str]:
     """A gate for pull's conflict with its base, which the host judged or git finds in text;
     without one, for a draft, a gate for each ready PR it conflicts with in text
-    as epc worktree merge merges them, past squashed parents,
+    as epc feature merge merges them, past squashed parents,
     a PR based on its branch aside.
     A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
     A commit the primary lacks conflicts with nothing."""
@@ -1071,7 +1071,7 @@ def ready(
                 add = (
                     ""
                     if has_worktree(details, cwd)
-                    else f"{worktree_command('add', details, cwd)}, then "
+                    else f"{feature_command('start', details, cwd)}, then "
                 )
                 raise Failure(
                     f"{details.reference} stays as it is: {host.name} records a stale base for "
