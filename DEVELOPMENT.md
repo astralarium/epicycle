@@ -155,8 +155,10 @@ and `epc init`, `clone` and `convert` pin it where no repo names a release.
 Where the workspace that `epc clone`, `convert` or `setup` joins pins another release,
 or the newest pin of the repos that make a new one names another,
 that release runs the command instead, before anything changes.
-An `epc` installed from a checkout is no release and never pins itself:
-name one, as in `epc --kit <version> init`.
+The installed `epc` refuses a release newer than itself, before anything changes;
+only `epc guard` runs the release that the workspace pins, whatever its version.
+An `epc` installed from a checkout is no release: it runs any, and never pins itself.
+Name one, as in `epc --kit <version> init`.
 
 An adopted repo holds the items below.
 `epc install` writes a missing `core` block and `CLAUDE.md`,
@@ -521,5 +523,7 @@ Once `main` moves, a new run releases the next version, and the failed version s
 
 Yank a broken release on PyPI, with a reason, and never delete it:
 a pin of a yanked release still installs, and `epc update` passes over it.
-An installed `epc` places the releases after it too, so these stay as they are:
-the wheel's name, its folder `epicycle_kit/`, `bin/epc` in it and the form of `releases.json`.
+An installed `epc` refuses the releases after it, so the wheel's layout
+and the form of `releases.json` may change.
+It still has to find the workspace and read the `version` of an `epicycle.json`
+that a later release wrote.

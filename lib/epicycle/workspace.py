@@ -22,6 +22,7 @@ from typing import Literal
 from typing import overload
 
 from . import config
+from . import environment
 from . import harness
 from . import hooks
 from . import launcher
@@ -109,6 +110,17 @@ def follow_newest(checkouts: Mapping[str, Path]) -> None:
     if held:
         newest = max(held, key=launcher.release_order)
         launcher.follow(newest, None, launcher.REPIN_SOURCE.format(repo=pins[newest]))
+
+
+def follow_pins(checkouts: Mapping[str, Path], workspace: layout.Workspace | None) -> None:
+    """Refuses checkouts, repo name -> folder, that join workspace
+    where one pins a release newer than the installed epc; one pinned to main runs none of them.
+    follow_newest where they make a new workspace."""
+    if workspace is None:
+        follow_newest(checkouts)
+    elif workspace.version != layout.MAIN:
+        for root in checkouts.values():
+            launcher.refuse_newer(launcher.read_pin(root))
 
 
 def load_pinned(root: Path) -> layout.Workspace:
@@ -254,14 +266,19 @@ def place_versions(
     if workspace.version == layout.MAIN:
         return []
     releases = releases or launcher.Releases()
-    pins: dict[str | None, str | None] = {workspace.version: None}  # version -> a repo pinning it
+    pins: dict[str | None, list[str]] = {workspace.version: []}  # version -> the repos pinning it
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         if (primary / ".git").exists():
-            pins.setdefault(launcher.read_pin(primary), repo)
+            pins.setdefault(launcher.read_pin(primary), []).append(repo)
     failed = []
-    for version, repo in pins.items():
-        if launcher.release_key(version):
+    for version, repos in pins.items():
+        newer = launcher.newer_problem(version)
+        if newer and repos:
+            named = ", ".join(f"{layout.PRIMARY}/{repo}" for repo in repos)
+            failed.append(f"{named}: {newer}")
+        elif launcher.release_key(version):
+            repo = None if version == workspace.version else repos[0]
             try:
                 launcher.pinned_release(workspace, version, repo, releases)
             except (launcher.Failure, OSError) as error:
@@ -271,8 +288,13 @@ def place_versions(
 
 def newer_pin(workspace: layout.Workspace, root: str | Path) -> tuple[str, str] | None:
     """(what the checkout at root and the workspace pin, the command that joins them)
-    where the checkout pins a newer release than the workspace; else None."""
+    where the checkout pins a newer release than the workspace;
+    (what it pins and what the installed epc is, the upgrade) where that epc is older too;
+    else None."""
     pinned = launcher.read_pin(root)
+    if workspace.version != layout.MAIN and launcher.newer_problem(pinned):
+        installed = environment.INSTALLED.read()
+        return f"pins {pinned}, and the installed epc is {installed}", launcher.UPGRADE
     theirs, own = launcher.release_key(pinned), launcher.release_key(workspace.version)
     if theirs is None or own is None or theirs <= own:
         return None
@@ -291,12 +313,16 @@ def unread(workspace: layout.Workspace | None, root: str | Path, error: Exceptio
 
 def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
     """(whether the primary checkout of repo pins a newer release than the workspace,
-    both pins with the update that joins them); None unless they are two releases."""
+    both pins with the update that joins them); None unless they are two releases,
+    and for one newer than the installed epc, whose upgrade comes first (place_versions)."""
     primary = layout.path(workspace, repo)
+    pinned = launcher.read_pin(primary)
+    if launcher.newer_problem(pinned):
+        return None
     newer = newer_pin(workspace, primary)
     if newer:
         return True, "; ".join(newer)
-    pinned, own = launcher.read_pin(primary), workspace.version
+    own = workspace.version
     if not launcher.release_key(pinned) or not launcher.release_key(own) or pinned == own:
         return None
     return False, (
@@ -491,7 +517,7 @@ def clone(
         )
     upstreams = {}
     if fork:
-        specs, upstreams = take_forks(specs, cwd, rerun, making=True)
+        specs, upstreams = take_forks(specs, cwd, rerun, None)
     made = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
     try:
@@ -905,19 +931,20 @@ def fork_target(found: Spec) -> tuple[provider.GitHub, str]:
     return host, upstream
 
 
-def follow_remotes(urls: Mapping[str, str], cwd: Path) -> None:
-    """follow_newest of the repos of urls, repo name -> URL, each read in a throwaway clone;
-    refuses as own_pin does."""
+def follow_remotes(urls: Mapping[str, str], cwd: Path, workspace: layout.Workspace | None) -> None:
+    """follow_pins of the repos of urls, repo name -> URL, each read in a throwaway clone;
+    for a new workspace, refuses as own_pin does."""
     with tempfile.TemporaryDirectory() as folder:
         checkouts = {name: Path(folder) / name for name in urls}
         for name, url in urls.items():
             clone_into(url, checkouts[name], cwd, "--depth=1")
-        follow_newest(checkouts)
-        own_pin()  # an epc of a checkout refuses here, ahead of the fork
+        follow_pins(checkouts, workspace)
+        if workspace is None:
+            own_pin()  # an epc of a checkout refuses here, ahead of the fork
 
 
 def take_forks(
-    specs: list[Named], cwd: Path, rerun: str, making: bool = False
+    specs: list[Named], cwd: Path, rerun: str, workspace: layout.Workspace | None
 ) -> tuple[list[Named], dict[str, str]]:
     """(a Spec per spec of specs naming the user's fork of its URL, name -> upstream URL):
     finds the user's fork of each upstream, else makes one,
@@ -927,7 +954,8 @@ def take_forks(
     once the forks are served, a note names the install page of the agents' app
     where its installation leaves one out.
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun.
-    making: the repos make a new workspace, so follow_remotes reads their pins ahead of a fork."""
+    workspace: the one the repos join, None for a new one;
+    follow_remotes reads their pins ahead of a fork."""
     from . import agent
     from . import provider
 
@@ -941,15 +969,18 @@ def take_forks(
             session = sessions[host.name]
             if (session.token_user.get("login") or "").lower() == upstream.split("/")[0].lower():
                 raise Failure(f"{upstream} is the user's own repo; add it without --fork")
-            held.append(session.user_fork(upstream))
-        if making:
-            urls = {
-                found.name: host.fork_url(found.value, fork) if fork else found.value
-                for found, (host, _), fork in zip(specs, targets, held)
-            }
-            follow_remotes(urls, cwd)
+            fork = session.user_fork(upstream)
+            if fork:
+                step = f"reading the default branch of the fork {fork}"
+                await_fork(session, fork, upstream, rerun)
+            held.append(fork)
+        urls = {
+            found.name: host.fork_url(found.value, fork) if fork else found.value
+            for found, (host, _), fork in zip(specs, targets, held)
+        }
+        follow_remotes(urls, cwd, workspace)
         for found, (host, upstream), fork in zip(specs, targets, held):
-            session, made = sessions[host.name], False
+            session = sessions[host.name]
             if fork is None:
                 step = f"making the fork of {upstream}"
                 fork, made = session.make_fork(upstream)
@@ -964,14 +995,14 @@ def take_forks(
                         f"the host answers {fork}, a fork of {parent or 'no repo'}, as the user's fork of "
                         f"{upstream}; {fix} once {fork} is gone"
                     )
-            if made:
-                print(
-                    f"epc: made the fork {fork} of {upstream}; its Actions start off: turn them on at "
-                    f"{host.actions_page(fork)} where its workflows should run",
-                    flush=True,
-                )
-            step = f"reading the default branch of the fork {fork}"
-            await_fork(session, fork, upstream, rerun)
+                if made:
+                    print(
+                        f"epc: made the fork {fork} of {upstream}; its Actions start off: turn them on at "
+                        f"{host.actions_page(fork)} where its workflows should run",
+                        flush=True,
+                    )
+                step = f"reading the default branch of the fork {fork}"
+                await_fork(session, fork, upstream, rerun)
             step = f"turning on the issues of the fork {fork}"
             if session.turn_on_issues(fork):
                 print(f"epc: turned on the issues of the fork {fork}")
@@ -1111,8 +1142,7 @@ def clone_all(
             target.parent.mkdir(parents=True, exist_ok=True)
             origins[found.name] = clone_into(found.value, target, cwd)
             made[found.name] = target
-        if workspace is None:
-            follow_newest(made)
+        follow_pins(made, workspace)
         for found in specs:
             target, origin = made[found.name], origins[found.name]
             check_clone(found.value, target, found.name, origin, held, workspace)
@@ -1217,7 +1247,7 @@ def repo_add(
                     fetch_remote(primary, remote)
     upstreams = {}
     if fork:
-        forks, upstreams = take_forks(new + unforked, cwd, rerun)
+        forks, upstreams = take_forks(new + unforked, cwd, rerun, workspace)
         new, mine = forks[: len(new)], forks[len(new) :]
         for found in mine:
             remotes = {config.UPSTREAM: upstreams.pop(found.name), "origin": found.value}

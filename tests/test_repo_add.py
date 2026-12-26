@@ -560,6 +560,26 @@ class ForkTest(RepoAddCase):
             self.refused("--fork", UPSTREAM, cwd=self.outside),
         )
 
+    def test_epc_repo_add_fork_of_a_repo_that_pins_a_newer_release_than_the_installed_changes_nothing(
+        self,
+    ) -> None:
+        self.host.forkable("up/lib", "alice/lib")
+        ahead = self.remote("ahead", config={"version": "v0.11.0", "check": "true"})
+        git("fetch", "-q", ahead, "+main:main", cwd=self.github / "up" / "lib.git")
+        env = self.env
+        for listed in (False, True):
+            with self.subTest(listed=listed):
+                if listed:
+                    self.env = env
+                    self.epc("repo", "add", UPSTREAM, cwd=self.ws, check=False)
+                    self.assertIn("lib", self.config()["repos"])
+                before = self.contents()
+                self.env = {**env, "EPICYCLE_INSTALLED": "v0.10.0"}
+                said = self.refused("--fork", UPSTREAM, cwd=self.ws)
+                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+                self.assertEqual(self.host.writes, [])
+                self.assertEqual(self.contents(), before)
+
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)
         out = self.add()
@@ -583,21 +603,27 @@ class ForkTest(RepoAddCase):
     def test_epc_repo_add_fork_names_the_fork_and_the_rerun_where_the_host_serves_no_fork_within_the_time_limit(
         self,
     ) -> None:
-        self.host.forkable("up/lib", "alice/lib", unserved=10**6)
+        (self.github / "alice" / "lib.git").rename(self.github / "unserved.git")
         before = snapshot(self.ws)
-        with (
-            mock.patch.dict(os.environ, self.env, clear=True),
-            mock.patch.object(workspace, "FORK_WAIT", 0),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(Failure) as caught,
+        for case, fork in (
+            ("made", lambda: self.host.forkable("up/lib", "alice/lib", unserved=10**6)),
+            ("held", lambda: self.held_fork(unserved=10**6)),
         ):
-            workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
-        self.assertEqual(
-            str(caught.exception),
-            f"GitHub serves no fork alice/lib of up/lib after 0 s; run `epc repo add --fork {UPSTREAM}` "
-            "again once the host serves the fork",
-        )
-        self.assertEqual(snapshot(self.ws), before)
+            fork()
+            with (
+                self.subTest(case),
+                mock.patch.dict(os.environ, self.env, clear=True),
+                mock.patch.object(workspace, "FORK_WAIT", 0),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                with self.assertRaises(Failure) as caught:
+                    workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
+                self.assertEqual(
+                    str(caught.exception),
+                    f"GitHub serves no fork alice/lib of up/lib after 0 s; run `epc repo add --fork {UPSTREAM}` "
+                    "again once the host serves the fork",
+                )
+                self.assertEqual(snapshot(self.ws), before)
 
     def test_epc_repo_add_fork_turns_the_forks_issues_on_and_says_so(self) -> None:
         self.held_fork(issues=False)

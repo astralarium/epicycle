@@ -552,19 +552,21 @@ def placement_refusals(
 ) -> list[Refusal]:
     """Each Refusal of the primary checkout of move taking its place: its target taken
     outside the source of each of moves, which empties as it moves,
-    or its own epicycle.json refused.
+    its own epicycle.json refused, or its pin newer than the installed epc.
     workspace: the one it joins."""
     out = []
     if move.moves and taken(move.target, moves):
         out.append(Refusal(f"{move.target} exists", "move it aside, then convert"))
     if (move.source / CONFIG).is_file():
+        newer = newer_pin(workspace, move.source) if workspace else None
+        ahead = Refusal(f"{move.source} {newer[0]}", f"{newer[1]}, then convert") if newer else None
+        if ahead and launcher.newer_problem(launcher.read_pin(move.source)):
+            return out + [ahead]
         try:
             config.load(move.source)
         except config.ConfigError as error:
-            newer = newer_pin(workspace, move.source) if workspace else None
-            if newer:
-                return out + [Refusal(f"{move.source} {newer[0]}", f"{newer[1]}, then convert")]
-            return out + [Refusal(str(error), f"edit {move.source / CONFIG}, then convert")]
+            edit = f"edit {move.source / CONFIG}, then convert"
+            return out + [ahead or Refusal(str(error), edit)]
     return out
 
 
