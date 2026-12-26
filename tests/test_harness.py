@@ -536,6 +536,9 @@ class HarnessTest(unittest.TestCase):
         settings["hooks"]["SessionStart"].append(
             {"matcher": "compact", "hooks": [{"type": "command", "command": "my-reminder"}]}
         )
+        settings["hooks"]["PreCompact"].append(
+            {"matcher": "manual", "hooks": [{"type": "command", "command": "my-notes"}]}
+        )
         settings["claudeMdExcludes"].insert(0, "/elsewhere/CLAUDE.md")
         settings["model"] = "my-model"
         (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
@@ -784,7 +787,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn(entry, settings["permissions"]["ask"])
         self.assertEqual(settings["claudeMdExcludes"], [*mine, *excludes])
 
-    def test_the_harness_writes_the_gh_shim_and_the_session_start_hooks_and_instruction_excludes(
+    def test_the_harness_writes_the_gh_shim_and_the_session_hooks_and_instruction_excludes(
         self,
     ) -> None:
         ws = self.workspace()
@@ -793,11 +796,19 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(os.access(shim, os.X_OK))
         settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
         hooks = [
-            (entry.get("matcher"), hook["command"])
-            for entry in settings["hooks"]["SessionStart"]
+            (event, entry.get("matcher"), hook["command"])
+            for event in ("SessionStart", "PreCompact")
+            for entry in settings["hooks"][event]
             for hook in entry["hooks"]
         ]
-        self.assertEqual(hooks, [(None, harness.ENV_HOOK), ("compact", harness.COMPACT_HOOK)])
+        self.assertEqual(
+            hooks,
+            [
+                ("SessionStart", None, harness.ENV_HOOK),
+                ("SessionStart", "compact", harness.COMPACT_HOOK),
+                ("PreCompact", None, harness.COMPACTING_HOOK),
+            ],
+        )
         self.assertEqual(
             settings["claudeMdExcludes"],
             harness.instruction_excludes(layout.read_workspace(ws))[0],
@@ -807,7 +818,7 @@ class HarnessTest(unittest.TestCase):
             with self.subTest(app=bool(app)):
                 exports.write_text("")
                 env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)
-                run("sh", "-c", hooks[0][1], cwd=ws, env=env)
+                run("sh", "-c", hooks[0][2], cwd=ws, env=env)
                 read = run(
                     "sh",
                     "-c",
@@ -817,6 +828,13 @@ class HarnessTest(unittest.TestCase):
                 ).stdout.splitlines()
                 self.assertEqual(read[0], "1")
                 self.assertEqual(read[1].split(os.pathsep)[0], str(shim.parent))
+        with self.subTest("a failing epc does not stop a compaction"):
+            failing = self.dir / "failing"
+            failing.mkdir()
+            (failing / "epc").write_text("#!/bin/sh\nexit 2\n")
+            (failing / "epc").chmod(0o755)
+            path = f"{failing}{os.pathsep}{self.env['PATH']}"
+            run("sh", "-c", hooks[2][2], cwd=ws, env=dict(self.env, PATH=path))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertNotIn(".claude/", doctor.stdout + doctor.stderr)
         shim.chmod(0o644)
@@ -831,6 +849,15 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertLessEqual(len(lines[0].split()), 30)
         self.assertIn("`epc next`", lines[0])
+        self.assertEqual(snapshot(self.outside), state)
+
+    def test_epc_agent_compacting_prints_one_short_line_outside_a_workspace_and_writes_nothing(
+        self,
+    ) -> None:
+        state = snapshot(self.outside)
+        lines = self.epc("agent", "compacting", cwd=self.outside).stdout.splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertLessEqual(len(lines[0].split()), 60)
         self.assertEqual(snapshot(self.outside), state)
 
     def test_epc_install_downloads_while_another_command_holds_the_workspace_then_waits_to_pin(
