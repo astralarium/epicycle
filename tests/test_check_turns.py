@@ -506,26 +506,26 @@ class MergeAndFinishCase(TurnCase):
         ]
 
 
-class WorktreeCheckTurnTest(MergeAndFinishCase):
+class FeatureCheckTurnTest(MergeAndFinishCase):
     def checked_merge(self) -> Path:
         """The feature worktree."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["plain"]["check"] = {"feature": "true", "pr": self.probe()}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
-        self.epc("worktree", "add", "feat/x", cwd=self.ws)
+        self.epc("feature", "start", "feat/x", cwd=self.ws)
         self.commit(self.ws / "feat/x" / "plain")
         return self.ws / "feat/x" / "plain"
 
-    def test_epc_worktree_check_runs_check_pr_in_a_turn_after_a_turn_another_command_holds(
+    def test_epc_feature_check_runs_check_pr_in_a_turn_after_a_turn_another_command_holds(
         self,
     ) -> None:
         self.checked_merge()
-        status, out, err = self.waits(self.epc_argv("worktree", "check", "feat/x"), self.ws)
+        status, out, err = self.waits(self.epc_argv("feature", "check", "feat/x"), self.ws)
         self.assertEqual(status, 0, out + err)
         self.in_turn()
 
-    def test_epc_worktree_check_hands_check_pr_its_kind_and_the_base_of_its_feature(
+    def test_epc_feature_check_hands_check_pr_its_kind_and_the_base_of_its_feature(
         self,
     ) -> None:
         feature = self.checked_merge()
@@ -533,7 +533,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         data["repos"]["plain"]["check"] = {"pr": self.reading()}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         base = self.head("HEAD~", feature)
-        self.epc("worktree", "check", "feat/x", cwd=self.ws)
+        self.epc("feature", "check", "feat/x", cwd=self.ws)
         self.assertEqual(self.read(), [f"pr {base}"])
 
     def test_a_pr_check_whose_feature_moves_while_it_waits_records_the_head_it_ran_on(
@@ -541,7 +541,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
     ) -> None:
         feature = self.checked_merge()
         release = self.hold()
-        process, out, err = self.start(self.epc_argv("worktree", "check", "feat/x"), cwd=self.ws)
+        process, out, err = self.start(self.epc_argv("feature", "check", "feat/x"), cwd=self.ws)
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
         self.commit(feature, "moved.txt")
         release.touch()
@@ -556,7 +556,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
     ) -> None:
         feature = self.checked_merge()
         release = self.hold()
-        process, out, err = self.start(self.epc_argv("worktree", "check", "feat/x"), cwd=self.ws)
+        process, out, err = self.start(self.epc_argv("feature", "check", "feat/x"), cwd=self.ws)
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
         (feature / "loose.txt").write_text("loose\n")
         release.touch()
@@ -566,7 +566,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
         )
 
-    def test_a_refusal_by_the_lock_in_epc_worktree_check_leaves_the_head_unchecked_and_names_its_rerun(
+    def test_a_refusal_by_the_lock_in_epc_feature_check_leaves_the_head_unchecked_and_names_its_rerun(
         self,
     ) -> None:
         feature = self.checked_merge()
@@ -574,7 +574,7 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
         result = subprocess.run(
-            [str(a) for a in self.epc_argv("worktree", "check", "feat/x")],
+            [str(a) for a in self.epc_argv("feature", "check", "feat/x")],
             cwd=self.ws,
             env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache")),
             capture_output=True,
@@ -585,14 +585,14 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         (line,) = result.stderr.splitlines()
         self.assertTrue(
             line.startswith(
-                "epc worktree check: epc lock refused the check turn: "
+                "epc feature check: epc lock refused the check turn: "
                 f"epc: cannot write {blocked / 'cache'}"
             ),
             line,
         )
         self.assertTrue(
             line.endswith(
-                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc worktree check "
+                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc feature check "
                 "feat/x` again"
             ),
             line,
@@ -614,10 +614,10 @@ class WorktreeCheckTurnTest(MergeAndFinishCase):
         data["repos"]["plain"]["check"] = {"pr": shlex.join(run)}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         head = self.head("HEAD", feature)
-        stderr = self.epc("worktree", "check", "feat/x", cwd=self.ws, check=False).stderr
+        stderr = self.epc("feature", "check", "feat/x", cwd=self.ws, check=False).stderr
         self.assertTrue(
             stderr.endswith(
-                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc worktree check "
+                f"; {head[:12]} of feat/x in plain stays unchecked; run `epc feature check "
                 "feat/x` again\n"
             ),
             stderr,
@@ -642,23 +642,21 @@ class MergeTurnTest(MergeAndFinishCase):
         ws, feature = self.feature()
         self.set_check(feature, f"{self.probe()}; exit 3")
         head = self.merged(feature, "app")
-        status, out, err = self.waits(self.epc_argv("worktree", "merge", "feat/x"), ws)
+        status, out, err = self.waits(self.epc_argv("feature", "merge", "feat/x"), ws)
         self.assertEqual(status, 0, out + err)
         self.assertEqual(git("rev-parse", "HEAD~", cwd=feature), head)
         self.assertEqual(records(self.record), [])
 
-    def test_epc_worktree_merge_of_a_feature_with_no_worktree_names_the_command_adding_it(
+    def test_epc_feature_merge_of_a_feature_with_no_worktree_names_the_command_adding_it(
         self,
     ) -> None:
         feature = self.plain(check="true")[0]
         self.merged(feature, "plain")
         git("worktree", "remove", "--force", str(feature), cwd=self.ws / "main" / "plain")
-        result = self.epc(
-            "worktree", "merge", "feat/x", "--repo", "plain", cwd=self.ws, check=False
-        )
+        result = self.epc("feature", "merge", "feat/x", "--repo", "plain", cwd=self.ws, check=False)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(
-            result.stderr.endswith("run `epc worktree add feat/x --repo plain`\n"), result.stderr
+            result.stderr.endswith("run `epc feature start feat/x --repo plain`\n"), result.stderr
         )
 
     def conflicting(self, feature: Path, name: str) -> str:
@@ -673,7 +671,7 @@ class MergeTurnTest(MergeAndFinishCase):
     ) -> None:
         feature = self.plain(check="true")[0]
         self.conflicting(feature, "plain")
-        argv = self.epc_argv("worktree", "merge", "feat/x")
+        argv = self.epc_argv("feature", "merge", "feat/x")
         (first, one), (second, two) = self.queued(argv, argv)
         self.assertEqual((first, second), (1, 1), one + two)
         conflict, refusal = sorted((one, two), key=lambda text: "under way" in text)
@@ -692,38 +690,38 @@ class MergeTurnTest(MergeAndFinishCase):
     ) -> None:
         feature = self.plain(check="true")[0]
         head = self.conflicting(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
         self.resolve()
         ((status, output),) = self.queued(
-            self.epc_argv("worktree", "merge", "--continue", "feat/x"),
-            then=("worktree", "merge", "--abort", "feat/x"),
+            self.epc_argv("feature", "merge", "--continue", "feat/x"),
+            then=("feature", "merge", "--abort", "feat/x"),
         )
         self.assertEqual(status, 1, output)
         (line,) = [line for line in output.splitlines() if not line.startswith(WAITING)]
-        self.assertTrue(line.endswith("run `epc worktree merge feat/x --repo plain`"), line)
+        self.assertTrue(line.endswith("run `epc feature merge feat/x --repo plain`"), line)
         self.assertEqual(self.head("HEAD", feature), head)
 
-    def test_epc_worktree_merge_continue_hands_its_check_the_features_head_as_its_base(
+    def test_epc_feature_merge_continue_hands_its_check_the_features_head_as_its_base(
         self,
     ) -> None:
         feature = self.plain(check=self.reading())[0]
         head = self.conflicting(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
         self.resolve()
-        self.epc("worktree", "merge", "--continue", "feat/x", cwd=self.ws)
+        self.epc("feature", "merge", "--continue", "feat/x", cwd=self.ws)
         self.assertEqual(self.read(), [f"feature {head}"])
 
-    def test_epc_worktree_merge_continue_checks_and_pushes_its_merge_inside_one_turn(
+    def test_epc_feature_merge_continue_checks_and_pushes_its_merge_inside_one_turn(
         self,
     ) -> None:
         feature = self.plain(check=self.probe())[0]
         self.conflicting(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
         self.resolve()
         hook = self.dir / "plain.git" / "hooks" / "pre-receive"
         hook.write_text(f"#!/bin/sh\n{self.probe()}\n")
         hook.chmod(0o755)
-        self.epc("worktree", "merge", "--continue", "feat/x", cwd=self.ws)
+        self.epc("feature", "merge", "--continue", "feat/x", cwd=self.ws)
         checked, pushed = records(self.record)
         self.assertTrue(checked["held"] and pushed["held"])
         self.assertEqual(checked["marker"], pushed["marker"])
@@ -734,10 +732,10 @@ class MergeTurnTest(MergeAndFinishCase):
         blocked = self.dir / "blocked"
         blocked.write_text("a file\n")
         self.env["EPICYCLE_CACHE"] = str(blocked / "cache")
-        stderr = self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False).stderr
+        stderr = self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False).stderr
         self.assertTrue(
             stderr.endswith(
-                f"; feat/x stays at {head[:12]}; run `epc worktree merge feat/x --repo plain` "
+                f"; feat/x stays at {head[:12]}; run `epc feature merge feat/x --repo plain` "
                 "again\n"
             ),
             stderr,
@@ -754,33 +752,33 @@ class MergeTurnTest(MergeAndFinishCase):
         run = [sys.executable, "-B", str(script), str(self.check.with_name("holder"))]
         feature = self.plain(check=shlex.join(run))[0]
         head = self.conflicting(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws, check=False)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
         self.resolve()
         stderr = self.epc(
-            "worktree", "merge", "--continue", "feat/x", cwd=self.ws, check=False
+            "feature", "merge", "--continue", "feat/x", cwd=self.ws, check=False
         ).stderr
         self.assertTrue(
             stderr.endswith(
-                f"; feat/x is at {head[:12]}; run `epc worktree merge --continue feat/x`, or "
-                "`epc worktree merge --abort feat/x`\n"
+                f"; feat/x is at {head[:12]}; run `epc feature merge --continue feat/x`, or "
+                "`epc feature merge --abort feat/x`\n"
             ),
             stderr,
         )
-        self.epc("worktree", "merge", "--abort", "feat/x", cwd=self.ws)
+        self.epc("feature", "merge", "--abort", "feat/x", cwd=self.ws)
         self.assertEqual(self.head("HEAD", feature), head)
         self.free()
 
-    def test_epc_worktree_merge_pushes_a_merge_held_unpushed_beside_a_dirty_feature_worktree(
+    def test_epc_feature_merge_pushes_a_merge_held_unpushed_beside_a_dirty_feature_worktree(
         self,
     ) -> None:
         feature = self.plain(check="true")[0]
         self.merged(feature, "plain")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws)
         head = self.head("HEAD", feature)
         remote = self.dir / "plain.git"
         git("update-ref", "-d", "refs/heads/feat/x", cwd=remote)
         (feature / "work.txt").write_text("edited\n")
-        self.epc("worktree", "merge", "feat/x", cwd=self.ws)
+        self.epc("feature", "merge", "feat/x", cwd=self.ws)
         self.assertEqual(git("rev-parse", "feat/x", cwd=remote), head)
         self.assertEqual((feature / "work.txt").read_text(), "edited\n")
 
@@ -798,7 +796,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.push_commit("plain")
         arm.touch()
         process, out, err = self.start(
-            self.epc_argv("worktree", "merge", "feat/x"), cwd=self.ws, group=True
+            self.epc_argv("feature", "merge", "feat/x"), cwd=self.ws, group=True
         )
         self.until(started.exists, "the running setup")
         os.killpg(process.pid, signal.SIGTERM)
@@ -817,9 +815,7 @@ class MergeTurnTest(MergeAndFinishCase):
         hook = self.dir / "plain.git" / "hooks" / "pre-receive"
         hook.write_text(f"#!/bin/sh\n{push}\n")
         hook.chmod(0o755)
-        merging, _, merge_err = self.start(
-            self.epc_argv("worktree", "merge", "feat/x"), cwd=self.ws
-        )
+        merging, _, merge_err = self.start(self.epc_argv("feature", "merge", "feat/x"), cwd=self.ws)
         self.until(started.exists, "the merge's push")
         finishing, _, err = self.start(
             self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
@@ -1021,7 +1017,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         for name, change, said in (
             ("ready", lambda: pull(draft=False), "run `epc pr draft 7`"),
             ("closed", lambda: pull(state="closed"), "example/plain#7"),
-            ("merged", merge, "epc worktree add <branch>"),
+            ("merged", merge, "epc feature start <branch>"),
         ):
             with self.subTest(name):
                 for path in (started, release, self.dir / "first"):
@@ -1697,23 +1693,48 @@ class SignalPassingTest(unittest.TestCase):
 
 
 class LoadedTest(unittest.TestCase):
-    def test_a_command_that_waits_loads_the_whole_kit_first(self) -> None:
-        lib = Path(turn.__file__).parent
+    LIB = Path(turn.__file__).parent
+
+    def kit(self) -> set[str]:
+        return {f"epicycle.{path.stem}" for path in self.LIB.glob("*.py")} - {"epicycle.__init__"}
+
+    def loaded(self, code: str) -> set[str]:
+        """The modules of the kit that a process holds once it ran code."""
+        code = f"import sys; sys.path.insert(0, sys.argv[1]); {code}; print(*sys.modules)"
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(self.LIB.parent)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return self.kit() & set(run.stdout.split())
+
+    def test_a_command_that_writes_starts_with_the_whole_kit_loaded_and_a_read_only_one_without(
+        self,
+    ) -> None:
+        for argv, whole in (
+            (["sync"], True),
+            (["issue", "edit", "1", "--old", "a", "--new", "b"], True),
+            (["doctor", "--fix"], True),
+            (["doctor"], False),
+            (["worktree", "list"], False),
+        ):
+            with self.subTest(argv=argv):
+                code = (
+                    f"from epicycle import cli; args = cli.parser().parse_args({argv}); "
+                    "args.run = lambda args: print(*sys.modules) or sys.exit(); "
+                    "cli.dispatch(args, '')"
+                )
+                self.assertEqual(self.loaded(code) == self.kit(), whole)
+
+    def test_a_read_only_command_that_waits_loads_the_whole_kit_first(self) -> None:
         waits = {
             "a check": "from epicycle import turn; turn.run_passing(['true'], '.', {}, turn=False)",
             "a watch": "from epicycle import watch; watch.Waiter('epc watch', sys.stderr, print)",
         }
         for name, wait in waits.items():
             with self.subTest(name):
-                code = f"import sys; sys.path.insert(0, sys.argv[1]); {wait}; print(*sys.modules)"
-                run = subprocess.run(
-                    [sys.executable, "-B", "-c", code, str(lib.parent)],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                kit = {f"epicycle.{path.stem}" for path in lib.glob("*.py")}
-                self.assertLessEqual(kit - {"epicycle.__init__"}, set(run.stdout.split()))
+                self.assertEqual(self.loaded(wait), self.kit())
 
 
 if __name__ == "__main__":

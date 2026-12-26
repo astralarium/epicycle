@@ -30,6 +30,7 @@ from . import provider
 from . import tasks
 from . import tracking
 from . import worktree
+from .feature import CHECKED_KEY
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
@@ -659,7 +660,7 @@ def epic_merges(
     ws: layout.Workspace, session: provider.Session, held: provider.Details
 ) -> list[provider.Details]:
     """The merged PRs of the epic: those of its sub-issues' features,
-    and those of each repo, the epic's and the workspace's, whose Epic line names it."""
+    and the patches of each repo, the epic's and the workspace's, whose Epic line names it."""
     pulls = {
         pull.key: pull
         for sub in session.sub_issues(held.repo, held.number)
@@ -669,9 +670,9 @@ def epic_merges(
     repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
     for repo in {repo.lower(): repo for repo in repos}.values():
         # No PR updated before the epic opened holds work of it.
-        for pull in session.merged_pulls(repo, "", "", held.created):
-            if pull.key not in pulls and epic.names_epic(session, pull, held):
-                pulls[pull.key] = pull
+        merged = session.merged_pulls(repo, "", "", held.created)
+        for pull in epic.patches_of(session, held, merged, set(pulls)):
+            pulls[pull.key] = pull
     return list(pulls.values())
 
 
@@ -795,7 +796,7 @@ def merged_refusal(
     except Failure:
         repo = "<repo>"
     return (
-        f"{closed}; further work on it is a patch: run `epc worktree add <type>/<slug>`, then "
+        f"{closed}; further work on it is a patch: run `epc feature start <type>/<slug>`, then "
         f"`epc task start {tracking.patch_task(repo)} <type>/<slug>`"
     )
 
@@ -1421,7 +1422,7 @@ def replayed(
     commit: str,
     parents: Sequence[str],
 ) -> bool:
-    """Whether the merge commit holds what epc worktree merge makes of its parents, cleanly."""
+    """Whether the merge commit holds what epc feature merge makes of its parents, cleanly."""
     squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
     with worktree.replacing(primary, squashes) as env:
         return clean_merge(primary, commit, parents, env)
@@ -1585,7 +1586,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
     held = block_gate(ws, primary, pull) + message_gates(session, ws, pull, primary, item)
-    checked = branch_config(primary, pull.head, worktree.CHECKED_KEY)
+    checked = branch_config(primary, pull.head, CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_commit(primary, pull.sha)
     pushable = (
@@ -1622,15 +1623,13 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             if at
             else [
                 f"git -C {shlex.quote(str(primary))} fetch origin {named}:{named}",
-                *worktree.add_steps(ws, repo, pull.head, f"epc worktree add {named} --repo {repo}"),
+                *worktree.add_steps(ws, repo, pull.head, f"{named} --repo {repo}"),
             ]
         )
         held.append(
             f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
             "run "
-            + ", then ".join(
-                f"`{command}`" for command in [*forward, f"epc worktree check {named}"]
-            )
+            + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
         )
     elif not same_files(primary, checked, pull.sha):
         passed = (
@@ -1638,7 +1637,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             if checked
             else f"on no head of {pull.head}"
         )
-        held.append(f"check.pr passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`")
+        held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
     if lacked := worktree.lacked_squashes(ws, repo, pull):
         held.append(
             f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, the squash commit "

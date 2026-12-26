@@ -1,4 +1,4 @@
-"""The feature issue's task lines, base and PRs, as worktree add and task commands keep them."""
+"""The feature issue's task lines, base and PRs, as feature start and task commands keep them."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from typing import cast
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -36,13 +37,13 @@ from test_epicycle import epc_branch  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
+from epicycle import feature  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import plan  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -313,7 +314,7 @@ class HostCase(unittest.TestCase):
     ) -> Path:
         task = f"{repo}#{number}.{k}"
         if not (self.ws / branch / repo).exists():
-            self.epc("worktree", "add", branch, "--repo", repo)
+            self.epc("feature", "start", branch, "--repo", repo)
         self.epc("task", "start", task, branch, *args)
         checkout = self.ws / ".tasks" / branch / task.replace("#", "-") / repo
         self.commit(checkout, f"wip {task}", name=f"{task}.txt")
@@ -347,16 +348,17 @@ class HostCase(unittest.TestCase):
             f"`epc task finish {task} {branch}`\n"
         )
 
-    def based(self, base_line: str) -> str:
+    def based(self, base_line: str, base_task: str = "#18.9") -> str:
         self.workspace("repo")
         self.feature_issue(number=17)
         self.feature_issue(
             body=f"- {base_line}\n\n## Tasks\n\n- [ ] `#18.2` Second: Planned", branch="feat/y"
         )
-        self.epc("worktree", "add", "feat/x")
-        self.commit(self.ws / "feat/x" / "repo", "feat: base work\n\nTask: #18.9", name="base.txt")
+        self.epc("feature", "start", "feat/x")
+        work = f"feat: base work\n\nTask: {base_task}"
+        self.commit(self.ws / "feat/x" / "repo", work, name="base.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
-        self.epc("worktree", "add", "feat/y", "--base", "feat/x")
+        self.epc("feature", "start", "feat/y", "--base", "feat/x")
         return self.commit(self.ws / "feat/y" / "repo", "feat: second\n\nTask: #18.2")[:12]
 
     def drop_feature(self, branch: str) -> None:
@@ -416,10 +418,10 @@ class HostCase(unittest.TestCase):
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
 
     @contextlib.contextmanager
-    def issues(self) -> Generator[tracking.Issues]:
+    def issues(self, env: Mapping[str, str] | None = None) -> Generator[tracking.Issues]:
         """The repo's issues read in this process, as `epc` run in the workspace reads them."""
         cwd = os.getcwd()
-        with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
+        with mock.patch.dict(os.environ, {**ENV, **self.host.env(), **(env or {})}, clear=True):
             os.chdir(self.ws)
             try:
                 host, _ = provider.provider(f"https://github.com/{REPO}.git")
@@ -438,7 +440,7 @@ class TrackingTest(HostCase):
     def lib_issue(self) -> None:
         self.workspace("lib")
         self.feature_issue(body="## Tasks\n\n- [ ] `#1.1` First: Planned", number=1, repo=LIB)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
 
     def test_epc_task_start_lib_1_1_adds_the_task_worktree_in_the_task_folder_lib_1_1_on_its_task_branch_and_marks_the_line_lib_1_1_in_progress(
         self,
@@ -528,7 +530,7 @@ class TrackingTest(HostCase):
         self.feature_issue(
             body="## Tasks\n\n- [ ] `#1.1` First: Planned", number=1, repo="owner/my-lib"
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.host.down()
         self.epc("task", "start", "my-lib#1.1", "feat/x")
         self.host.down(False)
@@ -548,7 +550,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc("task", "start", "repo#18.1", "feat/x")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
         self.assertIn("owner/repo#18 task repo#18.1: In progress", run.stdout)
@@ -558,7 +560,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 18, "alice", title="`feat/other`: another")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(
@@ -573,7 +575,7 @@ class TrackingTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#0.1", "feat/x")
         run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
         self.assertEqual(
@@ -590,7 +592,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 18, "alice", title="`feat/other`: another")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
@@ -606,7 +608,7 @@ class TrackingTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#0.1", "feat/x")
         self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-0.1" / "repo" / ".git").exists())
         self.assertEqual(self.host.writes, [])
@@ -614,7 +616,7 @@ class TrackingTest(HostCase):
     def test_epc_task_start_refuses_a_task_with_no_line_naming_epc_task_add(self) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc("task", "start", "repo#18.2", "feat/x", ok=False)
         self.assertIn(
             "owner/repo#18 lists no task repo#18.2; its tasks: repo#18.1; run `epc task add 18 --title "
@@ -629,7 +631,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         lines = "## Tasks\n\n- [ ] `#18.1` First: Planned\n- ~~`#18.2` Second~~: Cancelled: covered"
         self.feature_issue(body=lines)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc("task", "start", "repo#18.2", "feat/x", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
@@ -647,7 +649,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body="## Tasks\n\n- ~~`#18.1` First~~:")
-        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
         run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
@@ -663,7 +665,7 @@ class TrackingTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
 
     def test_epc_task_start_marks_the_line_on_the_issue_of_the_tasks_repo_beside_an_issue_of_the_same_branch_in_another_repo(
         self,
@@ -709,7 +711,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue(number=17, author="bob")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
         self.assertEqual(
@@ -749,7 +751,7 @@ class TrackingTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         run = self.epc(
             "task",
             "start",
@@ -770,7 +772,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.host.cut()
         run = self.epc("sync", ok=False)
         self.assertNotIn("Traceback", run.stderr)
@@ -804,7 +806,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         stubs = self.ws / ".stubs"
         stubs.mkdir()
         self.host.cli(stubs)
@@ -944,7 +946,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix(app): mend the first\n\nTask: #18.2")
         run = self.epc("sync")
         self.assertIn(self.unchecked("repo#18.2", self.task_commit()), run.stdout)
@@ -955,7 +957,7 @@ class TrackingTest(HostCase):
         self.host.permission(REPO, "tess", "triage")
         self.workspace("repo")
         self.feature_issue(author="tess")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix(app): mend the first\n\nTask: #18.2")
         self.host.writes.clear()
         run = self.epc("sync")
@@ -971,7 +973,7 @@ class TrackingTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.host.down()
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.host.down(False)
@@ -993,10 +995,10 @@ class TrackingTest(HostCase):
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned\n"
             "- [ ] `#18.3` Third: Planned"
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         for k in (1, 2, 3):
             self.epc("task", "start", f"repo#18.{k}", "feat/x")
-        self.epc("worktree", "add", "fix/y")
+        self.epc("feature", "start", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")
         folder = self.ws / ".tasks" / "feat/x"
         (folder / "repo-18.2" / "repo" / "edit.txt").write_text("edit\n")
@@ -1028,7 +1030,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         lines = "## Tasks\n\n- [ ] `#18.1` First: Planned\n- ~~`#18.2` Second~~: Cancelled: the first covers it"
         self.feature_issue(body=lines)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: second\n\nTask: #18.2")
         run = self.epc("sync")
         self.assertEqual(self.body(), lines)
@@ -1040,7 +1042,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         lines = "## Tasks\n\n- [ ] `#18.1` First: In progress\n- [ ] `#18.2` Second: Planned"
         self.feature_issue(body=lines)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("sync")
         self.assertEqual(self.body(), lines)
         self.assertEqual(self.host.writes, [])
@@ -1178,7 +1180,7 @@ class TrackingTest(HostCase):
         self.feature_issue(
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned"
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         primary, checkout = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"
         git("branch", "feat/other", "main", cwd=primary)
         git("worktree", "add", "-q", str(self.ws / "other"), "feat/other", cwd=primary)
@@ -1204,9 +1206,36 @@ class TrackingTest(HostCase):
         self.host.login = "carol"
         self.workspace("repo")
         self.feature_issue(author="carol")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
+
+
+class EpicOfTest(unittest.TestCase):
+    def test_an_issue_belongs_to_its_parent_and_a_patch_to_its_epic_lines_epic(self) -> None:
+        class Session:
+            def milestones(self, repo: str, state: str) -> list[provider.Milestone]:
+                return [provider.Milestone(1, "01", "Epic: owner/repo#33")]
+
+            def trusted(self, repo: str, author: str) -> bool:
+                return True
+
+        named, other = ("owner/repo", 33), ("owner/repo", 30)
+        cases: list[tuple[str, tuple[str, int] | None, str, tuple[str, int] | None]] = [
+            ("issue", named, "", named),
+            ("issue", other, "- Epic: #33", None),
+            ("issue", None, "- Epic: #33", None),
+            ("pr", None, "- Epic: #33", named),
+            ("pr", None, "- Epic: #30", None),
+        ]
+        for kind, parent, text, found in cases:
+            item = provider.Details(
+                *("owner/repo", 18, kind, "open", "alice", "title", text),
+                *((), "01", "", "", False),
+                parent=parent,
+            )
+            with self.subTest(kind=kind, parent=parent, body=text):
+                self.assertEqual(tracking.epic_of(cast(provider.Session, Session()), item), found)
 
 
 class BaseLineTest(unittest.TestCase):
@@ -1315,7 +1344,7 @@ class FeaturePullTest(HostCase):
             title="`fix/x`: mend the parser",
             body="## Tasks\n\n- [ ] `#18.1` First: Planned",
         )
-        self.epc("worktree", "add", "fix/x")
+        self.epc("feature", "start", "fix/x")
         self.epc("task", "start", "repo#18.1", "fix/x")
         self.commit(self.ws / ".tasks" / "fix/x" / "repo-18.1" / "repo", "wip")
         self.epc("task", "finish", "repo#18.1", "fix/x", "-m", "fix: mend it")
@@ -1327,9 +1356,9 @@ class FeaturePullTest(HostCase):
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         git("config", "--unset", "branch.feat/x.epicycleBase", cwd=self.ws / "main" / "repo")
         self.finish_task()
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
@@ -1340,6 +1369,33 @@ class FeaturePullTest(HostCase):
         self.epic(REPO)
         self.finish_task()
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
+
+    def test_a_feature_follows_its_parent_where_its_milestone_names_two_epics(self) -> None:
+        self.workspace("repo")
+        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {REPO}#30\nEpic: {REPO}#33")
+        for number, rule in ((30, "The first."), (33, "The parent.")):
+            self.host.issue(
+                REPO, number, "alice", title="An epic", body=f"## Decisions\n\n- {rule}"
+            )
+            self.host.set_status(REPO, number)
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.issue(
+            REPO,
+            18,
+            "alice",
+            title="`feat/x`: a feature",
+            body="## Tasks\n\n- [ ] `#18.1` First: Planned",
+            milestone="owner/repo 01",
+        )
+        self.host.set_status(REPO, 18, "Todo")
+        self.finish_task()
+        self.assertEqual(self.made()["body"].split("\n")[:2], ["- Closes #18", "- Epic: #33"])
+        self.assertEqual(
+            [self.host.status_name(REPO, number) for number in (30, 33)], ["Backlog", "In progress"]
+        )
+        brief = self.epc("review", "view", str(self.made()["number"])).stdout
+        self.assertIn(f"Decisions of {REPO}#33:\n- The parent.", brief)
+        self.assertNotIn("The first.", brief)
 
     def epic_of_12(self, epic_repo: str = REPO) -> None:
         self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {epic_repo}#33")
@@ -1381,7 +1437,7 @@ class FeaturePullTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         self.task("1", "lib", number=4)
         self.epc("task", "finish", "lib#4.1", "feat/x", "-m", "feat: add the first")
         pull = self.made(LIB)
@@ -1452,14 +1508,14 @@ class FeaturePullTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         head = git("rev-parse", "HEAD", cwd=self.ws / "feat/x" / "repo")
         ws = config.load_workspace(self.ws)
 
         def refused(name: str) -> bool:
             with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
                 try:
-                    worktree.check_at_work(ws, "repo", "feat/x", layout.Task(name), [], "epc")
+                    feature.check_at_work(ws, "repo", "feat/x", layout.Task(name), [], "epc")
                 except Failure as error:
                     self.assertIn(f"{REPO}#10", str(error))
                     return True
@@ -1493,7 +1549,7 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.1")
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
@@ -1502,78 +1558,78 @@ class FeaturePullTest(HostCase):
         remote = self.ws / ".remotes" / "repo.git"
         self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
 
-    def test_epc_worktree_add_without_base_takes_the_base_of_the_feature_issues_base_line(
+    def test_epc_feature_start_without_base_takes_the_base_of_the_feature_issues_base_line(
         self,
     ) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         tip = self.commit(self.ws / "feat/w" / "repo", "feat: base work")
         git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         primary = self.ws / "main" / "repo"
         self.assertEqual(git("config", "branch.feat/x.epicycleBase", cwd=primary), "feat/w")
         self.assertEqual(git("rev-parse", "refs/heads/feat/x", cwd=primary), tip)
 
-    def test_epc_worktree_add_reads_a_base_line_under_a_tasks_heading_as_text(self) -> None:
+    def test_epc_feature_start_reads_a_base_line_under_a_tasks_heading_as_text(self) -> None:
         self.workspace("repo")
         section = "## `#18.1` First\n\n- Base: `feat/w`"
         self.feature_issue(body=section)
         self.feature_issue(body=section, number=19, branch="feat/y")
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         self.commit(self.ws / "feat/w" / "repo", "feat: base work")
         git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
         primary = self.ws / "main" / "repo"
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.assertEqual(
             git("rev-parse", "refs/heads/feat/x", cwd=primary),
             git("rev-parse", "refs/heads/main", cwd=primary),
         )
-        self.epc("worktree", "add", "feat/y", "--base", "main")
+        self.epc("feature", "start", "feat/y", "--base", "main")
         self.assertEqual(self.body(f"/repos/{REPO}/issues/19"), f"- Base: `main`\n\n{section}")
 
-    def test_epc_worktree_add_base_writes_the_base_line_into_an_issue_that_has_none(self) -> None:
+    def test_epc_feature_start_base_writes_the_base_line_into_an_issue_that_has_none(self) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/w")
-        run = self.epc("worktree", "add", "feat/x", "--base", "feat/w")
+        self.epc("feature", "start", "feat/w")
+        run = self.epc("feature", "start", "feat/x", "--base", "feat/w")
         self.assertEqual(self.body(), "- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
         self.assertIn("owner/repo#18 Base: #17", run.stdout)
 
-    def test_epc_worktree_add_base_refuses_a_base_that_differs_from_the_issues_line(self) -> None:
+    def test_epc_feature_start_base_refuses_a_base_that_differs_from_the_issues_line(self) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-        self.epc("worktree", "add", "feat/w")
-        run = self.epc("worktree", "add", "feat/x", "--base", "main", ok=False)
+        self.epc("feature", "start", "feat/w")
+        run = self.epc("feature", "start", "feat/x", "--base", "main", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn("the base of owner/repo#18 is feat/w; pass --base feat/w", run.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
-    def test_epc_worktree_add_keeps_a_held_base_where_the_feature_issue_holds_no_base_line(
+    def test_epc_feature_start_keeps_a_held_base_where_the_feature_issue_holds_no_base_line(
         self,
     ) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         primary = self.ws / "main" / "repo"
         epc_branch(primary, "feat/x", "feat/w")
         git("config", "branch.feat/x.epicycleBase", "feat/w", cwd=primary)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.assertEqual(git("config", "branch.feat/x.epicycleBase", cwd=primary), "feat/w")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: Planned")
 
-    def test_epc_worktree_add_refuses_two_open_issues_titled_for_the_branch_in_its_repo_and_makes_no_worktree(
+    def test_epc_feature_start_refuses_two_open_issues_titled_for_the_branch_in_its_repo_and_makes_no_worktree(
         self,
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(number=17)
         self.feature_issue(repo=LIB, number=4)
-        run = self.epc("worktree", "add", "feat/x", "--repo", "repo", ok=False)
+        run = self.epc("feature", "start", "feat/x", "--repo", "repo", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(
             run.stderr,
@@ -1582,18 +1638,18 @@ class FeaturePullTest(HostCase):
         self.assertNotIn("owner/lib#4", run.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
-    def test_epc_worktree_add_of_one_branch_in_two_repos_starts_each_from_its_own_repos_base_line_or_default_branch(
+    def test_epc_feature_start_of_one_branch_in_two_repos_starts_each_from_its_own_repos_base_line_or_default_branch(
         self,
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(number=17, branch="feat/w")
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/w", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/w", "--repo", "repo,lib")
         for name in ("repo", "lib"):
             self.commit(self.ws / "feat/w" / name, "feat: base work")
             git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / name)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         repo, lib = self.ws / "main" / "repo", self.ws / "main" / "lib"
         self.assertEqual(git("config", "branch.feat/x.epicycleBase", cwd=repo), "feat/w")
         self.assertEqual(
@@ -1605,25 +1661,25 @@ class FeaturePullTest(HostCase):
             git("rev-parse", "refs/heads/feat/x", cwd=lib), git("rev-parse", "origin/main", cwd=lib)
         )
 
-    def test_epc_worktree_add_refuses_a_base_line_naming_no_feature_issue_and_makes_no_worktree(
+    def test_epc_feature_start_refuses_a_base_line_naming_no_feature_issue_and_makes_no_worktree(
         self,
     ) -> None:
         self.workspace("repo")
         self.host.issue(REPO, 17, "alice", title="A plain issue")
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-        run = self.epc("worktree", "add", "feat/x", ok=False)
+        run = self.epc("feature", "start", "feat/x", ok=False)
         self.assertIn(
             "the Base line of owner/repo#18 names owner/repo#17, no feature issue", run.stderr
         )
         self.assertFalse((self.ws / "feat/x").exists())
 
-    def test_epc_worktree_add_refuses_a_base_line_naming_an_issue_of_another_repo_and_makes_no_worktree(
+    def test_epc_feature_start_refuses_a_base_line_naming_an_issue_of_another_repo_and_makes_no_worktree(
         self,
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(repo=LIB, number=4, branch="feat/w")
         self.feature_issue(body="- Base: owner/lib#4\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-        run = self.epc("worktree", "add", "feat/x", "--repo", "repo", ok=False)
+        run = self.epc("feature", "start", "feat/x", "--repo", "repo", ok=False)
         self.assertIn(
             "the Base line of owner/repo#18 names owner/lib#4, an issue of another repo; name a branch or an "
             "issue of owner/repo",
@@ -1649,10 +1705,10 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         self.commit(self.ws / "feat/w" / "repo", "feat: base work\n\nTask: #18.9", name="base.txt")
         git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
-        self.epc("worktree", "add", "feat/x", "--base", "feat/w")
+        self.epc("feature", "start", "feat/x", "--base", "feat/w")
         self.feature_issue()
         self.finish_task()
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
@@ -1665,10 +1721,10 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue(number=17, branch="feat/w")
-        self.epc("worktree", "add", "feat/w")
+        self.epc("feature", "start", "feat/w")
         self.commit(self.ws / "feat/w" / "repo", "feat: base work\n\nTask: #18.9", name="base.txt")
         git("push", "-q", "-u", "origin", "feat/w", cwd=self.ws / "feat/w" / "repo")
-        self.epc("worktree", "add", "feat/x", "--base", "feat/w")
+        self.epc("feature", "start", "feat/x", "--base", "feat/w")
         self.feature_issue()
         commit = self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.1")[:12]
         git("push", "-q", "origin", "feat/w:main", ":feat/w", cwd=self.ws / "feat/w" / "repo")
@@ -1693,7 +1749,7 @@ class FeaturePullTest(HostCase):
         if base != "main":
             git("push", "-q", "origin", f"main:{base}", cwd=self.ws / "main" / "repo")
         self.chain_hosted(w_state=w_state, w_pull=w_pull)
-        self.epc("worktree", "add", "feat/x", "--base", base)
+        self.epc("feature", "start", "feat/x", "--base", base)
         self.finish_task()
 
     def test_a_finish_opens_the_pr_on_the_base_its_merged_bases_settle_on(self) -> None:
@@ -1845,7 +1901,7 @@ class FeaturePullTest(HostCase):
 
     def pushed_patch(self) -> str:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         head = self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #0.1")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         return head
@@ -1855,7 +1911,7 @@ class FeaturePullTest(HostCase):
     ) -> None:
         head = self.pushed_patch()
         self.feature_issue(number=19, branch="feat/y")
-        self.epc("worktree", "add", "feat/y")
+        self.epc("feature", "start", "feat/y")
         git("push", "-q", "-u", "origin", "feat/y", cwd=self.ws / "feat/y" / "repo")
         for state, merged in (("closed", False), ("closed", True)):
             with self.subTest(merged=merged):
@@ -1967,7 +2023,7 @@ class FeaturePullTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         run = self.epc("sync")
@@ -1999,7 +2055,7 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         self.commit(self.ws / "feat/x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         primary = self.ws / "main" / "repo"
@@ -2069,7 +2125,7 @@ class FeaturePullTest(HostCase):
     ) -> None:
         self.workspace("repo", "lib")
         self.finish_task(repo="lib", number=0)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
         self.epc("task", "start", "repo#0.1", "feat/x")
         self.assertTrue((self.ws / ".tasks" / "feat/x" / "repo-0.1" / "repo" / ".git").exists())
 
@@ -2079,7 +2135,7 @@ class FeaturePullTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         for name, task in (("repo", "#18.1"), ("lib", "#4.1")):
             self.commit(self.ws / "feat/x" / name, f"feat: work\n\nTask: {task}")
             git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / name)
@@ -2097,7 +2153,7 @@ class FeaturePullTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #0.1", name="1.txt")
         self.commit(self.ws / "feat/x" / "repo", "feat: second\n\nTask: #0.2", name="2.txt")
         run = self.epc("sync")
@@ -2142,7 +2198,7 @@ class FeaturePullTest(HostCase):
         self.feature_issue(
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [x] `#18.2` Second: 0123456789ab"
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.2", name="1.txt")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="2.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
@@ -2287,7 +2343,7 @@ class SettleTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
         run = self.epc("sync")
         self.assertIn(CLOSE_18, run.stdout)
@@ -2299,7 +2355,7 @@ class SettleTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(number=4, repo=LIB)
-        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
         self.host.pull(LIB, 3, "alice", head="feat/x", body="- Closes #4")
         run = self.epc("sync")
@@ -2311,7 +2367,7 @@ class SettleTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work\n\nTask: #18.1")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", state="closed")
@@ -2330,7 +2386,7 @@ class SettleTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         head = self.commit(self.ws / "feat/x" / "repo", "fix: mend\n\nTask: #0.1")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         self.host.pull(REPO, 30, "alice", head="feat/x", state="closed", sha=head)
@@ -2350,7 +2406,7 @@ class SettleTest(HostCase):
             number=19, branch="feat/y", body="## Tasks\n\n- [x] `#19.1` First: 0123456789ab"
         )
         for branch, number, pull in (("feat/x", 18, 40), ("feat/y", 19, 41)):
-            self.epc("worktree", "add", branch)
+            self.epc("feature", "start", branch)
             checkout = self.ws / branch / "repo"
             self.commit(checkout, f"feat: work\n\nTask: #{number}.1")
             git("push", "-q", "-u", "origin", branch, cwd=checkout)
@@ -2384,7 +2440,7 @@ class SettleTest(HostCase):
     ) -> None:
         self.workspace("repo")
         self.feature_issue(body="## Needs attention\n\n- [ ] Approve the design")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat/x" / "repo")
@@ -2414,6 +2470,211 @@ class SettleTest(HostCase):
         )
         self.assertFalse(self.closed())
         self.assertFalse(self.closed(f"/repos/{REPO}/issues/19"))
+
+
+class MergedBaseTest(HostCase):
+    ISSUE_18 = "- Base: #17\n\n## Tasks\n\n- [ ] `#18.2` Second: Planned"
+
+    def held(self) -> str:
+        return git("config", "branch.feat/y.epicycleBase", cwd=self.ws / "main" / "repo")
+
+    def gone(
+        self, merged: bool = True, patch: bool = False, kept: bool = False, onto: str = "main"
+    ) -> str:
+        """Stacks feat/y on feat/x, whose PR 40 into onto squash-merged or closed,
+        and drops the branch feat/x, on origin too unless kept;
+        patch: feat/x has no feature issue.
+        Returns the commit of feat/y's task."""
+        commit = self.based(
+            "Base: `feat/x`" if patch else "Base: #17", base_task="#0.1" if patch else "#17.1"
+        )
+        checkout = self.ws / "feat/x" / "repo"
+        squash = None
+        if merged:
+            message = "feat: base work (#40)"
+            squash = git(
+                "commit-tree", "-p", "origin/main", "-m", message, "HEAD^{tree}", cwd=checkout
+            )
+            git("push", "-q", "origin", f"{squash}:refs/heads/{onto}", cwd=checkout)
+        tip = git("rev-parse", "HEAD", cwd=checkout)
+        if not kept:
+            git("push", "-q", "origin", ":feat/x", cwd=checkout)
+        self.drop_feature("feat/x")
+        issue = self.host.answers[f"/repos/{REPO}/issues/17"]
+        issue["state"] = "closed"
+        issue["body"] = f"- Base: `{onto}`"
+        if patch:
+            issue["title"] = "a note"
+        self.host.pull(
+            REPO,
+            40,
+            "alice",
+            base=onto,
+            merge_commit=squash,
+            head="feat/x",
+            body="" if patch else "- Closes #17",
+            sha=tip,
+            merged=merged,
+            state="closed",
+        )
+        return commit
+
+    def follow(self, listed_as: str, reads: str, app: bool = False) -> str:
+        """follow_base of feat/y, whose issue the list gave as listed_as and which now reads reads;
+        returns what it printed."""
+        path = f"/repos/{REPO}/issues/18"
+        self.host.answers[path]["body"] = listed_as
+        env = self.host.app_env() if app else None
+        with self.issues(env) as issues, contextlib.redirect_stdout(io.StringIO()) as out:
+            listed = issues.feature("feat/y", REPO)
+            assert listed is not None
+            self.host.answers[path]["body"] = reads
+            failed: list[str] = []
+            tracking.follow_base(
+                issues, listed, config.load_workspace(self.ws), "repo", "feat/y", True, failed
+            )
+            self.assertEqual(failed, [])
+        return out.getvalue()
+
+    def test_a_listed_base_line_that_lags_behind_the_issues_moves_nothing(self) -> None:
+        self.gone()
+        self.feature_issue(number=19, branch="feat/z", body="")
+        git("push", "-q", "origin", "main:feat/z", cwd=self.ws / "main" / "repo")
+        now = self.ISSUE_18.replace("#17", "#19")
+        self.assertEqual(self.follow(self.ISSUE_18, now), "")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", now))
+
+    def test_a_take_the_list_lags_behind_moves_nothing(self) -> None:
+        self.gone()
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        owned = f"- Owner: `{OTHER}`\n{self.ISSUE_18}"
+        self.assertEqual(self.follow(self.ISSUE_18, owned, app=True), "")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", owned))
+
+    def test_epc_sync_moves_the_config_of_a_feature_without_a_base_line(self) -> None:
+        self.gone()
+        path, body = f"/repos/{REPO}/issues/18", self.ISSUE_18.partition("\n\n")[2]
+        self.host.answers[path]["body"] = body
+        run = self.epc("sync")
+        self.assertIn(f"{REPO}#18: moved feat/y", run.stdout)
+        self.assertEqual((self.held(), self.body(path)), ("main", body))
+
+    def test_epc_sync_moves_a_config_naming_a_merged_base_to_the_base_line(self) -> None:
+        self.gone()
+        path, body = f"/repos/{REPO}/issues/18", self.ISSUE_18.replace("#17", "`main`")
+        self.host.answers[path]["body"] = body
+        run = self.epc("sync")
+        self.assertIn("from its merged base feat/x to main", run.stdout)
+        self.assertEqual((self.held(), self.body(path)), ("main", body))
+
+    def test_epc_sync_moves_a_feature_off_a_merged_patch_gone_from_origin(self) -> None:
+        commit = self.gone(patch=True)
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("main", self.ISSUE_18.replace("#17", "`main`")),
+        )
+
+    def test_epc_sync_moves_a_feature_off_a_merged_patch_origin_holds_at_the_prs_head(
+        self,
+    ) -> None:
+        self.gone(patch=True, kept=True)
+        self.epc("sync")
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("main", self.ISSUE_18.replace("#17", "`main`")),
+        )
+
+    def test_epc_sync_leaves_a_feature_on_a_merged_patch_whose_branch_has_new_commits(
+        self,
+    ) -> None:
+        self.gone(patch=True, kept=True)
+        checkout = self.ws / "feat/y" / "repo"
+        new = git(
+            "commit-tree", "-p", "origin/feat/x", "-m", "fix: more", "HEAD^{tree}", cwd=checkout
+        )
+        git("push", "-q", "origin", f"{new}:refs/heads/feat/x", cwd=checkout)
+        self.epc("sync", ok=False)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("feat/x", self.ISSUE_18.replace("#17", "`feat/x`")),
+        )
+
+    def test_epc_sync_leaves_a_feature_on_a_lasting_branch_that_merged(self) -> None:
+        self.workspace("repo")
+        primary = self.ws / "main" / "repo"
+        git("push", "-q", "origin", "main:docs", cwd=primary)
+        git("fetch", "-q", "origin", cwd=primary)
+        body = self.ISSUE_18.replace("#17", "`docs`")
+        self.feature_issue(body=body, branch="feat/y")
+        self.epc("feature", "start", "feat/y")
+        tip = git("rev-parse", "origin/docs", cwd=primary)
+        self.host.pull(REPO, 40, "alice", head="docs", sha=tip, merged=True)
+        self.epc("sync")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("docs", body))
+
+    def test_epc_sync_names_no_task_of_a_squash_merged_base_at_the_move_or_at_a_rerun(self) -> None:
+        commit = self.gone(onto="develop")
+        for name in ("the move", "a rerun"):
+            with self.subTest(name):
+                run = self.epc("sync")
+                self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+                self.assertNotIn("#17", run.stdout)
+                self.assertEqual(self.held(), "develop")
+
+    def test_epc_sync_moves_the_config_of_a_patch_off_its_merged_base(self) -> None:
+        self.gone(onto="develop")
+        self.host.answers[f"/repos/{REPO}/issues/18"]["title"] = "a note"
+        message = "fix: second\n\nTask: #0.1"
+        git("commit", "-q", "--amend", "-m", message, cwd=self.ws / "feat/y" / "repo")
+        moved = "moved feat/y from its merged base feat/x to develop"
+        run = self.epc("sync")
+        self.assertIn(moved, run.stdout)
+        self.assertNotIn("#17", run.stdout)
+        self.assertEqual(self.held(), "develop")
+        self.assertEqual(self.host.writes, [])
+        run = self.epc("sync")
+        self.assertNotIn(moved, run.stdout)
+
+    def test_epc_sync_moves_a_feature_off_its_merged_base_and_a_rerun_writes_the_line_a_failed_write_left(
+        self,
+    ) -> None:
+        commit = self.gone(merged=True)
+        path, moved = f"/repos/{REPO}/issues/18", "moved feat/y from its merged base feat/x to main"
+        self.host.refuse(path)
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f"{REPO}#18: its Base line went unwritten", run.stderr)
+        self.assertIn("run `epc sync` again", run.stderr)
+        self.assertEqual((self.held(), self.body(path)), ("main", self.ISSUE_18))
+        self.host.refuse(path, None)
+        run = self.epc("sync")
+        self.assertIn(f"{REPO}#18: {moved}", run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+        self.assertEqual(self.body(path), self.ISSUE_18.replace("#17", "`main`"))
+        run = self.epc("sync")
+        self.assertNotIn(moved, run.stdout)
+
+    def test_epc_sync_names_a_base_gone_without_a_merge_and_leaves_the_feature_on_it(self) -> None:
+        self.gone(merged=False, patch=True)
+        run = self.epc("sync", ok=False)
+        self.assertIn(f"{REPO}#18: its task lines went unread: the base feat/x ", run.stderr)
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("feat/x", self.ISSUE_18.replace("#17", "`feat/x`")),
+        )
+
+    def test_epc_sync_leaves_another_orchestrators_feature_on_its_merged_base(self) -> None:
+        self.gone(merged=True)
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        owned = f"- Owner: `{OTHER}`\n{self.ISSUE_18}"
+        self.host.answers[f"/repos/{REPO}/issues/18"]["body"] = owned
+        run = self.epc("sync", env=self.host.app_env())
+        self.assertIn(OTHER, run.stdout)
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("feat/x", owned))
 
 
 class BaseRuleTest(HostCase):
@@ -2552,7 +2813,7 @@ class StatusTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.host.set_status(REPO, 18)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.assertEqual(self.host.status_name(REPO, 18), "Backlog")
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.assertEqual(self.host.status_name(REPO, 18), "In progress")
@@ -2563,7 +2824,7 @@ class StatusTest(HostCase):
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned"
         )
         self.host.set_status(REPO, 18, "In review")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#18.2", "feat/x")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
@@ -2573,7 +2834,7 @@ class StatusTest(HostCase):
         self.workspace("repo")
         self.epic((18, "feat/x"), (19, "feat/y"), (20, "feat/z"))
         self.host.set_status(REPO, 20, "Done")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.assertEqual(
             [self.host.status_name(REPO, number) for number in (33, 18, 19, 20)],
@@ -2590,7 +2851,7 @@ class StatusTest(HostCase):
         self.host.set_status(REPO, 19, refused=True)
         runs = []
         for number, branch in ((18, "feat/x"), (19, "feat/y")):
-            self.epc("worktree", "add", branch)
+            self.epc("feature", "start", branch)
             run = self.epc("task", "start", f"repo#{number}.1", branch)
             runs.append(
                 (
@@ -2617,10 +2878,10 @@ class OwnerLineTest(HostCase):
         orchestrator(self.ws)
 
     def add(
-        self, *args: str, ok: bool = True, app: bool = True
+        self, *args: str, ok: bool = True, app: bool = True, verb: str = "start"
     ) -> subprocess.CompletedProcess[str]:
         return self.epc(
-            "worktree", "add", "feat/x", *args, ok=ok, env=self.host.app_env() if app else None
+            "feature", verb, "feat/x", *args, ok=ok, env=self.host.app_env() if app else None
         )
 
     def published(self) -> None:
@@ -2631,7 +2892,7 @@ class OwnerLineTest(HostCase):
     def issue_writes(self) -> list[str]:
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues")]
 
-    def test_epc_worktree_add_writes_the_owner_line_naming_the_workspace_where_the_feature_issue_holds_none_after_its_base_and_repos_lines(
+    def test_epc_feature_start_writes_the_owner_line_naming_the_workspace_where_the_feature_issue_holds_none_after_its_base_and_repos_lines(
         self,
     ) -> None:
         self.feature_issue(
@@ -2645,13 +2906,13 @@ class OwnerLineTest(HostCase):
             "- [ ] `#18.1` First: Planned",
         )
         self.feature_issue(number=19, branch="feat/y")
-        self.epc("worktree", "add", "feat/y", "--base", "main", env=self.host.app_env())
+        self.epc("feature", "start", "feat/y", "--base", "main", env=self.host.app_env())
         self.assertEqual(
             self.body(f"/repos/{REPO}/issues/19"),
             f"- Base: `main`\n- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned",
         )
 
-    def test_epc_worktree_add_refuses_a_feature_whose_owner_line_names_another_bot_naming_take_and_adding_nothing(
+    def test_epc_feature_start_refuses_a_feature_whose_owner_line_names_another_bot_naming_take_and_adding_nothing(
         self,
     ) -> None:
         self.feature_issue(body=self.OWNED)
@@ -2660,8 +2921,8 @@ class OwnerLineTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "epc feature start: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
         self.assertFalse((self.ws / "feat/x").exists())
@@ -2674,43 +2935,43 @@ class OwnerLineTest(HostCase):
         (self.ws / "epicycle.json").write_text(json.dumps(config))
         self.feature_issue(body=self.OWNED)
         for args in (
-            ("worktree", "add", "feat/x", "--repo", "repo"),
+            ("feature", "start", "feat/x", "--repo", "repo"),
             ("task", "edit", "repo#18.1", "--title", "Renamed"),
         ):
             with self.subTest(args[0]):
                 run = self.epc(*args, ok=False, env=self.host.app_env())
-                self.assertIn("`epc worktree add feat/x --repo repo --take`", run.stderr)
+                self.assertIn("`epc feature take feat/x --repo repo`", run.stderr)
 
-    def test_epc_worktree_add_take_writes_the_owner_line_ahead_of_a_task_section_holding_its_own(
+    def test_epc_feature_take_writes_the_owner_line_ahead_of_a_task_section_holding_its_own(
         self,
     ) -> None:
         body = "## Tasks\n\n- [ ] `#18.1` First: Planned\n\n## `#18.1` First\n\n- Owner: `x`"
         self.feature_issue(body=body)
         self.published()
-        self.add("--take")
+        self.add(verb="take")
         self.assertEqual(self.body(), f"- Owner: `{NAME}`\n\n" + body)
 
-    def test_epc_worktree_add_refuses_an_owner_line_holding_the_login_alone_and_take_rewrites_it(
+    def test_epc_feature_start_refuses_an_owner_line_holding_the_login_alone_and_take_rewrites_it(
         self,
     ) -> None:
         self.feature_issue(body=self.OWNED.replace("other[bot]", "agents[bot]"))
         run = self.add(ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn("owned by agents[bot],", run.stderr)
-        self.add("--take")
+        self.add(verb="take")
         self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
-    def test_epc_worktree_add_refuses_a_base_value_outside_its_form_as_no_branch(self) -> None:
+    def test_epc_feature_start_refuses_a_base_value_outside_its_form_as_no_branch(self) -> None:
         self.feature_issue(body="- Base: main, after #12\n\n## Tasks")
         run = self.add(app=False, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn("the base main, after #12 names no branch", run.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
-    def test_epc_worktree_add_take_rewrites_the_owner_line_to_the_workspace(self) -> None:
+    def test_epc_feature_take_rewrites_the_owner_line_to_the_workspace(self) -> None:
         self.feature_issue(body=self.OWNED)
         self.published()
-        run = self.add("--take")
+        run = self.add(verb="take")
         self.assertIn(f"{REPO}#18 Owner: {NAME}\n", run.stdout)
         self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
         self.assertEqual(
@@ -2718,7 +2979,7 @@ class OwnerLineTest(HostCase):
             git("rev-parse", "origin/feat/x", cwd=self.primary),
         )
 
-    def test_epc_worktree_add_take_fails_where_the_owner_line_names_another_bot_after_its_write(
+    def test_epc_feature_take_fails_where_the_owner_line_names_another_bot_after_its_write(
         self,
     ) -> None:
         self.feature_issue(body=self.OWNED)
@@ -2731,21 +2992,21 @@ class OwnerLineTest(HostCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = raced
-        run = self.add("--take", ok=False)
+        run = self.add(ok=False, verb="take")
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
-                "epc worktree add: feat/x is owned by third[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "epc feature take: feat/x is owned by third[bot], its feature issue's Owner line says; "
+                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
 
-    def test_epc_worktree_add_take_starts_a_branch_no_origin_holds_where_the_owner_line_names_another_bot_rewriting_the_line(
+    def test_epc_feature_take_starts_a_branch_no_origin_holds_where_the_owner_line_names_another_bot_rewriting_the_line(
         self,
     ) -> None:
         self.feature_issue(body=self.OWNED)
-        self.add("--take")
+        self.add(verb="take")
         feature = self.ws / "feat/x" / "repo"
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertEqual(
@@ -2753,7 +3014,9 @@ class OwnerLineTest(HostCase):
         )
         self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
-    def test_epc_worktree_add_writes_the_owner_line_of_a_feature_added_before_the_app(self) -> None:
+    def test_epc_feature_start_writes_the_owner_line_of_a_feature_added_before_the_app(
+        self,
+    ) -> None:
         self.feature_issue()
         self.add(app=False)
         run = self.add()
@@ -2762,7 +3025,7 @@ class OwnerLineTest(HostCase):
             self.body(), f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
 
-    def test_epc_worktree_add_refuses_another_bots_feature_whose_worktree_it_holds_already(
+    def test_epc_feature_start_refuses_another_bots_feature_whose_worktree_it_holds_already(
         self,
     ) -> None:
         self.feature_issue()
@@ -2773,8 +3036,8 @@ class OwnerLineTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "epc feature start: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
 
@@ -2794,7 +3057,7 @@ class OwnerLineTest(HostCase):
                 run = self.add(ok=False)
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(f"owned by {OTHER},", run.stderr)
-                self.assertIn("`epc worktree add feat/x --take`", run.stderr)
+                self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertEqual(self.body(), self.RIVAL)
                 self.nothing_made()
 
@@ -2824,18 +3087,20 @@ class OwnerLineTest(HostCase):
                     self.assertIn(held, run.stderr)
                     self.assertRegex(
                         run.stderr,
-                        "`epc worktree add feat/x` again.*user's word.*`epc worktree add feat/x --take`",
+                        "`epc feature start feat/x` again.*user's word.*`epc feature take feat/x`",
                     )
                     self.nothing_made()
 
-    def test_an_add_by_number_claims_and_takes_an_issue_the_list_of_open_issues_lacks(self) -> None:
+    def test_a_start_by_number_claims_and_takes_an_issue_the_list_of_open_issues_lacks(
+        self,
+    ) -> None:
         self.feature_issue()
         self.host.answers[f"/repos/{REPO}/issues"] = []
-        self.epc("worktree", "add", "18", env=self.host.app_env())
+        self.epc("feature", "start", "18", env=self.host.app_env())
         self.assertIn(f"- Owner: `{NAME}`\n", self.body())
         self.drop_feature("feat/x")
         self.host.edit(REPO, 18, body=self.RIVAL)
-        self.epc("worktree", "add", "18", "--take", env=self.host.app_env())
+        self.epc("feature", "take", "18", env=self.host.app_env())
         self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
     def test_two_workspaces_adding_two_issues_of_one_branch_are_both_refused_writing_nothing(
@@ -2852,14 +3117,14 @@ class OwnerLineTest(HostCase):
                 self.host.answers[f"/repos/{REPO}/issues"] = lambda params, lacking=lacking: [
                     issue for issue in listed(params) if issue["number"] != lacking
                 ]
-                run = self.epc("worktree", "add", str(number), ok=False, env=self.host.app_env())
+                run = self.epc("feature", "start", str(number), ok=False, env=self.host.app_env())
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(f"{REPO}#18", run.stderr)
                 self.assertIn(f"{REPO}#19", run.stderr)
                 self.assertFalse((ws / "feat").exists())
                 self.assertEqual(self.issue_writes(), [])
 
-    def test_a_plain_add_fast_forwards_the_workspaces_own_branch_and_refuses_a_diverged_one(
+    def test_a_plain_start_fast_forwards_the_workspaces_own_branch_and_refuses_a_diverged_one(
         self,
     ) -> None:
         self.published()
@@ -2898,7 +3163,7 @@ class OwnerLineTest(HostCase):
                     self.host.refuse(ISSUE)
                 else:
                     self.host.deny(path, 503, "unavailable", after=after)
-                command = ("worktree", "add", named, "--base", "main", "--peers", "none", "--take")
+                command = ("feature", "take", named, "--base", "main", "--peers", "none")
                 run = self.epc(*command, ok=False, env=self.host.app_env())
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(f"`epc {' '.join(command)}` again", run.stderr)
@@ -2906,22 +3171,22 @@ class OwnerLineTest(HostCase):
                 self.host.refuse(ISSUE, None)
                 self.host.deny(path or ISSUE, None)
 
-    def test_an_add_whose_worktree_failed_after_its_claim_finishes_when_run_again(self) -> None:
-        for flags, body in (((), "## Tasks"), (("--take",), self.OWNED)):
-            with self.subTest(flags=flags):
+    def test_a_start_whose_worktree_failed_after_its_claim_finishes_when_run_again(self) -> None:
+        for verb, body in (("start", "## Tasks"), ("take", self.OWNED)):
+            with self.subTest(verb=verb):
                 self.feature_issue(body=body)
                 lock = self.primary / ".git/refs/heads/feat/x.lock"
                 lock.parent.mkdir(exist_ok=True)
                 lock.touch()
-                self.assertEqual(self.add(*flags, ok=False).returncode, 1)
+                self.assertEqual(self.add(ok=False, verb=verb).returncode, 1)
                 self.assertIn(f"- Owner: `{NAME}`\n", self.body())
                 self.assertFalse((self.ws / "feat/x/repo").exists())
                 lock.unlink()
-                self.add(*flags)
+                self.add(verb=verb)
                 self.assertTrue((self.ws / "feat/x/repo/.git").exists())
                 self.drop_feature("feat/x")
 
-    def test_a_plain_add_starts_at_origins_branch_only_where_the_line_names_the_workspace(
+    def test_a_plain_start_starts_at_origins_branch_only_where_the_line_names_the_workspace(
         self,
     ) -> None:
         self.published()
@@ -2930,7 +3195,7 @@ class OwnerLineTest(HostCase):
                 self.feature_issue(body=body)
                 run = self.add(ok=False)
                 self.assertEqual(run.returncode, 1)
-                self.assertIn("`epc worktree add feat/x --take`", run.stderr)
+                self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertEqual(self.body(), body)
                 self.nothing_made()
         self.feature_issue(body=self.OWNED.replace("other[bot]", NAME))
@@ -2940,15 +3205,15 @@ class OwnerLineTest(HostCase):
             git("rev-parse", "origin/feat/x", cwd=self.primary),
         )
 
-    def test_epc_worktree_add_take_base_puts_the_base_line_ahead_of_the_owner_line(self) -> None:
+    def test_epc_feature_take_base_puts_the_base_line_ahead_of_the_owner_line(self) -> None:
         self.feature_issue(body=self.OWNED)
         self.published()
-        run = self.add("--take", "--base", "main")
+        run = self.add("--base", "main", verb="take")
         self.assertEqual(self.body(), "- Base: `main`\n" + self.OWNED.replace("other[bot]", NAME))
         self.assertIn(f"{REPO}#18 Owner: {NAME}\n", run.stdout)
         self.assertNotIn("unchecked", run.stdout)
 
-    def test_epc_worktree_add_without_an_app_of_a_feature_on_its_branch_already_reads_nothing_from_the_host(
+    def test_epc_feature_start_without_an_app_of_a_feature_on_its_branch_already_reads_nothing_from_the_host(
         self,
     ) -> None:
         self.feature_issue()
@@ -2957,7 +3222,7 @@ class OwnerLineTest(HostCase):
         run = self.add(app=False)
         self.assertEqual(run.stdout, f"epc: {self.ws / 'feat/x' / 'repo'} is on feat/x already\n")
 
-    def test_epc_worktree_add_take_fails_where_the_issue_holds_no_owner_line_after_its_write(
+    def test_epc_feature_take_fails_where_the_issue_holds_no_owner_line_after_its_write(
         self,
     ) -> None:
         self.feature_issue(body=self.OWNED)
@@ -2970,23 +3235,23 @@ class OwnerLineTest(HostCase):
             return 200, self.host.answers[ISSUE]
 
         self.host.server.patches[ISSUE] = dropped
-        run = self.add("--take", ok=False)
+        run = self.add(ok=False, verb="take")
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
-                f"epc worktree add: {REPO}#18 holds no Owner line after its write; run "
-                "`epc worktree add feat/x --take` again\n",
+                f"epc feature take: {REPO}#18 holds no Owner line after its write; run "
+                "`epc feature take feat/x` again\n",
             ),
         )
 
-    def test_epc_worktree_add_writes_no_owner_line_without_an_app_or_without_a_feature_issue(
+    def test_epc_feature_start_writes_no_owner_line_without_an_app_or_without_a_feature_issue(
         self,
     ) -> None:
         self.feature_issue()
         self.add(app=False)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: Planned")
-        self.epc("worktree", "add", "feat/z", env=self.host.app_env())
+        self.epc("feature", "start", "feat/z", env=self.host.app_env())
         self.assertEqual(self.issue_writes(), [])
 
 
@@ -3041,7 +3306,7 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         cache = self.ws / "cache"
         (cache / "lock").mkdir(parents=True)
         (cache / "lock" / "item").touch()  # a file, which no user can open files in
@@ -3055,7 +3320,7 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.feature_issue()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         written = []
 
         def other_write() -> None:
@@ -3085,7 +3350,7 @@ class BodyCheckTest(HostCase):
         self.assertEqual(self.body_writes(), ["## Tasks\n\n- [ ] `#18.1` Renamed: Planned", theirs])
         self.assertEqual(self.body(), theirs)
 
-    def test_epc_worktree_add_with_or_without_base_of_a_feature_another_bot_takes_prints_the_refusal_alone(
+    def test_epc_feature_start_with_or_without_base_of_a_feature_another_bot_takes_prints_the_refusal_alone(
         self,
     ) -> None:
         self.host.app(installed=True)
@@ -3100,14 +3365,14 @@ class BodyCheckTest(HostCase):
                         REPO, number, editor="other[bot]", body=OwnerLineTest.OWNED
                     ),
                 )
-                run = self.epc("worktree", "add", branch, *args, ok=False, env=self.host.app_env())
+                run = self.epc("feature", "start", branch, *args, ok=False, env=self.host.app_env())
                 self.assertEqual(
                     (run.returncode, run.stderr),
                     (
                         1,
-                        f"epc worktree add: {branch} is owned by other[bot], its feature issue's Owner "
-                        f"line says; leave the branch, or at the user's word run `epc worktree add "
-                        f"{branch} --take`\n",
+                        f"epc feature start: {branch} is owned by other[bot], its feature issue's Owner "
+                        f"line says; leave the branch, or at the user's word run `epc feature take "
+                        f"{branch}`\n",
                     ),
                 )
                 self.assertNotIn(f"Owner: {NAME}", run.stdout)
@@ -3146,7 +3411,7 @@ class BodyCheckTest(HostCase):
         self.host.app(installed=True)
         orchestrator(self.ws)
         self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", NAME))
-        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
+        self.epc("feature", "start", "feat/x", env=self.host.app_env())
         self.epc("task", "start", "repo#18.1", "feat/x", env=self.host.app_env())
 
         def take() -> None:
@@ -3183,7 +3448,7 @@ class BodyCheckTest(HostCase):
             with self.subTest(name):
                 self.setUp()
                 self.feature_issue()
-                self.epc("worktree", "add", "feat/x")
+                self.epc("feature", "start", "feat/x")
                 self.host.between(ISSUE, between)
                 if patches:
                     self.host.server.patches[ISSUE] = patches

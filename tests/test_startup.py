@@ -30,6 +30,7 @@ WORKSPACE_COMMANDS = tuple(
         "workspace",
         "convert",
         "worktree",
+        "feature",
         "sync",
         "listing",
         "harness",

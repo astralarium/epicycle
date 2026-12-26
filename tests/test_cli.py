@@ -93,10 +93,10 @@ class HelpTest(unittest.TestCase):
                 self.assertIn(rows, run.stdout)
                 self.assertIn("epc --version", run.stdout)
 
-    def test_h_and_help_of_a_command_a_group_guard_and_hook_exit_0_printing_a_usage_line(
+    def test_h_and_help_of_a_command_and_a_group_exit_0_printing_a_usage_line(
         self,
     ) -> None:
-        for words in (["task", "finish"], ["task"], ["guard"], ["hook"]):
+        for words in (["task", "finish"], ["task"], ["guard"], ["hook"], ["lock"]):
             for option in ("-h", "--help"):
                 with self.subTest(command=words, option=option):
                     run = epc(*words, option)
@@ -118,11 +118,16 @@ class HelpTest(unittest.TestCase):
         for summary, description in (("", "Does it."), ("Does it", " \n")):
             with self.subTest(summary=summary, description=description):
                 with self.assertRaises(ValueError):
-                    cli.add_command(commands, "it", summary, description)
+                    cli.add_command(commands, "it", summary, description, run=lambda args: 0)
+
+    def test_a_command_defined_without_a_function_fails_the_parsers_build(self) -> None:
+        commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
+        with self.assertRaises(TypeError):
+            cli.add_command(commands, "it", "Does it", "Does it.")  # ty: ignore[missing-argument]
 
     def test_an_argument_defined_with_a_blank_help_fails_the_parsers_build(self) -> None:
         commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
-        command = cli.add_command(commands, "it", "Does it", "Does it.")
+        command = cli.add_command(commands, "it", "Does it", "Does it.", run=lambda args: 0)
         group = command.exclusive()
         for blank in ("", "  \n"):
             with self.subTest(help=blank):

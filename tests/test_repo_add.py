@@ -301,7 +301,7 @@ class RepoAddTest(RepoAddCase):
             (source / "epicycle.json").write_text(json.dumps({**pin, "other": 1}))
             git("commit", "-qam", "chore: update epicycle", cwd=source)
             git("push", "-q", self.dir / "app.git", "main", cwd=source)
-            added = self.epc("worktree", "add", "fix/x", cwd=ws, check=False)
+            added = self.epc("feature", "start", "fix/x", cwd=ws, check=False)
             self.assertEqual(added.returncode, 1, added.stdout)
             self.assertIn(update, added.stderr)
         with self.subTest("a missing primary checkout that epc sync clones"):

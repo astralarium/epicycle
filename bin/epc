@@ -22,12 +22,6 @@ if __name__ == "__main__" and (refusal := python_refusal()):
     sys.exit(2 if guarding else 1)  # an agent reads any guard status but 2 as a pass
 
 
-def refuse(label: str, error: object) -> None:
-    from epicycle import style
-
-    style.error(f"epc {label}", str(error))
-
-
 if __name__ == "__main__" and (
     not sys.argv[1:]
     or sys.argv[1:2] in (["guard"], ["hook"], ["lock"])
@@ -35,10 +29,7 @@ if __name__ == "__main__" and (
 ):
     from epicycle import cli
 
-    if sys.argv[1:]:
-        cli.parser().parse_args([sys.argv[1], "-h"])  # prints the command's help, exits 0
-    print(cli.rows(cli.parser()))
-    sys.exit(0)
+    sys.exit(cli.main([sys.argv[1], "-h"] if sys.argv[1:] else []))
 
 # The launcher serves epc lock.
 if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
@@ -54,12 +45,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
     sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
 
 from epicycle import config as kit_config  # noqa: E402
-from epicycle import environment  # noqa: E402
 from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
-
-CONFIG = kit_config.CONFIG
-Failure = kit_config.ConfigError
 
 
 def hook(arguments: list[str]) -> int:
@@ -67,11 +53,11 @@ def hook(arguments: list[str]) -> int:
     A hook this kit lacks passes, since another release may have written the entry,
     and so does each hook in a checkout without epicycle.json."""
     if not arguments:
-        raise Failure("takes a hook's name")
+        raise kit_config.ConfigError("takes a hook's name")
     name, args = arguments[0], arguments[1:]
     if name not in ("pre-commit", "pre-push"):
         return 0
-    if not (kit_config.checkout_root() / CONFIG).is_file():
+    if not (kit_config.checkout_root() / kit_config.CONFIG).is_file():
         return 0
     if name == "pre-commit":
         from epicycle import check
@@ -85,265 +71,16 @@ def hook(arguments: list[str]) -> int:
 if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
     try:
         sys.exit(hook(sys.argv[2:]))
-    except (Failure, layout.LayoutError) as error:
-        refuse("hook", error)
+    except (kit_config.ConfigError, layout.LayoutError) as error:
+        from epicycle import style
+
+        style.error("epc hook", str(error))
         sys.exit(1)
 
-import argparse  # noqa: E402
-
-from epicycle import convert  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import listing  # noqa: E402
-from epicycle import sync  # noqa: E402
-from epicycle import turn  # noqa: E402
-from epicycle import workspace  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure as WorkspaceRefusal  # noqa: E402
-
-
-def check(pr: bool) -> int:
-    """Runs check.feature, or check.pr, in the machine's check turn, else says which is lacking."""
-    place = launcher.hook_place(Path.cwd())
-    root = place.root if place else layout.checkout_root(Path.cwd())
-    if root is None:
-        raise Failure("runs inside a git checkout; cd into a checkout")
-    if place is None and layout.stray_workspace(root):
-        raise Failure(launcher.REPAIR)
-    repo = place.repo if place else None
-    if place and repo is None:
-        raise Failure(
-            f"the workspace lists no repo of {root}; move it aside, then run `epc repo add <url>`"
-        )
-    if repo is None and not (root / CONFIG).is_file():
-        raise Failure(
-            f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
-        )
-    ws = kit_config.load_workspace(place.workspace.root) if place else None
-    try:
-        commands = (
-            kit_config.checkout_commands(ws, repo, root) if ws and repo else kit_config.load(root)
-        )
-    except Failure as error:
-        raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
-    command = commands.check_pr if pr else commands.check_feature
-    if command is None:
-        name = repo or root.name
-        if commands.holds_check:
-            print(f"epc check: {kit_config.lacks_check(name, 'pr' if pr else 'feature')}")
-        else:
-            kit_config.warn_no_check("epc check", name, root)
-        return 0
-    turn.check_in_turn(command, root, "pr" if pr else "feature")
-    return 0
-
-
-# The commands that leave each git repository as it is; each other one refuses a git below
-# kit_config.GIT_FLOOR.
-READ_ONLY = (
-    "doctor",
-    "watch",
-    "next",
-    "worktree list",
-    "task view",
-    "pr view",
-    "issue view",
-    "review view",
-    "agent env",
-    "check",
-)
-
-
-def main() -> int:
-    from epicycle import cli
-
-    parser = cli.parser()
-    args = parser.parse_args()
-    if args.command == "doctor" and args.yes and not args.fix:
-        cli.command_parser(parser, "doctor").error("--yes needs --fix")
-    label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
-    return refused_writes(label, dispatch(args, label))
-
-
-def refused_writes(label: str, status: int) -> int:
-    """status, or 1 where a command exited 0 past a refused host write, printing the refusal,
-    or past an edit that overwrote another writer's or went unchecked."""
-    provider = sys.modules.get("epicycle.provider")
-    unsettled = provider is not None and bool(provider.UNSETTLED)
-    if unsettled:
-        provider.UNSETTLED.clear()
-    agent = sys.modules.get("epicycle.agent")
-    if status == 0 and agent is not None and agent.REFUSED:
-        refuse(label, agent.REFUSED[0])
-        return 1
-    return status or int(unsettled)
-
-
-def dispatch(args: argparse.Namespace, label: str) -> int:
-    try:
-        if label not in READ_ONLY or args.command == "doctor" and args.fix:
-            kit_config.require_git()
-        if args.command == "setup":
-            from epicycle import setup
-
-            return launcher.handing_over(setup.main)
-        if args.command == "init":
-            return workspace.init(args.dir)
-        if args.command == "clone":
-            return launcher.handing_over(
-                lambda: workspace.clone(args.urls, args.dir, fork=args.fork)
-            )
-        if args.command == "convert":
-            return launcher.handing_over(
-                lambda: convert.convert(args.paths, args.dir, args.dry_run, args.worktrees)
-            )
-        if args.command == "repo" and args.action == "combine":
-            from epicycle import combine
-
-            return combine.combine(args.path, args.repo, args.remote)
-        if args.command == "repo":
-            return workspace.repo_add(args.urls, fork=args.fork)
-        if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(
-                args.branch,
-                args.base,
-                args.repos,
-                args.resume,
-                abort=args.abort,
-                clean_only=args.clean_only,
-            )
-        if args.command == "worktree" and args.action == "check":
-            return worktree.check(args.branch, args.repos)
-        if args.command == "worktree" and args.action == "list":
-            return listing.list_worktrees()
-        if args.command == "worktree" and args.action == "remove":
-            return worktree.remove(args.names)
-        if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.peers, take=args.take)
-        if args.command == "task":
-            from epicycle import tasks
-
-            if args.action == "add":
-                return tasks.add(args.feature, args.title, args.file, args.after)
-            if args.action == "edit":
-                return tasks.edit(args.task, args.title, args.file)
-            if args.action == "block":
-                return tasks.block(args.task, args.item)
-            if args.action == "start":
-                return tasks.start(args.task, args.branch, take=args.take)
-            if args.action == "finish":
-                return tasks.finish(args.task, args.message, args.branch, args.file, args.epic)
-            if args.action == "cancel":
-                return tasks.cancel(args.task, args.reason, args.branch)
-            if args.action == "view":
-                return tasks.view(args.task, args.branch)
-            return tasks.unblock(args.task)
-        if args.command == "check":
-            return check(args.pr)
-        if args.command == "next":
-            from epicycle import steps
-
-            return steps.main()
-        if args.command == "autopilot":
-            from epicycle import autopilot
-
-            return autopilot.main(args.since)
-        if args.command == "watch":
-            from epicycle import watch
-
-            return watch.main(args.prs, args.repo, args.since, Path.cwd())
-        if args.command in ("pr", "issue"):
-            from epicycle import items
-
-            try:
-                if args.action == "needs":
-                    return items.needs(
-                        args.command,
-                        args.item,
-                        args.ask,
-                        args.done,
-                        args.text,
-                        args.repo,
-                        args.assign,
-                    )
-                if args.action == "decide":
-                    return items.decide(args.item, args.name, args.file, args.repo)
-                if args.action == "edit":
-                    return items.edit(args.item, args.old, args.new, args.repo)
-                if args.action == "ready":
-                    return items.ready(args.item, args.repo)
-                if args.action == "reply":
-                    return items.reply(args.item, args.comment, args.text, args.file, args.repo)
-                if args.action == "draft":
-                    return items.draft(args.item, args.repo)
-                if args.action == "body":
-                    return items.pr_body(args.item, args.file, args.repo)
-                return items.view(args.command, args.item, args.repo)
-            except items.Failure as error:
-                raise Failure(str(error)) from None
-        if args.command == "review":
-            from epicycle import review
-
-            if args.action == "record":
-                return review.record(
-                    args.item,
-                    args.outputs,
-                    args.files,
-                    args.branch,
-                    args.round,
-                    commits=args.commits,
-                )
-            return review.view(args.item)
-        if args.command == "plan":
-            from epicycle import items
-            from epicycle import plan
-
-            try:
-                if args.action == "move":
-                    return plan.move(args.item, args.epic, args.before, args.backlog)
-                if args.action == "cancel":
-                    return plan.cancel(args.item, args.reason)
-                return plan.main(args.epic, args.before, args.files, args.backlog, args.pr)
-            except items.Failure as error:
-                raise Failure(str(error)) from None
-        if args.command == "epic":
-            from epicycle import epic
-            from epicycle import items
-
-            try:
-                return epic.main(args.item, args.repo, args.take)
-            except items.Failure as error:
-                raise Failure(str(error)) from None
-        if args.command == "agent":
-            from epicycle import agent
-
-            if args.action == "env":
-                return agent.env(Path.cwd())
-            return agent.setup(args.name)
-        if args.command == "doctor":
-            from epicycle import doctor
-
-            if args.fix:
-                return doctor.fix(Path.cwd(), args.yes)
-            alone = environment.INSTALLER.read() == "1"  # a handed-off doctor
-            return doctor.report(*doctor.doctor(Path.cwd(), checkout_alone=alone))
-        if args.command == "sync":
-            return sync.sync()
-        from epicycle import install
-
-        return install.install(Path.cwd(), args.version, update=args.command == "update")
-    except (
-        Failure,
-        WorkspaceRefusal,
-        launcher.Failure,
-        layout.LayoutError,
-        lock.Refusal,
-    ) as error:
-        refuse(label, error)
-        return 1
-
+from epicycle import cli  # noqa: E402
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(cli.main(sys.argv[1:]))
     except KeyboardInterrupt:
         sys.exit(130)

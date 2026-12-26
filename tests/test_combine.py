@@ -112,7 +112,7 @@ class CombineTest(CombineCase):
         ).split()  # fmt: skip
         self.assertEqual(upstreams[:2], ["feat/new=", "feat/old=origin/feat/old"])
         self.assertIn("remote remove clone-app-2`", out)
-        self.follow(printed(r"`(epc worktree add feat/new)`", out))
+        self.follow(printed(r"`(epc feature start feat/new)`", out))
         self.assertTrue((self.ws / "feat" / "new" / "app" / "new").is_file())
 
     def test_a_combine_killed_as_it_records_a_start_commit_takes_the_branch_on_its_rerun(
@@ -134,7 +134,7 @@ class CombineTest(CombineCase):
         self.epc("repo", "combine", clone, cwd=self.ws, check=False)
         self.env = plain
         out = self.combine(clone)
-        self.follow(printed(r"`(epc worktree add feat/new)`", out))
+        self.follow(printed(r"`(epc feature start feat/new)`", out))
         self.assertTrue((self.ws / "feat" / "new" / "app" / "new").is_file())
 
     def test_each_printed_fix_runs_and_the_clone_ends_only_once_nothing_is_left_there(
@@ -370,7 +370,7 @@ class CombineTest(CombineCase):
         out = self.combine(clone)
         lib = self.ws / "main" / "lib"
         self.assertEqual(refs(lib, "refs/heads/feat"), ["refs/heads/feat/lib"])
-        self.follow(printed(r"`(epc worktree add feat/lib --repo lib)`", out))
+        self.follow(printed(r"`(epc feature start feat/lib --repo lib)`", out))
         (clone / "untracked").write_text("untracked\n")
         self.assertIn(f"`epc repo combine {clone} --repo lib`", self.combine(clone))
 
@@ -510,7 +510,7 @@ class CombineTest(CombineCase):
         run("git", "clone", "-q", "--bare", self.origin, bare, cwd=self.dir)
         out = self.combine(bare)
         self.assertIn("left out 2 branches that origin of app holds", out)
-        self.assertIn("epc worktree add <branch> --take", out)
+        self.assertIn("epc feature take <branch>", out)
         self.assertEqual(refs(self.primary, "refs/heads"), ["refs/heads/main"])
 
     def test_clones_in_folders_of_one_name_get_two_remotes(self) -> None:
@@ -581,7 +581,7 @@ class CombineTest(CombineCase):
         fork = self.dir / "fork.git"
         run("git", "clone", "-q", "--bare", self.origin, fork, cwd=self.dir)
         self.epc("repo", "add", fork, cwd=self.ws)
-        self.epc("worktree", "add", "feat/open", "--repo", "fork", cwd=self.ws)
+        self.epc("feature", "start", "feat/open", "--repo", "fork", cwd=self.ws)
         opened = commit(self.ws / "feat" / "open" / "fork", "open")
         before = tree(self.ws)
 
@@ -674,7 +674,7 @@ class RemoteTest(CombineCase):
         )
         for ws in (self.ws, of_fork):
             with self.subTest("a new feature starts from the upstream", ws=ws.name):
-                self.epc("worktree", "add", "feat/new", cwd=ws)
+                self.epc("feature", "start", "feat/new", cwd=ws)
                 self.assertEqual(git("rev-parse", "HEAD", cwd=ws / "feat" / "new" / "app"), ahead)
 
     def test_a_diverged_fork_is_named_and_sync_and_doctor_pass_once_merged(self) -> None:
