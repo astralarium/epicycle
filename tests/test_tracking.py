@@ -348,14 +348,15 @@ class HostCase(unittest.TestCase):
             f"`epc task finish {task} {branch}`\n"
         )
 
-    def based(self, base_line: str) -> str:
+    def based(self, base_line: str, base_task: str = "#18.9") -> str:
         self.workspace("repo")
         self.feature_issue(number=17)
         self.feature_issue(
             body=f"- {base_line}\n\n## Tasks\n\n- [ ] `#18.2` Second: Planned", branch="feat/y"
         )
         self.epc("feature", "start", "feat/x")
-        self.commit(self.ws / "feat/x" / "repo", "feat: base work\n\nTask: #18.9", name="base.txt")
+        work = f"feat: base work\n\nTask: {base_task}"
+        self.commit(self.ws / "feat/x" / "repo", work, name="base.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         self.epc("feature", "start", "feat/y", "--base", "feat/x")
         return self.commit(self.ws / "feat/y" / "repo", "feat: second\n\nTask: #18.2")[:12]
@@ -2477,26 +2478,39 @@ class MergedBaseTest(HostCase):
     def held(self) -> str:
         return git("config", "branch.feat/y.epicycleBase", cwd=self.ws / "main" / "repo")
 
-    def gone(self, merged: bool = True, patch: bool = False, kept: bool = False) -> str:
-        """Stacks feat/y on feat/x, whose PR 40 merged or closed, and drops the branch feat/x,
-        on origin too unless kept; patch: feat/x has no feature issue.
+    def gone(
+        self, merged: bool = True, patch: bool = False, kept: bool = False, onto: str = "main"
+    ) -> str:
+        """Stacks feat/y on feat/x, whose PR 40 into onto squash-merged or closed,
+        and drops the branch feat/x, on origin too unless kept;
+        patch: feat/x has no feature issue.
         Returns the commit of feat/y's task."""
-        commit = self.based("Base: `feat/x`" if patch else "Base: #17")
+        commit = self.based(
+            "Base: `feat/x`" if patch else "Base: #17", base_task="#0.1" if patch else "#17.1"
+        )
         checkout = self.ws / "feat/x" / "repo"
+        squash = None
         if merged:
-            git("push", "-q", "origin", "feat/x:main", cwd=checkout)
+            message = "feat: base work (#40)"
+            squash = git(
+                "commit-tree", "-p", "origin/main", "-m", message, "HEAD^{tree}", cwd=checkout
+            )
+            git("push", "-q", "origin", f"{squash}:refs/heads/{onto}", cwd=checkout)
         tip = git("rev-parse", "HEAD", cwd=checkout)
         if not kept:
             git("push", "-q", "origin", ":feat/x", cwd=checkout)
         self.drop_feature("feat/x")
         issue = self.host.answers[f"/repos/{REPO}/issues/17"]
         issue["state"] = "closed"
+        issue["body"] = f"- Base: `{onto}`"
         if patch:
             issue["title"] = "a note"
         self.host.pull(
             REPO,
             40,
             "alice",
+            base=onto,
+            merge_commit=squash,
             head="feat/x",
             body="" if patch else "- Closes #17",
             sha=tip,
@@ -2517,7 +2531,7 @@ class MergedBaseTest(HostCase):
             self.host.answers[path]["body"] = reads
             failed: list[str] = []
             tracking.follow_base(
-                issues, listed, config.load_workspace(self.ws), "repo", True, failed
+                issues, listed, config.load_workspace(self.ws), "repo", "feat/y", True, failed
             )
             self.assertEqual(failed, [])
         return out.getvalue()
@@ -2563,13 +2577,66 @@ class MergedBaseTest(HostCase):
             ("main", self.ISSUE_18.replace("#17", "`main`")),
         )
 
-    def test_epc_sync_leaves_a_feature_on_a_merged_patch_origin_still_holds(self) -> None:
+    def test_epc_sync_moves_a_feature_off_a_merged_patch_origin_holds_at_the_prs_head(
+        self,
+    ) -> None:
         self.gone(patch=True, kept=True)
+        self.epc("sync")
+        self.assertEqual(
+            (self.held(), self.body(f"/repos/{REPO}/issues/18")),
+            ("main", self.ISSUE_18.replace("#17", "`main`")),
+        )
+
+    def test_epc_sync_leaves_a_feature_on_a_merged_patch_whose_branch_has_new_commits(
+        self,
+    ) -> None:
+        self.gone(patch=True, kept=True)
+        checkout = self.ws / "feat/y" / "repo"
+        new = git(
+            "commit-tree", "-p", "origin/feat/x", "-m", "fix: more", "HEAD^{tree}", cwd=checkout
+        )
+        git("push", "-q", "origin", f"{new}:refs/heads/feat/x", cwd=checkout)
         self.epc("sync", ok=False)
         self.assertEqual(
             (self.held(), self.body(f"/repos/{REPO}/issues/18")),
             ("feat/x", self.ISSUE_18.replace("#17", "`feat/x`")),
         )
+
+    def test_epc_sync_leaves_a_feature_on_a_lasting_branch_that_merged(self) -> None:
+        self.workspace("repo")
+        primary = self.ws / "main" / "repo"
+        git("push", "-q", "origin", "main:docs", cwd=primary)
+        git("fetch", "-q", "origin", cwd=primary)
+        body = self.ISSUE_18.replace("#17", "`docs`")
+        self.feature_issue(body=body, branch="feat/y")
+        self.epc("feature", "start", "feat/y")
+        tip = git("rev-parse", "origin/docs", cwd=primary)
+        self.host.pull(REPO, 40, "alice", head="docs", sha=tip, merged=True)
+        self.epc("sync")
+        self.assertEqual((self.held(), self.body(f"/repos/{REPO}/issues/18")), ("docs", body))
+
+    def test_epc_sync_names_no_task_of_a_squash_merged_base_at_the_move_or_at_a_rerun(self) -> None:
+        commit = self.gone(onto="develop")
+        for name in ("the move", "a rerun"):
+            with self.subTest(name):
+                run = self.epc("sync")
+                self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
+                self.assertNotIn("#17", run.stdout)
+                self.assertEqual(self.held(), "develop")
+
+    def test_epc_sync_moves_the_config_of_a_patch_off_its_merged_base(self) -> None:
+        self.gone(onto="develop")
+        self.host.answers[f"/repos/{REPO}/issues/18"]["title"] = "a note"
+        message = "fix: second\n\nTask: #0.1"
+        git("commit", "-q", "--amend", "-m", message, cwd=self.ws / "feat/y" / "repo")
+        moved = "moved feat/y from its merged base feat/x to develop"
+        run = self.epc("sync")
+        self.assertIn(moved, run.stdout)
+        self.assertNotIn("#17", run.stdout)
+        self.assertEqual(self.held(), "develop")
+        self.assertEqual(self.host.writes, [])
+        run = self.epc("sync")
+        self.assertNotIn(moved, run.stdout)
 
     def test_epc_sync_moves_a_feature_off_its_merged_base_and_a_rerun_writes_the_line_a_failed_write_left(
         self,

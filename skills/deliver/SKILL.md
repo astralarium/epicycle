@@ -202,7 +202,7 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    A breaking change takes `!` in the title and a `BREAKING CHANGE:` footer at the end of Delivers.
    Write no close, fix or resolve ahead of a task or an issue:
    the PR closes an issue only by its Closes line.
-7. Run `epc pr ready <pr>` without waiting for the host's checks: they block the merge.
+7. Run `epc pr ready <pr>` at once: the merge waits for the host's checks, you do not.
 
 A PR that holds another open PR's commits stays a draft.
 Its Needs attention says `Ready once #<n> merges`.

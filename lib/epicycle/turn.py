@@ -228,7 +228,8 @@ class Passing:
 
 
 def load_kit() -> None:
-    """Imports each module of the kit, before a command waits.
+    """Imports each module of the kit, before a command that writes runs
+    and before a read-only command waits.
     The kit's own workspace runs a checkout,
     which `epc sync` can move to another version meanwhile.
     The steps of a check turn load the kit once the turn starts."""

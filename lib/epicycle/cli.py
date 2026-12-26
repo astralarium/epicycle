@@ -76,8 +76,10 @@ write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
+A feature or patch whose base merged moves to that base's own base,
+in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
-Sync writes nothing else on the host: it names each task line, PR, base, issue,
+Sync writes nothing else on the host: it names each task line, PR, PR base, issue,
 assignment or epic list that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
 An epic no orchestrator leads gets one line, its take,
@@ -575,7 +577,8 @@ def add_command(
     **options: Any,
 ) -> Command:
     """A command that runs, as add_parser adds it.
-    writes: whether it writes to a git repository, or the option with which it does."""
+    writes: whether it writes, to a git repository, the workspace or the host,
+    or the option with which it does."""
     command = add_parser(parent, name, summary, description, **options)
     command._parser.set_defaults(run=run, writes=writes)
     return command
@@ -1301,11 +1304,13 @@ def main(argv: list[str]) -> int:
 
 def dispatch(args: argparse.Namespace, label: str) -> int:
     from . import lock
+    from . import turn
     from .git import Failure
 
     try:
         if args.writes if isinstance(args.writes, bool) else getattr(args, args.writes):
             config.require_git()
+            turn.load_kit()
         return args.run(args)
     except (
         config.ConfigError,

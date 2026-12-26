@@ -1693,25 +1693,48 @@ class SignalPassingTest(unittest.TestCase):
 
 
 class LoadedTest(unittest.TestCase):
-    def test_a_command_that_waits_loads_the_whole_kit_first(self) -> None:
-        lib = Path(turn.__file__).parent
+    LIB = Path(turn.__file__).parent
+
+    def kit(self) -> set[str]:
+        return {f"epicycle.{path.stem}" for path in self.LIB.glob("*.py")} - {"epicycle.__init__"}
+
+    def loaded(self, code: str) -> set[str]:
+        """The modules of the kit that a process holds once it ran code."""
+        code = f"import sys; sys.path.insert(0, sys.argv[1]); {code}; print(*sys.modules)"
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(self.LIB.parent)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return self.kit() & set(run.stdout.split())
+
+    def test_a_command_that_writes_starts_with_the_whole_kit_loaded_and_a_read_only_one_without(
+        self,
+    ) -> None:
+        for argv, whole in (
+            (["sync"], True),
+            (["issue", "edit", "1", "--old", "a", "--new", "b"], True),
+            (["doctor", "--fix"], True),
+            (["doctor"], False),
+            (["worktree", "list"], False),
+        ):
+            with self.subTest(argv=argv):
+                code = (
+                    f"from epicycle import cli; args = cli.parser().parse_args({argv}); "
+                    "args.run = lambda args: print(*sys.modules) or sys.exit(); "
+                    "cli.dispatch(args, '')"
+                )
+                self.assertEqual(self.loaded(code) == self.kit(), whole)
+
+    def test_a_read_only_command_that_waits_loads_the_whole_kit_first(self) -> None:
         waits = {
             "a check": "from epicycle import turn; turn.run_passing(['true'], '.', {}, turn=False)",
             "a watch": "from epicycle import watch; watch.Waiter('epc watch', sys.stderr, print)",
-            "a fork": "from unittest import mock; from epicycle import workspace; "
-            "workspace.await_fork(mock.Mock(), 'me/app', 'owner/app', 'epc clone')",
         }
         for name, wait in waits.items():
             with self.subTest(name):
-                code = f"import sys; sys.path.insert(0, sys.argv[1]); {wait}; print(*sys.modules)"
-                run = subprocess.run(
-                    [sys.executable, "-B", "-c", code, str(lib.parent)],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                kit = {f"epicycle.{path.stem}" for path in lib.glob("*.py")}
-                self.assertLessEqual(kit - {"epicycle.__init__"}, set(run.stdout.split()))
+                self.assertEqual(self.loaded(wait), self.kit())
 
 
 if __name__ == "__main__":
