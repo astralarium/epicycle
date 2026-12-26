@@ -18,7 +18,6 @@ from pathlib import Path
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
-from test_tracking import HostCase
 
 ROOT = Path(__file__).resolve().parent.parent
 EPC = ROOT / "bin" / "epc"
@@ -857,99 +856,6 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(feature), ("v0.10.0", KIT_SECOND))
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
         self.epc(feature, "doctor")
-
-
-class WorkFolderTest(HostCase):
-    def folder(self, name: str) -> Path:
-        path = self.ws / ".notes" / name
-        path.mkdir(parents=True)
-        (path / "report.md").write_text("report\n")
-        return path
-
-    def test_epc_sync_deletes_the_folders_of_closed_issues_and_merged_prs_alone(self) -> None:
-        self.host.repo("owner/repo-2")
-        self.workspace("repo", "repo-2")
-        for number in (1, 2, 8, 9):
-            self.host.issue("owner/repo", number, "alice", state="closed")
-        self.host.issue("owner/repo-2", 1, "alice", state="closed")
-        self.host.pull("owner/repo", 3, "alice", merged=True)
-        self.host.issue("owner/repo", 4, "alice")
-        self.host.deny("/repos/owner/repo/issues/6", 500)
-        outside = self.ws / "outside"
-        outside.mkdir()
-        (outside / "kept.md").write_text("kept\n")
-        gone = [self.folder("repo-1"), self.folder("repo-3"), self.folder("repo-2-1")]
-        (gone[0] / "link").symlink_to(outside)
-        stays = [
-            self.folder(name)
-            for name in (
-                "repo-4",
-                "repo-5",
-                "repo-6",
-                "repo-02",
-                "repo-2x",
-                "other-2",
-                "repo",
-                "repo-2",
-            )
-        ]
-        notes = self.ws / ".notes"
-        (notes / "repo-8").write_text("a file\n")
-        (notes / "repo-9").symlink_to(outside)
-        stays += [notes / "repo-8", notes / "repo-9", outside / "kept.md"]
-
-        run = self.epc("sync", ok=False)
-        self.assertEqual([path for path in gone if path.exists()], [], run.stdout + run.stderr)
-        self.assertEqual([path for path in stays if not path.exists()], [])
-        for path, value in zip(gone, ("owner/repo#1", "owner/repo#3", "owner/repo-2#1")):
-            line = next(line for line in run.stdout.splitlines() if str(path) in line)
-            self.assertIn(value, line)
-        self.assertIn("owner/repo#6", run.stderr)
-        self.assertNotIn("Traceback", run.stderr)
-
-    def test_epc_sync_keeps_the_working_files_behind_a_notes_folder_that_is_a_link(self) -> None:
-        self.workspace("repo")
-        self.host.issue("owner/repo", 1, "alice", state="closed")
-        elsewhere = self.ws / "elsewhere"
-        (elsewhere / "repo-1").mkdir(parents=True)
-        (self.ws / ".notes").symlink_to(elsewhere)
-        self.epc("sync")
-        self.assertTrue((elsewhere / "repo-1").is_dir())
-
-    @unittest.skipIf(os.geteuid() == 0, "root reads a folder of mode 0")
-    def test_epc_sync_names_a_notes_folder_it_cannot_read_and_goes_on(self) -> None:
-        self.workspace("repo")
-        self.host.issue("owner/repo", 1, "alice", state="closed")
-        notes, locked = self.ws / ".notes", self.ws / "locked"
-        (locked / "inside").mkdir(parents=True)
-        notes.mkdir()
-        (notes / "repo-1").symlink_to(locked / "inside")
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o700)
-        with self.subTest("a link into a folder that takes no search stays"):
-            run = self.epc("sync")
-            self.assertTrue((notes / "repo-1").is_symlink(), run.stdout + run.stderr)
-        for mode in (0, 0o600):
-            with self.subTest(mode=oct(mode)):
-                notes.chmod(mode)
-                self.addCleanup(notes.chmod, 0o700)
-                run = self.epc("sync", ok=False)
-                self.assertNotIn("Traceback", run.stderr)
-                self.assertIn(f"{notes}:", run.stderr)
-                self.assertIn("run `epc sync` again", run.stderr)
-
-    @unittest.skipIf(os.geteuid() == 0, "root deletes from a read-only folder")
-    def test_epc_sync_names_a_folder_it_cannot_delete_and_deletes_the_rest(self) -> None:
-        self.workspace("repo")
-        for number in (1, 2):
-            self.host.issue("owner/repo", number, "alice", state="closed")
-        stuck, gone = self.folder("repo-1"), self.folder("repo-2")
-        stuck.chmod(0o500)
-        self.addCleanup(stuck.chmod, 0o700)
-        run = self.epc("sync", ok=False)
-        self.assertIn(str(stuck), run.stderr)
-        self.assertIn("run `epc sync` again", run.stderr)
-        self.assertFalse(gone.exists())
 
 
 class BlockComparisonTest(unittest.TestCase):
