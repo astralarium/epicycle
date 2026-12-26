@@ -187,6 +187,7 @@ class Settings:
     standing: tuple[tuple[str, str | None], ...] = ()
     barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
     strangers: tuple[str, ...] = ()  # the agent accounts that are no GitHub users
+    readers: tuple[str, ...] = ()  # the agent accounts that cannot write to the repo
 
 
 @dataclass(frozen=True)
@@ -436,6 +437,9 @@ class GitHub:
             for entry in data
             if isinstance(entry, dict) and entry.get("name") and entry.get("is_enabled") is True
         ]
+
+    def account_url(self, login: str) -> str:
+        return f"{self.base()}/users/{login}"
 
     def user_url(self) -> str:
         return environment.GITHUB_API.read().rstrip("/") + "/user"
@@ -2269,7 +2273,7 @@ class Session:
     ) -> Settings:
         """Reads only: the agent accounts' roles on repo, and for an organization's repo
         the team approval its default branch asks.
-        agents: the machine account the workspace names, if any.
+        agents: the machine accounts to check.
         app: the agents' app's bot login where the app is installed on repo.
         team: the team the user chose to approve where repo asks none."""
         data = self.repo(repo)
@@ -2280,9 +2284,10 @@ class Session:
             unread = (("agent accounts", why),) if app or agents else ()
             return Settings((), unread, standing=(("*", why),))
         org, organization = owner
-        differs, unreads, changes, standing, strangers = [], [], [], [], []
+        differs, unreads, changes, standing, strangers, readers = [], [], [], [], [], []
         page = self.host.access_page(repo)
         writes = app is not None
+        writers = [app] if app else []
         for account in agents:
             if organization and self.membership(org, account) == "owner":
                 standing.append((f"{repo} role of {account}", None))
@@ -2302,8 +2307,10 @@ class Session:
                 continue
             name, can_write = role
             if not can_write:
+                readers.append(account)
                 continue
             writes = True
+            writers.append(account)
             if name == "write":
                 continue
             kept = self.kept(account) if organization else ""
@@ -2323,6 +2330,12 @@ class Session:
                         ("PUT", self.host.collaborator_url(repo, account), {"permission": "push"}),
                     )
                 )
+        if not organization and len(writers) > 1:
+            other = ", or take the repo from the app" if app else ""
+            differs.append(
+                f"{repo} is a person's repo that {' and '.join(writers)} can write to; "
+                f"let one of them write: remove an account in {page}{other}"
+            )
         found = Settings((), ())
         if organization and writes:
             found = self.team_approval(repo, data.get("default_branch"), org, agents, team)
@@ -2333,6 +2346,7 @@ class Session:
             changes=(*found.changes, *changes),
             standing=(*standing, *found.standing),
             strangers=tuple(strangers),
+            readers=tuple(readers),
         )
 
     def team_approval(
@@ -2543,15 +2557,11 @@ class Session:
         if not own:
             differs.append(f"your own login is unread, so no team {name} is made for you")
         elif own in lowered:
-            differs.append(
-                f"the team {name} would hold you, {own}, whom the workspace names as agent.account"
-            )
+            differs.append(f"the team {name} would hold you, {own}, an agent account")
         for member in members:
             found = self.lookup(self.host.membership_url(org, member))
             if member.lower() in lowered:
-                differs.append(
-                    f"{member} is the agent account that the workspace names as agent.account"
-                )
+                differs.append(f"{member} is an agent account")
             elif isinstance(found, Unread) and not isinstance(found, Absent):
                 differs.append(f"{member}'s membership of {org} is unread: {found.reason}")
             elif not isinstance(found, dict) or found.get("state") != "active":

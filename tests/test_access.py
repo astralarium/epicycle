@@ -955,6 +955,7 @@ class DoctorCase(HostCase):
         super().setUp()
         self.host.settings(REPO, reported=["test"])
         self.host.status(REPO, "f" * 40, "test", "success")
+        self.host.answers[f"/users/{AGENT}"] = {"login": AGENT, "type": "User"}
         self.primary = self.ws / "main" / "consumer"
 
     def app(self, installed: tuple[str, ...] = (REPO,)) -> None:
@@ -1000,10 +1001,10 @@ class DoctorCase(HostCase):
         self.host.permission(OTHER, AGENT, "write")
         self.name_account(AGENT)
 
-    def found(self, ok: bool = True) -> list[str]:
+    def found(self, *args: str, ok: bool = True) -> list[str]:
         """doctor's lines naming the organization, the app or one of its repos.
         ok: whether doctor finds no problem."""
-        run = self.epc(self.ws, "doctor", ok=ok)
+        run = self.epc(self.ws, "doctor", *args, ok=ok)
         self.assertEqual(self.host.writes, [])
         self.assertEqual(run.stderr == "", ok, run.stderr)
         return [
@@ -1091,6 +1092,43 @@ class DoctorAccessTest(DoctorCase):
         self.assertEqual([line for line in self.found() if RULES in line], [])
         self.app()
         self.assertEqual(len([line for line in self.found() if RULES in line]), 1)
+
+    def test_epc_doctor_account_checks_the_roles_of_the_login_beside_the_app(self) -> None:
+        self.app()
+        self.organization()
+        self.no_account()
+        self.host.permission(REPO, AGENT, "admin")
+        self.assertEqual(self.found(), [])
+        run = self.epc(self.ws, "doctor", "--account", AGENT)
+        role, fix = [line for line in run.stdout.splitlines() if AGENT in line]
+        holds([role], REPO, AGENT, "admin", ACCESS)
+        holds([fix], f"`epc doctor --fix --account {AGENT}`")
+
+    def test_epc_doctor_account_names_a_persons_repo_that_the_app_can_write_to_too(self) -> None:
+        self.app()
+        self.host.permission(REPO, AGENT, "read")
+        self.assertEqual(self.found("--account", AGENT), [])
+        self.host.permission(REPO, AGENT, "write")
+        holds(self.found("--account", AGENT), REPO, APP, AGENT, ACCESS)
+
+    def test_epc_doctor_account_refuses_a_login_of_no_user(self) -> None:
+        """Also where the workspace has no repo whose roles doctor checks."""
+        self.host.answers[f"/repos/{REPO}"]["fork"] = True
+        for args in ((), ("--fix",)):
+            with self.subTest(args):
+                run = self.epc(self.ws, "doctor", *args, "--account", "octo-gone", ok=False)
+                holds(run.stderr.splitlines(), "--account octo-gone")
+                self.assertEqual(run.stdout, "")
+
+    def test_epc_doctor_account_names_a_login_that_can_write_to_no_repo(self) -> None:
+        self.second_repo()
+        self.no_account()
+        self.host.permission(OTHER, AGENT, "read")
+        for role, count in (("read", 1), ("write", 0)):
+            with self.subTest(role):
+                self.host.permission(REPO, AGENT, role)
+                run = self.epc(self.ws, "doctor", "--account", AGENT)
+                self.assertEqual(run.stdout.count(AGENT), count, run.stdout)
 
     def test_epc_doctor_names_the_apps_and_an_installations_permissions_each_with_its_page(
         self,
@@ -1194,6 +1232,21 @@ class DoctorFixTest(DoctorCase):
             with self.subTest(values):
                 lines = [line for line in output.splitlines() if all(v in line for v in values)]
                 self.assertEqual(len(lines), 1, output)
+
+    def test_epc_doctor_fix_asks_before_it_lowers_the_role_of_the_account_given(self) -> None:
+        self.app()
+        self.organization()
+        self.no_account()
+        self.host.permission(REPO, AGENT, "admin")
+        for answer, written in (("n", []), ("y", [self.ACCOUNT_ROLE])):
+            with self.subTest(answer):
+                self.fix(answer, args=("--account", AGENT))
+                self.assertEqual(self.written(), written)
+
+    def test_epc_doctor_fix_yes_refuses_an_account_given(self) -> None:
+        run = self.epc(self.ws, "doctor", "--fix", "--yes", "--account", AGENT, ok=False)
+        holds(run.stderr.splitlines(), f"run `epc doctor --fix --account {AGENT}`")
+        self.assertEqual((run.stdout, self.host.authorizations), ("", []))
 
     def test_epc_doctor_fix_yes_applies_the_repos_changes_and_writes_no_organization(self) -> None:
         self.wrong(member="member", agent_in_team=False)

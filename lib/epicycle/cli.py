@@ -107,6 +107,8 @@ applies the repos' settings and roles after one question, then reports.
 Where a repo's default branch holds epicycle.json, only branches without it still use the check
 and checkout of its workspace entry: doctor names them, and --fix removes them.
 --yes applies the repos' changes unasked and changes no organization.
+--account checks the roles of a machine account the workspace does not name,
+as that of a hosted session; with --fix it changes them too, never with --yes.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix.
 Only --fix removes an entry's commands."""
@@ -607,14 +609,27 @@ def repo_option(command: Command, help: str) -> None:
     command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
 
 
+def account_login(text: str) -> str:
+    if not config.LOGIN.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is no GitHub login")
+    return text
+
+
 def run_doctor(args: argparse.Namespace) -> int:
     if args.yes and not args.fix:
         command_parser(parser(), "doctor").error("--yes needs --fix")
+    if args.yes and args.account:
+        command_parser(parser(), "doctor").error(
+            f"--account takes no --yes; run `epc doctor --fix --account {args.account}`"
+        )
     doctor = epicycle.doctor
+    if args.account:
+        doctor.check_account(args.account)
     if args.fix:
-        return doctor.fix(Path.cwd(), args.yes)
+        return doctor.fix(Path.cwd(), args.yes, args.account)
     alone = environment.INSTALLER.read() == "1"  # a handed-off doctor
-    return doctor.report(*doctor.doctor(Path.cwd(), checkout_alone=alone))
+    found = doctor.doctor(Path.cwd(), checkout_alone=alone, account=args.account)
+    return doctor.report(*found)
 
 
 def served_ahead(args: argparse.Namespace) -> int:
@@ -762,6 +777,12 @@ def parser() -> Root:
         help="run the local fixes and apply the host settings, then report",
     )
     command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
+    command.argument(
+        "--account",
+        metavar="<login>",
+        type=account_login,
+        help="a machine account to check beside the workspace's identity",
+    )
     actions = add_group(top, "feature", "Start, take, merge and check features")
     for verb, summary, description, take in (
         ("start", "Start a feature", FEATURE_START, False),

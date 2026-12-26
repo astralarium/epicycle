@@ -349,6 +349,7 @@ The fix moves the secret to an environment deploying only from the default branc
 
 The agent account is the identity `agent` of the workspace's `epicycle.json` names:
 the agents' app, where installed on the repo, or the machine account.
+The machine account that `epc doctor --account <login>` names counts beside it.
 On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
@@ -359,11 +360,14 @@ On a repo holding `epicycle.json` that is no fork, the kit also expects:
 | Where the machine account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
 
-A repo owned by a person takes one agents' identity over all workspaces,
-which `epc doctor` cannot check, as it knows only its own workspace's.
+A repo owned by a person takes one agents' identity over all workspaces.
+`epc doctor` knows only its own workspace's:
+`epc doctor --account <login>` checks another workspace's machine account beside it,
+and names each such repo that both can write to.
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
-An account without write access to a repo gives no line there.
+An account without write access to a repo gives no line there;
+the one `--account` names gives one line where it can write to none of the repos.
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
 A repo whose origin is a fork, with or without `epicycle.json`,
