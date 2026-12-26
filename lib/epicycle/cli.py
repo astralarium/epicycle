@@ -203,7 +203,8 @@ NEXT = """Print the steps the workspace's state calls for, one line each:
 a failed check of a default branch, which names no command and whose repair comes first,
 epc epic refresh, epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
-It prints nothing where no step is due, and writes nothing.
+Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+It writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
 or to the --pr PRs.
@@ -222,14 +223,17 @@ A patch held elsewhere shows its merge or close and the user's comments and revi
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
-Print `ran <command>: <what held>` for each step it ran,
+Print `ran <command>: <reason>` for each step it ran,
 the steps it leaves as epc next prints them,
 `failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
 It plans again too once a pending check of a default branch finishes
 and once a feature of an epic you lead falls quiet.
-A line past the first pass ends the run with exit 0, `since <time>` last.
-A line of the first pass does not end it: run epc next before the autopilot.
+A line left to you that is due at the start is printed and does not end the run:
+run epc next first and act on its lines.
+One that comes up later ends the run, as any line of the watch does,
+with exit 0 and `since <time>` last.
+It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps;

@@ -9,14 +9,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import TextIO
 
+from . import body
 from . import config
 from . import epic
+from . import fields
 from . import items
 from . import launcher
 from . import layout
 from . import orchestrator
 from . import provider
 from . import sync
+from . import tasks
 from . import tracking
 from . import worktree
 from .feature import BaseUnread
@@ -33,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 
-SYNC, BROKEN, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN = range(1, 9)
+SYNC, BROKEN, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
 READY = "open"
 Unread = worktree.Unread
 
@@ -41,29 +44,31 @@ Unread = worktree.Unread
 class Step:
     """One due step.
 
-    number     its place in the order, 1 to 8
-    item       the item, branch or repo it names
-    held       what holds
-    args       the arguments of its epc command, none where no one command is its fix
-    judgement  whether the orchestrator takes it
+    kind              which of the steps it is, 1 to 9 in the order they are due
+    item              the item, branch, repo or task it names
+    reason            why it is due
+    args              the arguments of its epc command, none where no one command is its fix
+    for_orchestrator  whether the orchestrator takes it
+    none_in_progress  for a task that can start: whether no task is in progress
     """
 
     def __init__(
-        self, number: int, item: str, held: str, args: list[str], judgement: bool = False
+        self,
+        kind: int,
+        item: str,
+        reason: str,
+        args: list[str],
+        for_orchestrator: bool = False,
+        none_in_progress: bool = False,
     ) -> None:
-        self.number, self.item, self.held, self.args, self.judgement = (
-            number,
-            item,
-            held,
-            args,
-            judgement,
-        )
+        self.kind, self.item, self.reason, self.args = kind, item, reason, args
+        self.for_orchestrator, self.none_in_progress = for_orchestrator, none_in_progress
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
 
     def line(self) -> str:
-        line = f"{self.item}: {self.held}"
+        line = f"{self.item}: {self.reason}"
         return f"{line}; run `{self.command()}`" if self.args else line
 
 
@@ -332,10 +337,10 @@ class Reading:
         return Epic(session, issue, subs, found, patches, others)
 
 
-def refreshes(ws: layout.Workspace, epics: list[Epic], falls: list[str]) -> list[Step]:
+def refreshes(ws: layout.Workspace, epics: list[Epic], quiet_times: list[str]) -> list[Step]:
     """A step for each epic this orchestrator may refresh
     whose refresh would change its text, close it or reopen it.
-    falls gets the next time a feature of each falls quiet, where one does."""
+    quiet_times gets the next time a feature of each falls quiet, where one does."""
     out = []
     for held in epics:
         if epic.unled(held.session, held.issue) is not None:
@@ -343,7 +348,7 @@ def refreshes(ws: layout.Workspace, epics: list[Epic], falls: list[str]) -> list
         args = ["epic", "refresh", items.fix_item(held.issue, ws.root)]
         try:
             differs, fall = held.lists.differs(), held.lists.judged[1]
-            falls += [fall] if fall else []
+            quiet_times += [fall] if fall else []
             if differs:
                 why = "its lists differ from the host's issues and PRs"
             elif epic.state_due(held.issue, held.subs, held.patches, held.others):
@@ -490,11 +495,12 @@ def drafts(ws: layout.Workspace, feature: Feature) -> list[Step]:
 def broken(
     ws: layout.Workspace,
     reading: Reading,
-    unpassed: list[tuple[provider.Session, str, str, provider.Checks]],
+    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]],
 ) -> list[Step]:
     """A step for each repo of the workspace whose default branch's head failed a check.
     A repo whose checks the token may not read is left out.
-    unpassed gets (session, repo, branch, checks) of each head with pending or failed checks."""
+    unpassed_branches gets (session, repo, branch, checks) of each head
+    with pending or failed checks."""
     out = []
     for host in provider.PROVIDERS:
         for repo in dict.fromkeys(epic.workspace_repos(ws.root, host)):
@@ -514,7 +520,7 @@ def broken(
                     continue
             if found is None or found.verdict == "passed":
                 continue
-            unpassed.append((session, repo, branch, found))
+            unpassed_branches.append((session, repo, branch, found))
             if found.verdict == "failed":
                 failed = [run for run in found.runs if run.result in provider.FAILED]
                 held = f"checks failed on {branch} at {found.head[:12]}: {provider.listed(failed)}"
@@ -610,20 +616,80 @@ def merges(
     return out
 
 
+def busy(feature: Feature) -> bool:
+    """Whether the workspace holds a task worktree of the feature whose task is not blocked.
+    A feature another orchestrator owns counts none."""
+    if not feature.owned and (feature.issue or feature.pull):
+        return False
+    held = {place.task for place in feature.tasks} - {worktree.MERGE_TASK}
+    if feature.issue:
+        lines = tracking.task_lines(body.lines_of(feature.issue.body)[0], feature.repo)
+        held -= {worktree.task_folder(task) for task, (_, line) in lines.items() if line.blocked}
+    return bool(held)
+
+
+def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layout.Task | None:
+    """The first task that can start, by the order of the epics' sub-issues,
+    then of the tasks in the issue.
+    It is Planned, its waits are finished, and its feature is no other orchestrator's,
+    has no ready PR and has no unchecked item on its issue or open PR."""
+    # (repo, issue number) -> what read_wait reads of it, from what is read already
+    read = {}
+    listed = [
+        issue
+        for key, issues in reading.cache.items()
+        if key[0] == "issues"
+        for found in issues.listed.values()
+        for issue in found
+    ]
+    for held in epics:
+        for issue in (*held.subs, *listed):
+            repo = worktree.origin_repo(ws, issue.repo)
+            branch = epic.feature_head(held.session, issue)
+            if repo is not None and branch is not None:
+                read[repo, issue.number] = held.session, issue, branch
+    for held in epics:
+        for sub in held.subs:
+            repo = worktree.origin_repo(ws, sub.repo)
+            if sub.state != "open" or repo is None or (repo, sub.number) not in read:
+                continue
+            pulls = held.lists.found[sub.key]
+            if (
+                any(pull.state == READY for pull in pulls)
+                or any(body.pending(item.body) for item in (sub, *pulls))
+                or tracking.other_owner(held.session, sub.body) is not None
+            ):
+                continue
+            for task, (_, line) in tracking.task_lines(body.lines_of(sub.body)[0], repo).items():
+                if task.number != sub.number or line.rank != fields.PLANNED or line.blocked:
+                    continue
+                try:
+                    if not tasks.judge_waits(ws, task, sub, read)[1]:
+                        return task
+                except tasks.WaitError as error:
+                    if error.unread:
+                        raise Unread(f"{error.why}; run `epc next` again", error.error) from None
+    return None
+
+
 def due(
     ws: layout.Workspace,
-    unpassed: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
-    falls: list[str] | None = None,
+    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
+    quiet_times: list[str] | None = None,
 ) -> list[Step]:
-    """The Steps the workspace's state calls for, in the order of their numbers.
+    """The Steps the workspace's state calls for, in the order of their kinds.
     Reads the host and origin, fetching the PR heads a squashed parent needs;
     a host or an origin left unread raises Failure.
-    unpassed is broken's, falls refreshes'.
+    unpassed_branches is broken's, quiet_times refreshes'.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
     try:
-        return plan(ws, [] if unpassed is None else unpassed, [] if falls is None else falls)
+        return plan(
+            ws,
+            [] if unpassed_branches is None else unpassed_branches,
+            [] if quiet_times is None else quiet_times,
+        )
     except provider.HostError as error:
         raise Unread(
             f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
@@ -632,8 +698,8 @@ def due(
 
 def plan(
     ws: layout.Workspace,
-    unpassed: list[tuple[provider.Session, str, str, provider.Checks]],
-    falls: list[str],
+    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]],
+    quiet_times: list[str],
 ) -> list[Step]:
     reading = Reading(ws)
     features = reading.features()
@@ -695,8 +761,8 @@ def plan(
                 ["sync"],
             )
         )
-    steps += broken(ws, reading, unpassed)
-    steps += refreshes(ws, epics, falls)
+    steps += broken(ws, reading, unpassed_branches)
+    steps += refreshes(ws, epics, quiet_times)
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:
@@ -715,18 +781,22 @@ def plan(
             continue
         found = waits(ws, feature) if current else []
         steps += found
-        if not any(step.judgement for step in found):
+        if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready():
             key = feature.branch + feature.repo
             found = merges(ws, feature, epics, ready[key], named, key in behind)
             if key in kept:
-                found = [step for step in found if step.number != CLEAN]
+                found = [step for step in found if step.kind != CLEAN]
             steps += found
-    if any(step.number == DRAFT for step in steps):
-        steps = [step for step in steps if step.number != CLEAN]
-    return sorted(steps, key=lambda step: step.number)
+    if any(step.kind == DRAFT for step in steps):
+        steps = [step for step in steps if step.kind != CLEAN]
+    task = startable(ws, reading, epics)
+    if task is not None:
+        none_in_progress = not any(map(busy, features))
+        steps.append(Step(START, str(task), "can start", [], True, none_in_progress))
+    return sorted(steps, key=lambda step: step.kind)
 
 
 def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:

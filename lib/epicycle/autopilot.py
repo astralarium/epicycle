@@ -81,43 +81,46 @@ def covered(line: str, item: str, found: Sequence[steps.Step]) -> bool:
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
-    printed   line -> its item or branch, for each line printed and its item still in the plan
-    told      the lines of steps' output printed in this run
-    tried     command -> what held when it last ran, for each command still in the plan
-    carry     the lines a step printed, held until the plan after it drops those that plan runs
-    failed    the last step and its `failed` line, held until the plan after it says
-              whether the step is still due as it was; else None
-    mark      the fingerprint of the branches the last plan read
-    unpassed  the default branches whose checks the last plan read as pending or failed
-              (steps.broken)
-    falls     the host's times at which the last plan expects a feature to fall quiet
-              (steps.refreshes)
-    since     the end of the window whose lines are printed; None before the first
-    ended     whether signals are ignored, as the run prints its last lines
-    first     whether the first pass runs: its lines end nothing
-    noted     whether the run ends once its pass settles
-    polled    whether the poll before the next merge ran
+    standing           line -> its item or branch, for each line printed whose item is still due
+    relayed            the lines of steps' output printed in this run
+    last_reason        command -> the reason of its last run, for each command still due
+    held_lines         the lines a step printed, held until the plan after it drops those
+                       that plan runs
+    held_failure       the last step and its `failed` line, held until the plan after it says
+                       whether the step is still due for the same reason; else None
+    branch_tips        what read_branch_tips gave at the last plan; None where it went unread
+    unpassed_branches  the default branches whose checks the last plan read as pending or failed
+                       (steps.broken)
+    quiet_times        the host's times at which the last plan expects a feature to fall quiet
+                       (steps.refreshes)
+    retry_wait         the seconds the host asked to wait before the next read; 0 for none
+    since              the end of the window whose lines are printed; None before the first
+    process            the step's process while it runs, else None
+    early_signal       a signal that came before the step's process stood, else None
+
+    Its flags:
+
+    caught_up       whether the run is past its first round of due steps;
+                    from then on a new line ends it
+    has_news        whether something new came for the orchestrator:
+                    the run ends once no step is left to run, and starts no clean merge
+    step_running    whether a step runs: a signal goes to it, and the run stops after it
+    signal_came     whether a signal came
+    ignore_signals  whether the run prints its last lines, which no signal stops
     """
 
     def __init__(
         self, ws: layout.Workspace, waiter: Waiter, out: TextIO, err: TextIO, epc: list[str]
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
-        self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
-        self.unpassed, self.falls = [], []
-        self.failed: tuple[steps.Step, str] | None = None
+        self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
+        self.unpassed_branches, self.quiet_times = [], []
+        self.held_failure: tuple[steps.Step, str] | None = None
         self.since: str | None = None
-        self.ended = False
-        self.wait = 0.0
-        self.mark = self.child = self.pending = None
-        self.running = False
-        self.first, self.noted, self.stale, self.stopping, self.polled = (
-            True,
-            False,
-            False,
-            False,
-            False,
-        )
+        self.retry_wait = 0.0
+        self.branch_tips = self.process = self.early_signal = None
+        self.caught_up = self.has_news = False
+        self.step_running = self.signal_came = self.ignore_signals = False
 
     @property
     def watch(self) -> Watch:
@@ -128,22 +131,22 @@ class Autopilot:
         print(text, file=self.out, flush=True)
 
     def notice(self, item: str, line: str) -> None:
-        """Prints a line for the orchestrator once; one past the first pass ends the run."""
-        if line in self.printed:
+        """Prints a line for the orchestrator once; one not due at the start ends the run."""
+        if line in self.standing:
             return
         # A signal between the two prints the line twice rather than never.
         self.say(line)
-        self.printed[line] = item
-        self.noted = self.noted or not self.first
+        self.standing[line] = item
+        self.has_news = self.has_news or self.caught_up
 
     def report(self, lines: Sequence[str]) -> None:
         """Prints the watch's lines; they end the run."""
         for line in lines:
             self.say(line)
         self.since = self.watch.window
-        self.noted = self.noted or bool(lines)
+        self.has_news = self.has_news or bool(lines)
 
-    def fingerprint(self) -> str:
+    def read_branch_tips(self) -> str:
         """The branch tips of each primary and of its origin,
         as one text; a read that fails counts as its error."""
         found = []
@@ -174,104 +177,111 @@ class Autopilot:
         """The due steps; None where the host or origin went unread, noted once,
         or where a refused token, a 403 without a limit or a refusal of the workspace
         went out as a line that ends the run."""
-        self.mark = self.fingerprint()
-        self.unpassed, self.falls = [], []
+        self.branch_tips = self.read_branch_tips()
+        self.unpassed_branches, self.quiet_times = [], []
         try:
-            found = steps.due(self.ws, self.unpassed, self.falls)
+            found = steps.due(self.ws, self.unpassed_branches, self.quiet_times)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
             ends = host is not None and host.status in (401, 403) and not host.limited
             if ends or not isinstance(error, worktree.Unread):
                 self.report([f"epc autopilot: {error}"])
                 return None
-            self.stale = True
-            self.wait = host.wait if host else 0.0
+            self.branch_tips = None
+            self.retry_wait = host.wait if host else 0.0
             # The autopilot reads again by itself.
             self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
             return None
-        self.stale, self.wait = False, 0.0
+        self.retry_wait = 0.0
         return found
 
-    def prune(self, found: list[steps.Step]) -> None:
+    def forget_done(self, found: list[steps.Step]) -> None:
         items_of = {step.item for step in found}
         commands = {step.command() for step in found}
-        self.printed = {line: item for line, item in self.printed.items() if item in items_of}
-        self.tried = {command: held for command, held in self.tried.items() if command in commands}
+        self.standing = {line: item for line, item in self.standing.items() if item in items_of}
+        self.last_reason = {
+            command: reason for command, reason in self.last_reason.items() if command in commands
+        }
 
-    def release(self, found: list[steps.Step]) -> None:
+    def print_due(self, found: list[steps.Step]) -> None:
         """Prints the lines and the failure held that no due step stands for,
         then each step left."""
-        self.carry = [(line, item) for line, item in self.carry if not covered(line, item, found)]
-        if self.failed is not None:
-            failed, line = self.failed
+        self.held_lines = [
+            (line, item) for line, item in self.held_lines if not covered(line, item, found)
+        ]
+        if self.held_failure is not None:
+            failed, line = self.held_failure
             due = [
-                step.held
+                step.reason
                 for step in found
-                if step.command() == failed.command() and not step.judgement
+                if step.command() == failed.command() and not step.for_orchestrator
             ]
             # Work a sync left undone is due again, or another process did it.
             # Another step may be done but for its follow-up, which no plan names.
-            if failed.held not in due if due else failed.number == steps.SYNC:
+            if failed.reason not in due if due else failed.kind == steps.SYNC:
                 print(line, file=self.err)
-                self.failed = None
-        self.hand_over()
+                self.held_failure = None
+        self.print_held()
         for step in found:
-            if step.judgement:
+            if step.for_orchestrator and (step.none_in_progress or step.kind != steps.START):
                 self.notice(step.item, step.line())
 
-    def hand_over(self) -> None:
+    def print_held(self) -> None:
         """Prints the lines and the failure held."""
-        for line, item in self.carry:
-            if line not in self.told:
+        for line, item in self.held_lines:
+            if line not in self.relayed:
                 self.notice(item, line)
-                self.told.add(line)
-        if self.failed is not None:
-            failed, line = self.failed
+                self.relayed.add(line)
+        if self.held_failure is not None:
+            failed, line = self.held_failure
             self.notice(failed.item, line)
-        self.carry, self.failed = [], None
+        self.held_lines, self.held_failure = [], None
 
     def end(self) -> None:
         """Prints what the run still holds, then the time the next run starts from."""
-        self.hand_over()
+        self.print_held()
         if self.since is not None:
             self.say(f"since {self.since}")
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a printed line stands, a failed default branch's aside."""
-        broken = {step.item for step in found if step.number == steps.BROKEN}
+        A clean merge waits while a printed line stands,
+        that of a failed default branch or of a task that can start aside."""
+        aside = {step.item for step in found if step.kind in (steps.BROKEN, steps.START)}
         for step in found:
-            if step.judgement or self.tried.get(step.command()) == step.held:
+            if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue
-            if step.number == steps.CLEAN and (self.noted or set(self.printed.values()) - broken):
+            if step.kind == steps.CLEAN and (self.has_news or set(self.standing.values()) - aside):
                 continue
             return step
         return None
 
-    def settle(self) -> None:
+    def run_due_steps(self) -> None:
         """Plans and runs steps until none is due that needs no judgement."""
+        polled = False  # Whether the poll ahead of the next clean merge ran.
         while True:
             found = self.plan()
             if found is None:
-                self.hand_over()
+                self.print_held()
                 return
-            self.prune(found)
-            self.release(found)
+            self.forget_done(found)
+            self.print_due(found)
             step = self.runnable(found)
             if step is None:
                 return
-            if step.number == steps.CLEAN and not self.polled:
-                self.polled = True
+            if step.kind == steps.CLEAN and not polled:
+                polled = True
                 lines = self.waiter.attempt(self.watch.poll)
                 self.report(lines)
                 if lines or self.watch.changed:
                     continue
             self.execute(step)
+            polled = False
 
     def execute(self, step: steps.Step) -> None:
         command = step.command()
-        self.tried[command], self.polled = step.held, False
-        self.running, self.pending = True, None
+        self.last_reason[command] = step.reason
+        self.step_running, self.early_signal = True, None
         try:
             proc = subprocess.Popen(
                 [*self.epc, *step.args],
@@ -281,80 +291,77 @@ class Autopilot:
                 text=True,
                 errors="replace",
             )
-            self.child = proc
-            if self.pending is not None:
-                proc.send_signal(self.pending)
+            self.process = proc
+            if self.early_signal is not None:
+                proc.send_signal(self.early_signal)
             stdout, stderr = proc.communicate()
             self.read(step, stdout, stderr, proc.returncode)
         finally:
-            self.child, self.running = None, False
-        if self.stopping:
-            self.failed = None  # The signal ended the step, which the next run finds due.
+            self.process, self.step_running = None, False
+        if self.signal_came:
+            self.held_failure = None  # The signal ended the step, which the next run finds due.
             raise Stop
 
     def read(self, step: steps.Step, stdout: str, stderr: str, code: int) -> None:
         """Holds the step's lines for the orchestrator; the rest of its output goes to stderr."""
         for line in stdout.splitlines():
-            opening = OPENING.match(line) if step.number in (steps.SYNC, steps.REFRESH) else None
+            opening = OPENING.match(line) if step.kind in (steps.SYNC, steps.REFRESH) else None
             if opening and (
-                step.number == steps.SYNC
-                or opening.group(1) != step.item
-                or EPIC_NOTICE.match(line)
+                step.kind == steps.SYNC or opening.group(1) != step.item or EPIC_NOTICE.match(line)
             ):
-                self.carry.append((line, opening.group(1)))
+                self.held_lines.append((line, opening.group(1)))
             else:
                 print(line, file=self.err)
         print(stderr, end="", file=self.err)
         if code == 0:
-            self.say(f"ran `{step.command()}`: {step.held}")
+            self.say(f"ran `{step.command()}`: {step.reason}")
         else:
-            self.failed = step, f"failed `{step.command()}`: {error_of(stderr, code)}"
+            self.held_failure = step, f"failed `{step.command()}`: {error_of(stderr, code)}"
 
     def signalled(self, number: int, frame: FrameType | None) -> None:
-        if self.ended:
+        if self.ignore_signals:
             return
-        self.stopping = True
-        if not self.running:
-            self.ended = True
+        self.signal_came = True
+        if not self.step_running:
+            self.ignore_signals = True
             raise Stop
-        if self.child is None:
-            self.pending = number
-        elif self.child.poll() is None:
-            self.child.send_signal(number)
+        if self.process is None:
+            self.early_signal = number
+        elif self.process.poll() is None:
+            self.process.send_signal(number)
 
-    def moved(self) -> bool:
-        return self.fingerprint() != self.mark
+    def branches_moved(self) -> bool:
+        return self.branch_tips is None or self.read_branch_tips() != self.branch_tips
 
-    def rechecked(self) -> bool:
+    def checks_changed(self) -> bool:
         """Whether an unpassed default branch has a new head or verdict; no watch reports one."""
-        for session, repo, branch, was in self.unpassed:
+        for session, repo, branch, was in self.unpassed_branches:
             found = self.waiter.attempt(session.branch_checks, repo, branch)
             if found is None or (found.head, found.verdict) != (was.head, was.verdict):
                 return True
         return False
 
-    def fell(self) -> bool:
-        """Whether the host's time passed the next of falls."""
-        return bool(self.falls) and (self.watch.session.now or "") >= min(self.falls)
+    def feature_went_quiet(self) -> bool:
+        """Whether the host's time passed the next of quiet_times."""
+        return bool(self.quiet_times) and (self.watch.session.now or "") >= min(self.quiet_times)
 
     def run(self, prs: Sequence[str], since: str | None) -> None:
         lines = self.waiter.open(prs, None, since, str(self.ws.root))
         self.report(lines)
-        self.settle()
-        self.first = False
-        while not self.noted:
-            self.waiter.pause(self.wait)
+        self.run_due_steps()
+        self.caught_up = True
+        while not self.has_news:
+            self.waiter.pause(self.retry_wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
             if (
                 lines
                 or self.watch.changed
-                or self.stale
-                or self.fell()
-                or self.moved()
-                or self.rechecked()
+                or self.feature_went_quiet()
+                or self.branches_moved()
+                or self.checks_changed()
             ):
-                self.settle()
+                self.run_due_steps()
 
 
 def main(
@@ -383,13 +390,14 @@ def main(
         number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)
     }
     try:
-        # Every way out of the run passes end; a signal before ended is set is one more way out.
+        # Every way out of the run passes end;
+        # a signal before ignore_signals is set is one more way out.
         try:
             try:
                 with alone(root):
                     pilot.run((), since)
             finally:
-                pilot.ended = True
+                pilot.ignore_signals = True
         finally:
             pilot.end()
         return 0
