@@ -1190,7 +1190,7 @@ class ShimTest(AgentCase):
         self.gh("issue", "list", "--search", "eternal-moon")
         self.gh("issue", "comment", "1", "--body", "eternal-moons")
         listed.write_bytes(b"\xff\n")
-        refused("issue", "comment", "1", "--body", "text")
+        self.assertIn(privacy.LIST, refused("issue", "comment", "1", "--body", "text"))
         self.gh("issue", "list")
         listed.unlink()
         self.gh("issue", "comment", "1", "--body", "eternal-moon")

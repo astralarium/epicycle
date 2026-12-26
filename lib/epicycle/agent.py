@@ -59,6 +59,8 @@ NO_TOKEN = "epicycle-no-token"
 TEXT_GROUPS = ("issue", "pr", "release", "discussion")
 TEXT = ("-b", "--body", "-t", "--title", "--subject", "-n", "--notes", "-c", "--comment")
 TEXT_FILES = ("-F", "--body-file", "--notes-file")
+# The fields of a gh api write that hold text for people.
+TEXT_FIELDS = ("title", "body")
 AUTH_REFUSAL = (
     "gh auth reads the app's token alone here; "
     "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
@@ -1183,16 +1185,10 @@ def local(args: list[str]) -> bool:
     return not words or words[0] in GH_LOCAL or helped
 
 
-def file_text(name: str) -> str:
-    """The text of the file a gh option names; empty where it fails to read,
-    and for standard input and a pipe, which gh could not read again."""
-    try:
-        path = Path(name).resolve()
-        if name == "-" or path.is_relative_to("/dev") or not path.is_file():
-            return ""
-        return path.read_text("utf-8", "replace")
-    except (OSError, ValueError):
-        return ""
+def written(data: object) -> str:
+    """The title and the body that the data of a host write holds."""
+    fields = data if isinstance(data, dict) else {}
+    return "\n".join(str(fields[name]) for name in TEXT_FIELDS if fields.get(name))
 
 
 def gh_text(args: list[str]) -> str:
@@ -1207,12 +1203,12 @@ def gh_text(args: list[str]) -> str:
             value = value.removeprefix("=")
             if option == "--input":
                 with contextlib.suppress(ValueError, RecursionError):
-                    out.append(privacy.written(json.loads(file_text(value))))
+                    out.append(written(json.loads(privacy.file_text(value))))
             elif option in guard.FIELDS:
                 name, _, text = value.partition("=")
                 if option in ("-F", "--field") and text.startswith("@"):
-                    text = file_text(text[1:])
-                out.append(privacy.written({name: text}))
+                    text = privacy.file_text(text[1:])
+                out.append(written({name: text}))
     elif group in TEXT_GROUPS and action != "develop":
         command = f"gh {group} {'create' if action == 'new' else action}"
         options = guard.SUBCOMMAND_OPTIONS.get(command, guard.GH_TEXT)
@@ -1221,7 +1217,7 @@ def gh_text(args: list[str]) -> str:
             if option in TEXT and (group, option) != ("discussion", "-c"):
                 out.append(value)
             elif option in TEXT_FILES:
-                out.append(file_text(value.removeprefix("=")))
+                out.append(privacy.file_text(value.removeprefix("=")))
     return "\n".join(out)
 
 
@@ -1232,9 +1228,9 @@ def private_refusal(args: list[str], root: Path) -> str | None:
     if not text.strip():
         return None
     try:
-        found = privacy.found(privacy.listed(root) or [], text)
-    except (OSError, UnicodeError) as error:
-        return f"not written: cannot read the private terms: {error}; fix that"
+        found = privacy.found(privacy.listed(root), text)
+    except layout.LayoutError as error:
+        return f"not written: {error}"
     return f"not written: its text holds {privacy.named(found)}; leave that out" if found else None
 
 

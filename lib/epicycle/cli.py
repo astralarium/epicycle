@@ -533,9 +533,28 @@ class Command:
 
     def __init__(self, parser: Parser) -> None:
         self._parser = parser
+        # The destinations of the arguments holding host text -> (name in a message, kind).
+        self.given: dict[str, tuple[str, str]] = {}
 
-    def argument(self, *names: str, help: str, **options: Any) -> None:
-        self._parser.add_argument(*names, help=nonblank(help, f"the help of {names[0]}"), **options)
+    def argument(self, *names: str, help: str, given: str = "", **options: Any) -> None:
+        nonblank(help, f"the help of {names[0]}")
+        action = self._parser.add_argument(*names, help=help, **options)
+        if given:
+            name = names[0] if action.option_strings else options["metavar"]
+            self.given[action.dest] = (name, given)
+
+    def text(self, *names: str, **options: Any) -> None:
+        """An argument holding text for the host."""
+        self.argument(*names, given="text", **options)
+
+    def file(self, *names: str, **options: Any) -> None:
+        """An argument naming a file of text for the host."""
+        self.argument(*names, given="file", **options)
+
+    def held(self, *names: str, **options: Any) -> None:
+        """An argument naming a file of text the host holds; comes ahead of the `file`
+        that takes its place."""
+        self.argument(*names, given="held", **options)
 
     def subcommands(self, **options: Any) -> argparse._SubParsersAction[Parser]:
         """Adds the command's own commands; the parser's `children` lists them."""
@@ -580,7 +599,7 @@ def add_command(
     writes: whether it writes, to a git repository, the workspace or the host,
     or the option with which it does."""
     command = add_parser(parent, name, summary, description, **options)
-    command._parser.set_defaults(run=run, writes=writes)
+    command._parser.set_defaults(run=run, writes=writes, given=command.given)
     return command
 
 
@@ -885,8 +904,8 @@ def parser() -> Root:
     )
     command.argument("feature", metavar="<issue>|<branch>", help="the feature issue, or its branch")
     command.argument("--after", metavar="<task>", help="the task the new one follows")
-    command.argument("--title", required=True, metavar="<title>", help="the task's title")
-    command.argument("--file", metavar="<section>", help="a file with the task's section")
+    command.text("--title", required=True, metavar="<title>", help="the task's title")
+    command.file("--file", metavar="<section>", help="a file with the task's section")
     command = add_command(
         actions,
         "edit",
@@ -895,8 +914,8 @@ def parser() -> Root:
         run=lambda a: epicycle.tasks.edit(a.task, a.title, a.file),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("--title", metavar="<title>", help="the task's new title")
-    command.argument("--file", metavar="<section>", help="a file with the task's new section")
+    command.text("--title", metavar="<title>", help="the task's new title")
+    command.file("--file", metavar="<section>", help="a file with the task's new section")
     command = add_command(
         actions,
         "block",
@@ -940,9 +959,7 @@ def parser() -> Root:
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.argument("-m", "--message", metavar="<message>", help="the commit's message")
-    command.argument(
-        "--file", metavar="<sections>", help="a file with the sections of a patch's PR"
-    )
+    command.file("--file", metavar="<sections>", help="a file with the sections of a patch's PR")
     command.argument("--epic", metavar="<epic>", help="the epic named by a patch's Epic line")
     command = add_command(
         actions,
@@ -953,7 +970,7 @@ def parser() -> Root:
     )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
-    command.argument("--reason", required=True, metavar="<text>", help="why the task is cancelled")
+    command.text("--reason", required=True, metavar="<text>", help="why the task is cancelled")
     command = add_command(
         actions,
         "view",
@@ -1039,10 +1056,10 @@ def parser() -> Root:
             ),
         )
         command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
-        command.argument(
+        command.text(
             "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
         )
-        command.argument("--ask", metavar="<name>", help="the item to list under Needs attention")
+        command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
         command.argument("--done", metavar="<name>", help="the item to check")
         command.argument("--assign", action="store_true", help="assign the user")
         repo_option(command, f"the {kind}'s repo")
@@ -1054,10 +1071,8 @@ def parser() -> Root:
         run=lambda a: epicycle.items.decide(a.item, a.name, a.file, a.repo),
     )
     command.argument("item", metavar="<issue>", help="the issue")
-    command.argument("name", metavar="<name>", help="the Decision's name")
-    command.argument(
-        "--file", required=True, metavar="<file>", help="a file with the Decision's text"
-    )
+    command.text("name", metavar="<name>", help="the Decision's name")
+    command.file("--file", required=True, metavar="<file>", help="a file with the Decision's text")
     repo_option(command, "the issue's repo")
     command = add_command(
         issue,
@@ -1067,12 +1082,8 @@ def parser() -> Root:
         run=lambda a: epicycle.items.edit(a.item, a.old, a.new, a.repo),
     )
     command.argument("item", metavar="<issue>", help="the issue")
-    command.argument(
-        "--old", required=True, metavar="<file>", help="a file with the passage as it is"
-    )
-    command.argument(
-        "--new", required=True, metavar="<file>", help="a file with the text in its place"
-    )
+    command.held("--old", required=True, metavar="<file>", help="a file with the passage as it is")
+    command.file("--new", required=True, metavar="<file>", help="a file with the text in its place")
     repo_option(command, "the issue's repo")
     command = add_command(
         pr,
@@ -1082,7 +1093,7 @@ def parser() -> Root:
         run=lambda a: epicycle.items.pr_body(a.item, a.file, a.repo),
     )
     command.argument("item", metavar="<pr>", help="the PR")
-    command.argument(
+    command.file(
         "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
     )
     repo_option(command, "the PR's repo")
@@ -1104,8 +1115,8 @@ def parser() -> Root:
     )
     command.argument("item", metavar="<pr>", help="the PR")
     command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
-    command.argument("text", nargs="?", metavar="<text>", help="the reply's text")
-    command.argument("--file", metavar="<file>", help="a file with the reply's text")
+    command.text("text", nargs="?", metavar="<text>", help="the reply's text")
+    command.file("--file", metavar="<file>", help="a file with the reply's text")
     repo_option(command, "the PR's repo")
     command = add_command(
         pr,
@@ -1133,7 +1144,7 @@ def parser() -> Root:
         "branch", nargs="?", metavar="<branch>", help="the patch's branch, for a task `<repo>#0.1`"
     )
     for size in ("xl", "lg", "md"):
-        command.argument(
+        command.file(
             f"--{size}",
             dest="outputs",
             action="append",
@@ -1150,7 +1161,7 @@ def parser() -> Root:
         metavar="<sha>",
         help="the commit the reviewers read",
     )
-    command.argument(
+    command.file(
         "--file",
         dest="files",
         action="append",
@@ -1177,8 +1188,8 @@ def parser() -> Root:
             a.epic, a.before, a.files, a.backlog, a.pr, out=sys.stdout
         ),
     )
-    command.argument("epic", nargs="?", metavar="<epic>", help="the epic the features join")
-    command.argument("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    command.file("epic", nargs="?", metavar="<epic>", help="the epic the features join")
+    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
     command.argument("--before", metavar="<issue>", help="the feature the new ones precede")
     command.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument("--pr", metavar="<pr>", help="a patch's open PR")
@@ -1202,9 +1213,7 @@ def parser() -> Root:
         run=lambda a: epicycle.plan.cancel(a.item, a.reason, out=sys.stdout),
     )
     command.argument("item", metavar="<issue>", help="the feature issue")
-    command.argument(
-        "--reason", required=True, metavar="<text>", help="why the feature is cancelled"
-    )
+    command.text("--reason", required=True, metavar="<text>", help="why the feature is cancelled")
     actions = add_group(top, "epic", "Epics")
     command = add_command(
         actions,
@@ -1302,6 +1311,28 @@ def main(argv: list[str]) -> int:
     return refused_writes(label, dispatch(args, label))
 
 
+def private_refusal(args: argparse.Namespace) -> str | None:
+    """Why the text the command is given may not reach the host: the private terms it holds."""
+    if not args.given:
+        return None
+    from . import privacy
+
+    terms = privacy.listed(privacy.holding(Path.cwd()))
+    out = []
+    for dest, (name, kind) in args.given.items() if terms else ():
+        value = getattr(args, dest)
+        for word in value if isinstance(value, list) else filter(None, [value]):
+            # A reviewer output comes with the size its option names.
+            option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
+            found = privacy.found(terms, word if kind == "text" else privacy.file_text(word))
+            if kind == "held":
+                terms = [term for term in terms if term not in found]
+            elif found:
+                place = option if kind == "text" else f"{option} {word}"
+                out.append(f"{place} holds {privacy.named(found)}")
+    return f"{', '.join(out)}; leave that out" if out else None
+
+
 def dispatch(args: argparse.Namespace, label: str) -> int:
     from . import lock
     from . import turn
@@ -1311,6 +1342,10 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.writes if isinstance(args.writes, bool) else getattr(args, args.writes):
             config.require_git()
             turn.load_kit()
+        refusal = private_refusal(args)
+        if refusal:
+            style.error(f"epc {label}", refusal)
+            return 1
         return args.run(args)
     except (
         config.ConfigError,

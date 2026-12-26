@@ -108,8 +108,8 @@ To keep names out of your repos, list them in the workspace's `.epicycle/private
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
 A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
-A title, body or comment that `epc` or an agent's `gh` would write to GitHub is refused for a term:
-`epc` passes one the edited item holds already, and `gh` passes none.
+A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
+is refused for a term; `epc issue edit` passes one that the replaced passage holds.
 
 ## Codex
 

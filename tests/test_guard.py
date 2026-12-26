@@ -1026,7 +1026,13 @@ class RuleTest(unittest.TestCase):
         )
 
     def test_gh_pr_merge_is_blocked_in_every_checkout(self) -> None:
-        self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", TASK)])
+        self.assert_verdicts(
+            [
+                (2, "gh pr merge 12", MAIN),
+                (2, "gh pr merge 12", TASK),
+                (2, "gh pr -b x merge 12", MAIN),
+            ]
+        )
 
     def test_the_guard_blocks_git_commit_n_git_stash_and_gh_pr_merge_run_through_epc_lock(
         self,

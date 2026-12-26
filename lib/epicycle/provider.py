@@ -18,9 +18,7 @@ from dataclasses import replace
 from functools import partial
 
 from epicycle import environment
-from epicycle import layout
 from epicycle import lock
-from epicycle import privacy
 from epicycle.body import normalised
 from epicycle.git import read_git
 
@@ -1894,36 +1892,13 @@ class Session:
         repo: str | None = None,
         token: str | None = None,
         accept: str | None = None,
-        held: str = "",
     ) -> tuple[Any, str | None]:
         """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
-        held: the text of the item an edit changes; a private term it lacks refuses the write.
         A 401 of the app's token renews it, and the request runs once more."""
-        if data and method != "GET":
-            self.check_private(url.removeprefix(f"{self.host.base()}/repos/"), data, held)
         answer, headers = self.request(url, method, data, repo, token, accept)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
         return answer, link.group(1) if link else None
-
-    @functools.cached_property
-    def terms(self) -> list[privacy.Term]:
-        """The private terms of the workspace of the session's folder."""
-        try:
-            root = privacy.holding(self.tokens.cwd if self.tokens else os.getcwd())
-            return (privacy.listed(root) if root else None) or []
-        except (OSError, UnicodeError, layout.LayoutError) as error:
-            raise HostError(
-                f"not written: cannot read the private terms: {error}; fix that", 200
-            ) from None
-
-    def check_private(self, where: str, data: dict[str, Any], held: str = "") -> None:
-        text = privacy.written(data)
-        found = privacy.added(self.terms, text, held) if text else []
-        if found:
-            raise HostError(
-                f"{where}: not written: its text adds {privacy.named(found)}; leave that out", 200
-            )
 
     def request(
         self,
@@ -2969,7 +2944,7 @@ class Session:
 
         url = self.host.item_url(repo, number)
         item = self.host.details(repo, self.get(url)[0], None)
-        before = present = item.body
+        before = item.body
         written = edit(before)
         if normalised(written) == normalised(before):
             return False
@@ -2977,7 +2952,7 @@ class Session:
             tracking.check_owner(self, item)
         for count in range(1, WRITES + 1):
             try:
-                self.get(url, "PATCH", {"body": written}, held=f"{item.title}\n{present}")
+                self.get(url, "PATCH", {"body": written})
             except HostError as error:
                 answered = error.status is not None and error.status < 500
                 if not answered and self.changed(url, before):
@@ -3003,7 +2978,7 @@ class Session:
                 raise
             if normalised(repaired) == normalised(written):
                 break
-            before, written, present = written, repaired, other
+            before, written = written, repaired
         return True
 
     def changed(self, url: str, before: str) -> bool:
@@ -3015,7 +2990,7 @@ class Session:
 
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
-            self.get(url, "PATCH", {"body": other}, held=other)
+            self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
                 f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
@@ -3084,9 +3059,7 @@ class Session:
         except HostError as error:
             if not self.host.refuses_drafts(error.detail):
                 raise
-            self.set_title(
-                details.repo, details.number, DRAFT_PREFIX + details.title, details.title
-            )
+            self.set_title(details.repo, details.number, DRAFT_PREFIX + details.title)
             return True
         return False
 
@@ -3100,7 +3073,7 @@ class Session:
         if data.get("draft"):
             self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):
-            self.set_title(repo, number, data["title"][len(DRAFT_PREFIX) :], data["title"])
+            self.set_title(repo, number, data["title"][len(DRAFT_PREFIX) :])
             return True
         return False
 
@@ -3110,9 +3083,8 @@ class Session:
     def clear_milestone(self, repo: str, number: int) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
 
-    def set_title(self, repo: str, number: int, title: str, held: str) -> None:
-        """held: the title the item holds."""
-        self.get(self.host.item_url(repo, number), "PATCH", {"title": title}, held=held)
+    def set_title(self, repo: str, number: int, title: str) -> None:
+        self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
     def assign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
@@ -3179,9 +3151,7 @@ class Session:
         )
 
     def edit_comment(self, repo: str, comment: int, text: str) -> None:
-        url = self.host.comment_url(repo, comment)
-        held = (self.get(url)[0].get("body") or "") if self.terms else ""
-        self.get(url, "PATCH", {"body": text}, held=held)
+        self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})
 
     def add_sub_issue(
         self, repo: str, number: int, sub: Details, before: Details | None = None

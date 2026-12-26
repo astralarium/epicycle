@@ -689,7 +689,7 @@ class HookTest(unittest.TestCase):
         remote = self.remote(work)
         git("push", "-q", "origin", "main:refs/heads/feat/acme-old", cwd=work)
         (self.dir / "ws" / ".epicycle").mkdir()
-        (self.dir / "ws" / ".epicycle" / "private-terms").write_text("acme\n")
+        (self.dir / "ws" / ".epicycle" / "private-terms").write_text("acme\nheads\n")
         for name, message in (("v1", "One"), ("v2", "For\n\nAcme."), ("acme-3", "Three")):
             git("tag", "-a", "-m", message, name, cwd=work)
         git("tag", "acme-4", cwd=work)
@@ -713,9 +713,8 @@ class HookTest(unittest.TestCase):
                 self.assertIn(place, refused.stderr)
                 self.assertEqual(refused.stderr.count("'acme'"), 1, refused.stderr)
         self.assertEqual(git("for-each-ref", cwd=remote).stdout, before)
-        self.assertNotIn("private term", push(":feat/acme-old").stderr)
         git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=work)
-        for ref in ("v1", "main:refs/heads/feat/acme-old"):
+        for ref in ("v1", "main:refs/heads/feat/acme-old", "main:refs/heads/feat/new"):
             with self.subTest(ref):
                 passed = push(ref)
                 self.assertEqual(passed.returncode, 0, passed.stderr)

@@ -19,8 +19,6 @@ from . import config
 from . import layout
 
 LIST = f"{layout.VERSIONS}/private-terms"
-# The fields of a host write that hold text for people.
-TEXTS = ("title", "body")
 # Bytes of git's output read at a time.
 CHUNK = 1 << 16
 
@@ -49,30 +47,21 @@ def found(terms: Sequence[Term], text: str) -> list[Term]:
     return [term for term in terms if term.pattern.search(text)]
 
 
-def added(terms: Sequence[Term], text: str, held: str = "") -> list[Term]:
-    """The terms in text that held, the text its item holds already, lacks."""
-    kept = found(terms, held)
-    return [term for term in found(terms, text) if term not in kept]
-
-
-def written(data: object) -> str:
-    """The title and the body that the data of a host write holds: its text for people."""
-    fields = data if isinstance(data, dict) else {}
-    return "\n".join(str(fields[name]) for name in TEXTS if fields.get(name))
-
-
 def named(terms: Sequence[Term]) -> str:
     listing = ", ".join(repr(term.text) for term in terms)
     return f"the private term{'s' if len(terms) > 1 else ''} {listing}"
 
 
-def listed(root: str | Path) -> list[Term] | None:
-    """The terms of the list of the workspace at root; None where it holds no list.
+def listed(root: Path | None) -> list[Term]:
+    """The terms of the list of the workspace at root; none without a workspace or a list.
     A # opens a comment at the start of a line or after a space."""
     try:
-        text = (Path(root) / LIST).read_text(encoding="utf-8-sig")
+        text = (root / LIST).read_text(encoding="utf-8-sig") if root else ""
     except FileNotFoundError:
-        return None
+        return []
+    except (OSError, UnicodeError) as error:
+        reason = error.strerror if isinstance(error, OSError) else "it is not UTF-8 text"
+        raise layout.LayoutError(f"cannot read {root}/{LIST}: {reason}") from None
     lines = (re.sub(r"(?<!\S)#.*", "", line).strip() for line in text.splitlines())
     return [term(line) for line in lines if line]
 
@@ -82,6 +71,18 @@ def holding(checkout: str | Path) -> Path | None:
     gitdir = layout.gitdir_of(layout.checkout_root(checkout) or Path(checkout))
     found = gitdir and layout.find_workspace(layout.common_dir(gitdir))
     return found or layout.find_workspace(checkout)
+
+
+def file_text(name: str) -> str:
+    """The text of the file an argument names; empty where it fails to read,
+    and for standard input and a pipe, which the command could not read again."""
+    try:
+        path = Path(name).absolute()
+        if name == "-" or path.is_relative_to("/dev") or not path.is_file():
+            return ""
+        return path.read_text("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
 
 
 def decoded(data: bytes) -> str:
@@ -190,8 +191,7 @@ def scan(
     """One line for each private term in the commits of tips that origin, upstream and skipped lack.
     workspace: the root whose list holds the terms; None finds it from checkout.
     named: (place, text) of further text to scan."""
-    root = workspace or holding(checkout)
-    held = (listed(root) if root else None) or []
+    held = listed(workspace or holding(checkout))
     if not tips or not held:
         return []
     revisions = [*tips, "--not", "--remotes=origin", f"--remotes={config.UPSTREAM}", *skipped]
@@ -255,7 +255,7 @@ def refusals(
     A list or commits that fail to read give one line, ending in then."""
     try:
         found = scan(checkout, tips, skipped, workspace, named)
-    except (OSError, UnicodeError, layout.LayoutError) as error:
+    except (OSError, layout.LayoutError) as error:
         found, fix = [], f"cannot scan for private terms: {error}; fix that"
     else:
         if not found:

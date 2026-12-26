@@ -87,27 +87,13 @@ class MatcherTest(unittest.TestCase):
             ("a byte order mark", "\ufeffacme\n", ["acme"]),
         ]
         with tempfile.TemporaryDirectory() as folder:
-            self.assertIsNone(privacy.listed(folder))
+            self.assertEqual((privacy.listed(None), privacy.listed(Path(folder))), ([], []))
             (Path(folder) / ".epicycle").mkdir()
             for name, text, terms in cases:
                 with self.subTest(name):
                     (Path(folder) / privacy.LIST).write_bytes(text.encode())
-                    held = privacy.listed(folder)
-                    assert held is not None
+                    held = privacy.listed(Path(folder))
                     self.assertEqual([term.text for term in held], terms)
-
-
-class AddedTest(unittest.TestCase):
-    def test_a_write_adds_the_terms_that_the_text_its_item_holds_lacks(self) -> None:
-        acme, moon = terms = [privacy.term("acme"), privacy.term("eternal-moon")]
-        for held, text, adds in (
-            ("", "For Acme.", [acme]),
-            ("For acme.", "acme: In progress\nmore", []),
-            ("For acme.", "For acme and acme.", []),
-            ("For acme.", "For acme's eternal-moon.", [moon]),
-        ):
-            with self.subTest(held=held, text=text):
-                self.assertEqual(privacy.added(terms, text, held), adds)
 
 
 class ScanTest(unittest.TestCase):
@@ -208,7 +194,13 @@ class ScanTest(unittest.TestCase):
     def test_a_list_or_commits_that_fail_to_read_refuse(self) -> None:
         self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0])
         self.list.write_bytes(b"\xff\n")
-        self.assertIn("cannot scan", privacy.refusals(self.repo, ["HEAD"], "fix")[0])
+        self.assertIn(privacy.LIST, privacy.refusals(self.repo, ["HEAD"], "fix")[0])
+
+    def test_a_folder_of_a_worktree_outside_the_workspace_is_held_by_the_workspace(self) -> None:
+        outside = self.list.parents[2] / "outside"
+        self.git("worktree", "add", "-q", str(outside))
+        (outside / "docs").mkdir()
+        self.assertEqual(privacy.holding(outside / "docs"), self.list.parents[1])
 
 
 if __name__ == "__main__":

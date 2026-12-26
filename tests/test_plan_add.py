@@ -29,7 +29,6 @@ from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import fields  # noqa: E402
-from epicycle import privacy  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
@@ -257,16 +256,6 @@ class PlanAddTest(unittest.TestCase):
             ok=False,
         )
         self.assert_refused(run, "b.md", "Base line")
-
-    def test_epc_plan_add_with_a_private_term_in_its_second_file_posts_none(self) -> None:
-        (self.scratch / ".epicycle").mkdir()
-        (self.scratch / privacy.LIST).write_text("eternal-moon\n")
-        run = self.post(
-            self.file("a.md", "`feat/a`: one"),
-            self.file("b.md", "`feat/b`: two", rest=f"{section()}\nFor Eternal-Moon.\n"),
-            ok=False,
-        )
-        self.assert_refused(run, "b.md", "'eternal-moon'")
 
     def test_epc_plan_add_keeps_a_base_line_naming_an_issue_or_a_branch_it_has_not_posted(
         self,

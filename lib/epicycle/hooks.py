@@ -76,8 +76,8 @@ def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
     """(ref, text) of each line of refs, pre-push's stdin: a new ref's name,
     and an annotated tag's message."""
     for _, sha, ref, held in filter(None, map(str.split, refs.splitlines())):
-        text = ref if ZERO.fullmatch(held) else ""
-        if ref.startswith("refs/tags/") and git("cat-file", "-t", sha, cwd=root) == "tag":
+        text = re.sub(r"^refs/(heads|tags)/", "", ref) if ZERO.fullmatch(held) else ""
+        if ref.startswith("refs/tags/"):
             # A message can be in another encoding than UTF-8.
             tag = run_git(["cat-file", "tag", sha], root, errors="replace").stdout
             text += "\n" + tag.partition("\n\n")[2]

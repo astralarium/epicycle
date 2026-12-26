@@ -182,7 +182,7 @@ RULES = (
         STASH_FIXES,
         allow=("list", "show"),
     ),
-    Rule("gh pr merge", (), EVERY, "merges a pull request", f"the user merges; run {READY}"),
+    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
     Rule(
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
@@ -383,7 +383,6 @@ SUBCOMMAND_OPTIONS = {
     "gh pr edit": Options("RBbFmt", long=GH_TEXT.long),
     "gh pr close": Options("Rc", long=GH_TEXT.long),
     "gh pr reopen": Options("Rc", long=GH_TEXT.long),
-    "gh pr merge": Options("RAbFt", long=GH_TEXT.long),
     "gh issue create": Options("RabFlmptT", long=GH_TEXT.long),
     "gh issue close": Options("Rcr", long=GH_TEXT.long),
     "gh issue reopen": Options("Rc", long=GH_TEXT.long),
