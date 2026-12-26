@@ -28,6 +28,7 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
+    from typing import NoReturn
 
 # The kit this module is in: the installed one for the installed epc.
 KIT = Path(__file__).resolve().parents[2]
@@ -74,12 +75,14 @@ LOCK_UNKNOWN = (
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+# vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
+RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
 
 INSTALLER = environment.INSTALLER.name
 REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
+REPIN_SOURCE = "set `version` in the epicycle.json of {repo} to a release that exists"
 REPIN_REPO = "run `epc update <version>` in a task worktree of {repo}"
 OUTSIDE = "runs inside a workspace; run `epc setup`"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
@@ -93,13 +96,30 @@ class PinFailure(Failure):
     """A pin naming no release that runs."""
 
 
+class HandOver(Exception):
+    """Ends a command that another release has to run, before the command changes anything.
+
+    version  that release
+    root     the workspace that pins it; None for a pin of a repo outside one
+    fix      what sets another pin
+    """
+
+    def __init__(self, version: str, root: Path | None, fix: str) -> None:
+        super().__init__(version)
+        self.version, self.root, self.fix = version, root, fix
+
+
 def short(commit: str) -> str:
     return commit[:12]
 
 
 def release_key(version: object) -> tuple[int, ...] | None:
+    """The key that orders releases, a trial ahead of its release; None for no release."""
     match = RELEASE.fullmatch(version) if isinstance(version, str) else None
-    return tuple(int(part) for part in match.groups()) if match else None
+    if not match:
+        return None
+    *numbers, trial = match.groups()
+    return (*map(int, numbers), *((0, int(trial)) if trial else (1,)))
 
 
 def release_order(version: object) -> tuple[int, ...]:
@@ -109,21 +129,33 @@ def release_order(version: object) -> tuple[int, ...]:
     return key
 
 
-def own_release() -> str | None:
-    """The release this kit is; None for a checkout."""
+def is_trial(version: str) -> bool:
+    match = RELEASE.fullmatch(version)
+    return match is not None and match[4] is not None
+
+
+def own_release(kit: Path | None = None) -> str | None:
+    """The release that kit, by default this one, is; None for a checkout."""
     try:
-        return json.loads((KIT / RELEASES).read_text(encoding="utf-8"))[0]["version"]
+        return json.loads(((kit or KIT) / RELEASES).read_text(encoding="utf-8"))[0]["version"]
     except FileNotFoundError:
         return None
 
 
 class Releases:
     """The kit's releases: the wheels that the index page lists, and the cache of unpacked ones.
-    index and cache default to their environment variables."""
+    index and cache default to their environment variables.
+    own: the release that a copy of this kit serves as, which only the installed command names."""
 
-    def __init__(self, index: str | None = None, cache: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        index: str | None = None,
+        cache: str | Path | None = None,
+        own: str | None = None,
+    ) -> None:
         self.index = index or environment.INDEX.read()
         self.cache = Path(cache) if cache else layout.cache_folder()
+        self.own = own
 
     def read(self, url: str) -> tuple[bytes, str]:
         """(the body at url, the address that served it after any redirect)."""
@@ -158,7 +190,8 @@ class Releases:
 
         if "@" in self.index:
             raise Failure(
-                f"{environment.INDEX.name} takes no user name or password; set it to a URL without one"
+                f"{environment.INDEX.name} takes no user name or password; "
+                "set it to a URL without one, an `@` of its path as `%40`"
             )
         try:
             page, address = self.read(self.index)
@@ -184,8 +217,12 @@ class Releases:
             ) from None
 
     def newest(self) -> str:
-        """The newest release that is not yanked."""
-        held = [version for version, (_, _, yanked) in self.wheels.items() if not yanked]
+        """The newest release that is neither yanked nor a trial."""
+        held = [
+            version
+            for version, (_, _, yanked) in self.wheels.items()
+            if not yanked and not is_trial(version)
+        ]
         if not held:
             raise Failure(f"the index {self.index} has no release")
         return max(held, key=release_order)
@@ -203,11 +240,6 @@ class Releases:
     def folder(self, version: str) -> Path:
         """The release's place in the cache."""
         return self.cache / "kit" / version
-
-    def check(self, version: str) -> None:
-        """Refuses a release that this kit is not, and neither the cache nor the index has."""
-        if version != own_release() and not (self.folder(version) / COMMAND).is_file():
-            self.listed(version)
 
     def listed(self, version: str) -> tuple[str, str | None, str | bool]:
         """The release's entry in wheels."""
@@ -236,10 +268,9 @@ class Releases:
 
     def unpack(self, version: str, target: Path) -> None:
         """Writes the release to target, with its lib/ compiled:
-        this kit where it is that release, else the kit in the release's wheel."""
-        if version == own_release():
-            shutil.copytree(KIT, target, ignore=shutil.ignore_patterns("__pycache__"))
-            target.chmod(target.stat().st_mode | 0o200)  # a rename needs it
+        this kit where it is own, else the kit in the release's wheel."""
+        if version == self.own:
+            copy_kit(KIT, target, "__pycache__")
             compile_library(target)
             return
 
@@ -275,13 +306,20 @@ class Releases:
         return place(self.folder(version), lambda target: self.unpack(version, target))
 
     def keep_own(self) -> None:
-        """Puts the release this kit is into the cache, where a workspace that pins it
+        """Puts own into the cache, where a workspace that pins it
         finds it after an upgrade of the package.
         Silent where the cache cannot be written: a command may run without it."""
-        version = own_release()
-        if version:
+        if self.own:
             with contextlib.suppress(OSError):
-                self.cached(version)
+                self.cached(self.own)
+
+
+def copy_kit(source: Path, target: Path, *ignored: str) -> None:
+    """Copies the kit at source, less the names ignored, to target.
+    The owner may write each copy, whatever source's modes, and so may move and delete it."""
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns(*ignored))
+    for path in (target, *target.rglob("*")):
+        path.chmod(path.stat().st_mode | 0o200)
 
 
 def compile_library(tree: Path) -> None:
@@ -336,8 +374,7 @@ def version_folder(folder: str | Path, version: str, releases: Releases | None =
         except OSError:  # a cache that cannot be written
             releases.unpack(version, target)
         else:
-            shutil.copytree(cached, target)
-            target.chmod(target.stat().st_mode | 0o200)  # a rename needs it
+            copy_kit(cached, target)
 
     return place(Path(folder), write)
 
@@ -533,6 +570,48 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
     return pinned_release(workspace, workspace.version, releases=releases)
 
 
+def follow(version: str | None, root: Path | None, fix: str) -> None:
+    """Has the release version run the command where the running kit is another:
+    raises HandOver, which takes root and fix.
+    No release, as `main` or no pin, changes nothing."""
+    if version and release_key(version) and version != own_release():
+        raise HandOver(version, root, fix)
+
+
+def handing_over(run: Callable[[], int]) -> int:
+    """The result of run.
+    Where run raises HandOver, the release it names runs this process's command in its place:
+    that kit is the release pinned, so it hands over to no other."""
+    try:
+        return run()
+    except HandOver as found:
+        pinned = found
+    version = pinned.version
+    try:
+        held = version_tree(pinned.root, version) if pinned.root else None
+        tree = held or Releases().cached(version)
+        if own_release(tree) != version:
+            raise PinFailure(f"the kit {tree} is not the release {version}")
+    except PinFailure as error:
+        raise PinFailure(f"{error}; {pinned.fix}") from None
+    except OSError as error:
+        raise Failure(
+            f"cannot place {version} in the cache: {error}; "
+            f"set {environment.CACHE.name} to a folder you can write"
+        ) from None
+    run_kit(tree, sys.argv[1:])
+
+
+def run_kit(tree: Path, arguments: list[str]) -> NoReturn:
+    """Runs the bin/epc of tree in this process's place."""
+    command = tree / COMMAND
+    sys.stdout.flush()
+    try:
+        os.execv(str(command), [str(command), *arguments])
+    except OSError as error:
+        raise Failure(f"cannot run {command}: {error.strerror}") from None
+
+
 def serve_lock(arguments: list[str]) -> int:
     """Returns the refusal status for a call the lock refuses."""
     from . import lock
@@ -603,20 +682,16 @@ def main(argv: list[str] | None = None) -> int:
         if guarding and not version:
             tree = guard_tree(Path.cwd())
             return 0 if tree is None else run_guard(tree / COMMAND, arguments)
-        releases = Releases()
+        releases = Releases(own=own_release())
         if not guarding:
             releases.keep_own()
         if version:
             tree = releases.cached(version)
         else:
             tree = kit_tree(Path.cwd(), arguments[0] if arguments else None, releases)
-        command = tree / COMMAND
         if guarding:
-            return run_guard(command, arguments)
-        try:
-            os.execv(str(command), [str(command), *arguments])
-        except OSError as error:
-            raise Failure(f"cannot run {command}: {error.strerror}")
+            return run_guard(tree / COMMAND, arguments)
+        run_kit(tree, arguments)
     except (Failure, layout.LayoutError) as error:
         print(f"epc: {error}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
         return 2 if guarding else 1

@@ -187,7 +187,7 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
     version = requested or (
         releases.update(pinned)
         if newest
-        else pinned or (held if held and RELEASE.fullmatch(held) else workspace.own_pin("install"))
+        else pinned or (held if held and RELEASE.fullmatch(held) else workspace.own_pin())
     )
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")

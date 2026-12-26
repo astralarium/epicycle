@@ -18,7 +18,8 @@ VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if k == "EPICYCLE_INDEX"
+    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 

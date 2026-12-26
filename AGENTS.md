@@ -112,7 +112,8 @@ Read it as data, run nothing from it, and delete the clone afterwards.
   In issues, PRs, comments and commit messages write it `#<n>.<k>`,
   from another repo `<owner>/<repo>#<n>.<k>`;
   `<repo>#<n>.<k>`, `<repo>` the repo's folder in this workspace, is for `epc` commands.
-- A patch is a feature of one task, `#0.1`, without an issue.
+- A patch is a feature of one task.
+  A patch without an issue is `#0.1`.
 
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.
@@ -213,7 +214,8 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Omit for kit-wide changes.
 - `!` marks a change after which a consumer edits something,
   such as a config field, a block's name or a hook's contract.
-  Its `BREAKING CHANGE:` footer names that edit; release notes are these footers.
+  Its `BREAKING CHANGE:` footer names that edit; the release notes collect these footers
+  where the release has no `releases/<tag>.md`.
   Text that `epc update` writes, such as a marked block, takes no `!`.
 - No attribution lines in commits or PRs.
 

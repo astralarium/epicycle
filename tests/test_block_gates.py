@@ -182,7 +182,7 @@ class SyncTest(BlockCase):
         result = self.sync()
         self.assertTrue((folder / "bin" / "epc").is_file())
         (line,) = [line for line in result.stdout.splitlines() if "epc update" in line]
-        self.assertTrue(line.endswith(f"`epc update` in {self.ws}"), line)
+        self.assertTrue(line.endswith(f"`epc update v0.10.0` in {self.ws}"), line)
         self.epc_at(self.ws, "doctor")
 
     def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(

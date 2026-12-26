@@ -35,7 +35,11 @@ from epicycle import sync  # noqa: E402
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
 atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+}
 ENV.update(
     GIT_CONFIG_GLOBAL=str(GITCONFIG),
     GIT_CONFIG_NOSYSTEM="1",

@@ -336,6 +336,8 @@ def main(args: list[str]) -> int:
         for name in OUTSIDE:
             env.pop(name, None)
         env["PATH"] = logged_out_gh(os.path.join(root, "bin")) + os.pathsep + env.get("PATH", "")
+        # No test reads the real index: one that needs releases names its own.
+        env["EPICYCLE_INDEX"] = (Path(root) / "no-index").as_uri()
         compile_bytecode(env)
         for _, jobs in modules:
             for job in jobs:

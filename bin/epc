@@ -201,13 +201,17 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.command == "setup":
             from epicycle import setup
 
-            return setup.main()
+            return launcher.handing_over(setup.main)
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
-            return workspace.clone(args.urls, args.dir, fork=args.fork)
+            return launcher.handing_over(
+                lambda: workspace.clone(args.urls, args.dir, fork=args.fork)
+            )
         if args.command == "convert":
-            return convert.convert(args.paths, args.dir, args.dry_run, args.worktrees)
+            return launcher.handing_over(
+                lambda: convert.convert(args.paths, args.dir, args.dry_run, args.worktrees)
+            )
         if args.command == "repo" and args.action == "combine":
             from epicycle import combine
 

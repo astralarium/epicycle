@@ -73,7 +73,7 @@ class HostCase(unittest.TestCase):
             **{
                 k: v
                 for k, v in os.environ.items()
-                if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+                if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
             },
             **(env or {}),
         }
@@ -1364,7 +1364,9 @@ class BodyCheckTest(WriteCase):
         epc = importlib.util.module_from_spec(spec)
         loader.exec_module(epc)
         env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v
+            for k, v in os.environ.items()
+            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
         argv = ["epc", "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]

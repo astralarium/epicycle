@@ -63,7 +63,8 @@ def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
-        if not k.startswith(("GIT_", "EPICYCLE_"))
+        if k == "EPICYCLE_INDEX"
+        or not k.startswith(("GIT_", "EPICYCLE_"))
         and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", *AGENT_SESSION)
     }
     env.update(
@@ -546,7 +547,10 @@ class EpicycleTest(KitTest):
         self.offline()
         refused = self.epc(path, "install", ok=False)
         self.assertIn("run `epc --kit <version> install`\n", refused.stderr)
-        result = run(release_epc(KIT), "install", cwd=path, env=self.env)
+        release = release_epc(KIT)
+        # The installed command leaves its release there.
+        copy_tree(release.parent.parent, self.dir / "cache" / "kit" / "v0.10.0")
+        result = run(release, "install", cwd=path, env=self.env)
         self.assertIn("installed v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 

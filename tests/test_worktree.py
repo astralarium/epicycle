@@ -143,7 +143,7 @@ class WorktreeTestCase(unittest.TestCase):
             (source / "epicycle.json").write_text(
                 json.dumps(
                     {
-                        "version": "v0.9.0",
+                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": checkout,
                     }
@@ -7353,9 +7353,9 @@ class SyncTest(WorktreeTestCase):
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
         (ws / "feat/x" / "app" / "epicycle.json").write_text("{")
-        (ws / ".epicycle" / "v0.10.0").mkdir()
+        (ws / ".epicycle" / "v0.9.0").mkdir()
         self.assertIn("kept every version folder", self.sync(ok=False).stderr)
-        self.assertTrue((ws / ".epicycle" / "v0.10.0").is_dir())
+        self.assertTrue((ws / ".epicycle" / "v0.9.0").is_dir())
 
     def test_epc_sync_keeps_a_several_repo_feature_while_one_of_its_branches_is_unmerged(
         self,
@@ -7496,15 +7496,15 @@ class SyncTest(WorktreeTestCase):
 
     def test_epc_sync_deletes_a_version_folder_no_checkout_and_not_the_workspace_pins(self) -> None:
         ws = self.workspace("app")
-        (ws / ".epicycle" / "v0.10.0").mkdir()
+        (ws / ".epicycle" / "v0.9.0").mkdir()
         out = self.sync().stdout
-        self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.10.0'}", out)
-        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
+        self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.9.0'}", out)
+        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0"])
 
     def test_a_version_folder_whose_deletion_fails_halfway_holds_no_bin_epc(self) -> None:
         ws = self.workspace("app")
-        unused = ws / ".epicycle" / "v0.10.0"
-        shutil.copytree(ws / ".epicycle" / "v0.9.0", unused)
+        unused = ws / ".epicycle" / "v0.9.0"
+        shutil.copytree(ws / ".epicycle" / "v0.10.0", unused)
         with (
             mock.patch.dict(os.environ, self.env, clear=True),
             mock.patch.object(shutil, "rmtree", side_effect=PermissionError("denied")),
@@ -7521,9 +7521,9 @@ class SyncTest(WorktreeTestCase):
         path, versions = ws / "epicycle.json", ws / ".epicycle"
 
         def holder() -> None:
-            shutil.copytree(versions / "v0.9.0", versions / "v0.10.0")
+            shutil.copytree(versions / "v0.10.0", versions / "v0.9.0")
             data = json.loads(path.read_text())
-            data.update(version="v0.10.0")
+            data.update(version="v0.9.0")
             data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
             path.write_text(json.dumps(data))
 
@@ -7535,7 +7535,7 @@ class SyncTest(WorktreeTestCase):
     @unittest.skipIf(os.geteuid() == 0, "root writes any file")
     def test_epc_sync_names_a_read_only_file_of_the_harness_with_its_fix_and_goes_on(self) -> None:
         ws = self.workspace("app")
-        agents, unused = ws / "AGENTS.md", ws / ".epicycle" / "v0.10.0"
+        agents, unused = ws / "AGENTS.md", ws / ".epicycle" / "v0.9.0"
         agents.write_text("mine\n")
         agents.chmod(0o444)
         unused.mkdir()
@@ -7551,7 +7551,7 @@ class SyncTest(WorktreeTestCase):
         self.commit(ws / "feat/x" / "app")
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         for checkout, version in (
-            (ws / ".tasks" / "feat/x" / "app-1.1" / "app", "v0.10.0"),
+            (ws / ".tasks" / "feat/x" / "app-1.1" / "app", "v0.9.0"),
             (ws / "feat/x" / "lib", "v0.11.0"),
         ):
             data = json.loads((checkout / "epicycle.json").read_text())

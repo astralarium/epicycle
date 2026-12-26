@@ -1,7 +1,7 @@
 # Development
 
 A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
-`bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+`releases.json`, `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
 Every other path of the kit that this file names is in the kit's repository.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
@@ -9,6 +9,9 @@ Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
 Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
+
+A plain clone runs a test module with `tests/run-tests <module>`.
+The workspace is for work with `epc` on the kit itself.
 
 The kit runs on git 2.54 or later and Python 3.11 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
@@ -144,11 +147,16 @@ The installed `epc` holds a whole release.
 It puts that release into the cache ahead of each command but `epc guard` and `epc lock`,
 so a workspace that pins it needs no download.
 A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
-Inside a workspace the release that the workspace pins runs every command.
+Behind an index that asks for a login,
+`pip install epicycle==<version>` and then one `epc` command put that release into the cache.
+Inside a workspace the release that the workspace pins runs every command but two:
+the installed `epc` serves `epc lock`,
+and the release that a checkout pins runs the checkout's hooks.
 Outside a workspace the installed release runs,
 and `epc init`, `clone` and `convert` pin it where no repo names a release.
-`epc clone` and `epc convert` refuse a repo or a workspace that needs a newer release than runs,
-before they change anything.
+Where the workspace that `epc clone`, `convert` or `setup` joins pins another release,
+or the newest pin of the repos that make a new one names another,
+that release runs the command instead, before anything changes.
 An `epc` installed from a checkout is no release and never pins itself:
 name one, as in `epc --kit <version> init`.
 
@@ -210,7 +218,7 @@ A check reads these variables:
 
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
-the `BREAKING CHANGE:` footers, which name the edits each consumer makes.
+the edits each consumer makes (Releases).
 
 The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
 Its interface holds for every v0.2.x kit and every later launcher:
@@ -272,6 +280,9 @@ with `EPICYCLE_INSTALLER=1`:
 A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
 and prints a line on stderr for each problem, with `failed: ` before it.
 This holds for every release from v0.2.0.
+
+`epc clone`, `convert` and `setup` hand over as `--kit <version>` does:
+the pinned release's `bin/epc` runs the same arguments in the process's place.
 
 ## Git hooks and agent guard
 
@@ -360,59 +371,14 @@ A repo whose origin is a fork, with or without `epicycle.json`,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
-`epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does.
-It then removes the unused check and checkout commands of the workspace's entries,
-which only `--fix` does, and changes the host:
-
-- First, where an organization's repos ask no team's approval, which team approves:
-  one of the organization's teams, or a new name, an empty answer skipping it.
-  A new team holds you and the members you name, is visible to the organization's members
-  and is made once you agree.
-- Then each organization change, after a question of its own:
-  the machine account out of the required team, the base permission to Write,
-  members creating no repos, and the machine account from owner to member.
-- Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
-  the first table's settings, the required team's role up to Write,
-  and the machine account's role down to Write from Admin, Maintain or a custom role that can write.
-  Where you named a team, its approval of every file joins `agent limits`,
-  once the team has Write, holds a person and no agent account.
-  Where the team cannot approve, a line says why.
-  An `agent limits` that is off, misses the default branch, asks other approval settings
-  or lets more than admins bypass it takes the team once these changes correct it.
-  Where another ruleset gives the approval they leave it as it is,
-  and doctor's line says what to do first.
-  It creates or updates the repo's rulesets `default branch rules`,
-  `required checks` and `agent limits`, and turns the Actions approvals off.
-
-Each change is read again after its write: `applied` where the setting is then right,
-`refused` where it is not, and `unread since the change` where it does not read,
-which leaves the exit status as it is.
-
-`--yes` applies the repos' changes unasked and changes no organization.
-The user runs it in a terminal;
-in an agent session, and without a terminal or `--yes`, it changes nothing on the host.
+`epc doctor --fix` makes the settings it can and prints the steps left to you.
+It judges each setting again right before its write.
 It never lowers or removes the login running it.
-
-Before it writes, it reads and judges the setting anew, and makes only a change that is still due.
-Then it judges again and prints the change as `applied`,
-`refused` with the host's reason, or `not applied`.
-It ends with doctor's report, whose lines are the steps left to the user,
-each with its value and its page.
 
 ## Tests
 
-`epicycle.json` names two checks:
-
-- `./check --changed`, `check.commit`, the marked blocks and the lint of the changed files:
-  pre-commit runs it at every commit, outside the check turn.
-- `./check`, `check.feature`:
-  `epc task finish` and `epc worktree merge --continue` run it in the check turn;
-  `epc check` runs it alone.
-  It is `check.pr` too, so a finish's pass counts before a PR is marked ready.
-
-`./check --full` adds the package tests: CI runs it,
-and the `verify` skill names the changes that run it here.
+The checks `epicycle.json` names, `./check --full` and reading failures:
+the `verify` skill (`docs/skills/verify/SKILL.md`).
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` and the lint's tests with the pinned tools,
@@ -427,11 +393,9 @@ ty reads every Python source either way.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
 Fixture marker pairs stay empty;
 `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
-The check per change kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
 
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
-`KIT_TEST_JOBS` sets the jobs at a time.
 `--durations <n>` prints the slowest tests, on Python 3.12 and later.
 Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`
 and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`.
@@ -444,15 +408,11 @@ an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
 Tests that run fixture hooks put `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
 
-The package tests in `tests/test_bootstrap.py` need `build`,
-`setuptools>=77` and `setuptools-scm>=8` in the Python running `./check --full`;
-the run fails without them.
-Run it from a build venv set up once outside the checkout:
+`./check --full` runs from a build venv, set up once outside the checkout:
 
 ```sh
 python3 -m venv <build venv>
 <build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
-PATH="<build venv>/bin:$PATH" ./check --full
 ```
 
 ## Releases
@@ -499,23 +459,68 @@ Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Act
 gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-It runs `./check --full` on `main` through the check workflow,
-waits for the approval the environment `release` asks,
-tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
-and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version,
-one file, `epicycle-<version>-py3-none-any.whl`, and no source archive.
-The wheel holds `releases.json`, every release up to its own with the message of its tag,
-which `python3 -m epicycle.release --notes` prints ahead of the build and git ignores.
-It publishes the wheel through PyPI trusted publishing, from the GitHub environment `pypi`.
-The commits since the previous tag pick the bump;
-the tag message holds their `BREAKING CHANGE:` footers,
+Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
+
+1. `check` runs `./check --full` on `main` through the check workflow.
+2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
+   the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
+   and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
+   It installs the release's wheel, makes a workspace with it, without an index,
+   and commits there against a failing check.
+   The run's page then shows both versions and the message of the tag.
+3. `tag` waits for your approval, which the environment `release` asks.
+   It then makes the tag again, refuses where it differs from the build's,
+   and pushes it with `RELEASE_KEY`.
+4. `publish` sends the wheel in `dist`, and no source archive,
+   through PyPI trusted publishing, from the environment `pypi`.
+
+Each wheel holds `releases.json`, every release up to its own with the message of its tag;
+the build writes it, and git ignores it.
+The commits since the previous tag pick the bump.
+Where the released commit holds `releases/<tag>.md`, its text is the tag message,
+the release's notes; an empty file is refused.
+Else the tag message holds the commits' `BREAKING CHANGE:` footers,
 and the title of a breaking commit without a readable one.
 A footer opening with `none` is left out.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
-A run failing after its tag is pushed resumes with "Re-run failed jobs".
-A new run refuses while `main`'s head carries that tag; once `main` moves,
-it releases the next version, and the failed version stays unpublished.
+
+### Try the wheel
+
+While the run waits for your approval, install its trial wheel in an environment of its own.
+Try it on a throwaway repo without an `epicycle.json`:
+its workspace and an adoption there pin the trial, so each command and hook runs it.
+In a new shell, with the run's ID from its page:
+
+```sh
+mkdir ~/epc-trial && cd ~/epc-trial
+export EPICYCLE_CACHE="$PWD/cache"
+gh run download <run id> --repo astralarium/epicycle --name trial
+python3 -m venv venv
+venv/bin/pip install ./epicycle-*.whl
+export PATH="$PWD/venv/bin:$PATH"
+epc --version                       # epc <version>rc<run number>
+epc clone <url> --dir workspace     # the throwaway repo
+```
+
+Start the trial's agent sessions from this shell too: only there does `epc` run the trial.
+Your installed `epc` stays as it is.
+
+Then approve or reject the run on its page, and delete `~/epc-trial` and the throwaway repo.
+GitHub fails a run that waits 30 days, and a waiting run holds back the next one.
+
+### When a job fails
+
+- `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
+- `tag`, where its tag differs from the build's: start another run.
+- `tag` for another reason, or `publish`: choose "Re-run failed jobs",
+  which sends the same wheel, up to 30 days after the run started.
+  A re-run of `tag` asks for your approval again.
+
+Once the tag is pushed, "Re-run all jobs" and a new run refuse while `main`'s head carries it.
+Once `main` moves, a new run releases the next version, and the failed version stays unpublished.
+
+### After a release
 
 Yank a broken release on PyPI, with a reason, and never delete it:
 a pin of a yanked release still installs, and `epc update` passes over it.

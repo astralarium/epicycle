@@ -50,7 +50,7 @@ and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
 It makes a workspace and runs the setup command the repo names.
-Where a repo pins a newer release than your `epc`, it names the command to run instead.
+Where a repo pins another release than your `epc`, that release makes the workspace.
 
 ## Usage
 

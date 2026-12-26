@@ -196,9 +196,24 @@ class FolderTest(SetupTest):
         test_epicycle.copy_tree(EPC.parent.parent, newer)
         (newer / "releases.json").write_text(json.dumps([{"version": "v0.11.0", "notes": ""}]))
         self.offline()
-        for name, pin, lib in (
-            ("older", "v0.11.0", EPC.parent.parent / "lib"),
-            ("checkout", None, test_epicycle.ROOT / "lib"),
+        for name, pin, lib, named in (
+            (
+                "older",
+                "v0.11.0",
+                EPC.parent.parent / "lib",
+                ["epc setup", "epc convert --worktrees"],
+            ),
+            (
+                "checkout",
+                None,
+                test_epicycle.ROOT / "lib",
+                [
+                    "epc setup",
+                    "epc --kit <version> setup",
+                    "epc convert --worktrees",
+                    "epc --kit <version> convert --worktrees",
+                ],
+            ),
         ):
             with self.subTest(name):
                 source = self.source(name)
@@ -216,19 +231,10 @@ class FolderTest(SetupTest):
                         sys.executable, "-B", *INSTALLED, *args, cwd=clone, env=env, check=False
                     )
                     said = result.stdout + result.stderr
-                    named = re.findall(r"run `(epc [^`]+)`", said)
-                    if named:
-                        command = named[0]
-                version = pin or "<version>"
-                self.assertEqual(
-                    ran,
-                    [
-                        "epc setup",
-                        f"epc --kit {version} setup",
-                        "epc convert --worktrees",
-                        f"epc --kit {version} convert --worktrees",
-                    ],
-                )
+                    found = re.findall(r"run `(epc [^`]+)`", said)
+                    if found:
+                        command = found[0]
+                self.assertEqual(ran, named)
                 self.assertEqual(config.load_workspace(clone).version, "v0.11.0")
 
     def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:

@@ -573,7 +573,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
-            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, {})
+            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, ws)
         except Failure as error:
             failed.append(str(error))
             continue
