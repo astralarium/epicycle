@@ -122,6 +122,10 @@ A task section holds the template's fields:
    open its tasks with `## <owner>/<repo>#N.<k> <title>`.
 3. `epc plan move` re-places a feature and `epc plan cancel` ends one.
    If you lead the epic, edit its prose that names the feature, with `epc issue edit`.
+4. If you lead the epic, check the order of its open features
+   when one is added, dropped or planned again.
+   What makes later work cheaper comes first.
+   Give the reason for a new order in the epic's Decision on its order.
 
 ## Plan review
 
