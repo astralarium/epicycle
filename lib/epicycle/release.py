@@ -82,6 +82,17 @@ def changes(revisions: str) -> tuple[str, int]:
     return ("\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING), bump
 
 
+def written_notes(commit: str, tag: str) -> str | None:
+    """The text of releases/<tag>.md in commit, the notes written for tag; None without the file."""
+    path = f"releases/{tag}.md"
+    if not git("ls-tree", "--full-tree", commit, "--", path):
+        return None
+    text = git("show", f"{commit}:{path}")
+    if not text.strip():
+        raise Refusal(f"{path} is empty; write the release's notes in it, or delete it")
+    return text
+
+
 def next_version(previous: tuple[int, ...], bump: int) -> tuple[int, ...]:
     """A major bump raises the minor while the major is 0."""
     if bump == MAJOR and previous[MAJOR] == 0:
@@ -115,7 +126,8 @@ def head() -> str:
 
 
 def release(major: bool, built: str | None = None) -> str:
-    """Annotates the tag with the footers since the previous tag; refuses a tag other than built.
+    """Annotates the tag with HEAD's written notes, else the footers since the previous tag;
+    refuses a tag other than built.
     Where HEAD has the tag built already, a run that stopped after its push goes on."""
     target = head()
     tags = release_tags()
@@ -143,6 +155,7 @@ def release(major: bool, built: str | None = None) -> str:
     tag = tag_name(version)
     if built not in (None, tag):
         raise Refusal(f"the next release is {tag}, and the build made {built!r}; start another run")
+    text = written_notes(target, tag) or text
     git("tag", "--annotate", "--cleanup=verbatim", tag, "--message", text, target)
     return tag
 

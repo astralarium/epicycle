@@ -110,7 +110,8 @@ run the tests the change touches before it (Quick runs).
 ## User checks
 
 A release: run the `release` workflow on `main` (`gh workflow run release`).
-It tags `main` as the next `vMAJOR.MINOR.PATCH` and publishes it (`DEVELOPMENT.md`, Releases).
+The run builds a trial wheel and waits: try it, then approve the run
+(`DEVELOPMENT.md`, Try the wheel).
 
 ## Golden file at a revision
 

@@ -213,7 +213,7 @@ A check reads these variables:
 
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
-the `BREAKING CHANGE:` footers, which name the edits each consumer makes.
+the edits each consumer makes (Releases).
 
 The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
 Its interface holds for every v0.2.x kit and every later launcher:
@@ -468,8 +468,10 @@ Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
 
 Each wheel holds `releases.json`, every release up to its own with the message of its tag;
 the build writes it, and git ignores it.
-The commits since the previous tag pick the bump;
-the tag message holds their `BREAKING CHANGE:` footers,
+The commits since the previous tag pick the bump.
+Where the released commit holds `releases/<tag>.md`, its text is the tag message,
+the release's notes; an empty file is refused.
+Else the tag message holds the commits' `BREAKING CHANGE:` footers,
 and the title of a breaking commit without a readable one.
 A footer opening with `none` is left out.
 The bump rules and what it refuses:
@@ -478,22 +480,25 @@ The bump rules and what it refuses:
 ### Try the wheel
 
 While the run waits for your approval, install its trial wheel in an environment of its own.
+Try it on a throwaway repo without an `epicycle.json`:
+its workspace and an adoption there pin the trial, so each command and hook runs it.
 In a new shell, with the run's ID from its page:
 
 ```sh
 mkdir ~/epc-trial && cd ~/epc-trial
+export EPICYCLE_CACHE="$PWD/cache"
 gh run download <run id> --repo astralarium/epicycle --name trial
 python3 -m venv venv
 venv/bin/pip install ./epicycle-*.whl
 export PATH="$PWD/venv/bin:$PATH"
 epc --version                       # epc <version>rc<run number>
-epc clone <url> --dir workspace     # a repo to try it on
+epc clone <url> --dir workspace     # the throwaway repo
 ```
 
 Start the trial's agent sessions from this shell too: only there does `epc` run the trial.
 Your installed `epc` stays as it is.
 
-Then approve or reject the run on its page, and delete `~/epc-trial`.
+Then approve or reject the run on its page, and delete `~/epc-trial` and the throwaway repo.
 GitHub fails a run that waits 30 days, and a waiting run holds back the next one.
 
 ### When a job fails

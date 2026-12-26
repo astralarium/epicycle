@@ -299,6 +299,39 @@ class ReleaseTest(unittest.TestCase):
         with self.subTest("a re-run after the push goes on"):
             self.released("v0.1.0", "--built", "v0.1.0")
 
+    def commit_notes(self, tag: str, text: str, message: str) -> tuple[Path, str]:
+        """(releases/<tag>.md, the commit that holds it with text)."""
+        path = self.repo / "releases" / f"{tag}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        git("add", "releases", cwd=self.repo)
+        return path, self.commit(message)
+
+    def test_the_commits_releases_file_is_the_tags_message_and_the_commits_pick_the_version(
+        self,
+    ) -> None:
+        self.released("v0.1.0")
+        text = "# Short notes\n\nRun `epc setup`."
+        message = "feat!: a break\n\nBREAKING CHANGE: rename a field"
+        path, head = self.commit_notes("v0.2.0", f"{text}\n", message)
+        path.write_text("an edit that no commit holds\n")
+        build = self.dir / "build"
+        shutil.copytree(self.repo, build, symlinks=True)
+        self.released("v0.2.0")
+        self.assert_released("v0.2.0", head, text)
+        with contextlib.chdir(self.repo):
+            self.assertEqual(release.notes()[0], {"version": "v0.2.0", "notes": text})
+        tagged = git("tag", "--list", "--format=%(contents)", "v0.2.0", cwd=self.repo)
+        self.repo = build
+        with self.subTest("the tag job makes the same message"):
+            self.released("v0.2.0", "--built", "v0.2.0")
+            self.assert_released("v0.2.0", head, tagged)
+
+    def test_an_empty_releases_file_is_refused(self) -> None:
+        self.commit_notes("v0.1.0", "\n", "docs: notes")
+        result = self.assert_refused("releases/v0.1.0.md is empty", [])
+        self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+
     def test_a_lightweight_release_tag_is_refused(self) -> None:
         git("tag", "v0.1.0", cwd=self.repo)
         self.assert_refused("v0.1.0", ["v0.1.0"])
