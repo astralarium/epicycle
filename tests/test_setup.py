@@ -349,12 +349,13 @@ class WorkspaceTest(SetupTest):
     def test_an_agent_session_without_epicycle_agent_reads_of_a_new_session_first(self) -> None:
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
         self.host.stored = "token"
-        first, then = self.printed(self.ws, dict(self.env, CLAUDECODE="1")).splitlines()
-        self.assertIn(f"new session in {self.ws}", first)
-        self.assertIn("`epc repo add", then)
+        out = self.printed(self.ws, dict(self.env, CLAUDECODE="1"))
+        new, add = f"new session in {self.ws}", "`epc repo add"
+        self.assertIn(add, out[out.index(new) :])
         for env in (self.env, dict(self.env, CLAUDECODE="1", EPICYCLE_AGENT="1")):
-            (line,) = self.printed(self.ws, env).splitlines()
-            self.assertIn("`epc repo add", line)
+            out = self.printed(self.ws, env)
+            self.assertNotIn(new, out)
+            self.assertIn(add, out)
 
 
 class AdoptionTest(SetupTest):

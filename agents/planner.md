@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
 ---
 
 Research the scope your brief gives, read-only,
-and write a research report or a plan to a file in the session scratchpad.
+and write a research report or a plan to the file your brief names.
 
 - Read the code, the docs and the issues; read the host's API with `gh api` GET requests only.
 - Search and fetch the web for outside facts; cite a page by its URL.
