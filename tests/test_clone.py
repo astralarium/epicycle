@@ -236,6 +236,14 @@ class CloneTest(CloneCase):
             before = snapshot(ws)
             self.clone(remote)
             self.assertEqual(snapshot(ws), before)
+        with self.subTest("a clone names the setup command ahead of the command's output"):
+            (main / "epicycle.json").unlink()
+            data = self.config(ws)
+            data["repos"]["app"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            said = self.clone(remote).stderr
+            named = f"epc: running checkout.setup of {main}: echo ran-setup\\n# \\x1b[2K\n"
+            self.assertIn(named + "ran-setup\n", said)
         with self.subTest("a checkout holding only origin takes no gh-resolved"):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
@@ -311,7 +319,7 @@ class CloneTest(CloneCase):
             ):
                 self.assertRegex(
                     self.refused(*args, cwd=cwd),
-                    rf"^epc clone: .*; run `epc repo add {re.escape(str(lib))}`( there| in this workspace)?\n$",
+                    rf"^epc clone: .*[;,] run `epc repo add {re.escape(str(lib))}`( there)?\n$",
                 )
                 self.assertEqual(snapshot(ws), before)
         for cwd, args in ((ws, ()), (main, ()), (self.outside, ("app/inner",))):
@@ -430,7 +438,8 @@ class CloneTest(CloneCase):
         (self.outside / "ws").write_text("a file\n")
         self.assertEqual(
             self.refused(self.pinned(), "--dir", "ws"),
-            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder\n",
+            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder; move it "
+            "aside or name another with --dir\n",
         )
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
@@ -487,6 +496,25 @@ class ForkCloneTest(CloneCase):
         self.assertEqual(
             git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
             git("rev-parse", "HEAD", cwd=lib),
+        )
+
+    def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        upstream, env = "https://github.com/up/lib.git", self.env
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                self.env = {**env, name: "1"}
+                self.assertIn(
+                    f"the user runs `epc clone --fork {upstream} --dir ws`",
+                    self.refused("--fork", upstream, "--dir", "ws"),
+                )
+                self.assertEqual(self.host.authorizations, [])
+                self.assertFalse((self.outside / "ws").exists())
+        self.env = env
+        self.clone("https://github.com/alice/lib.git", "--dir", "held")
+        self.env = {**env, "CLAUDECODE": "1"}
+        self.assertIn(
+            f"run `epc repo add --fork {upstream}`",
+            self.refused("--fork", upstream, cwd=self.outside / "held"),
         )
 
     def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_repo_add_fork(

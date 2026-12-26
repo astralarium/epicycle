@@ -15,14 +15,17 @@ from . import fields
 from . import items
 from . import layout
 from . import membership
+from . import orchestrator
 from . import provider
 from .git import Failure
 from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_ref
+from .git import is_ancestor
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Mapping
@@ -160,6 +163,22 @@ def app_bot(session: provider.Session) -> str:
     return session.tokens.bot()
 
 
+def own_name(session: provider.Session) -> str | None:
+    """The name of the workspace's orchestrator;
+    None before its first claim, outside a workspace and without the agents' app."""
+    if not session.app():
+        return None
+    assert session.tokens is not None
+    return orchestrator.name(app_bot(session), session.tokens.root)
+
+
+def claim_name(session: provider.Session) -> str:
+    """The name an Owner line takes (orchestrator.claim);
+    only for a session of a workspace whose app() holds."""
+    assert session.tokens is not None and session.tokens.root is not None
+    return orchestrator.claim(app_bot(session), session.tokens.root)
+
+
 class Issues:
     """The open issues of repos through session, each repo read once."""
 
@@ -180,12 +199,17 @@ class Issues:
             and self.session.trusted(issue.repo, issue.author)
         ]
 
-    def feature(self, branch: str, repo: str) -> provider.Details | None:
-        """A feature is one repo's branch, issue and PR; two open issues for one branch refuse."""
-        found = [
+    def feature(
+        self, branch: str, repo: str, named: provider.Details | None = None
+    ) -> provider.Details | None:
+        """A feature is one repo's branch, issue and PR; two open issues for one branch refuse.
+        named: the branch's issue where already read, which the list may lack."""
+        found = [named] if named is not None else []
+        found += [
             issue
             for issue in self.opened(repo)
-            if title_branch(issue.title) == branch
+            if (named is None or issue.key != named.key)
+            and title_branch(issue.title) == branch
             and self.session.trusted(issue.repo, issue.author)
         ]
         if len(found) > 1:
@@ -203,11 +227,6 @@ class Unread(Failure):
     def __init__(self, text: str, reference: str, reason: str, host: bool) -> None:
         super().__init__(text)
         self.reference, self.reason, self.host = reference, reason, host
-
-
-def issue_branch(ws: layout.Workspace, repo: str, number: int, bare: bool = True) -> str:
-    """Returns the branch the title of issue number names; refuses as feature_issue does."""
-    return feature_issue(ws, repo, number, bare)[2]
 
 
 def feature_issue(
@@ -237,7 +256,7 @@ def feature_issue(
             host=False,
         )
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         found = session.details(own, number)
         trusted = session.trusted(own, found.author)
     except provider.HostError as error:
@@ -357,7 +376,7 @@ def squashed_patches(
         return [], []
     patches, features = [], []
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         for head in git(
             "for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=primary
         ).split():
@@ -392,7 +411,7 @@ def patch_fix(
         held = (layout.path(ws, repo, branch, task) / ".git").exists() if held is None else held
         host, own = served(ws, repo)
         try:
-            session = provider.session_of(host) if host is not None else None
+            session = provider.session_of(host, ws.root) if host is not None else None
             if session is not None:
                 pull = next(
                     (
@@ -433,7 +452,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
     if host is None:
         return
     try:
-        issues = Issues(provider.session_of(host), [own])
+        issues = Issues(provider.session_of(host, ws.root), [own])
         issue = issues.feature(branch, own)
     except provider.HostError as error:
         print(unread(branch, error, f"starting {task} unchecked"), flush=True)
@@ -468,7 +487,7 @@ def check_patch(ws: layout.Workspace, repo: str, branch: str, task: str) -> None
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
-    """A host failure warns; Owned (another bot's feature) raises."""
+    """A host failure warns; Owned (another orchestrator's feature) raises."""
     try:
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
@@ -499,14 +518,14 @@ def finish(
     rerun: str,
 ) -> None:
     """A failure warns, naming rerun: the `epc task finish` that redoes the step.
-    Owned (another bot's feature) warns with its own message.
+    Owned (another orchestrator's feature) warns with its own message.
     A patch's task has no task line; it opens the patch's PR only, titled by title,
     with the body and epic that opening gives."""
     host, own = served(ws, repo)
     if host is None:
         return
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
@@ -621,14 +640,26 @@ def base_named(
     return None
 
 
-def owner(ws: layout.Workspace, repo: str, branch: str) -> str | None:
-    """Returns None for no issue, no Owner line or an origin without a provider.
+def read_feature(issues: Issues, branch: str, repo: str) -> provider.Details | None:
+    """The open feature issue of branch, read by its number:
+    the list of issues, which lags behind an edit, gives the number alone."""
+    listed = issues.feature(branch, repo)
+    found = named_feature(issues.session, listed.key if listed else None, branch)
+    return found if found is not None and found.state == "open" else None
+
+
+def owned_branch(ws: layout.Workspace, repo: str, branch: str) -> str | None:
+    """owned_body of the feature issue of branch;
+    None too for no issue and for an origin without a provider.
     Raises provider.HostError for a host failure, Failure for two issues."""
     host, own = served(ws, repo)
     if host is None:
         return None
-    issue = Issues(provider.session_of(host), [own]).feature(branch, own)
-    return None if issue is None else owner_of(issue.body)
+    session = provider.session_of(host, ws.root)
+    if session.app():
+        app_bot(session)  # read and kept now, so that the issue is the last request here
+    issue = read_feature(Issues(session, [own]), branch, own)
+    return None if issue is None else owned_body(session, issue)
 
 
 def owner_of(text: str) -> str | None:
@@ -642,14 +673,14 @@ def other_owner(session: provider.Session, text: str) -> str | None:
     held = owner_of(text)
     if held is None or not session.app():
         return None
-    return held if held.lower() != app_bot(session).lower() else None
+    return None if orchestrator.same(held, own_name(session)) else held
 
 
-def with_owner(text: str, login: str) -> str:
+def with_owner(text: str, name: str) -> str:
     """Replaces an Owner line text holds, else adds it as with_line does.
     A closing newline stays."""
     lines, newline = body.lines_of(text)
-    line = fields.owner_line(login)
+    line = fields.owner_line(name)
     held = next(
         (index for index in body.preamble(lines) if fields.OWNER.fullmatch(lines[index])), None
     )
@@ -658,6 +689,12 @@ def with_owner(text: str, login: str) -> str:
         return newline.join(lines)
     out = with_line(text, fields.OWNER, line)
     return out + newline if text.endswith(newline) and not out.endswith(newline) else out
+
+
+def without_owner(text: str) -> str:
+    lines, newline = body.lines_of(text)
+    held = {index for index in body.preamble(lines) if fields.OWNER.fullmatch(lines[index])}
+    return newline.join(line for index, line in enumerate(lines) if index not in held)
 
 
 def with_base(text: str, line: str) -> str:
@@ -670,15 +707,56 @@ def with_base(text: str, line: str) -> str:
     return newline.join(lines)
 
 
-def owned_elsewhere(held: str, branch: str) -> str:
+def add_command(
+    ws: layout.Workspace,
+    repo: str,
+    branch: str,
+    take: bool = False,
+    base: str | None = None,
+    peers: str | None = None,
+) -> str:
+    """repo may be several, comma-separated; branch may be an item."""
+    flags = [
+        *(["--repo", repo] if len(ws.repos) > 1 else []),
+        *(["--base", base] if base is not None else []),
+        *(["--peers", peers] if peers is not None else []),
+        *(["--take"] if take else []),
+    ]
+    return shlex.join(["epc", "worktree", "add", branch, *flags])
+
+
+def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
     return (
         f"{branch} is owned by {held}, its feature issue's Owner line says; leave the branch, or at the "
-        f"user's word run `epc worktree add {shlex.quote(branch)} --take`"
+        f"user's word run `{add_command(ws, repo, branch, take=True)}`"
     )
 
 
+def owned_issue(session: provider.Session, held: str, branch: str, issue: provider.Details) -> str:
+    """owned_elsewhere for a command that may run outside a workspace of issue's repo,
+    where no take can run."""
+    assert session.tokens is not None
+    if session.tokens.root is not None:
+        ws = config.load_workspace(session.tokens.root)
+        for repo in ws.repos:
+            if served(ws, repo)[1].lower() == issue.repo.lower():
+                return owned_elsewhere(held, branch, ws, repo)
+    return (
+        f"{branch} is owned by {held}, its feature issue's Owner line says, and this folder is in no "
+        f"workspace that lists {issue.repo}; run the command inside the workspace that owns the feature"
+    )
+
+
+def lead_command(session: provider.Session, issue: provider.Details) -> str:
+    """The take of the epic issue."""
+    root = session.tokens.root if session.tokens is not None else None
+    item = items.fix_item(issue, root) if root is not None else issue.reference
+    return shlex.join(["epc", "epic", "refresh", item, "--take"])
+
+
 class Owned(items.Failure):
-    """Refuses a write to a body another bot owns (owned_body)."""
+    """Refuses a write to a body another orchestrator owns (owned_body),
+    or to the text of an epic this one does not lead (epic.unled)."""
 
 
 def owned_after(failed: Iterable[str]) -> None:
@@ -689,9 +767,9 @@ def owned_after(failed: Iterable[str]) -> None:
 
 
 def owned_body(session: provider.Session, item: provider.Details) -> str | None:
-    """Returns None unless, with the agents' app, another bot owns the body of item:
-    a feature issue whose Owner line names it, or a PR whose Closes line
-    by a core author names one."""
+    """Returns None unless, with the agents' app, another orchestrator owns the body of item:
+    an issue whose Owner line names it, or a PR whose Closes line
+    by a core author names a feature issue."""
     if not session.app():
         return None
     if item.kind == "pr":
@@ -699,9 +777,22 @@ def owned_body(session: provider.Session, item: provider.Details) -> str | None:
         if feature is None:
             return None
         item = feature
+    held = other_owner(session, item.body)
+    if held is None:
+        return None
     branch = title_branch(item.title)
-    held = other_owner(session, item.body) if branch else None
-    return owned_elsewhere(held, branch) if held and branch else None
+    if branch is not None:
+        return owned_issue(session, held, branch, item)
+    return (
+        f"{item.reference} is led by {held}, its Owner line says; leave its text to the lead, or "
+        f"at the user's word run `{lead_command(session, item)}`"
+    )
+
+
+def check_owner(session: provider.Session, item: provider.Details) -> None:
+    refusal = owned_body(session, item)
+    if refusal:
+        raise Owned(refusal)
 
 
 def pull_feature(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -785,7 +876,7 @@ def feature_base(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     host, own = served(ws, repo)
     if host is None:
         return None
-    return base_branch(Issues(provider.session_of(host), [own]), None, ws, repo, branch)
+    return base_branch(Issues(provider.session_of(host, ws.root), [own]), None, ws, repo, branch)
 
 
 def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = False) -> str:
@@ -810,69 +901,71 @@ def with_line(text: str, pattern: re.Pattern[str], line: str, first: bool = Fals
     return newline.join([line] + ([""] + kept if kept else []))
 
 
-def epic_line(session: provider.Session, repo: str, epic: tuple[str, int] | None) -> list[str]:
-    """Returns [] for no epic, and for a private epic of a public repo."""
+def epic_line(repo: str, epic: tuple[str, int] | None) -> list[str]:
     if epic is None:
         return []
     if epic[0].lower() == repo.lower():
         return [fields.epic_line(f"#{epic[1]}")]
-    if session.public(repo) and not session.public(epic[0]):
-        return []
     return [fields.epic_line(f"{epic[0]}#{epic[1]}")]
 
 
 class Based:
     """The feature's base and owner for `epc worktree add <branch>`, read before the worktrees.
+    named: the session and feature issue of the one repo, where the command names an item.
+    rerun: the command a refusal says to run again.
     bases: repo -> the base its issue's Base line gives; a differing base is refused.
-    owners, with the agents' app: repo -> (login its Owner line names or None, the agents' bot).
-    A host failure warns; Owned (another bot's feature) raises."""
+    others: repo -> the other orchestrator its Owner line names.
+    mine: the repos whose Owner line names this workspace's orchestrator.
+    unread: the repos whose feature issue the host left unread.
+    A host failure warns; with the agents' app it refuses, as nothing is claimed."""
 
     def __init__(
         self,
         ws: layout.Workspace,
         repos: Iterable[str],
         branch: str,
-        base: str | None,
+        rerun: str,
         take: bool = False,
+        named: tuple[provider.Session, provider.Details] | None = None,
     ) -> None:
-        self.ws, self.branch, self.take = ws, branch, take
-        self.bases, self.found, self.owners, self.unread, sessions = {}, {}, {}, {}, {}
+        self.ws, self.branch, self.rerun, self.take = ws, branch, rerun, take
+        self.bases, self.found, self.others, self.mine, sessions = {}, {}, {}, set(), {}
+        self.unread = set()
         for repo in repos:
             host, own = served(ws, repo)
             if host is None:
                 continue
             try:
-                if host not in sessions:
-                    sessions[host] = provider.session_of(host)
-                issues = Issues(sessions[host], [own])
-                issue = issues.feature(branch, own)
+                if named is not None:
+                    session, issue = named
+                    issues = Issues(session, [own])
+                    issues.feature(branch, own, issue)
+                else:
+                    if host not in sessions:
+                        sessions[host] = provider.session_of(host, ws.root)
+                    issues = Issues(sessions[host], [own])
+                    issue = read_feature(issues, branch, own)
                 if issue is None:
                     continue
-                named = base_named(issues, issue) is not None
-                if named:
+                based = base_named(issues, issue) is not None
+                if based:
                     self.bases[repo] = base_branch(issues, issue, ws, repo)
-                if issues.session.app():
-                    self.owners[repo] = (
-                        owner_of(issue.body),
-                        app_bot(issues.session),
-                    )
+                held = other_owner(issues.session, issue.body)
+                if held is not None:
+                    self.others[repo] = held
+                elif orchestrator.same(owner_of(issue.body), own_name(issues.session)):
+                    self.mine.add(repo)
             except provider.HostError as error:
-                owned = (
-                    f"; its Owner line went unread and unwritten: run `{self.rerun(repo)}` again"
-                    if not take and agent.has_app(ws.root)
-                    else ""
-                )
-                print(unread(branch, error, f"its base stays local{owned}"), flush=True)
+                if agent.has_app(ws.root):
+                    raise Failure(
+                        f"the feature issue of {branch} in {repo} went unread: {error}; "
+                        f"run `{rerun}` again"
+                    ) from None
+                print(unread(branch, error, "its base stays local"), flush=True)
                 self.bases.pop(repo, None)
-                self.unread[repo] = error
+                self.unread.add(repo)
                 continue
-            self.found[repo] = issues, issue, named
-
-    def rerun(self, repo: str) -> str:
-        named = ["--repo", repo] if len(self.ws.repos) > 1 else []
-        return shlex.join(
-            ["epc", "worktree", "add", self.branch, *named, *(["--take"] if self.take else [])]
-        )
+            self.found[repo] = issues, issue, based
 
     def refusal(self, repo: str, base: str | None) -> str | None:
         found = self.bases.get(repo)
@@ -880,78 +973,75 @@ class Based:
             return f"the base of {self.found[repo][1].reference} is {found}; pass --base {found}"
         return None
 
-    def other(self, repo: str) -> str | None:
-        held, bot = self.owners.get(repo, (None, None))
-        return held if held is not None and held.lower() != bot.lower() else None
-
-    def write(self, repo: str, base: str) -> None:
-        """A host failure warns; without take, another bot's feature raises Owned."""
-        if repo not in self.found or self.found[repo][2]:
+    def claim(self, repo: str, base: str | None) -> None:
+        """Writes the Base line, where base is given and the issue holds none,
+        and with the agents' app the Owner line, where it holds none or with take.
+        Then refuses unless the Owner line names this orchestrator.
+        Without the app a host failure warns."""
+        if repo not in self.found:
             return
-        issues, issue, _ = self.found[repo]
-        try:
+        issues, issue, based = self.found[repo]
+        session, line = issues.session, None
+        app = session.app()
+        if base is not None and not based:
             try:
                 found = issues.feature(base, issue.repo)
-            except Failure:
+            except (Failure, provider.HostError):
                 found = None
             line = fields.base_line(found.number if found else base)
-            if issues.session.edit_body(
-                issue.repo, issue.number, lambda held: with_base(held, line), claim=self.take
-            ):
-                print(f"{issue.reference} {line[2:]}", flush=True)
-        except provider.HostError as error:
-            print(
-                f"{issue.reference}: its Base line went unwritten: {error}; add {fields.base_line(base)}",
-                flush=True,
-            )
+        if line is None and not app:
+            return
+        before, claimed = [], []
 
-    def own(self, repo: str) -> list[str]:
-        """Returns the failures: with take, an Owner line naming another bot after the write,
-        an issue unread or a write failed; else a failed write warns,
-        and another bot's line raises Owned."""
-        take, rerun = self.take, self.rerun(repo)
-        if take and repo in self.unread and agent.has_app(self.ws.root):
-            return [
-                f"the Owner line of {self.branch} in {repo} went unwritten: {self.unread[repo]}; run `{rerun}` again"
-            ]
-        if repo not in self.owners:
-            return []
-        issues, issue, _ = self.found[repo]
-        session, bot = issues.session, self.owners[repo][1]
-        seen = []
-
-        def edit(held: str) -> str:
-            seen[:] = [owner_of(held)]
-            return with_owner(held, bot) if take or seen[0] is None else held
+        def edit(text: str) -> str:
+            before[:] = [owner_of(text)]
+            claimed[:] = [app and (self.take or not other_owner(session, text))]
+            if app and not claimed[0]:
+                return text
+            if line is not None:
+                text = with_base(text, line)
+            return with_owner(text, claim_name(session)) if app else text
 
         try:
-            if session.edit_body(issue.repo, issue.number, edit, claim=True) and (
-                take or seen[0] is None
-            ):
-                print(f"{issue.reference} Owner: {bot}", flush=True)
-            if not take:
-                if seen and seen[0] is not None and seen[0].lower() != bot.lower():
-                    raise Owned(owned_elsewhere(seen[0], self.branch))
-                return []
-            held = owner_of(session.details(issue.repo, issue.number).body)
-        except provider.HostError as error:
-            failed = (
-                f"{issue.reference}: its Owner line went unwritten: {error}; run `{rerun}` again"
+            wrote = session.edit_body(issue.repo, issue.number, edit, claim=True)
+            held = (
+                owner_of(session.details(issue.repo, issue.number).body)
+                if app and wrote
+                else before[0]
             )
-            if take:
-                return [failed]
-            print(failed, flush=True)
-            return []
-        if held is None:
-            return [
-                f"{issue.reference} holds no Owner line after the take's write; run `{rerun}` again"
-            ]
-        if held.lower() != bot.lower():
-            return [
-                f"{held} took {self.branch} after this take's write, the Owner line of {issue.reference} says; "
-                f"leave the branch, or at the user's word run `{rerun}` again"
-            ]
-        return []
+        except provider.HostError as error:
+            if app:
+                raise Failure(
+                    f"{issue.reference}: its Owner line went unwritten or unread: {error}; "
+                    f"run `{self.rerun}` again"
+                ) from None
+            print(
+                f"{issue.reference}: its Base line went unwritten: {error}; add {line}", flush=True
+            )
+            return
+        if app and held is None:
+            raise Failure(
+                f"{issue.reference} holds no Owner line after its write; run `{self.rerun}` again"
+            )
+        if app and held is not None and not orchestrator.same(held, own_name(session)):
+            if claimed[0] and not self.take:
+                take = add_command(self.ws, repo, self.branch, take=True)
+                raise Failure(
+                    f"{held} stands in the Owner line of {issue.reference} after this command's write; "
+                    f"run `{self.rerun}` again; if that refuses, leave the branch, or at the user's "
+                    f"word run `{take}`"
+                )
+            # A rerun covers a late write of the owner this take replaced.
+            if claimed[0] and orchestrator.same(held, before[0]):
+                raise Failure(
+                    f"run `{self.rerun}` again: {held} stands in the Owner line of "
+                    f"{issue.reference} after this command's write"
+                )
+            raise Failure(owned_elsewhere(held, self.branch, self.ws, repo))
+        if wrote and line is not None:
+            print(f"{issue.reference} {line[2:]}", flush=True)
+        if wrote and app and not orchestrator.same(before[0], held):
+            print(f"{issue.reference} Owner: {held}", flush=True)
 
 
 def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int] | None:
@@ -1022,7 +1112,7 @@ def open_pull(
     found = epic_of(session, issue) if issue is not None else (opening.epic if opening else None)
     lines = [
         *([fields.closes_line(issue.number)] if issue is not None else []),
-        *epic_line(session, own, found),
+        *epic_line(own, found),
     ]
     milestone = next(
         (
@@ -1160,8 +1250,9 @@ def settled_base(issues: Issues, repo: str, branch: str, cache: dict[tuple[str, 
     return cache[key]
 
 
-def check_bases(issues: Issues) -> list[str]:
+def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open PR whose base gives way, with its settled base; returns the failures.
+    elsewhere: the (owner/repo, branch) of each feature whose PR to leave out.
     A PR from a fork or by an author outside the core trust level shows its number, kind,
     state and author only."""
     session, failed, cache = issues.session, [], {}
@@ -1172,6 +1263,8 @@ def check_bases(issues: Issues) -> list[str]:
             failed.append(f"the open PRs of {repo} went unread: {error}; run `epc sync` again")
             continue
         for pull in pulls:
+            if not pull.fork and (repo, pull.head) in elsewhere:
+                continue
             try:
                 base = settled_base(issues, repo, pull.base, cache)
             except (provider.HostError, Failure) as error:
@@ -1210,9 +1303,10 @@ def merged(issues: Issues, issue: provider.Details) -> bool:
     )
 
 
-def check_open(issues: Issues) -> list[str]:
+def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
     unchecked item; refuses two open issues for one branch in one repo.
+    elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
     found, failed, titled = [], [], {}
     for repo in issues.repos:
@@ -1232,6 +1326,8 @@ def check_open(issues: Issues) -> list[str]:
                 failed.append(f"{error}; run `epc sync` again")
             continue
         issue = held[0]
+        if (repo, branch) in elsewhere:
+            continue
         try:
             if body.pending(issue.body) or not merged(issues, issue):
                 continue
@@ -1268,12 +1364,15 @@ def check_features(
     session: provider.Session,
     repos: list[str],
     features: Mapping[str, Sequence[str]],
+    elsewhere: set[tuple[str, str]],
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}, and writes nothing.
     A branch with no issue in the repo is a patch (check_patch_branch).
+    A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.
-    repos: owner/repo names."""
+    repos: owner/repo names.
+    elsewhere gets (owner/repo, branch) of each feature another orchestrator owns."""
     failed, issues = [], Issues(session, repos)
     primaries = {
         repo: layout.path(ws, repo)
@@ -1288,8 +1387,21 @@ def check_features(
             own = served(ws, repo)[1]
             try:
                 issue = issues.feature(branch, own)
+                refusal = owned_body(session, issue) if issue is not None else None
+                if refusal:  # the list may lag behind a take
+                    issue = read_feature(issues, branch, own)
+                    refusal = owned_body(session, issue) if issue is not None else None
+                alone = ["rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes=origin"]
+                lacked = int(git(*alone, cwd=primary)) if refusal and local else 0
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
+                continue
+            if refusal:
+                elsewhere.add((own, branch))
+                held = (
+                    f"; origin lacks {items.plural(lacked, 'commit')} of {branch}" if lacked else ""
+                )
+                print(f"{layout.path(ws, repo, branch)}: {refusal}{held}", flush=True)
                 continue
             repo_tasks = [
                 found for found in map(layout.task, tasks) if found and found.repo == repo
@@ -1298,7 +1410,7 @@ def check_features(
                 failed += check_patch_branch(issues, ws, repo, branch, repo_tasks, local)
             else:
                 failed += check_feature(issues, issue, ws, repo, branch, repo_tasks, local)
-    failed += check_bases(issues) + check_open(issues)
+    failed += check_bases(issues, elsewhere) + check_open(issues, elsewhere)
     # Each step that reads the issues refuses two for one branch; the failure shows once.
     return list(dict.fromkeys(failed))
 
@@ -1363,16 +1475,25 @@ def check_feature(
     tasks: Sequence[layout.Task],
     local: bool,
 ) -> list[str]:
-    """Returns the failures.
+    """Reads origin's branch in place of the local one where origin's is ahead.
+    Returns the failures.
     tasks: the repo's open task folders; local: whether the repo holds the branch."""
     primary = layout.path(ws, repo)
+    held_ref, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     try:
         base = base_branch(issues, issue, ws, repo)
         ref = base_ref(primary, repo, base)
+        forward = local and has_ref(primary, remote) and is_ancestor(primary, held_ref, remote)
+        head = remote if forward else held_ref
         squashed = [
             (task, commit)
-            for task, commit, _ in (task_commits(ws, repo, ref, branch) if local else [])
+            for task, commit, _ in (task_commits(ws, repo, ref, branch, head) if local else [])
         ]
+        lacked = {
+            commit
+            for _, commit in squashed
+            if forward and not is_ancestor(primary, commit, held_ref)
+        }
     except (provider.HostError, Failure) as error:
         return [f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again"]
     entries = task_lines(body.lines_of(issue.body)[0], repo)
@@ -1393,7 +1514,7 @@ def check_feature(
             unfinished.append((task, commit))
         elif task.number != issue.number and not task.patch:
             print(skipped(issue, task), flush=True)
-    return check_pull(issues, issue, ws, repo, branch, ref, unfinished) + check_closed(
+    return check_pull(issues, issue, ws, repo, branch, ref, unfinished, lacked) + check_closed(
         issues, issue, ws, repo, branch
     )
 
@@ -1451,8 +1572,10 @@ def check_pull(
     branch: str,
     base: str,
     unfinished: Sequence[tuple[layout.Task, str]] = (),
+    lacked: Collection[str] = (),
 ) -> list[str]:
     """unfinished: (task, commit) pairs on the branch whose line names no commit, oldest first.
+    lacked: the commits origin's branch alone holds, whose fix first moves the local branch.
     The newest such task names both fixes in one line."""
     failed, last = missing_pull(issues, issue, ws, repo, branch, base)
     own = served(ws, repo)[1]
@@ -1461,9 +1584,12 @@ def check_pull(
     for task, commit in unfinished:
         assert issue is not None
         missing = f", and {branch} of {own} has no PR" if task == last else ""
+        at, take = branch, ""
+        if commit in lacked:
+            at, take = f"origin/{branch}", f"`{add_command(ws, repo, branch, take=True)}`, then "
         print(
-            f"{issue.reference}: task {task} is on {branch} as {commit[:12]} and its line names no commit{missing}; "
-            f"run `{finish_command(task, branch)}`",
+            f"{issue.reference}: task {task} is on {at} as {commit[:12]} and its line names no commit{missing}; "
+            f"run {take}`{finish_command(task, branch)}`",
             flush=True,
         )
     if last is not None and last not in dict(unfinished):

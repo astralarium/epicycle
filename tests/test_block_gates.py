@@ -157,9 +157,48 @@ class SyncTest(BlockCase):
             result.stderr,
         )
         self.assertIn(
-            '"changed" here: run `epc install` in a task worktree of consumer', result.stderr
+            '"changed" here; run `epc install` in a task worktree of consumer', result.stderr
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
+
+    def merged_update(self) -> Path:
+        """A teammate's update, merged into origin's main;
+        returns the version folder that this workspace lacks."""
+        feature = self.feature()
+        self.epc_at(feature, "update", "v0.10.0")
+        commit(feature, "chore: update epicycle")
+        push = ("push", "-q", self.origin, "HEAD:main")
+        git("-c", "core.hooksPath=/dev/null", *push, cwd=feature)
+        git("worktree", "remove", "--force", feature, cwd=self.main)
+        git("branch", "-q", "-D", "feat/x", cwd=self.main)
+        folder = self.ws / ".epicycle" / "v0.10.0"
+        shutil.rmtree(folder)
+        return folder
+
+    def test_epc_sync_fetches_the_release_a_merged_update_pins_and_names_the_workspaces_update(
+        self,
+    ) -> None:
+        folder = self.merged_update()
+        result = self.sync()
+        self.assertTrue((folder / "bin" / "epc").is_file())
+        (line,) = [line for line in result.stdout.splitlines() if "epc update" in line]
+        self.assertTrue(line.endswith(f"`epc update` in {self.ws}"), line)
+        self.epc_at(self.ws, "doctor")
+
+    def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(
+        self,
+    ) -> None:
+        folder = self.merged_update()
+        (self.dir / "cache" / f"{test_epicycle.KIT_SECOND}.tar.gz").unlink()
+        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        skill = self.ws / ".claude" / "skills" / "skill-two"
+        skill.unlink()
+        result = self.sync(ok=False)
+        self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
+        self.assertIn(f"{self.dir}/absent/{test_epicycle.KIT_SECOND}", result.stderr)
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.head(self.main), git("rev-parse", "main", cwd=self.origin))
+        self.assertTrue(skill.exists())
 
     def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self) -> None:
         result = self.sync()
@@ -178,6 +217,14 @@ class SyncTest(BlockCase):
             result.stderr,
         )
 
+    def test_epc_sync_leaves_the_markers_of_a_primary_checkout_without_epicycle_json_unread(
+        self,
+    ) -> None:
+        edited(self.agents, "first bullet", "first changed bullet")
+        git("rm", "-q", "epicycle.json", cwd=self.main)
+        commit(self.main, "chore: drop the file")
+        self.sync()
+
 
 class DoctorTest(BlockCase):
     hosted = False
@@ -194,7 +241,7 @@ class DoctorTest(BlockCase):
         )
         self.assertIn(
             f"epc doctor: failed: main/consumer: the shim {shim} differs from this kit version's; run "
-            "`epc install`",
+            "`epc sync`",
             result.stderr,
         )
 
@@ -218,7 +265,7 @@ class ReadyTest(BlockCase):
     def assert_gate(self, result: subprocess.CompletedProcess[str], sha: str, version: str) -> None:
         opening, fix = self.gate_line(sha, version)
         self.assertIn(opening, result.stderr)
-        self.assertIn(f"here: {fix}", result.stderr)
+        self.assertIn(f"here; {fix}", result.stderr)
 
     def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(
         self,
@@ -246,6 +293,13 @@ class ReadyTest(BlockCase):
         commit(feature, "chore: drop the pin")
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
+
+    def test_epc_pr_ready_leaves_the_markers_of_a_head_without_epicycle_json_unread(self) -> None:
+        feature = self.feature()
+        edited(feature / "AGENTS.md", "first bullet", "first changed bullet")
+        git("rm", "-q", "epicycle.json", cwd=feature)
+        commit(feature, "chore: drop the file")
+        self.ready_on(self.head(feature), ok=True)
 
     def test_epc_pr_ready_reads_the_head_commit_an_uncommitted_edit_of_a_block_in_a_worktree_changes_nothing(
         self,
@@ -369,8 +423,8 @@ class PlainRepoTest(HostedCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(
             f"the head {sha[:12]} holds AGENTS.md:3: block rule differs from the blocks/ of commit "
-            f'{sha[:12]} at word 2: "text," in the kit, "text." here: copy the block\'s text from '
-            "blocks/ between its markers",
+            f'{sha[:12]} at word 2: "text," in the kit, "text." here; copy the block\'s text from '
+            "the kit's blocks/",
             result.stderr,
         )
 

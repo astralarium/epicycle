@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import shlex
+import shutil
 import subprocess
 import unittest
 from collections.abc import Mapping
@@ -211,19 +213,20 @@ class CheckCommandTest(TurnCase):
             "this checkout; run `epc convert`\n",
         )
 
-    def test_epc_check_in_a_worktree_outside_its_workspace_holding_no_epicycle_json_names_its_move_into_it(
-        self,
-    ) -> None:
-        self.task_checkout(check="true")
+    def test_epc_check_in_a_worktree_outside_the_workspace_runs_as_in_one_inside(self) -> None:
+        self.task_checkout(check=self.logged("entry"))
         stray = self.dir / "stray"
         git("worktree", "add", "-q", "-b", "stray", str(stray), cwd=self.ws / "main" / "plain")
-        result = self.epc_check(cwd=stray, ok=False)
-        self.assertEqual(
-            result.stderr,
-            f"epc check: {stray.resolve()} holds no epicycle.json, and no workspace holds "
-            "this checkout; run `epc convert --worktrees "
-            f"{self.ws.resolve()}`\n",
-        )
+        self.epc_check(cwd=stray)
+        (stray / "epicycle.json").write_text(json.dumps({"check": self.logged("own")}))
+        self.epc_check(cwd=stray)
+        ran = [f"{name} {stray.resolve()}" for name in ("entry", "own")]
+        self.assertEqual(self.lines(), ran)
+        with self.subTest("a copy of the worktree, which git records elsewhere"):
+            copy = self.dir / "copy"
+            shutil.copytree(stray, copy)
+            self.assertIn("`git worktree repair`", self.epc_check(cwd=copy, ok=False).stderr)
+            self.assertEqual(self.lines(), ran)
 
 
 if __name__ == "__main__":

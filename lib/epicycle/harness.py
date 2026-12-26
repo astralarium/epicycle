@@ -19,7 +19,6 @@ from . import launcher
 from . import layout
 from . import lock
 from . import style
-from .git import read_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -45,12 +44,22 @@ GUARD = (
 )
 
 
-def session_harness(env: dict[str, str] | None = None) -> str | None:
-    if environment.CLAUDECODE.read(env) == "1":
+def session_harness() -> str | None:
+    if environment.CLAUDECODE.read() == "1":
         return "claude"
-    if environment.CODEX_SESSION_ID.read(env) or environment.CODEX_THREAD_ID.read(env):
+    if environment.CODEX_SESSION_ID.read() or environment.CODEX_THREAD_ID.read():
         return "codex"
     return None
+
+
+def in_agent_session() -> bool:
+    return environment.agent_session() or session_harness() is not None
+
+
+def user_only(command: str) -> None:
+    """Refuses command in an agent's session."""
+    if in_agent_session():
+        raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -80,26 +89,24 @@ from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
 """
-# Required Claude permissions: deny skipping the commit hooks; ask before edits to
-# .epicycle/, the kit config, the agent settings and the gh shim.
-DENY = (
-    "Bash(git commit --no-verify:*)",
-    "Bash(git commit -n:*)",
+# Required Claude permissions: ask before edits to .epicycle/, the kit config, each repo's config
+# in every checkout, the agent settings and the gh shim. An Edit rule covers every edit tool.
+# And before the command that adds a repo, whose setup, hooks and agent instructions run here.
+ASK = (
+    *(
+        f"Edit({path})"
+        for path in (
+            "/.epicycle/**",
+            "/epicycle.json",
+            "/**/epicycle.json",
+            "/.claude/settings.json",
+            "/.claude/settings.local.json",
+            "/.codex/hooks.json",
+            f"/{GH_SHIM}",
+        )
+    ),
+    "Bash(epc repo add:*)",
 )
-ASK = tuple(
-    f"{tool}({path})"
-    for path in (
-        "/.epicycle/**",
-        "/epicycle.json",
-        "/.claude/settings.json",
-        "/.claude/settings.local.json",
-        "/.codex/hooks.json",
-        f"/{GH_SHIM}",
-    )
-    for tool in ("Edit", "Write")
-)
-# The workspace also asks before edits to each repo's config, in every checkout.
-WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "Write"))
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {
     ".claude/skills": ("skills", ""),
@@ -115,24 +122,27 @@ IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
 # The depth below the workspace root of a feature worktree: <type>/<slug>/<repo>.
 SCAN_DEPTH = 3
-# The folder of conventions notes, <repo>.md each: what deliver learned of an unmanaged repo.
-CONVENTIONS_NOTES = ".notes/unmanaged"
+# The folder of conventions notes, <repo>.md each: what deliver learned of a repo without
+# epicycle.json beyond its own AGENTS.md or CLAUDE.md.
+CONVENTIONS_NOTES = ".notes/conventions"
 
 
 class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
 
 
-def unmanaged(primary: Path) -> bool:
-    """The repo of the primary checkout primary is unmanaged: its default branch,
-    the primary's HEAD, holds no epicycle.json."""
-    return (primary / ".git").exists() and read_git(
-        "cat-file", "-e", f"HEAD:{layout.CONFIG}", cwd=primary
-    ) is None
-
-
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
+
+
+def guide(primary: Path) -> Path:
+    """The file of the checkout primary with the repo's guidelines: its AGENTS.md, present or not,
+    unless only a CLAUDE.md that does more than import it is there."""
+    agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
+    if not agents.exists() and claude.is_file():
+        if check.AGENTS_IMPORT.sub("", claude.read_text(errors="replace")).strip():
+            return claude
+    return agents
 
 
 def toml_string(text: str, multiline: bool = False) -> str:
@@ -237,7 +247,7 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
     """data, an agent settings object, with the guard hook beside its other hooks;
-    Claude's settings also get the SessionStart hook and the deny and ask entries."""
+    Claude's settings also get the SessionStart hook and the ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
     if not has_hook(data, GUARD):
@@ -248,25 +258,22 @@ def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
         )
     if claude:
         allowed = member(data, "permissions", dict, rel, {})
-        for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
-            present = member(allowed, kind, list, f"{rel}: permissions", [])
-            present += [entry for entry in wanted if entry not in present]
+        present = member(allowed, "ask", list, f"{rel}: permissions", [])
+        present += [entry for entry in ASK if entry not in present]
     return data
 
 
 def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
     """Each way the agent settings data differ from with_guard's: a missing guard hook;
-    for Claude's settings, a missing SessionStart hook and each missing deny and ask entry."""
+    for Claude's settings, a missing SessionStart hook and each missing ask entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
     if claude and not has_env_hook(data):
         gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
-    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
-    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
-        present = allowed[kind] if isinstance(allowed.get(kind), list) else []
+    if claude:
+        allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
+        present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
         gaps += [
-            f"lacks the permissions.{kind} entry {entry}"
-            for entry in wanted
-            if entry not in present
+            f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present
         ]
     return gaps
 
@@ -445,7 +452,7 @@ class Harness:
         kit: Container[str],
         keep: Callable[[Path], bool] = lambda entry: True,
     ) -> None:
-        """Adds to wanted a link to each repo's own entry in its primary's folder rel,
+        """Adds to wanted a link to each own entry of a repo, in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
         found = {}
@@ -546,6 +553,8 @@ class Harness:
 
     def holds_core(self) -> bool:
         for _, primary in self.primaries():
+            if not (primary / layout.CONFIG).is_file():
+                continue
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
             except config.ConfigError:
@@ -557,11 +566,12 @@ class Harness:
     def block_text(self, held: set[str], current: set[str]) -> str:
         """The workspace block: the kit's text,
         then an import of the kit tree's core block
-        where no repo's primary AGENTS.md holds it, then an import of each repo's primary AGENTS.md,
-        present or not, each unmanaged repo's followed by its conventions note, present or not.
-        A repo whose primary checkout is missing keeps the note import the block holds;
-        imports already held, by the block or the user's text, are left out.
-        current: the lines the workspace block holds now."""
+        where the AGENTS.md of no primary holding epicycle.json has it,
+        then an import of each repo's primary guide,
+        followed for a repo without epicycle.json by one of its conventions note, present or not.
+        A repo whose primary checkout is missing keeps the imports that current holds,
+        the lines of the block now.
+        Imports held, those the user's text has, are left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
             encoding="utf-8"
@@ -570,10 +580,14 @@ class Harness:
         imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            imports.append(f"@{self.rel(primary / AGENTS_MD)}")
-            note = f"@{self.rel(conventions_note(self.workspace, repo))}"
-            if unmanaged(primary) or not (primary / ".git").exists() and note in current:
-                imports.append(note)
+            note = conventions_note(self.workspace, repo)
+            kit = (primary / layout.CONFIG).is_file()
+            wanted = [f"@{self.rel(path)}" for path in (guide(primary), *([] if kit else [note]))]
+            if not (primary / ".git").exists():
+                every = (primary / AGENTS_MD, primary / CLAUDE_MD, note)
+                kept = [f"@{self.rel(path)}" for path in every]
+                wanted = [line for line in kept if line in current] or wanted
+            imports += wanted
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 

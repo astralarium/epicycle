@@ -32,6 +32,11 @@ class Marked(str):
     kind: str
 
 
+def escaped(text: str) -> str:
+    """text on one line, its newlines and control characters as backslash escapes."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def styled(stream: Optional[TextIO]) -> bool:
     """Whether a person reads stream at a terminal."""
     return stream is not None and not environment.agent_session() and stream.isatty()

@@ -26,7 +26,10 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
+from . import notes
+from . import style
 from .git import Failure
+from .git import branch_config
 from .git import git
 from .git import has_ref
 from .git import is_bare
@@ -170,6 +173,7 @@ def run_checkout(
     workspace: layout.Workspace, repo: str, root: str | Path, key: str
 ) -> config.Config:
     """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read.
+    Prints the command on one line of stderr before it starts.
     A non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
     try:
         commands = config.checkout_commands(workspace, repo, root)
@@ -180,6 +184,8 @@ def run_checkout(
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
 
         def start() -> subprocess.CompletedProcess[bytes]:
+            said = style.escaped(command)
+            print(f"epc: running checkout.{key} of {root}: {said}", file=sys.stderr, flush=True)
             # epc's stdout holds its own lines alone, which the autopilot reads.
             return subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
 
@@ -254,10 +260,65 @@ def gh_default_problem(checkout: str | Path) -> str | None:
     )
 
 
+def match_shims(workspace: layout.Workspace, repos: Iterable[str] | None = None) -> list[str]:
+    """Writes the hook shims of each present repo that uses the kit,
+    and removes those of any other; returns the failures.
+    repos: by default every repo of the workspace."""
+    failed = []
+    # `epc install` writes a repo's shims and its epicycle.json under the same lock.
+    with harness.alone_where_possible(workspace.root):
+        for repo in workspace.repos if repos is None else repos:
+            primary = layout.path(workspace, repo)
+            if (primary / ".git").exists():
+                try:
+                    if layout.uses_kit(primary):
+                        hooks.write_shims(primary)
+                    else:
+                        hooks.remove_shims(primary)
+                except config.ConfigError as error:
+                    failed.append(str(error))
+    return failed
+
+
+def place_versions(
+    workspace: layout.Workspace, releases: launcher.Releases | None = None
+) -> list[str]:
+    """Fetches each missing release that the workspace or a present primary pins;
+    returns the failures.
+    A workspace pinned to main runs none of them."""
+    if workspace.version == layout.MAIN:
+        return []
+    primaries = [layout.path(workspace, repo) for repo in workspace.repos]
+    pins = [(workspace.version, workspace.commit)]
+    pins += [launcher.read_pin(primary) for primary in primaries if (primary / ".git").exists()]
+    failed = []
+    for version, commit in dict.fromkeys(pins):
+        if launcher.release_key(version):
+            try:
+                launcher.workspace_release(workspace, version, commit, releases)
+            except (launcher.Failure, OSError) as error:
+                failed.append(f"cannot fetch {version}: {error}")
+    return failed
+
+
+def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
+    """(whether the primary checkout of repo pins a newer release than the workspace,
+    both pins with the update that joins them); None unless they are two releases."""
+    pinned = launcher.read_pin(layout.path(workspace, repo))[0]
+    repos, own = launcher.release_key(pinned), launcher.release_key(workspace.version)
+    if repos is None or own is None or repos == own:
+        return None
+    ahead = repos > own
+    where = workspace.root if ahead else f"a task worktree of {repo}"
+    return ahead, (
+        f"pins {pinned}, and the workspace {workspace.version}; run `epc update` in {where}"
+    )
+
+
 def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
     """Completes the workspace at root around its primary checkouts:
-    places the version folder its config pins,
-    writes the shims of each present primary holding its own epicycle.json and the harness,
+    places the version folders its config and the primaries pin,
+    matches each present repo's shims (match_shims), writes the harness,
     then runs each present primary's setup and makes origin gh's default repo;
     a failing setup raises Failure once every setup has run.
     Returns the workspace."""
@@ -269,11 +330,9 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
         for repo in workspace.repos
         if (layout.path(workspace, repo) / ".git").exists()
     }
-    for primary in primaries.values():
-        if (primary / CONFIG).is_file():
-            hooks.write_shims(primary)
+    failed = place_versions(workspace, releases)
+    failed += match_shims(workspace)
     harness.write(workspace.root)
-    failed = []
     for repo, primary in primaries.items():
         try:
             setup(workspace, repo, primary)
@@ -402,8 +461,12 @@ def clone(
     specs = [spec(url) for url in urls]
     given = " ".join(found.given for found in specs)
     add = f"epc repo add {'--fork ' if fork else ''}{given}"
-    if layout.find_workspace(cwd):
-        raise Failure(f"runs outside a workspace; run `{add}` in this workspace")
+    rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
+    around = layout.find_workspace(cwd)
+    if around:
+        raise Failure(f"this folder is in the workspace {around}; to add to it, run `{add}`")
+    if fork:
+        harness.user_only(rerun)
     twin = twin_specs(specs)
     if twin:
         raise Failure(twin)
@@ -431,10 +494,11 @@ def clone(
             listed_repo(workspace, found.name, url, cwd, root)
         return finish(root, releases)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise Failure(f"{root} exists and is no empty folder")
+        raise Failure(
+            f"{root} exists and is no empty folder; move it aside or name another with --dir"
+        )
     upstreams = {}
     if fork:
-        rerun = f"epc clone --fork {given}" + (f" --dir {shlex.quote(str(path))}" if path else "")
         specs, upstreams = take_forks(specs, cwd, rerun)
     made = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
@@ -631,28 +695,29 @@ def install(
     else:
         version, commit = releases.newest()
     tree = launcher.workspace_release(workspace, version, commit, releases)
-    if (before, workspace.commit) == (version, commit):
-        print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
-    else:
-        with harness.alone(root):
-            text, data = config.read(root)
-            if not given:
-                command = "update" if update else "install"
-                refuse_moved("the workspace", before, data.get("version"), version, command)
-            # Until the pin is written, another command may delete the folder: place it again.
-            tree = launcher.workspace_release(workspace, version, commit, releases)
-            layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
-        print(
-            f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
-            "each repo keeps its own pin"
-        )
-    if launcher.same_kit(tree, harness.KIT):
-        return write_harness(root)
-    # Each version writes the harness by its own rules.
-    command = tree / launcher.COMMAND
-    env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
-    sys.stdout.flush()
-    return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
+    with notes.shown(releases, before, version if update else None):
+        if (before, workspace.commit) == (version, commit):
+            print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
+        else:
+            with harness.alone(root):
+                text, data = config.read(root)
+                if not given:
+                    command = "update" if update else "install"
+                    refuse_moved("the workspace", before, data.get("version"), version, command)
+                # Until the pin is written, another command may delete the folder: place it again.
+                tree = launcher.workspace_release(workspace, version, commit, releases)
+                layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
+            print(
+                f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
+                "each repo keeps its own pin"
+            )
+        if launcher.same_kit(tree, harness.KIT):
+            return write_harness(root)
+        # Each version writes the harness by its own rules.
+        command = tree / launcher.COMMAND
+        env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
+        sys.stdout.flush()
+        return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
 
 
 def refuse_moved(
@@ -729,6 +794,18 @@ def work_branch(checkout: str | Path, default: str | None) -> str | None:
     return held if has_ref(checkout, f"refs/remotes/origin/{default}") else None
 
 
+def start_commit(checkout: str | Path, rev: str, ref: str) -> str:
+    """The start commit of a branch at rev, its merge base with ref; rev where git finds none."""
+    found = read_git("merge-base", rev, ref, cwd=checkout)
+    return found or git("rev-parse", rev, cwd=checkout)
+
+
+def start_command(primary: str | Path, branch: str, start: str) -> str:
+    """The command recording start as branch's start commit, so that add takes the branch."""
+    key = shlex.quote(f"branch.{branch}.{config.START_KEY}")
+    return f"git -C {shlex.quote(str(primary))} config {key} {start}"
+
+
 def work_branch_line(
     checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
@@ -740,10 +817,13 @@ def work_branch_line(
     if default is None or held is None or held.split("/")[0].lower() == layout.PRIMARY:
         return None
     add = ["epc", "worktree", "add", held, *(["--repo", repo] if repo else [])]
-    return (
-        f"{primary} is on {held}, not {default}; the user commits any changes, then runs "
-        f"`git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}`, then `{shlex.join(add)}`"
-    )
+    commands = [f"git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}"]
+    if branch_config(checkout, held, config.START_KEY) is None:
+        head = f"refs/heads/{held}"
+        start = start_commit(checkout, head, f"refs/remotes/origin/{default}")
+        commands.append(start_command(primary, held, start))
+    steps = ", then ".join(f"`{command}`" for command in [*commands, shlex.join(add)])
+    return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
 
 
 def drop_folder(folder: Path) -> bool:
@@ -954,12 +1034,16 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
 
 def checked_clone(url: str, path: Path, name: str, cwd: str | Path, held: dict[str, str]) -> str:
     """Clones url into path as the repo name and returns its origin;
-    a clone whose own epicycle.json or hooks the shims refuse, or whose origin held,
-    origin -> repo name, holds, is removed, naming the repo."""
+    a clone without a commit, whose own epicycle.json or hooks the shims refuse,
+    or whose origin held, origin -> repo name, holds, is removed, naming the repo."""
     origin = clone_into(url, path, cwd)
     try:
         if origin in held:
             raise config.ConfigError(f"the workspace holds its origin {origin} as {held[origin]}")
+        if not has_ref(path, "HEAD"):
+            raise config.ConfigError(
+                "its default branch holds no commit; push a first one, such as a README"
+            )
         if (path / CONFIG).is_file():
             config.load(path)
             own = hooks.own_hook(path)
@@ -1027,14 +1111,16 @@ def repo_add(
     specs = [spec(url) for url in urls]
     given = " ".join(found.given for found in specs)
     flag = "--fork " if fork else ""
+    rerun = f"epc repo add {flag}{given}"
     root = layout.find_workspace(cwd)
     if root is None:
         raise Failure(f"runs inside a workspace; run `epc clone {flag}{given}`")
+    if fork:
+        harness.user_only(rerun)
     twin = twin_specs(specs)
     if twin:
         raise Failure(twin)
     workspace = config.load_workspace(root)
-    rerun = f"epc repo add {flag}{given}"
     # The listed repos: name -> the origin keeping its checkout.
     new, listed = [], {}
     # With fork, the listed repos to give an upstream, and those that need a fork as origin too.
@@ -1080,7 +1166,7 @@ def repo_add(
             )
         target = root / layout.PRIMARY / found.name
         if target.exists() or target.is_symlink():
-            raise Failure(f"{target} exists")
+            raise Failure(f"{target} exists; move it aside, then run `{rerun}` again")
         new.append(found)
     for name, url in listed.items():
         listed_repo(workspace, name, url, cwd, "the workspace")

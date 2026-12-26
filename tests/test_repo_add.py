@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ from test_epicycle import run
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import agent  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -163,6 +165,19 @@ class RepoAddTest(RepoAddCase):
         self.assertIn("git clone", self.refused(self.dir / "absent.git", cwd=ws))
         self.assertEqual(snapshot(self.outside), before)
 
+    def test_epc_repo_add_onto_a_folder_a_killed_run_left_names_the_folder_and_the_rerun(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        remote = self.remote("lib")
+        left = ws / "main" / "lib"
+        left.mkdir()
+        self.assertEqual(
+            self.refused(remote, cwd=ws),
+            f"epc repo add: {left.resolve()} exists; move it aside, then run "
+            f"`epc repo add {remote}` again\n",
+        )
+
     def test_epc_repo_add_refuses_a_name_or_origin_it_cannot_list_before_any_clone(self) -> None:
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]
@@ -252,6 +267,16 @@ class RepoAddTest(RepoAddCase):
                     else:
                         self.assertFalse((hooks_dir / hook).exists())
 
+    def test_epc_repo_add_refuses_a_repo_without_a_commit(self) -> None:
+        ws = self.workspace("app")
+        empty = self.dir / "empty.git"
+        run("git", "init", "-q", "--bare", empty, cwd=self.dir)
+        stderr = self.refused(empty, cwd=ws)
+        self.assertIn(str(empty), stderr)
+        self.assertIn("push a first one", stderr)
+        self.assertEqual(list(self.config()["repos"]), ["app"])
+        self.assertFalse((ws / "main" / "empty").exists())
+
     def test_epc_repo_add_with_one_failing_repo_lists_none_and_leaves_no_clone(self) -> None:
         ws = self.workspace("app")
         lib = self.remote("lib")
@@ -320,6 +345,22 @@ class RepoAddTest(RepoAddCase):
         self.assertEqual(snapshot(self.outside), before)
         self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
+
+    def test_the_epc_repo_add_a_refused_write_names_adds_the_upstream_of_a_listed_repo(
+        self,
+    ) -> None:
+        ws, data = self.workspace("app"), self.config()
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/source/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        shutil.copytree(self.remote("lib"), self.dir / "github" / "source" / "app.git")
+        self.env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{self.dir / 'github'}/.insteadOf",
+            GIT_CONFIG_VALUE_0="https://github.com/",
+        )
+        command = str(agent.unlisted(ws, "source/app")).split("`")[1]
+        self.epc(*shlex.split(command)[1:], cwd=ws)
+        self.assertIn("source-app", self.config()["repos"])
 
     def test_epc_repo_add_waits_for_the_workspaces_holder_and_lists_its_repo_beside_the_holders(
         self,
@@ -470,6 +511,32 @@ class ForkTest(RepoAddCase):
             self.assertEqual(len(self.host.authorizations), asked)
         with self.subTest("epc sync names no remote of the new repo"):
             self.assertNotIn("the remote", self.epc("sync", cwd=self.ws).stdout)
+
+    def test_epc_repo_add_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        self.host.repo("alice/tool")
+        run(
+            "git",
+            "clone",
+            "-q",
+            "--bare",
+            self.read("up/lib"),
+            self.read("alice/tool"),
+            cwd=self.dir,
+        )
+        self.epc("repo", "add", "https://github.com/alice/tool.git", cwd=self.ws)
+        self.host.authorizations.clear()
+        before, env = self.contents(), self.env
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                self.env = {**env, name: "1"}
+                refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+                self.assertIn(f"the user runs `epc repo add --fork {UPSTREAM}`", refusal)
+                self.assertEqual(self.host.authorizations, [])
+                self.assertEqual(self.contents(), before)
+        self.assertIn(
+            f"run `epc clone --fork {UPSTREAM}`",
+            self.refused("--fork", UPSTREAM, cwd=self.outside),
+        )
 
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)

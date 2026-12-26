@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import pty
@@ -19,7 +20,6 @@ from unittest import mock
 
 import hoststub
 import test_epicycle
-import test_setup
 from hoststub import HostStub
 from hoststub import Json
 from test_epicycle import EPC
@@ -27,6 +27,7 @@ from test_epicycle import KitTest
 from test_epicycle import git
 
 from epicycle import doctor
+from epicycle import hooks
 from epicycle import provider
 
 REPO = "owner/consumer"
@@ -59,7 +60,7 @@ class HostCase(KitTest):
         self.host.repo(REPO)
         self.ws = self.dir / "ws"
         for folder in ("ws", "cache"):
-            test_epicycle.copy_tree(test_setup.template() / folder, self.dir / folder)
+            test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.harness(self.ws / "main" / "consumer")
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["repos"]["consumer"]["remotes"]["origin"] = f"https://github.com/{REPO}.git"
@@ -796,6 +797,12 @@ class DoctorFixTest(FixLines, HostCase):
         del writes[:]
         self.assertEqual(self.doctor(), [])
 
+    def test_epc_doctor_fix_writes_a_missing_shim(self) -> None:
+        shim = self.ws / "main" / "consumer" / ".git" / "hooks" / "pre-commit"
+        shim.unlink()
+        self.piped()
+        self.assertIn("exec epc hook pre-commit ", shim.read_text())
+
     def test_epc_doctor_fix_applies_the_changes_on_yes_in_any_case(self) -> None:
         for answer in ("yes", "YES", "Yes", "Y"):
             with self.subTest(answer=answer):
@@ -886,13 +893,16 @@ class DoctorFixTest(FixLines, HostCase):
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
         self.host.cli(self.dir)
-        self.env = dict(self.env, EPICYCLE_AGENT="1", PATH=f"{self.dir}:{self.env['PATH']}")
-        for name, fix in (
-            ("at a terminal", self.fix),
-            ("--yes", lambda: self.fix("--yes")),
-            ("--yes piped", lambda: self.piped("--yes")),
+        env = dict(self.env, PATH=f"{self.dir}:{self.env['PATH']}")
+        for session, name, fix in (
+            ("EPICYCLE_AGENT", "at a terminal", self.fix),
+            ("EPICYCLE_AGENT", "--yes", lambda: self.fix("--yes")),
+            ("EPICYCLE_AGENT", "--yes piped", lambda: self.piped("--yes")),
+            ("CLAUDECODE", "--yes piped", lambda: self.piped("--yes")),
+            ("CODEX_THREAD_ID", "--yes piped", lambda: self.piped("--yes")),
         ):
-            with self.subTest(name):
+            with self.subTest(name, session=session):
+                self.env = {**env, session: "1"}
                 self.unlink()
                 run = fix()
                 self.assertTrue(self.link.is_symlink())
@@ -1080,40 +1090,31 @@ class DoctorFixTest(FixLines, HostCase):
         self,
     ) -> None:
         self.host.settings(REPO, reported=["test"], actions_approve=True)
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [])
         self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
 
-    def unmanaged(self) -> None:
+    def leave_kit(self) -> None:
         primary = self.ws / "main" / "consumer"
         git("rm", "-q", "epicycle.json", cwd=primary)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
+        with contextlib.redirect_stdout(io.StringIO()):
+            hooks.remove_shims(primary)
         self.harness(primary)
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_without_epicycle_json(self) -> None:
         self.differing()
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [])
 
     def test_epc_doctor_fix_plans_no_change_to_a_repo_without_epicycle_json(self) -> None:
         self.differing()
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertEqual(self.host.writes, [])
-
-    def test_epc_doctor_names_no_repository_setting_of_a_repo_whose_primary_checkout_holds_an_untracked_epicycle_json(
-        self,
-    ) -> None:
-        self.differing()
-        primary = self.ws / "main" / "consumer"
-        git("rm", "-q", "--cached", "epicycle.json", cwd=primary)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
-        self.harness(primary)
-        self.assertTrue((primary / "epicycle.json").is_file())
-        self.assertEqual(self.doctor(), [])
 
     def test_epc_doctor_fix_changes_nothing_in_a_repo_whose_primary_checkout_is_missing(
         self,
@@ -1132,7 +1133,7 @@ class DoctorFixTest(FixLines, HostCase):
             "Features"
         )
         self.assertEqual(self.doctor(), [line])
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [line])
         lines = self.fix(answer="n\n").stdout.splitlines()
         declined = [

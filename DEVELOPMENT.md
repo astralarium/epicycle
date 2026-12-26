@@ -96,20 +96,38 @@ since a launcher writes only the entries it knows.
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit,
-and the workspace's entry for the repo holds its check and checkout commands.
-`accounts` of the workspace's `epicycle.json` lists the GitHub logins
-of the machine accounts the agents use, if any.
+The user decides which repos the workspace holds, and each repo's own setup is in use.
+The workspace links each repo's skills and agents.
+Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
+commit rules and expected host settings hold.
+Without that file, the workspace's entry for the repo holds its check and checkout commands,
+and the repo keeps its own conventions.
+A repo's checkouts share its hooks:
+the kit's shims are on while any of them holds `epicycle.json`,
+and pass a commit in one without the file.
+In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
+`agent` of the workspace's `epicycle.json` names the agents' one identity:
+an app, as `app` and `key`, over the machine's `agent.json`,
+or `account`, the GitHub login of a machine account.
+With an `account` the workspace uses no app.
+`epc` holds no token for the account: in an agent session its writes wait for the user.
+Where a repo's default branch holds `epicycle.json`,
+only branches without the file still use the check and checkout commands of its entry:
+`epc doctor` names them, and `epc doctor --fix` removes them.
 The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `core` block where no repo's `AGENTS.md` holds it,
-then each repo's `AGENTS.md`.
-An unmanaged repo's conventions note, `<ws>/.notes/unmanaged/<repo>.md`,
-written by the deliver skill, follows its `AGENTS.md`.
-`epc setup` makes the current folder the workspace by default
-and adopts the repos the user picks.
-Per repo, it opens an adoption issue
-and commits an adoption task on the feature `chore/epicycle`,
-holding `epc install`'s files and the repo's check; the deliver skill takes the feature from there.
+imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
+then each repo's `AGENTS.md`, else its `CLAUDE.md`.
+The conventions note of a repo without `epicycle.json`, `<ws>/.notes/conventions/<repo>.md`,
+which the deliver skill writes, follows them.
+With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
+which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
+Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+A copy of a workspace that holds the file is the same orchestrator:
+delete the file in a copy that runs beside its original.
+`epc setup` names each step from a folder to a set-up workspace, and changes nothing.
+It names the repos without the kit, which the user may ask an agent to adopt.
+An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
+(`skills/deliver/adopt.md`).
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
@@ -230,6 +248,18 @@ The launcher's own, free to change with the launcher:
 
 v0.2.0's launcher holds one turn at a time per user and machine.
 
+A kit hands work to another release by running that release's `bin/epc`
+with `EPICYCLE_INSTALLER=1`:
+
+- for a checkout, `install` and `update <version>`, run by the release the checkout takes,
+  and `doctor`, run by the release it pins;
+- for the workspace root, `install` alone, run by the release the workspace takes,
+  which writes the harness.
+
+A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
+and prints a line on stderr for each problem, with `failed: ` before it.
+This holds for every release from v0.2.0.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
@@ -250,14 +280,17 @@ When it writes the shims, and after a `checkout.setup`, a `check.feature` or a `
 so the work of the hooks it named belongs in `check.commit`.
 Where a user's or system's value turns them aside,
 `epc` overrides that value by setting the repo's own to its hooks folder.
-After a command, a repo without `epicycle.json` keeps its value.
+Where no checkout of a repo holds `epicycle.json`, the repo keeps its value,
+and `epc sync` removes the kit's shims and its `core.hooksPath`.
 
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
-`$1` the command about to run.
-To see it at work, ask an agent to run `git stash drop 'stash@{9999}'`:
+`$1` the command about to run;
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
+which makes the commands only the user runs refuse.
+To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
 ## Repository settings
@@ -291,40 +324,44 @@ and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
-An agent account is the agents' app, where installed on the repo,
-or a machine account that `accounts` of the workspace's `epicycle.json` lists.
+The agent account is the identity `agent` of the workspace's `epicycle.json` names:
+the agents' app, where installed on the repo, or the machine account.
 On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
 | -- | -- |
-| A listed account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
+| A machine account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
 | On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
 | That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
-| Where a listed account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
-| At most one agent account can write to a person's repo | it has no teams to ask a person's approval of |
+| Where the machine account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
+
+A repo owned by a person takes one agents' identity over all workspaces,
+which `epc doctor` cannot check, as it knows only its own workspace's.
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
 An account without write access to a repo gives no line there.
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
-A repo whose origin is a fork, an unmanaged one included,
+A repo whose origin is a fork, with or without `epicycle.json`,
 expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` repairs the worktrees git records, writes the harness
-and deletes the unused version folders, as `epc sync` does, then changes the host:
+and deletes the unused version folders, as `epc sync` does.
+It then removes the unused check and checkout commands of the workspace's entries,
+which only `--fix` does, and changes the host:
 
 - First, where an organization's repos ask no team's approval, which team approves:
   one of the organization's teams, or a new name, an empty answer skipping it.
   A new team holds you and the members you name, is visible to the organization's members
   and is made once you agree.
 - Then each organization change, after a question of its own:
-  a listed account out of the required team, the base permission to Write,
-  members creating no repos, and a listed account from owner to member.
+  the machine account out of the required team, the base permission to Write,
+  members creating no repos, and the machine account from owner to member.
 - Then the repos' changes, printed and asked at once, `Apply these changes? [y/N]`:
   the first table's settings, the required team's role up to Write,
-  and a listed account's role down to Write from Admin, Maintain or a custom role that can write.
+  and the machine account's role down to Write from Admin, Maintain or a custom role that can write.
   Where you named a team, its approval of every file joins `agent limits`,
   once the team has Write, holds a person and no agent account.
   Where the team cannot approve, a line says why.

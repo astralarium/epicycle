@@ -17,6 +17,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -163,7 +165,7 @@ class StepsCase(HostCase):
 
     def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
         self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
-        self.epc("epic", "refresh", f"owner/{repo}#33")
+        self.epc("epic", "refresh", f"owner/{repo}#33", "--take")
 
     def default_head(self) -> str:
         """The head the host holds for main, with no checks yet."""
@@ -375,6 +377,87 @@ class EpicStepTest(StepsCase):
         self.make("feat/x", 12, pull=13)
         self.epic(("repo", 12))
         self.assertEqual(self.next(), [])
+
+    def merged_epic(self) -> None:
+        """An epic whose one feature merged, its milestone holding another open issue."""
+        self.host.issue("owner/repo", 12, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.epic("owner/repo", 33, ("owner/repo", 12))
+        self.host.issue("owner/repo", 20, "alice", milestone="01 Kit")
+        self.host.set_status("owner/repo", 12, "Done")
+        self.host.set_status("owner/repo", 33, "In progress")
+        self.epc("epic", "refresh", "owner/repo#33")
+
+    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_milestones_last_issue_closes(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.assertEqual(self.next(), [])
+        self.host.edit("owner/repo", 20, state="closed")
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.assertEqual(self.host.answers["/repos/owner/repo/issues/33"]["state"], "closed")
+        self.assertEqual(self.next(), [])
+
+    def test_epc_next_names_the_refresh_of_an_epic_due_to_close_whose_lists_are_current(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.host.edit("owner/repo", 20, state="closed")
+        self.host.refuse("/repos/owner/repo/issues/33", 422)
+        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
+        self.host.edit("owner/repo", 33, body=body.replace("- #20", "Nothing open."))
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
+    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_own_item_is_checked(
+        self,
+    ) -> None:
+        self.merged_epic()
+        self.epc("issue", "needs", "owner/repo#33", "--ask", "release", "Cut v2?")
+        self.host.edit("owner/repo", 20, state="closed")
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.assertEqual(self.next(), [])
+        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
+        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "))
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
+    def test_epc_next_names_the_refresh_that_reopens_an_epic(self) -> None:
+        self.merged_epic()
+        self.host.edit("owner/repo", 20, state="closed")
+        self.epc("epic", "refresh", "owner/repo#33")
+        self.host.set_status("owner/repo", 12, "In review")
+        self.assertEqual(self.commands(), ["epc epic refresh 33"])
+
+    def test_epc_next_names_an_epic_with_broken_markers_once(self) -> None:
+        self.host.epic("owner/repo", 33)
+        self.host.edit("owner/repo", 33, body="<!-- epc-lists -->")
+        (line,) = self.next()
+        self.assertEqual(line.count("owner/repo#33"), 1, line)
+
+
+class LeadStepTest(StepsCase):
+    repos = ("repo", "lib")
+
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def test_epc_next_and_epc_sync_name_the_refresh_of_an_epic_to_its_lead_alone(self) -> None:
+        self.host.now = "2026-01-01T00:00:00Z"
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, pull=13, owner=NAME)
+        self.host.epic("owner/repo", 33, ("owner/repo", 12))
+        self.host.milestone("owner/lib", 1, "01 Kit", "Epic: owner/repo#33")
+        text = f"- Owner: `{NAME}`\n\n## Aim\n\nAn aim."
+        self.host.edit("owner/repo", 33, body=text)
+        refresh = "epc epic refresh 'owner/repo#33'"
+        self.assertEqual(self.commands(), [refresh])
+        self.assertIn("owner/repo#33: ", self.epc("sync", env=self.host.app_env()).stdout)
+        self.ws = self.ws / "second"
+        self.ws.mkdir()
+        self.workspace("lib")
+        orchestrator(self.ws, "22222222")
+        self.assertEqual(self.next(), [])
+        self.assertNotIn("owner/repo#33", self.epc("sync", env=self.host.app_env()).stdout)
 
 
 class EpicElsewhereTest(StepsCase):
@@ -812,19 +895,25 @@ class UnderWayTest(StepsCase):
 class OwnerTest(StepsCase):
     def ready_with_task(self, owner: str) -> list[str]:
         self.host.app(installed=True)
+        orchestrator(self.ws)
         self.make("feat/x", 12, pull=13, draft=False, owner=owner)
         self.epc("task", "start", "repo#12.1", "feat/x")
         return self.commands(self.epc("next", env=self.host.app_env()).stdout.splitlines())
 
-    def test_epc_next_names_epc_pr_draft_for_a_pr_whose_features_owner_line_names_the_agents_bot(
+    def test_epc_next_names_epc_pr_draft_for_a_pr_whose_features_owner_line_names_the_workspace(
         self,
     ) -> None:
-        self.assertEqual(self.ready_with_task("agents[bot]"), ["epc pr draft 13"])
+        self.assertEqual(self.ready_with_task(NAME), ["epc pr draft 13"])
 
     def test_epc_next_names_no_draft_and_no_merge_for_a_pr_whose_features_owner_line_names_another_bot(
         self,
     ) -> None:
         self.assertEqual(self.ready_with_task("other[bot]"), [])
+
+    def test_epc_next_names_no_step_for_a_feature_another_orchestrator_of_the_login_owns(
+        self,
+    ) -> None:
+        self.assertEqual(self.ready_with_task("agents[bot]/00000000"), [])
 
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,

@@ -26,8 +26,9 @@ and scratch files go in a `mktemp -d` folder.
 - Explore the code yourself; trust only what you verify.
   To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
-- In an unmanaged repo, check commit messages and PR text against its conventions note,
-  `<ws>/.notes/unmanaged/<repo>.md`,
+- In a repo without `epicycle.json`, check commit messages and PR text
+  against its `AGENTS.md` or `CLAUDE.md` and its conventions note,
+  `<ws>/.notes/conventions/<repo>.md`,
   leaving out sign-off and the CLA, which are the user's items.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
@@ -56,7 +57,8 @@ and scratch files go in a `mktemp -d` folder.
 - prose that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - a commit message
-  or PR text breaking a rule of an unmanaged repo's conventions note that its host enforces
+  or PR text breaking a rule of the conventions note of a repo without `epicycle.json`
+  that its host enforces
   or its guide, template or default branch's files state;
 - UI that departs from its acceptance entry,
   if `AGENTS.md` names accepted designs, without a recorded decision.

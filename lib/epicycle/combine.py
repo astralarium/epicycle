@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -286,13 +287,14 @@ def clone_work(
         if found.branch is None and found.head and found.head.strip("0"):
             loose.append((found.head, f"{folder} holds a commit on no branch", ""))
         if index and not (folder.is_dir() and common_dir(folder) == clone.common):
-            at = shlex.quote(str(folder))
-            unlock = f"`git -C {top} worktree unlock {at}` and " if found.locked else ""
+            unlock = (
+                f", {worktree.unlock_step(clone.top, folder)}; then" if found.locked else " and"
+            )
             left.append(
                 f"{clone.top} records a worktree at {folder}, which is not its worktree now; if the "
                 f"clone or the worktree moved, run `git -C {top} worktree repair "
-                "<where the worktree is>`; else move what is there aside and run "
-                f"{unlock}`git -C {top} worktree prune`"
+                f"<where the worktree is>`; else move what is there aside{unlock} run "
+                f"`git -C {top} worktree prune`"
             )
             continue
         if index:
@@ -416,17 +418,25 @@ def remote_lines(ws: layout.Workspace, repo: str, clone: Clone, rerun: str) -> l
     return out
 
 
-def take_branch(ws: layout.Workspace, primary: Path, name: str, commit: str) -> bool:
-    """Creates the branch name at commit, tracking origin's of its name where origin has one;
-    False where git or the layout refuses the name."""
+def take_branch(
+    ws: layout.Workspace, primary: Path, name: str, commit: str, default_ref: str
+) -> bool:
+    """Creates the branch name at commit, tracking origin's of its name where origin has one,
+    with its start commit, its merge base with default_ref;
+    False where git or the layout refuses the name.
+    The config comes first, as in worktree.create: a rerun takes a branch that is absent."""
+    values = {config.START_KEY: workspace.start_commit(primary, commit, default_ref)}
+    if has_ref(primary, f"refs/remotes/origin/{name}"):
+        values |= {"remote": "origin", "merge": f"refs/heads/{name}"}
     try:
         worktree.check_folder(ws, name)
+        for key, value in values.items():
+            git("config", f"branch.{name}.{key}", value, cwd=primary)
         git("branch", "--no-track", "--", name, commit, cwd=primary)
     except Failure:
+        with contextlib.suppress(Failure):
+            git("config", "--remove-section", f"branch.{name}", cwd=primary)
         return False
-    if has_ref(primary, f"refs/remotes/origin/{name}"):
-        git("config", f"branch.{name}.remote", "origin", cwd=primary)
-        git("config", f"branch.{name}.merge", f"refs/heads/{name}", cwd=primary)
     return True
 
 
@@ -506,7 +516,7 @@ def combine(
             primary, oid, f"refs/remotes/origin/{short}"
         ):
             covered += 1
-        elif ref.lower() not in branches and take_branch(ws, primary, short, oid):
+        elif ref.lower() not in branches and take_branch(ws, primary, short, oid, default_ref):
             branches.add(ref.lower())
             taken.append(short)
         else:

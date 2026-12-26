@@ -103,29 +103,37 @@ class AgentCase(unittest.TestCase):
 
     def workspace(
         self,
-        *names: str,
+        *repos: str,
         agent: dict[str, object] | None = None,
         models: dict[str, dict[str, str]] | None = None,
+        folder: str = "ws",
     ) -> Path:
+        """A workspace of repos, each an owner/repo, or a name of owner's."""
         data = {
             "repos": {
-                name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
-                for name in names
+                repo.split("/")[-1]: {
+                    "remotes": {
+                        "origin": f"https://github.com/{repo if '/' in repo else f'owner/{repo}'}.git"
+                    }
+                }
+                for repo in repos
             }
         }
         if agent is not None:
             data["agent"] = agent
         if models is not None:
             data["models"] = models
-        (self.scratch / "ws").mkdir()
-        (self.scratch / "ws" / "epicycle.json").write_text(json.dumps(data))
-        return self.scratch / "ws"
+        (self.scratch / folder).mkdir(exist_ok=True)
+        (self.scratch / folder / "epicycle.json").write_text(json.dumps(data))
+        return self.scratch / folder
 
     def token(
         self, repo: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
     ) -> str:
+        """agent.token of repo in cwd, else in a workspace of repo."""
+        cwd = cwd or self.workspace(repo, folder="listing")
         with mock.patch.dict(os.environ, dict(self.env, **(env or {})), clear=True):
-            return agent.token(repo, cwd or self.scratch)
+            return agent.token(repo, cwd)
 
     def default_repo(self, cwd: Path) -> str:
         with mock.patch.dict(os.environ, self.env, clear=True):
@@ -397,7 +405,9 @@ class RefusalTest(AgentCase):
         (self.user_config / "agent.json").write_text("{nope")
         message = self.refused(REPO)
         self.assertIn(str(self.user_config / "agent.json"), message)
-        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", message)
+        self.assertIn(
+            "fix its JSON, or the user deletes the file and runs `epc agent setup`", message
+        )
 
     def test_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
         self,
@@ -454,6 +464,69 @@ class RefusalTest(AgentCase):
         self.assertIn(f"chmod 600 {self.key}", self.refused(REPO))
 
 
+class AccountTest(AgentCase):
+    ACCOUNT = "octo-agent"
+
+    def account_workspace(self) -> Path:
+        return self.workspace("one", agent={"account": self.ACCOUNT})
+
+    def assert_names_the_account_and_no_app(self, line: str) -> None:
+        self.assertIn(self.ACCOUNT, line)
+        for asked in ("epc agent setup", "EPICYCLE_APP", "agents' app"):
+            self.assertNotIn(asked, line)
+
+    def test_a_workspace_with_an_account_takes_no_app_whatever_the_machine_holds(self) -> None:
+        ws = self.account_workspace()
+        self.host.app(installed=["owner/one"])
+        key = {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()}
+
+        def unreadable() -> None:
+            (self.user_config / "agent.json").write_text("{nope")
+
+        for held, make, env in (
+            ("nothing", lambda: None, {}),
+            ("a sound agent.json", self.configure, {}),
+            ("an unreadable agent.json", unreadable, {}),
+            ("the variables", lambda: None, key),
+        ):
+            make()
+            with self.subTest(held=held), mock.patch.dict(os.environ, dict(self.env, **env)):
+                with self.assertRaises(agent.NamesAccount) as caught:
+                    agent.token("owner/one", ws)
+                self.assert_names_the_account_and_no_app(str(caught.exception))
+                self.assertFalse(agent.has_app(ws))
+                self.assertIsNone(agent.app_problem(ws))
+                self.assertEqual(agent.doctor(ws, [("main/one", "owner/one")]), ([], [], None))
+        self.assertEqual(self.host.requests, [])
+
+    def test_an_agent_sessions_write_in_a_workspace_with_an_account_names_the_account(
+        self,
+    ) -> None:
+        ws = self.account_workspace()
+        with mock.patch.dict(os.environ, dict(self.env, EPICYCLE_AGENT="1")):
+            with mock.patch.object(provider.GitHub, "token", return_value="user"):
+                tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+                self.assertEqual(tokens.token("owner/one", write=False), "user")
+                with self.assertRaises(provider.HostError) as caught:
+                    tokens.token("owner/one", write=True)
+        self.addCleanup(agent.REFUSED.clear)
+        self.assert_names_the_account_and_no_app(str(caught.exception))
+
+    def test_the_guard_blocks_a_gh_write_in_a_workspace_with_an_account_naming_it(self) -> None:
+        ws = self.account_workspace()
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "guard", "--cwd", str(ws)]
+            + ["--", "gh pr comment 3 -b hi"],
+            cwd=ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assert_names_the_account_and_no_app(run.stderr)
+
+
 class MissingAppTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -465,29 +538,30 @@ class MissingAppTest(AgentCase):
         self,
     ) -> None:
         ws = self.workspace("repo", agent={"app": 1, "key": str(self.key)})
+        plain = self.workspace("repo", folder="plain")
         config_file = self.user_config / "agent.json"
         field = ws.resolve() / "epicycle.json"
         sources = (
             (
                 "the user's config",
-                self.scratch,
+                plain,
                 {},
                 f"the app in {config_file}; correct its app and key, "
-                "or delete the file and run `epc agent setup`",
+                "or the user deletes the file and runs `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
                 {},
                 f"the app in the agent field of {field}; correct that "
-                "field, or run `epc agent setup` and set the field to the new app",
+                "field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
             (
                 "the environment",
-                self.scratch,
+                plain,
                 {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
-                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run "
-                "`epc agent setup` and set both to the new app's",
+                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the "
+                "user runs `epc agent setup` and sets both to the new app's",
             ),
         )
         self.configure()
@@ -498,7 +572,7 @@ class MissingAppTest(AgentCase):
         self.host.issue(REPO, 7, "alice", title="The title")
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "view", f"{REPO}#7"],
-            cwd=self.scratch,
+            cwd=plain,
             env=self.env,
             capture_output=True,
             text=True,
@@ -513,7 +587,7 @@ class MissingAppTest(AgentCase):
     def test_a_read_taking_a_404_as_none_refuses_with_a_configured_app_the_host_lacks(self) -> None:
         self.configure()
         with mock.patch.dict(os.environ, self.env):
-            session = provider.session_of(provider.PROVIDERS[0], self.scratch)
+            session = provider.session_of(provider.PROVIDERS[0], self.workspace("repo"))
             with self.assertRaises(provider.HostError) as caught:
                 session.holds(REPO, "README.md", "main")
         self.assertEqual(caught.exception.status, 200)
@@ -530,6 +604,142 @@ class MissingAppTest(AgentCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("the host has no agents' app 1, ", problems[0])
         self.assertIn("epc agent setup", problems[0])
+
+
+class ListedTest(AgentCase):
+    """The workspace's repos take the app's token."""
+
+    LISTED, OTHER, UPSTREAM = "owner/repo", "other/tools", "source/repo"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.configure()
+        self.host.app(installed=[self.LISTED, self.OTHER, self.UPSTREAM])
+        self.ws = self.workspace("repo")
+        self.list_repos({"repo": self.LISTED})
+        patched = mock.patch.dict(os.environ, self.env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def list_repos(self, repos: dict[str, str]) -> None:
+        data = {
+            name: {
+                "remotes": {
+                    "origin": f"https://github.com/{repo}.git",
+                    "upstream": f"https://github.com/{self.UPSTREAM}.git",
+                }
+            }
+            for name, repo in repos.items()
+        }
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": data}))
+
+    def checkout(self, repo: str) -> Path:
+        folder = self.scratch / "checkout"
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        url = f"https://github.com/{repo}.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=folder, check=True)
+        return folder
+
+    def session(self, cwd: Path | None = None) -> tuple[provider.Session, agent.Tokens]:
+        session = provider.session_of(provider.PROVIDERS[0], cwd or self.ws)
+        assert session.tokens is not None
+        return session, session.tokens
+
+    def refusal(self, tokens: agent.Tokens, repo: str | None) -> str:
+        with self.assertRaises(provider.HostError) as caught:
+            tokens.token(repo, True)
+        return str(caught.exception)
+
+    def test_a_repo_is_listed_in_any_letter_case_and_none_outside_a_workspace_and_checkout(
+        self,
+    ) -> None:
+        self.assertTrue(agent.lists(self.ws, self.LISTED.upper()))
+        self.assertFalse(agent.lists(self.scratch, self.LISTED))
+
+    def test_an_entry_that_breaks_its_schema_lists_the_repo_of_its_origin(self) -> None:
+        origin = f"https://github.com/{self.OTHER}.git"
+        for entry, listed in (
+            ({"remotes": {"origin": origin}, "other": 1}, True),
+            ({"remotes": {"origin": origin, "upstream": 3}, "check": {"feature": 3}}, True),
+            ({"remotes": {"origin": 3}}, False),
+            ({"remotes": {}}, False),
+            ("tools", False),
+        ):
+            with self.subTest(entry=entry):
+                self.list_repos({"repo": self.LISTED})
+                data = json.loads((self.ws / "epicycle.json").read_text())
+                data["repos"]["tools"] = entry
+                (self.ws / "epicycle.json").write_text(json.dumps(data))
+                self.assertTrue(agent.lists(self.ws, self.LISTED))
+                self.assertEqual(agent.lists(self.ws, self.OTHER), listed)
+
+    def test_the_epc_repo_add_a_refusal_names_takes_a_folder_name_the_workspace_leaves_free(
+        self,
+    ) -> None:
+        url = f"https://github.com/{self.OTHER}.git"
+        for held, argument in (
+            ([], url),
+            (["Tools"], f"other-tools={url}"),
+            (["tools", "other-tools"], f"other-tools-2={url}"),
+        ):
+            with self.subTest(held=held):
+                self.list_repos(dict.fromkeys(held, self.LISTED))
+                self.assertIn(
+                    f"run `epc repo add {argument}`", str(agent.unlisted(self.ws, self.OTHER))
+                )
+
+    def test_an_unlisted_repo_takes_the_users_token_for_a_read_and_refuses_a_write_naming_epc_repo_add(
+        self,
+    ) -> None:
+        tokens = self.session()[1]
+        for repo in (self.OTHER, self.UPSTREAM):
+            with self.subTest(repo=repo):
+                self.assertEqual(tokens.token(repo, False), self.env["GH_TOKEN"])
+                fix = f"{repo}; run `epc repo add "
+                self.assertIn(fix, self.refusal(tokens, repo))
+                self.assertFalse(tokens.renew(repo))
+                self.assertIn(fix, self.refused(repo, cwd=self.ws))
+        self.assertEqual(self.host.minted, [])
+
+    def test_outside_a_workspace_the_checkouts_origin_alone_takes_the_apps_token(self) -> None:
+        tokens = self.session(self.checkout(self.OTHER))[1]
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+        refusal = self.refusal(tokens, self.LISTED)
+        self.assertIn(f"{self.LISTED}'s workspace or checkout", refusal)
+        self.assertNotIn("epc repo add", refusal)
+        self.assertEqual(len(self.host.minted), 1)
+
+    def test_a_repo_added_to_the_workspace_takes_the_apps_token_in_the_same_run(self) -> None:
+        tokens = self.session()[1]
+        self.refusal(tokens, self.OTHER)
+        self.list_repos({"repo": self.LISTED, "tools": self.OTHER})
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+
+    def test_only_the_user_and_the_apps_bot_are_core_in_an_unlisted_repo(self) -> None:
+        self.host.bot_app("helper", "carol")
+        for repo in (self.LISTED, self.OTHER):
+            self.host.permission(repo, "carol", "admin")
+        session = self.session()[0]
+        for author, core in (
+            ("alice", True),
+            ("agents[bot]", True),
+            ("carol", False),
+            ("helper[bot]", False),
+        ):
+            with self.subTest(author=author):
+                self.assertEqual(session.trusted(self.OTHER, author), core)
+        self.assertTrue(session.trusted(self.LISTED, "carol"))
+        self.assertEqual(
+            [path for path in self.host.requests if path.startswith(f"/repos/{self.OTHER}")], []
+        )
+
+    def test_without_the_app_only_the_user_is_core_in_an_unlisted_repo(self) -> None:
+        (self.user_config / "agent.json").unlink()
+        self.host.login = "dana"
+        self.host.permission(self.OTHER, "carol", "admin")
+        session = self.session()[0]
+        self.assertTrue(session.trusted(self.OTHER, "dana"))
+        self.assertFalse(session.trusted(self.OTHER, "carol"))
 
 
 class AppTest(AgentCase):
@@ -738,7 +948,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, commit, agent, accounts, models", found)
+        self.assertIn("repos, version, commit, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,
@@ -806,11 +1016,58 @@ class LocalTest(unittest.TestCase):
                 self.assertFalse(agent.local(args))
 
 
+class CommandRepoTest(unittest.TestCase):
+    def test_command_repo_reads_the_repo_a_gh_command_names(self) -> None:
+        url = "https://github.com/other/tools"
+        for command, held, repo in (
+            ("pr view 1 -R other/tools", "", "other/tools"),
+            ("-R other/tools pr view 1", "", "other/tools"),
+            ("pr -Rother/tools view 1", "", "other/tools"),
+            ("pr view 1 -R=other/tools", "", "other/tools"),
+            ("pr view 1 --repo=other/tools.git", "", "other/tools"),
+            ("pr view 1 -R github.com/other/tools", "", "other/tools"),
+            (f"pr view 1 -R {url}", "", "other/tools"),
+            (f"pr view 1 -R {url}.git", "", "other/tools"),
+            ("pr view 1 -R git@github.com:other/tools.git", "", "other/tools"),
+            ("pr view 1 -R owner/one", "other/tools", "owner/one"),
+            ("pr view 1", "other/tools", "other/tools"),
+            ("pr view 1", url, "other/tools"),
+            (f"pr comment {url}/pull/1 -b hi", "", "other/tools"),
+            (f"issue close {url}/issues/1#top", "", "other/tools"),
+            (f"pr comment {url}/pull/1 -b hi -R owner/one", "owner/one", "other/tools"),
+            ("api repos/other/tools/issues -f title=x", "owner/one", "other/tools"),
+            ("api -H Accept:x https://api.github.com/repos/other/tools", "", "other/tools"),
+            ("api repos/{owner}/{repo}/pulls", "other/tools", "other/tools"),
+            ("pr view 1", "", None),
+            ("api graphql -f query=x", "", None),
+            ("pr comment 1 -b --repo=other/tools", "", None),
+            ("issue comment 1 --body -Rother/tools", "", None),
+            (f"issue comment 1 -b {url}/issues/2", "", None),
+            ("pr comment 1 -- -R other/tools", "", None),
+        ):
+            with (
+                self.subTest(command=command, GH_REPO=held),
+                mock.patch.dict(os.environ, {"GH_REPO": held}),
+            ):
+                self.assertEqual(agent.command_repo(shlex.split(command)), repo)
+
+    def test_command_repo_refuses_a_repo_it_cannot_read(self) -> None:
+        for text in ("gitlab.com/other/tools", "https://gitlab.com/other/tools", "tools", "a/b?c"):
+            for args, held in ((["pr", "view", "1", "-R", text], ""), (["pr", "view", "1"], text)):
+                with (
+                    self.subTest(args=args, GH_REPO=held),
+                    mock.patch.dict(os.environ, {"GH_REPO": held}),
+                    self.assertRaises(agent.Unlisted) as caught,
+                ):
+                    agent.command_repo(args)
+                self.assertIn(text, str(caught.exception))
+
+
 class ShimTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
         self.configure()
-        self.ws = self.workspace("one").resolve()
+        self.ws = self.workspace("one", "other/thing", "elsewhere").resolve()
         shim = self.ws / harness.GH_SHIM
         shim.parent.mkdir(parents=True)
         shim.write_text(harness.GH_SHIM_TEXT.format(lib=os.path.relpath(ROOT / "lib", self.ws)))
@@ -901,6 +1158,47 @@ class ShimTest(AgentCase):
             ],
             "other",
         )
+
+    def test_the_gh_shim_runs_a_read_of_an_unlisted_repo_with_the_token_of_a_listed_one(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/one", "other/thing", "source/tool"])
+        read = ("pr", "view", "1", "-R", "source/tool")
+        self.assertEqual(self.gh(*read)[1], "owner")
+        self.assertEqual(self.gh(*read, cwd=self.checkout("other/thing"))[1], "other")
+        unlisted = self.checkout("source/tool")
+        self.assertEqual(self.gh(*read, cwd=unlisted)[1], "owner")
+        self.assertEqual(self.gh("pr", "view", "1", cwd=unlisted)[1], "owner")
+
+    def test_the_gh_shim_runs_a_read_of_an_unlisted_repo_beside_an_entry_on_another_host(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/one"])
+        path = self.ws / "epicycle.json"
+        repos = json.loads(path.read_text())["repos"]
+        first = {"away": {"remotes": {"origin": "https://gitlab.com/owner/away.git"}}}
+        path.write_text(json.dumps({"repos": {**first, **repos}}))
+        self.assertEqual(self.gh("pr", "view", "1", "-R", "source/tool")[1], "owner")
+
+    def test_the_gh_shim_refuses_a_write_to_an_unlisted_repo_naming_epc_repo_add_running_no_gh(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/one", "source/tool"])
+        write = ["pr", "comment", "1", "-b", "hi"]
+        for args, cwd in (
+            ([*write, "-R", "source/tool"], self.ws),
+            (["api", "-X", "POST", "repos/source/tool/issues"], self.ws),
+            (["pr", "comment", "https://github.com/source/tool/pull/1", "-b", "hi"], self.ws),
+            (write, self.checkout("source/tool")),
+        ):
+            with self.subTest(args=args):
+                run = subprocess.run(
+                    ["gh", *args], cwd=cwd, env=self.env, capture_output=True, text=True, timeout=60
+                )
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertIn("source/tool; run `epc repo add ", run.stderr)
+        self.assertEqual(self.host.minted, [])
 
     def test_the_gh_shim_mints_for_a_command_that_may_reach_the_host_and_none_for_a_local_one(
         self,
@@ -1280,6 +1578,23 @@ class SetupTest(AgentCase):
             {"app": 9, "key": str(self.pem)},
         )
         self.assertIn(f"Set as your default app in {self.user_config / 'agent.json'}.", out)
+
+    def test_epc_agent_setup_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+            with self.subTest(name):
+                run = subprocess.run(
+                    [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", "second"],
+                    cwd=self.scratch,
+                    env={**self.env, name: "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("the user runs `epc agent setup second`", run.stderr)
+                self.assertEqual(self.host.authorizations, [])
+                self.assertEqual(self.opened_urls(), [])
+                self.assertFalse(self.pem.exists())
 
     def test_epc_agent_setup_refuses_an_app_another_account_owns_storing_nothing(self) -> None:
         self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")

@@ -47,36 +47,26 @@ RENEW = 300
 JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "run `epc agent setup`, or set EPICYCLE_APP and EPICYCLE_APP_KEY"
+SETUP = "the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
+NO_ACCOUNT_TOKEN = "the workspace's agents write as {}, for which epc holds no token"
 READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
+# The options of a gh command besides api that take a value, as far as a value can be free text.
+GH_TEXT = guard.Options(
+    short="RbFnt",
+    long=frozenset(
+        ("--repo", "--body", "--body-file", "--comment", "--notes", "--notes-file")
+        + ("--subject", "--title")
+    ),
+)
 AUTH_REFUSAL = (
     "gh auth reads the app's token alone here; "
     "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
 )
-API_VALUES = {
-    "-X",
-    "--method",
-    "-F",
-    "--field",
-    "-f",
-    "--raw-field",
-    "-H",
-    "--header",
-    "--input",
-    "-q",
-    "--jq",
-    "-t",
-    "--template",
-    "-p",
-    "--preview",
-    "--cache",
-    "--hostname",
-}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
 KIT_URL = launcher.REMOTE[: -len(".git")]
 PERMISSIONS = {
@@ -116,8 +106,21 @@ class NoApp(Failure):
     """No source names the agents' app."""
 
 
+class NamesAccount(NoApp):
+    """The workspace names a machine account as its agents' identity, and so uses no app.
+    reason: the message without its fix."""
+
+    def __init__(self, account: str) -> None:
+        self.reason = NO_ACCOUNT_TOKEN.format(account)
+        super().__init__(f"{self.reason}; the user makes this write")
+
+
 class NotInstalled(Failure):
     """The installation of the agents' app leaves the repo out."""
+
+
+class Unlisted(NotInstalled):
+    """The workspace lists no such repo, so the agents' app counts as not installed on it."""
 
 
 class Missing(Failure):
@@ -174,7 +177,7 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
         data = config.read_object(root)
     except config.ConfigError:
         return root, {}
-    problems = config.agent_problems(data["agent"]) if "agent" in data else []
+    problems = config.agent_field_problems(data["agent"]) if "agent" in data else []
     if problems:
         raise Failure(f"{Path(root) / config.CONFIG}: " + "; ".join(problems))
     return root, data
@@ -182,7 +185,11 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
 
 def find_app(root: Path | None, data: dict[str, Any]) -> App:
     """The App the environment names, else the workspace's agent field, else the user's config;
-    refuses where none does."""
+    refuses where none does.
+    A workspace naming an account raises NamesAccount, whatever the other two hold."""
+    account = config.agent_account(data)
+    if account:
+        raise NamesAccount(account)
     app, text = environment.APP.read().strip(), environment.APP_KEY.read()
     if app or text.strip():
         if not app.isdigit() or not text.strip():
@@ -194,8 +201,8 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
             key_text=text,
             place=(
                 "EPICYCLE_APP",
-                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run `epc agent setup` "
-                "and set both to the new app's",
+                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the user runs "
+                "`epc agent setup` and sets both to the new app's",
             ),
         )
     entry = data.get("agent")
@@ -206,18 +213,18 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
             key_path(entry["key"], root),
             place=(
                 f"the agent field of {Path(root) / config.CONFIG}",
-                "correct that field, or run `epc agent setup` and set the field to the new app",
+                "correct that field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
         )
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
-    fix = "fix the file, or delete the file and run `epc agent setup`"
+    fix = "fix the file, or the user deletes the file and runs `epc agent setup`"
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
         raise Failure(
-            f"{path} is no valid JSON: {error}; fix its JSON, or delete the file and run `epc agent setup`"
+            f"{path} is no valid JSON: {error}; fix its JSON, or the user deletes the file and runs `epc agent setup`"
         )
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
@@ -227,7 +234,10 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
     return App(
         entry["app"],
         key_path(entry["key"], path.parent),
-        place=(path, "correct its app and key, or delete the file and run `epc agent setup`"),
+        place=(
+            path,
+            "correct its app and key, or the user deletes the file and runs `epc agent setup`",
+        ),
     )
 
 
@@ -268,7 +278,7 @@ def key_problem(app: App) -> str | None:
         with open(path, "rb"):
             pass
     except FileNotFoundError:
-        return f"the app's key {path} is missing; restore the key, or run `epc agent setup` for a new app"
+        return f"the app's key {path} is missing; restore the key, or the user runs `epc agent setup` for a new app"
     except OSError as error:
         return f"cannot read the app's key {path}: {error.strerror or error}; make the key readable at mode 600"
     return None
@@ -315,8 +325,8 @@ def jwt(app: App) -> str:
             run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
         )[0]
         raise Failure(
-            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
-            "`epc agent setup` for a new app"
+            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or the user "
+            "runs `epc agent setup` for a new app"
         )
     return f"{signed}.{encoded(run.stdout)}"
 
@@ -512,6 +522,56 @@ def installation_token(app: App, repo: str, renew: bool = False) -> tuple[str, s
     return minted, expires_at
 
 
+def checkout_repo(cwd: str | Path) -> str | None:
+    """The owner/repo of the origin of the checkout at cwd."""
+    root = layout.checkout_root(Path(cwd))
+    return provider.provider(provider.origin_url(root))[1] if root is not None else None
+
+
+def listed_repos(cwd: str | Path) -> list[str]:
+    """The owner/repo of each repo the workspace holding cwd lists, by its entry's origin;
+    outside a workspace, of the checkout at cwd alone."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        found = [checkout_repo(cwd)]
+    else:
+        urls = map(config.entry_origin, (layout.workspace_repos(root) or {}).values())
+        found = [provider.provider(url)[1] for url in urls if url]
+    return [repo for repo in found if repo]
+
+
+def lists(cwd: str | Path, repo: str) -> bool:
+    return repo.lower() in (held.lower() for held in listed_repos(cwd))
+
+
+def unlisted(cwd: str | Path, repo: str) -> Unlisted:
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return Unlisted(
+            f"{repo} is no repo of this folder; run the command in {repo}'s workspace or checkout"
+        )
+    owner, name = repo.split("/", 1)
+    held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
+    names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
+    free = next(
+        name
+        for name in names
+        if config.names_repo_folder(name)
+        and name.lower() not in held
+        and not (root / layout.PRIMARY / name).exists()
+    )
+    url = provider.PROVIDERS[0].git_url(repo)
+    added = shlex.quote(url if free == name else f"{free}={url}")
+    return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
+
+
+def listed_token(app: App, repo: str, cwd: str | Path, renew: bool = False) -> tuple[str, str]:
+    """installation_token of a repo the workspace holding cwd lists; raises Unlisted for another."""
+    if not lists(cwd, repo):
+        raise unlisted(cwd, repo)
+    return installation_token(app, repo, renew)
+
+
 def host_error(error: Failure) -> provider.HostError:
     return provider.HostError(str(error), error.status, str(error), error.headers)
 
@@ -520,25 +580,29 @@ class Tokens:
     """The token of each host request of epc.
     With the agents' app: the installation token of the request's repo.
     The user's token serves a request naming no repo
-    and a read of a repo the installation leaves out;
-    a write there is refused, naming the install page.
+    and a read of a repo the workspace does not list or the installation leaves out;
+    a write there is refused, naming the fix.
     Without the app: the user's token, each write refused in an agent session.
     Each refusal and failure raises provider.HostError.
+    root: the workspace of cwd; None outside one.
     refusals: {token, or JWT for the app's: its refused token or rate limit};
     None records none, and a dict stops each further request of a token it holds."""
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
         self.host = host
+        self.cwd = Path(cwd or os.getcwd()).resolve()
         # lowercased repo -> (token, expiry in epoch seconds), or the NotInstalled that refuses it.
         self.held = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
+        self.no_app = NO_APP
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
-            self.app = find_app(*workspace_agent(cwd or os.getcwd()))
+            self.root, data = workspace_agent(self.cwd)
+            self.app = find_app(self.root, data)
             check_key(self.app)
-        except NoApp:
-            self.app = None
+        except NoApp as error:
+            self.app, self.no_app = None, str(error)
         except Failure as error:
             raise host_error(error) from None
         if self.app is None:
@@ -546,8 +610,8 @@ class Tokens:
 
     def user_token(self, repo: str | None = None) -> str:
         """The user's token, read once; refuses without one.
-        In an agent session the refusal names the app's setup, or the install page of repo
-        where the installation leaves it out, ahead of gh's login."""
+        In an agent session the refusal names the app's setup, or why repo takes no app's token,
+        ahead of gh's login."""
         if self.user is None:
             self.user = self.host.token()
             if self.user is None:
@@ -556,7 +620,7 @@ class Tokens:
                     str(held)
                     if isinstance(held, NotInstalled)
                     else NO_APP
-                    if self.app is None
+                    if self.app is None and self.no_app == NO_APP
                     else None
                 )
                 raise provider.HostError(
@@ -588,12 +652,18 @@ class Tokens:
     def resolve(self, repo: str | None, write: bool) -> str:
         if self.app is None:
             if write and environment.agent_session():
-                raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
+                raise self.refused(f"writes nothing to {repo or 'the host'}: {self.no_app}")
             return self.user_token()
         if repo is None:
             return self.user_token()
         held = self.held.get(repo.lower())
-        if held is None or not isinstance(held, NotInstalled) and held[1] - time.time() <= RENEW:
+        # An unlisted repo is asked anew: a command can add it to the workspace meanwhile.
+        if (
+            held is None
+            or isinstance(held, Unlisted)
+            or isinstance(held, tuple)
+            and held[1] - time.time() <= RENEW
+        ):
             held = self.mint(repo)
         if isinstance(held, NotInstalled):
             if write:
@@ -606,13 +676,16 @@ class Tokens:
         if renew or not cached(self.app, repo, time.time()):
             self.check(JWT)
         try:
-            token, expires_at = installation_token(self.app, repo, renew)
+            token, expires_at = listed_token(self.app, repo, self.cwd, renew)
             self.held[repo.lower()] = token, expiry(expires_at)
         except NotInstalled as error:
             self.held[repo.lower()] = error
         except Failure as error:
             raise self.app_refusal(error) from None
         return self.held[repo.lower()]
+
+    def lists(self, repo: str) -> bool:
+        return lists(self.cwd, repo)
 
     def renew(self, repo: str | None) -> bool:
         """Mints a new token for repo after the host refused the old one;
@@ -655,7 +728,7 @@ def token(repo: str, cwd: str | Path) -> str:
     """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     check_key(app)
-    return installation_token(app, repo)[0]
+    return listed_token(app, repo, cwd)[0]
 
 
 def has_app(cwd: str | Path) -> bool:
@@ -669,10 +742,24 @@ def has_app(cwd: str | Path) -> bool:
     return True
 
 
+def account_refusal(cwd: str | Path) -> str | None:
+    """Why the agents of a workspace naming an account write nothing; None for another folder."""
+    try:
+        find_app(*workspace_agent(cwd))
+    except NamesAccount as error:
+        return str(error)
+    except Failure:
+        pass
+    return None
+
+
 def app_problem(cwd: str | Path) -> str | None:
-    """The failure of the workspace's app with its fix; None for a sound app."""
+    """The failure of the workspace's app with its fix;
+    None for a sound app, and for a workspace naming an account."""
     try:
         check_key(find_app(*workspace_agent(cwd)))
+    except NamesAccount:
+        return None
     except Failure as error:
         return str(error)
     return None
@@ -747,10 +834,13 @@ def doctor(
     """(problems, notices, where the app is installed) of the agents' app of the workspace
     holding cwd; the last is None where the app is unread.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
+    A workspace naming an account gives none of these.
     Notices: no app; a repo the installation leaves out or the host leaves unread;
     the permissions of the app or of an installation that differ."""
     try:
         app = find_app(*workspace_agent(cwd))
+    except NamesAccount:
+        return [], [], None
     except NoApp:
         return [], [(style.NEEDS, NO_APP)], None
     except Failure as error:
@@ -966,6 +1056,7 @@ def names_key(path: Path, key: Path) -> bool:
 def setup(name: str | None) -> int:
     """Creates the agents' app through GitHub's manifest flow, stores its key and,
     if none exists, agent.json, then opens the install page."""
+    harness.user_only("epc agent setup" + (f" {name}" if name else ""))
     host = provider.PROVIDERS[0]
     user = host.token()
     if user is None:
@@ -1039,55 +1130,49 @@ def setup(name: str | None) -> int:
 
 
 def command_repo(args: list[str]) -> str | None:
-    """The owner/repo a gh command names; None for neither."""
-    words = iter(args)
-    for word in words:
-        if word == "--":
-            break
-        value = (
-            next(words, "")
-            if word in ("-R", "--repo")
-            else word[len("--repo=") :]
-            if word.startswith("--repo=")
-            else word[2:]
-            if word.startswith("-R")
-            else None
-        )
-        if value is not None:
-            parts = value.rstrip("/").split("/")
-            return (
-                "/".join(parts[-2:])
-                if REPO.fullmatch("/".join(parts[-2:])) and len(parts) <= 3
-                else None
-            )
-    if args[:1] != ["api"]:
+    """The owner/repo a gh command names; None where it names none.
+    In order: the path of `gh api`, a URL right after the subcommand, -R, GH_REPO.
+    Raises Unlisted for a value of the last two that names no repo of the host."""
+    ahead, words = guard.read_options(args, guard.GH_OPTIONS, first=True)
+    group, rest = words[:1], words[1:]
+    if group == ["api"]:
+        found = API_PATH.fullmatch("".join(guard.read_options(rest, guard.GH_API_OPTIONS)[1][:1]))
+        if found:
+            return f"{found.group(1)}/{found.group(2)}"
+    else:
+        action = guard.read_options(rest, guard.GH_OPTIONS, first=True)[1]
+        if "".join(action[1:2]).startswith(("https://", "http://")):
+            repo = provider.provider("/".join(action[1].split("/")[2:5]))[1]
+            if repo:
+                return repo
+        command = " ".join(("gh", *group, *action[:1]))
+        ahead += guard.read_options(rest, guard.SUBCOMMAND_OPTIONS.get(command, GH_TEXT))[0]
+    given = [value for option, value in ahead if option in ("-R", "--repo")]
+    text = "".join(given[-1:]).removeprefix("=") or environment.GH_REPO.read()
+    if not text:
         return None
-    words = iter(args[1:])
-    for word in words:
-        if word in API_VALUES:
-            next(words, None)
-        elif not word.startswith("-"):
-            found = API_PATH.fullmatch(word)
-            return f"{found.group(1)}/{found.group(2)}" if found else None
-    return None
+    repo = provider.provider(text)[1] or provider.provider(f"github.com/{text}")[1]
+    if repo is None or not REPO.fullmatch(repo):
+        raise Unlisted(f"{text} names no repo on GitHub; name the repo as <owner>/<repo>")
+    return repo
 
 
 def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> str:
-    """The token the gh shim gives `gh <args>` run in cwd:
-    the repo the command names, else the checkout's origin, else the workspace's first repo.
-    A read of a named repo the installation leaves out takes the checkout's origin."""
+    """The token the gh shim of the workspace root gives `gh <args>` run in cwd:
+    of the repo the command names, else of the checkout's origin, else of the first listed repo.
+    A read of a repo the workspace does not list or the installation leaves out
+    takes the token of the checkout's origin where listed, else of the first listed repo."""
     held, data = workspace_config(root)
     app = find_app(held, data)
     check_key(app)
-    named = command_repo(args)
-    repo = named or default_repo(cwd, data)
     try:
-        return installation_token(app, repo)[0]
+        return listed_token(app, command_repo(args) or default_repo(cwd, data), root)[0]
     except NotInstalled:
-        fallback = default_repo(cwd, data) if named else repo
-        if fallback.lower() == repo.lower() or guard.gh_write(args):
+        listed, own = listed_repos(root), (checkout_repo(cwd) or "").lower()
+        if guard.gh_write(args) or not listed:
             raise
-        return installation_token(app, fallback)[0]
+        fallback = next((repo for repo in listed if repo.lower() == own), listed[0])
+        return listed_token(app, fallback, root)[0]
 
 
 def local(args: list[str]) -> bool:

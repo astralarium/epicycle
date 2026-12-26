@@ -466,10 +466,55 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(files(), before)
 
-    def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_install(self) -> None:
+    def test_removing_the_shims_unsets_their_hooks_path_and_leaves_a_repos_own_hooks(self) -> None:
         main = self.workspace() / "main" / "app"
         hooks = self.hooks_dir(main)
-        fix = "run `epc install`"
+
+        def held() -> str:
+            get = ("config", "--local", "--get", "core.hooksPath")
+            return self.git(*get, cwd=main, check=False).stdout.strip()
+
+        def remove() -> str:
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                with contextlib.redirect_stdout(out):
+                    kit_hooks.remove_shims(main)
+            return out.getvalue()
+
+        self.write_shims(main)
+        own = hooks / "commit-msg"
+        own.write_text("#!/bin/sh\necho own\n")
+        self.git("config", "core.hooksPath", hooks, cwd=main)
+        (main / ".gitattributes").write_text("*.bin filter=lfs\n")
+        self.git("add", ".gitattributes", cwd=main)
+        self.assertIn("lfs install --local`", remove())
+        self.assertEqual([path for path in map(hooks.joinpath, NAMES) if path.exists()], [own])
+        self.assertEqual(held(), "")
+
+        with self.subTest("a shim another command removes meanwhile"):
+            own.unlink()
+            self.write_shims(main)
+
+            def meanwhile(*args: str, cwd: Path) -> str | None:
+                (hooks / "pre-push").unlink(missing_ok=True)
+                return read_git(*args, cwd=cwd)
+
+            read_git = kit_hooks.read_git
+            with mock.patch.object(kit_hooks, "hooks_dir", return_value=hooks):
+                with mock.patch.object(kit_hooks, "read_git", meanwhile):
+                    remove()
+            self.assertFalse(any((hooks / name).exists() for name in NAMES))
+
+        for value in (str(hooks), ".husky/_"):
+            with self.subTest(value):
+                self.git("config", "core.hooksPath", value, cwd=main)
+                self.assertEqual(remove(), "")
+                self.assertEqual(held(), value)
+
+    def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_fix(self) -> None:
+        main = self.workspace() / "main" / "app"
+        hooks = self.hooks_dir(main)
+        fix = "run `epc sync`"
         self.write_shims(main)
 
         def problems() -> list[str]:
@@ -515,9 +560,7 @@ class ShimTest(unittest.TestCase):
         )
         self.assertEqual(problems(), [])
 
-    def test_a_users_core_hookspath_is_named_with_the_install_and_overridden_in_a_managed_repo(
-        self,
-    ) -> None:
+    def test_a_users_core_hookspath_is_named_with_the_fix_and_overridden(self) -> None:
         main = self.workspace() / "main" / "app"
         self.write_shims(main)
         personal = self.dir / "gitconfig"
@@ -540,7 +583,7 @@ class ShimTest(unittest.TestCase):
                     with contextlib.redirect_stdout(out):
                         act(main)
                     self.assertEqual(kit_hooks.shim_problems(main), [])
-                self.assertIn("run `epc install`", named)
+                self.assertIn("run `epc sync`", named)
                 self.assertIn("/elsewhere", out.getvalue())
         self.git("config", "--unset-all", "core.hooksPath", cwd=main)
         with mock.patch.dict(os.environ, self.env, clear=True):

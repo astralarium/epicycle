@@ -57,7 +57,10 @@ and the steps it prints.
 The plan skill plans, and sizes each piece of work.
 If the next feature is an outline, first have its tasks written, as the plan skill's Outlines says.
 
-If `epc next` names a failed check of a default branch, repair that first.
+If you lead an epic, run `epc epic refresh <epic>`.
+If `epc next` names a failed check of a default branch, the epic's lead repairs that first;
+where no epic has a lead, you do.
+If another orchestrator leads, name the failure to the user once and go on.
 Finish what is closest to a merge first: a PR's checks, reviews and fixes come before a new task.
 Then start tasks of the next few features, in the epic's order.
 Start a task of a later feature only if no earlier draft changes the same files
@@ -67,6 +70,9 @@ Wait only when everything left needs the user.
 - Start a feature: `epc worktree add <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
 - Start a patch: `epc worktree add <branch>`.
+- If `epc worktree add` refuses a name in use, take another name at once and say so.
+  For a feature with an issue, put that name in the issue's title first.
+  Run `--take` or remove a branch only with the user's word.
 - Before the first task, the repo's check passes on the base,
   and the preconditions `AGENTS.md` names hold.
 - If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs.
@@ -174,7 +180,8 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 ## Finish a feature
 
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
-   If the docs do not fit, move the Decision to the epic: `epc issue decide`.
+   If the docs do not fit, move the Decision to the epic,
+   or where another leads, an issue in its milestone: `epc issue decide`.
 2. Run `epc worktree check <branch>`.
 3. Run the feature review: two reviewers, in parallel,
    briefed with the range `epc review view <pr>` prints.
@@ -202,12 +209,16 @@ A ready PR takes no commits.
 To change one, run `epc pr draft <pr>` first, then the steps from 2 that the change needs.
 If merges brought conflicts since the last review, one resolution review covers them all.
 
-When the epic's last feature has merged, `epc epic refresh` says that the epic is closed.
+The epic's features have merged once each is done or dropped, one of them merged,
+and no patch of it is open.
 The lead then runs the epic review, before any release: one round, and one fix review.
 Brief it with the ranges `epc review view <epic>` prints, one for each repo.
 Record it: `epc review record <epic> --commit <sha> [--commit <sha>...] --xl <output> --lg <output>`,
 with the end of each range.
 Its defects become patches or features.
+`epc epic refresh` closes the epic once its features have merged,
+its milestones hold no other open issue and its Needs attention holds no unchecked item.
+Close the milestone after the epic.
 
 ## User items
 
@@ -216,8 +227,9 @@ Before a feature's issue exists, the plan skill's User decisions applies.
 
 - Before the merge: `epc pr needs <pr> --ask <name> <text>`.
 - After the merge, such as a release or a repository setting:
-  `epc issue needs <issue> --ask <name> <text>` on the epic.
-  If you lead, or no epic holds the work, open a question issue instead.
+  `epc issue needs <issue> --ask <name> <text>` on the epic, if you lead it.
+  If another leads, open a question issue in the epic's milestone and raise the item there.
+  If no epic holds the work, open a question issue without a milestone.
 - For a task that is stuck, or before the PR exists: the same on the feature issue.
 
 Where a sensible default exists, take it, and ask the user to confirm.
@@ -243,19 +255,34 @@ If another open feature relies on a Decision you changed, run the plan skill's P
 
 ## Ownership
 
-An orchestrator is the sessions of one workspace.
-One orchestrator owns a feature; its issue's Owner line names the owner's bot.
-Stop work on your feature if its Owner line changes.
-Take a feature over only when the user asks: `epc worktree add <branch> --take`,
-then `epc task start <task> --take` for each task in progress.
-If a branch has diverged from origin's, ask the user.
+One orchestrator owns a feature; its issue's Owner line names the owner.
+`epc worktree list` opens with your workspace's name
+and ends with the issues other orchestrators own.
+Tell the user your orchestrator's name once it has one.
 
-The user picks each epic's lead, named in the epic's Decision `Lead`.
-If the epic has none, raise the item `Lead` with yourself as the default.
-The lead plans the epic, keeps its text and order, and runs its review.
-The lead removes an epic's Decision once its work has merged.
-Other orchestrators add only their own features' Decisions and items.
-They reach the lead through the user.
+- Take a feature over only when the user asks: `epc worktree add <branch> --take`,
+  then `epc sync`, then `epc task start <task> --take` for each task in progress.
+- If your feature's Owner line names another orchestrator, stop work on the feature,
+  and tell the user what your workspace alone holds.
+- If all your remaining work waits on another orchestrator's feature,
+  tell the user the feature, its owner and its last change.
+- If a branch has diverged from origin's, ask the user.
+
+One orchestrator leads an epic; the epic's Owner line names it.
+Only the lead writes the epic's text.
+Without the agents' app no Owner line is written, and you lead each epic.
+
+- Take the lead only at the user's word: `epc epic refresh <epic> --take`.
+  If an epic has no lead, ask the user which orchestrator leads it.
+- The lead is an orchestrator that keeps running, on a person's machine where one exists.
+  Its workspace lists each repo of the epic.
+- The lead plans the epic, keeps its text and order, and runs its review.
+  It removes an epic's Decision once its work has merged.
+- The other orchestrators put a Decision or an item for the epic on an issue in its milestone,
+  and reach the lead through the user.
+- An epic's Needs attention names a quiet feature:
+  its orchestrator wrote nothing for a day and has nothing to wait for.
+  The user says who takes it over; its owner, if it still runs, goes on with it.
 
 ## Where follow-ups go
 
@@ -263,11 +290,12 @@ They reach the lead through the user.
 | -- | -- |
 | Your open feature needs it | a task there |
 | It belongs to the epic, and you lead | a feature in the epic |
-| It belongs to the epic, and another leads | a feature in the backlog, and an item on the epic |
+| It belongs to the epic, and another leads | a feature in the backlog, and a question issue in the epic's milestone |
 | Anything else | a feature in the backlog |
 
 ## The host
 
 Edit an issue's text with `epc issue edit` and a PR's with `epc pr body`.
 Use plain `gh` for everything `epc` does not cover.
-For a repo without `epicycle.json`, read `unmanaged.md` beside this file before each feature.
+For a repo without `epicycle.json`, read `conventions.md` beside this file before each feature.
+To adopt the workflow in a repo, the patch `chore/epicycle`, read `adopt.md` beside this file.

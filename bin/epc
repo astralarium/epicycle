@@ -119,32 +119,25 @@ from epicycle.git import Failure as WorkspaceRefusal  # noqa: E402
 
 def check(pr: bool) -> int:
     """Runs check.feature, or check.pr, in the machine's check turn, else says which is lacking."""
-    found = layout.find_workspace(Path.cwd())
-    if found is None:
-        root, repo = layout.checkout_root(Path.cwd()), None
-    else:
-        place = layout.place(kit_config.load_workspace(found), Path.cwd())
-        root, repo = place.root, place.repo
+    place = launcher.hook_place(Path.cwd())
+    root = place.root if place else layout.checkout_root(Path.cwd())
     if root is None:
         raise Failure("runs inside a git checkout; cd into a checkout")
-    if not (root / CONFIG).is_file() and repo is None:
-        if found is not None:
-            raise Failure(
-                f"{root} holds no {CONFIG}, and the workspace lists no repo of this checkout; "
-                "run `epc repo add <url>`"
-            )
-        held = layout.stray_workspace(root)
+    if place is None and layout.stray_workspace(root):
+        raise Failure(launcher.REPAIR)
+    repo = place.repo if place else None
+    if place and repo is None:
         raise Failure(
-            f"{root} holds no {CONFIG}, and no workspace holds this checkout; "
-            f"run `epc convert --worktrees {held}`"
-            if held
-            else f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
+            f"the workspace lists no repo of {root}; move it aside, then run `epc repo add <url>`"
         )
+    if repo is None and not (root / CONFIG).is_file():
+        raise Failure(
+            f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
+        )
+    ws = kit_config.load_workspace(place.workspace.root) if place else None
     try:
         commands = (
-            kit_config.load(root)
-            if repo is None
-            else kit_config.checkout_commands(place.workspace, repo, root)
+            kit_config.checkout_commands(ws, repo, root) if ws and repo else kit_config.load(root)
         )
     except Failure as error:
         raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
@@ -208,10 +201,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         if args.command == "setup":
             from epicycle import setup
 
-            try:
-                return setup.main(args)
-            except setup.Failure as error:
-                raise Failure(str(error)) from None
+            return setup.main()
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
@@ -332,7 +322,7 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import items
 
             try:
-                return epic.main(args.item, args.repo)
+                return epic.main(args.item, args.repo, args.take)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "agent":

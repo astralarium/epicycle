@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -22,11 +23,9 @@ from . import commit_message
 from . import config
 from . import epic
 from . import fields
-from . import harness
 from . import items
 from . import layout
 from . import lock
-from . import membership
 from . import provider
 from . import tasks
 from . import tracking
@@ -39,6 +38,7 @@ from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
+from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .items import Failure
@@ -655,32 +655,24 @@ def feature_review(
     return review
 
 
-def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
-    pulls = [
-        pull
+def epic_merges(
+    ws: layout.Workspace, session: provider.Session, held: provider.Details
+) -> list[provider.Details]:
+    """The merged PRs of the epic: those of its sub-issues' features,
+    and those of each repo, the epic's and the workspace's, whose Epic line names it."""
+    pulls = {
+        pull.key: pull
         for sub in session.sub_issues(held.repo, held.number)
         for pull in epic.feature_pulls(session, sub)
         if pull.state == "merged"
-    ]
-    for _, head, nested in epic.entries(body.marked(held.body, epic.MARKER) or ""):
-        for line in [head, *(line.strip().lstrip("-").strip() for line in nested)]:
-            match = epic.HEAD_ITEM.match(line)
-            ref = match and membership.reference(match.group(1), held.repo)
-            if not ref:
-                continue
-            try:
-                pull = session.details(*ref)
-            except provider.HostError as error:
-                if error.status not in epic.GONE:
-                    raise
-                continue
-            if (
-                pull.kind == "pr"
-                and pull.state == "merged"
-                and epic.names_epic(session, pull, held)
-            ):
-                pulls.append(pull)
-    return pulls
+    }
+    repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
+    for repo in {repo.lower(): repo for repo in repos}.values():
+        # No PR updated before the epic opened holds work of it.
+        for pull in session.merged_pulls(repo, "", "", held.created):
+            if pull.key not in pulls and epic.names_epic(session, pull, held):
+                pulls[pull.key] = pull
+    return list(pulls.values())
 
 
 def position(primary: Path, commit: str) -> int:
@@ -739,7 +731,7 @@ def epic_spans(
     Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
     branch; names the route of its base into the default branch where the base is another branch."""
     merged = {}
-    for pull in epic_merges(session, held):
+    for pull in epic_merges(ws, session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
     out = []
     for repo, pulls in merged.values():
@@ -815,7 +807,7 @@ def item_review(
     A round (ranged, from epc review record) takes an open PR;
     a ruling or a view takes a PR in any state, else a feature issue's merged PR."""
     host, own, number = items.resolve(text, None, cwd)
-    session = provider.session_of(host)
+    session = provider.session_of(host, ws.root)
     held = session.details(own, number)
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):
@@ -970,6 +962,11 @@ def record(
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
+            # Another command may have changed the item since its first read.
+            holder = review.session.details(review.holder.repo, review.holder.number)
+            refusal = tracking.owned_body(review.session, holder)
+            if refusal:
+                raise Failure(refusal)
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
@@ -1434,13 +1431,20 @@ def feature_rounds(session: provider.Session, pull: provider.Details) -> list[di
     return held_record(Review(session, pull, "feature", pull.reference)).rounds
 
 
+def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
+    """Whether pull's head commit holds epicycle.json.
+    False for a head primary lacks, which ready_gates names."""
+    held = f"{pull.sha}:{layout.CONFIG}"
+    return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
+
+
 def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> list[str]:
     """Each marked block of pull's head commit, read in primary, that differs from the kit,
     with its fix.
     The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
-    A head primary lacks passes here; ready_gates names that head."""
-    if not pull.sha or not has_commit(primary, pull.sha):
+    None for a head without epicycle.json."""
+    if not head_uses_kit(primary, pull):
         return []
     try:
         version, own = check.commit_pin(primary, pull.sha)
@@ -1449,15 +1453,11 @@ def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> l
             if own
             else (lambda: check.pinned_blocks(ws, version))
         )
-        problems = check.verification(primary, kit, pull.sha)
+        fix = partial(check.block_fix, primary, of=pull.head, own=own)
+        problems = check.verification(primary, kit, pull.sha, fix)
     except config.ConfigError as error:
         return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
-    fix = (
-        "copy the block's text from blocks/ between its markers"
-        if own
-        else f"run `epc install` in a task worktree of {pull.head}"
-    )
-    return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
+    return [f"the head {short(pull.sha)} holds {problem}" for problem in problems]
 
 
 def breaking_commits(
@@ -1522,8 +1522,8 @@ def message_gates(
     without Needs attention, fails the commit-message check,
     closes an issue by words outside a Closes line,
     or its title lacks the `!` of a breaking commit; each names the edit.
-    None for an unmanaged repo, whose titles are its own."""
-    if harness.unmanaged(primary):
+    None for a head without epicycle.json, whose repo's titles are its own."""
+    if not head_uses_kit(primary, pull):
         return []
     header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     description = body.with_section(pull.body, body.NEEDS_ATTENTION, [])
@@ -1622,7 +1622,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             if at
             else [
                 f"git -C {shlex.quote(str(primary))} fetch origin {named}:{named}",
-                f"epc worktree add {named} --repo {repo}",
+                *worktree.add_steps(ws, repo, pull.head, f"epc worktree add {named} --repo {repo}"),
             ]
         )
         held.append(

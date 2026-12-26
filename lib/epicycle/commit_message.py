@@ -21,8 +21,8 @@ TYPES = (
 )
 MAX_HEADER = 72
 SCISSORS = "# ------------------------ >8 ------------------------"
-SCOPE = r"[A-Za-z0-9._-]+"
-SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
+SCOPE = r"[A-Za-z0-9._@/-]+"
+SCOPE_WORDS = "letters, digits, `.`, `_`, `-`, `@` and `/`"
 HEADER = re.compile(
     rf"(?P<type>[a-z]+)(?:\((?P<scopes>{SCOPE}(?:,{SCOPE})*)\))?(?P<breaking>!)?: "
     r"(?P<summary>\S.*)"

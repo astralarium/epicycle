@@ -57,7 +57,7 @@ LOCK_UNKNOWN = (
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-NEWEST = ("setup", "init", "clone", "convert")
+NEWEST = ("init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -492,11 +492,20 @@ def hook_place(directory: str | Path) -> layout.Place | None:
     return layout.Place(workspace, checkout, layout.repo_of(workspace, admin))
 
 
+def epc_argv() -> list[str]:
+    """The command prefix running epc: PATH's, else this tree's."""
+    found = shutil.which("epc")
+    return (
+        [found] if found else [sys.executable, str(Path(__file__).resolve().parents[2] / COMMAND)]
+    )
+
+
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
     Outside a workspace, a command that pins nothing runs the newest cached release
     where the fetch fails.
-    A checkout's own tree runs only a hook of the kit's repo in a workspace that pins main."""
+    A listed repo's checkout picks it for its hooks: by its pin,
+    or in a workspace that pins main, as its own tree where the repo is the kit's."""
     directory = Path(directory).resolve()
     found = hook_place(directory) if command == HOOK else None
     if command == HOOK and found is None:
@@ -514,16 +523,17 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
             print(f"epc: {line}; running the newest cached release", file=sys.stderr)
             return newest
     workspace = layout.read_workspace(root)
+    picking = found.root if found and found.repo else None
     if workspace.commit is not None and not workspace.version:
         raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
         primary = kit_primary(workspace)
-        own = found.root if found and found.repo == primary.name else None
+        own = picking if found and found.repo == primary.name else None
         return own if own and is_own_kit(own) else primary
     if command in NEWEST:
         return cached_release(releases=releases)
-    if found and found.root:
-        pinned = read_pin(found.root)
+    if picking:
+        pinned = read_pin(picking)
         if pinned[0]:
             return workspace_release(workspace, *pinned, releases)
     if not workspace.version:

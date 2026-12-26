@@ -25,9 +25,11 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
+from hoststub import orchestrator  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_review import FINDINGS  # noqa: E402
 from test_review import ReviewCase  # noqa: E402
@@ -62,6 +64,7 @@ class HostCase(unittest.TestCase):
             self.host.permission(REPO, login, "write")
         self.host.permission(REPO, "carol", "maintain")
         self.host.permission(REPO, "mallory", "read")
+        self.workspace("repo", "second")
 
     def epc(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
@@ -89,13 +92,18 @@ class HostCase(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
-    def workspace(self, *names: str) -> None:
+    def workspace(self, *repos: str) -> None:
+        """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's."""
         (self.scratch / "epicycle.json").write_text(
             json.dumps(
                 {
                     "repos": {
-                        name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
-                        for name in names
+                        repo.split("/")[-1]: {
+                            "remotes": {
+                                "origin": f"https://github.com/{repo if '/' in repo else f'owner/{repo}'}.git"
+                            }
+                        }
+                        for repo in repos
                     }
                 }
             )
@@ -1442,6 +1450,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_with_an_app_refuses_a_feature_issue_whose_owner_line_names_another_bot_naming_take_and_writing_nothing(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]")
         run = self.epc(
@@ -1466,6 +1475,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_with_an_app_refuses_a_pr_of_a_feature_whose_owner_line_names_another_bot(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]", needs=NEEDS)
         run = self.epc(
@@ -1484,6 +1494,7 @@ class BodyCheckTest(WriteCase):
     def test_epc_pr_needs_assign_on_a_pr_of_a_feature_whose_owner_line_names_another_bot_refuses_writing_nothing(
         self,
     ) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.feature(owner="other[bot]")
         run = self.epc(
@@ -1504,8 +1515,10 @@ class BodyCheckTest(WriteCase):
         self,
     ) -> None:
         self.host.app(installed=[REPO])
-        self.feature(owner="agents[bot]")
-        taken = self.host.answers[self.FEATURE]["body"].replace("agents[bot]", "other[bot]")
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        self.feature(owner=NAME)
+        taken = self.host.answers[self.FEATURE]["body"].replace(NAME, "other[bot]")
         self.other_writes(self.FEATURE, lambda held: taken)
         run = self.epc(
             "issue",
@@ -1529,11 +1542,13 @@ class BodyCheckTest(WriteCase):
         )
         self.assertEqual(self.body(self.FEATURE), taken)
 
-    def test_epc_pr_needs_with_an_app_writes_a_pr_of_a_feature_whose_owner_line_names_the_agents_bot(
+    def test_epc_pr_needs_with_an_app_writes_a_pr_of_a_feature_whose_owner_line_names_the_workspace(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
-        self.feature(owner="agents[bot]", needs=NEEDS)
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        self.feature(owner=NAME, needs=NEEDS)
         run = self.epc(
             "pr",
             "needs",
@@ -1551,6 +1566,30 @@ class BodyCheckTest(WriteCase):
 
 
 class DecideTest(WriteCase):
+    def test_epc_issue_decide_on_an_epic_another_orchestrator_leads_refuses_naming_the_lead(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch, "22222222")
+        led = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
+        self.host.issue(REPO, 33, "alice", title="The epic", body=led)
+        path = self.scratch / "decision.md"
+        path.write_text("An outcome.")
+        run = self.epc(
+            "issue",
+            "decide",
+            f"{REPO}#33",
+            "one",
+            "--file",
+            str(path),
+            env={"PATH": self.path, **self.host.app_env()},
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"led by {NAME},", run.stderr)
+        self.assertIn("`epc epic refresh 33 --take`", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), led)
+
     def decide(
         self, item: str, name: str, text: str, *args: str, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
@@ -2285,27 +2324,6 @@ class ReadyTest(WriteCase):
             run.stderr,
         )
 
-    def patch(self) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
-        )
-        self.host.issue(
-            REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit", state="closed"
-        )
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.set_status(REPO, 33)
-        self.host.set_status(REPO, 18, "Done")
-        self.pull(8, head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
-
-    def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self) -> None:
-        self.patch()
-        self.ready(f"{REPO}#8")
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.host.edit(REPO, 8, merged=True)
-        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")
@@ -2587,6 +2605,16 @@ class ReplyTest(WriteCase):
         self.reply(str(self.first), "  ", ok=False)
         self.assertEqual(self.posted(), [])
 
+    def test_epc_pr_reply_refuses_a_pr_whose_feature_another_orchestrator_owns(self) -> None:
+        self.workspace("repo")
+        self.host.app(installed=[REPO])
+        body = "- Owner: `other[bot]`\n\n## Tasks\n"
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body)
+        self.host.edit(REPO, 8, body="- Closes #18")
+        run = self.reply(str(self.first), "Done.", ok=False, **self.host.app_env())
+        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertEqual(self.posted(), [])
+
     def test_epc_pr_reply_refuses_an_issue_writing_nothing(self) -> None:
         self.host.issue(REPO, 12, "alice", title="An issue")
         run = self.epc("pr", "reply", f"{REPO}#12", str(self.first), "Hi.", env={"PATH": self.path})
@@ -2774,6 +2802,7 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_draft_refuses_a_pr_whose_feature_another_bot_owns(self) -> None:
+        self.workspace("repo")
         self.host.app(installed=[REPO])
         self.host.issue(
             REPO,
@@ -2871,10 +2900,6 @@ class ReadyRecordsTest(ReviewCase):
         self.commit(self.primary, "chore: main moves", name="feature.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
 
-    def managed(self) -> None:
-        """Gives the default branch of the primary checkout an epicycle.json."""
-        self.commit(self.primary, "chore: adopt", name="epicycle.json")
-
     def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
         held = {"title": title, **({} if body is None else {"body": body})}
         self.host.pulls[REPO][number].update(held)
@@ -2883,7 +2908,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_leaves_a_description_that_passes_the_commit_message_check_and_holds_no_status(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled(
             "feat!: a thing",
             f"- Closes #12\n\n{NEEDS}- Nothing: agents are working\n\n## Delivers\n\n- A thing.\n",
@@ -2903,7 +2928,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_title_past_72_characters_with_the_pr_number_staying_a_draft(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: " + "a" * 61)
         self.round()
         self.checked()
@@ -2914,7 +2939,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
-        self.managed()
+        self.own_check()
         closes = "- Closes #12\n- Closes #14\n\n## Delivers\n\n"
         self.titled(
             "feat: a thing, fixes #3",
@@ -2942,7 +2967,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_title_without_the_mark_of_a_breaking_commit_of_the_feature_naming_the_marked_title(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         parent = self.breaking("#7.1")
         own = self.breaking("#12.2")
@@ -2956,7 +2981,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_asks_the_mark_for_a_breaking_patch_commit_a_task_line_of_the_feature_names(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         patch = self.breaking("#0.1")
         issue = self.host.issues[REPO][12]["body"]
@@ -2969,7 +2994,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat(a b)!: child")
         own = self.breaking("#12.2")
         self.round()
@@ -2981,7 +3006,7 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_passes_a_title_without_the_mark_where_a_parents_commit_alone_is_breaking(
         self,
     ) -> None:
-        self.managed()
+        self.own_check()
         self.titled("feat: child")
         self.breaking("#7.1")
         self.round()
@@ -2989,7 +3014,7 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_marks_an_unmanaged_repos_pr_ready_with_a_title_of_its_own_form(
+    def test_epc_pr_ready_takes_any_title_in_a_repo_without_epicycle_json(
         self,
     ) -> None:
         self.titled("Improve the parser.")
@@ -2998,8 +3023,16 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
+    def test_epc_pr_ready_reads_the_title_by_the_heads_epicycle_json_not_the_primarys(self) -> None:
+        self.titled("Improve the parser.")
+        self.own_check()
+        self.round()
+        self.checked()
+        self.assertIn("`gh pr edit 13 -R owner/repo --title <title>`", self.ready_refused())
+
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
+        self.titled("feat: a thing")
         head = self.finish_task(2)
         self.round()
         out = self.epc("worktree", "check", "feat/x").stdout
@@ -3449,8 +3482,11 @@ class ReadyRecordsTest(ReviewCase):
     def test_epc_pr_ready_refuses_a_patchs_title_without_the_mark_of_its_breaking_commit(
         self,
     ) -> None:
+        (self.primary / "epicycle.json").write_text("{}\n")
+        git("add", "epicycle.json", cwd=self.primary)
+        git("commit", "-qm", "chore: adopt", cwd=self.primary)
+        git("push", "-q", "origin", "main", cwd=self.primary)
         number = self.patch_pull("fix!: y\n\nBREAKING CHANGE: y goes.")
-        self.managed()
         self.titled("fix: y", number=number)
         refused = self.epc("pr", "ready", str(number), ok=False, env={"PATH": self.path}).stderr
         self.assertIn("--title 'fix!: y'`", refused)
@@ -3613,7 +3649,7 @@ class AppTest(WriteCase):
         self.host.permission(OTHER, "alice", "write")
         self.host.app(installed=[REPO, OTHER])
         self.host.pull(OTHER, 8, "alice", title="feat: x")
-        self.workspace("repo")
+        self.workspace("repo", OTHER)
         self.run_epc("pr", "draft", f"{OTHER}#8")
         graphql = [
             auth.removeprefix("Bearer ")
@@ -3671,6 +3707,16 @@ class AppTest(WriteCase):
         )
         self.assertEqual(set(self.tokens()), {"Bearer token"})
         self.assertEqual(self.host.minted, [])
+
+    def test_epc_labels_the_user_alone_core_in_a_repo_the_workspace_does_not_list(self) -> None:
+        self.host.app(installed=[OTHER])
+        self.host.permission(OTHER, "carol", "write")
+        self.host.issue(OTHER, 7, "carol", title="The title")
+        self.host.comment(OTHER, 7, "alice", "The user's note.", T1)
+        out = self.run_epc("issue", "view", f"{OTHER}#7").stdout
+        self.assertIn("author: carol (community)", out)
+        self.assertIn(f"comment by alice (core) at {T1}", out)
+        self.assertEqual(set(self.tokens()), {"Bearer token"})
 
     def test_epc_reads_a_repo_the_installation_leaves_out_with_ghs_stored_login_in_an_agent_session_whose_gh_token_holds_another_token(
         self,
@@ -3746,7 +3792,7 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", title="A change")
         run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("run `epc agent setup`", run.stderr)
+        self.assertIn("the user runs `epc agent setup`", run.stderr)
         self.assertTrue(
             run.stderr.endswith(", or run `gh auth login` for host reads\n"), run.stderr
         )

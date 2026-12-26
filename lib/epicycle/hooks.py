@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import config
+from . import layout
 from . import privacy
 from .git import default_branch
 from .git import read_git
@@ -252,8 +253,8 @@ def take_hooks_path(root: str | Path) -> None:
 def keep_shims(root: str | Path) -> None:
     """take_hooks_path after a command of the repo's run in root,
     which can set core.hooksPath, as husky's prepare script does.
-    A checkout holding no epicycle.json keeps its hooks."""
-    if (Path(root) / config.CONFIG).is_file():
+    A repo that does not use the kit keeps its value."""
+    if layout.uses_kit(root):
         take_hooks_path(root)
 
 
@@ -285,12 +286,32 @@ def write_shims(root: str | Path) -> None:
             raise
 
 
+def remove_shims(root: str | Path) -> None:
+    """Undoes write_shims: unsets a core.hooksPath naming the hooks folder and removes each shim.
+    A repo without shims keeps its value, and a hook file of other content stays."""
+    folder = hooks_dir(root)
+    shims = [folder / name for name in NAMES if read_text(folder / name) == shim(name)]
+    if not shims:
+        return
+    unset = ("config", "--local", "--unset-all", "core.hooksPath")
+    held = read_git("config", "--local", "--get", "core.hooksPath", cwd=root)
+    if held == str(folder) and read_git(*unset, cwd=root) is None:
+        command = shlex.join(["git", "-C", str(root), *unset])
+        raise config.ConfigError(f"core.hooksPath still names {folder}; run `{command}`")
+    for path in shims:
+        path.unlink(missing_ok=True)
+    print(f"epc: removed the hook shims of {root}", flush=True)
+    if lfs_on(root):
+        command = shlex.join(["git", "-C", str(root), "lfs", "install", "--local"])
+        print(f"epc: the shims ran Git LFS's hooks; run `{command}`", flush=True)
+
+
 def shim_problems(root: str | Path) -> list[str]:
     try:
         folder = hooks_dir(root)
     except config.ConfigError as error:
         return [str(error)]
-    fix = "run `epc install`"
+    fix = "run `epc sync`"
     out = []
     for name in NAMES:
         path = folder / name
@@ -315,4 +336,4 @@ def hooks_path_fix(root: str | Path) -> str:
     path = (Path(root) / origin.removeprefix("file:")).resolve()
     if scope == "local" and path != hooks_dir(root).parent / "config":
         return f"remove it from {path}"
-    return "run `epc install`"
+    return "run `epc sync`"

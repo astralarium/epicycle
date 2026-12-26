@@ -47,6 +47,8 @@ DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
+# The variables that give gh a github.com token in place of its stored login.
+TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -88,6 +90,7 @@ class Details:
     # Whether a PR conflicts with its base, from its own read:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
+    updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
 
     @property
     def reference(self) -> str:
@@ -103,6 +106,7 @@ class Milestone:
     number: int
     title: str
     description: str
+    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,7 +184,7 @@ class Settings:
     # A name ending in * is that of each setting beginning so.
     standing: tuple[tuple[str, str | None], ...] = ()
     barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
-    strangers: tuple[str, ...] = ()  # the listed accounts that are no GitHub users
+    strangers: tuple[str, ...] = ()  # the agent accounts that are no GitHub users
 
 
 @dataclass(frozen=True)
@@ -328,6 +332,24 @@ def unverified(reference: str, why: object) -> None:
         flush=True,
     )
     UNSETTLED.append(reference)
+
+
+def scopes(header: str) -> list[str]:
+    return [scope.strip() for scope in header.split(",") if scope.strip()]
+
+
+def includes(held: Sequence[str], scope: str) -> bool:
+    """Whether the scopes held give scope, by itself or by a scope that includes it."""
+    level, _, area = scope.partition(":")
+    # "repo:status" is part of "repo", and "read:org" of "write:org" and "admin:org".
+    wider = {scope, level}
+    if level in ("read", "write"):
+        wider |= {area, f"admin:{area}"}
+    if level == "read":
+        wider.add(f"write:{area}")
+    if scope in ("public_repo", "repo_deployment", "security_events"):
+        wider.add("repo")
+    return not wider.isdisjoint(held)
 
 
 class GitHub:
@@ -828,10 +850,9 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        return (
-            f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
-            "&sort=updated&direction=desc&per_page=100"
-        )
+        """The closed PRs into branch, or into any branch where it is empty."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -1238,6 +1259,11 @@ class GitHub:
     def people_page(self, org: str) -> str:
         return f"https://github.com/orgs/{org}/people"
 
+    def branch_page(self, repo: str, branch: str) -> str:
+        """The page listing branch of repo, where the user deletes it."""
+        query = urllib.parse.quote(branch, safe="")
+        return f"https://github.com/{repo}/branches/all?query={query}"
+
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
 
@@ -1439,8 +1465,10 @@ class GitHub:
     def milestone_issues_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
-    def head_pulls_url(self, repo: str, branch: str, state: str = "all") -> str:
-        head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
+    def head_pulls_url(
+        self, repo: str, branch: str, state: str = "all", fork: str | None = None
+    ) -> str:
+        head = urllib.parse.quote(f"{(fork or repo).split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
     def open_pulls_url(self, repo: str) -> str:
@@ -1529,23 +1557,45 @@ class GitHub:
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
 
+    def scope_fix(self, error: HostError) -> str | None:
+        """The command that adds a scope the refused request lacks, else None:
+        also where the token is not gh's stored login, which alone the command changes."""
+        held = error.headers.get("X-OAuth-Scopes")
+        accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
+        if error.status not in (403, 404) or error.limited or not held or not accepted:
+            return None
+        if any(includes(scopes(held), scope) for scope in accepted) or not self.stored_login():
+            return None
+        return (
+            f"run `gh auth refresh -h github.com -s {accepted[0]}`, "
+            "then run `epc doctor --fix` again"
+        )
+
+    def gh_env(self) -> dict[str, str]:
+        """The environment the user's token is read in; an agent session's names no token."""
+        env = cli_env()
+        if environment.agent_session():
+            for name in (*TOKEN_VARIABLES, "GH_ENTERPRISE_TOKEN"):
+                env.pop(name, None)
+        return env
+
+    def stored_login(self) -> bool:
+        """Whether token() gives gh's stored login."""
+        env = self.gh_env()
+        return not any(env.get(name) for name in TOKEN_VARIABLES)
+
     def token(self) -> str | None:
         """The user's token, or None.
         An agent session reads `gh auth token` with GH_TOKEN,
         GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        session = environment.agent_session()
-        if environment.GH_TOKEN.read() and not session:
+        if environment.GH_TOKEN.read() and not environment.agent_session():
             return environment.GH_TOKEN.read()
-        env = cli_env()
-        if session:
-            for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
-                env.pop(name, None)
         try:
             run = subprocess.run(
                 ["gh", "auth", "token"],
                 capture_output=True,
                 text=True,
-                env=env,
+                env=self.gh_env(),
                 stdin=subprocess.DEVNULL,
                 timeout=TIMEOUT,
             )
@@ -1606,6 +1656,7 @@ class GitHub:
             node=(pull or {}).get("node_id") or "",
             association=association(issue),
             conflicts=conflict_of(pull),
+            updated=issue.get("updated_at") or "",
         )
 
     def status_name(self, issue: dict[str, Any]) -> str:
@@ -1634,6 +1685,7 @@ class GitHub:
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
+            updated=pull.get("updated_at") or "",
             node=pull.get("node_id") or "",
             association=association(pull),
             conflicts=conflict_of(pull),
@@ -1643,12 +1695,12 @@ class GitHub:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
     def milestone(self, data: dict[str, Any]) -> Milestone:
-        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
-
-    def public(self, data: dict[str, Any]) -> bool:
-        return (
-            data.get("visibility") or ("private" if data.get("private") else "public")
-        ) == "public"
+        return Milestone(
+            data["number"],
+            data.get("title") or "",
+            data.get("description") or "",
+            data.get("state") == "closed",
+        )
 
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
@@ -1977,6 +2029,16 @@ class Session:
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
 
+    def item(self, repo: str, number: int) -> Details | None:
+        """From one request, which leaves out a PR's base and head;
+        None where the host holds none."""
+        try:
+            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+        except HostError as error:
+            if error.status not in (404, 410):
+                raise
+            return None
+
     def pull(self, repo: str, number: int) -> Details:
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
 
@@ -2084,13 +2146,14 @@ class Session:
                 )
         return frozenset(required - {""}), failed
 
-    def settings(self, repo: str, unmanaged: bool = False) -> Settings:
+    def settings(self, repo: str, kit: bool = True) -> Settings:
         """Reads only.
-        A fork and an unmanaged repo take only FORK_SETTINGS.
+        kit: whether the repo holds epicycle.json.
+        A fork and a repo without that file take only FORK_SETTINGS.
         Raises HostError where the repo itself fails to read."""
         data = self.repo(repo)
         repo = self.host.full_name(data, repo)
-        if unmanaged and data.get("fork") is not True:
+        if not kit and data.get("fork") is not True:
             return Settings((), ())
         found = self.branch_settings(repo, data)
         branch = data.get("default_branch")
@@ -2197,7 +2260,7 @@ class Session:
     ) -> Settings:
         """Reads only: the agent accounts' roles on repo, and for an organization's repo
         the team approval its default branch asks.
-        agents: the machine accounts the workspace lists.
+        agents: the machine account the workspace names, if any.
         app: the agents' app's bot login where the app is installed on repo.
         team: the team the user chose to approve where repo asks none."""
         data = self.repo(repo)
@@ -2210,7 +2273,7 @@ class Session:
         org, organization = owner
         differs, unreads, changes, standing, strangers = [], [], [], [], []
         page = self.host.access_page(repo)
-        writers, writes = [app] if app else [], app is not None
+        writes = app is not None
         for account in agents:
             if organization and self.membership(org, account) == "owner":
                 standing.append((f"{repo} role of {account}", None))
@@ -2232,7 +2295,6 @@ class Session:
             if not can_write:
                 continue
             writes = True
-            writers.append(account)
             if name == "write":
                 continue
             kept = self.kept(account) if organization else ""
@@ -2252,12 +2314,6 @@ class Session:
                         ("PUT", self.host.collaborator_url(repo, account), {"permission": "push"}),
                     )
                 )
-        if not organization and len(writers) > 1:
-            differs.append(
-                f"{repo} is a person's repo with {len(writers)} agent accounts, {', '.join(writers)}; "
-                "it takes one: move it to an organization, or take a listed account's access away in "
-                f"Settings > Collaborators, {page}"
-            )
         found = Settings((), ())
         if organization and writes:
             found = self.team_approval(repo, data.get("default_branch"), org, agents, team)
@@ -2479,12 +2535,14 @@ class Session:
             differs.append(f"your own login is unread, so no team {name} is made for you")
         elif own in lowered:
             differs.append(
-                f"the team {name} would hold you, {own}, whom the workspace lists in accounts"
+                f"the team {name} would hold you, {own}, whom the workspace names as agent.account"
             )
         for member in members:
             found = self.lookup(self.host.membership_url(org, member))
             if member.lower() in lowered:
-                differs.append(f"{member} is an agent account that the workspace lists in accounts")
+                differs.append(
+                    f"{member} is the agent account that the workspace names as agent.account"
+                )
             elif isinstance(found, Unread) and not isinstance(found, Absent):
                 differs.append(f"{member}'s membership of {org} is unread: {found.reason}")
             elif not isinstance(found, dict) or found.get("state") != "active":
@@ -2724,7 +2782,8 @@ class Session:
     def send(self, changes: Sequence[Change]) -> dict[Change, str]:
         """Makes the requests of changes, neighbouring PATCHes of one URL as one,
         since the host refuses some repo fields alone.
-        Returns the host's reason per refused change."""
+        Returns the host's reason per refused change,
+        or the command that adds the scope it lacks."""
         requests, refused = [], {}
         for change in changes:
             method, url, data = change.request
@@ -2737,7 +2796,8 @@ class Session:
             try:
                 self.get(url, method, data)
             except HostError as error:
-                refused.update(dict.fromkeys(made, str(error)))
+                reason = self.host.scope_fix(error) or str(error)
+                refused.update(dict.fromkeys(made, reason))
         return refused
 
     def read(
@@ -2864,7 +2924,7 @@ class Session:
         and marks the run where another's change may be lost.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
-        With the agents' app, a body another bot owns raises tracking.Owned;
+        With the agents' app, a body another orchestrator owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
@@ -2879,9 +2939,8 @@ class Session:
         written = edit(before)
         if normalised(written) == normalised(before):
             return False
-        refusal = None if claim else tracking.owned_body(self, item)
-        if refusal:
-            raise tracking.Owned(refusal)
+        if not claim:
+            tracking.check_owner(self, item)
         for count in range(1, WRITES + 1):
             try:
                 self.get(url, "PATCH", {"body": written})
@@ -2902,9 +2961,8 @@ class Session:
                 overwrote(item.reference)
                 break
             try:
-                refusal = None if claim else tracking.owned_body(self, replace(item, body=other))
-                if refusal:
-                    raise tracking.Owned(refusal)
+                if not claim:
+                    tracking.check_owner(self, replace(item, body=other))
                 repaired = edit(other)
             except Exception:
                 self.write_back(url, item.reference, other)
@@ -3132,9 +3190,6 @@ class Session:
             return False
         return True
 
-    def close_pull(self, repo: str, number: int) -> None:
-        self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
-
     def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
@@ -3165,26 +3220,31 @@ class Session:
             if "pull_request" not in data
         ]
 
-    def head_pulls(self, repo: str, branch: str, state: str = "all") -> list[Details]:
+    def head_pulls(
+        self, repo: str, branch: str, state: str = "all", fork: str | None = None
+    ) -> list[Details]:
+        """The PRs of repo from branch of repo itself, or of fork, oldest first."""
         found = (
             self.host.pull_details(repo, data)
-            for data in self.pages(self.host.head_pulls_url(repo, branch, state))
+            for data in self.pages(self.host.head_pulls_url(repo, branch, state, fork))
         )
         return sorted(
-            (pull for pull in found if not pull.fork and pull.head == branch),
+            (pull for pull in found if pull.fork == (fork is not None) and pull.head == branch),
             key=lambda pull: pull.number,
         )
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
+        updated at since or later (MERGED).
+        An empty branch takes those into any branch; an empty tip reads the host anew."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            MERGED[first, tip] = entries, url
+            if tip:
+                MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
@@ -3197,9 +3257,6 @@ class Session:
 
     def trusted_open(self, pull: Details) -> bool:
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
-
-    def public(self, repo: str) -> bool:
-        return self.host.public(self.repo(repo))
 
     def default_branch(self, repo: str) -> str:
         return self.host.default_branch(self.repo(repo))
@@ -3294,7 +3351,9 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the user and the token's login are core."""
+        only the user and the token's login are core.
+        With tokens, in a repo the workspace does not list,
+        only the user and the agents' bot are core, and the host is not asked."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -3311,11 +3370,14 @@ class Session:
 
     def judged(self, repo: str, author: str) -> bool:
         name = author.lower()
+        listed = self.tokens is None or self.tokens.lists(repo)
         if name.endswith("[bot]"):
             if name == self.own_login() or (
                 self.app() and self.tokens is not None and name == self.tokens.bot().lower()
             ):
                 return True
+            if not listed:
+                return False
             owner = self.app_owner(author[: -len("[bot]")], repo)
             return (
                 owner is not None
@@ -3324,7 +3386,7 @@ class Session:
             )
         url = self.host.permission_url(repo, author)
         try:
-            data = self.get(url)[0]
+            data = self.get(url)[0] if listed else {}
         except HostError as error:
             if error.status != 404 and not self.unpushed(repo, error):
                 raise

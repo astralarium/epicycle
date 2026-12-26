@@ -115,6 +115,28 @@ class CombineTest(CombineCase):
         self.follow(printed(r"`(epc worktree add feat/new)`", out))
         self.assertTrue((self.ws / "feat" / "new" / "app" / "new").is_file())
 
+    def test_a_combine_killed_as_it_records_a_start_commit_takes_the_branch_on_its_rerun(
+        self,
+    ) -> None:
+        clone = self.clone()
+        branched(clone, "feat/new", "new")
+        real = shutil.which("git", path=self.env["PATH"])
+        assert real is not None
+        shim = self.dir / "killing" / "git"
+        shim.parent.mkdir()
+        shim.write_text(
+            f'#!/bin/sh\ncase "$*" in "config branch.feat/new.epicycleStart "*) kill -9 $PPID; exit 1;; esac\n'
+            f'exec {shlex.quote(real)} "$@"\n'
+        )
+        shim.chmod(0o755)
+        plain = self.env
+        self.env = dict(plain, PATH=f"{shim.parent}{os.pathsep}{plain['PATH']}")
+        self.epc("repo", "combine", clone, cwd=self.ws, check=False)
+        self.env = plain
+        out = self.combine(clone)
+        self.follow(printed(r"`(epc worktree add feat/new)`", out))
+        self.assertTrue((self.ws / "feat" / "new" / "app" / "new").is_file())
+
     def test_each_printed_fix_runs_and_the_clone_ends_only_once_nothing_is_left_there(
         self,
     ) -> None:

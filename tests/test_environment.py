@@ -26,13 +26,6 @@ class VariableTest(unittest.TestCase):
             self.assertEqual(environment.USER.read(), "")
             self.assertEqual(environment.AGENT.read(), "")
 
-    def test_a_read_takes_the_mapping_its_caller_passes_in_place_of_the_process_environment(
-        self,
-    ) -> None:
-        with mock.patch.dict(os.environ, {"EPICYCLE_USER": "process"}):
-            self.assertEqual(environment.USER.read({"EPICYCLE_USER": "given"}), "given")
-            self.assertEqual(environment.USER.read({}), "")
-
     def test_a_read_takes_the_process_environment_as_it_stands_at_the_call(self) -> None:
         with mock.patch.dict(os.environ, {"EPICYCLE_USER": "first"}):
             self.assertEqual(environment.USER.read(), "first")

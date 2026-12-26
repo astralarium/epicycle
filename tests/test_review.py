@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from typing import cast
 
+from hoststub import NAME
+from hoststub import orchestrator
 from test_tracking import ENV
 from test_tracking import LIB
 from test_tracking import REPO
@@ -759,29 +761,6 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
-    def test_epc_review_record_of_an_epic_reads_a_merged_patch_its_features_list_holds_as_finished(
-        self,
-    ) -> None:
-        before = self.head("main")
-        git("checkout", "-q", "-b", "fix/b", cwd=self.primary)
-        sha = self.commit(self.primary, "fix: patch", name="patch.txt")
-        git("checkout", "-q", "main", cwd=self.primary)
-        git("merge", "-q", "--no-ff", "-m", "Merge fix/b", "fix/b", cwd=self.primary)
-        git("push", "-q", "origin", "main", cwd=self.primary)
-        self.host.pull(
-            REPO, 14, "alice", head="fix/b", base="main", merged=True, body="- Epic: #33", sha=sha
-        )
-        self.epic()
-        listed = self.host.answers[f"/repos/{REPO}/issues/33"]
-        listed["body"] += (
-            "\n\n<!-- epc-lists -->\n## Features\n\n1. `fix/b`\n   - #14\n<!-- epc-lists -->"
-        )
-        self.epc("epic", "refresh", f"{REPO}#33")
-        self.assertIn("<summary>Finished: 2</summary>", listed["body"])
-        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
-        _, data = self.record(33, "epic")
-        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
-
     def test_epc_review_record_of_an_epic_records_the_whole_range_of_a_stacked_child_merged_through_its_parents_merge(
         self,
     ) -> None:
@@ -831,6 +810,27 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
+
+    def test_epc_review_record_33_refuses_where_another_orchestrator_led_or_took_the_epic(
+        self,
+    ) -> None:
+        self.epic()
+        self.host.app(installed=True)
+        path = self.file("f", FINDINGS)
+        own, led = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
+        orchestrator(self.ws, "22222222")
+        for when, text in (("before the command", led), ("after its first read", own)):
+            with self.subTest(when):
+                self.host.edit(REPO, 33, body=text)
+                if text == own:
+                    self.host.after_read(
+                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=led)
+                    )
+                env = self.host.app_env()
+                run = self.epc("review", "record", "33", "--md", path, ok=False, env=env)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(f"led by {NAME},", run.stderr)
+                self.assertEqual(self.comments(33), [])
 
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -1621,7 +1621,7 @@ class TaskTakeRecordTest(ReviewCase):
         """Returns the task branch's start."""
         self.host.app(installed=True)
         self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
-        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
         start = self.head("feat/x")
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary)
@@ -1896,6 +1896,66 @@ class EpicReposTest(ReviewCase):
             said=f"{lib} holds no merge of owner/lib#6, its head {sha[:12]}, into origin/main; run "
             "`epc sync`",
         )
+        self.assertEqual(self.host.writes, [])
+
+    def patched(self, squashed: bool, epic: str = f"{REPO}#33") -> tuple[str, str, str]:
+        """An epic with a feature merged in repo and a patch alone, naming epic, merged into lib.
+        Returns (repo's main after the feature's merge,
+        lib's main before the patch's merge, lib's main after it)."""
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        _, merged = self.merged(REPO, 12, 13, "feat/x")
+        primary = self.ws / "main" / "lib"
+        before = self.head("main", primary)
+        git("checkout", "-q", "-b", "fix/b", cwd=primary)
+        sha = self.commit(primary, "fix: patch", name="patch.txt")
+        git("checkout", "-q", "main", cwd=primary)
+        merge = ("--squash",) if squashed else ("--no-ff", "-m", "Merge fix/b")
+        git("merge", "-q", *merge, "fix/b", cwd=primary)
+        if squashed:
+            git("commit", "-qm", "fix: patch (#6)", cwd=primary)
+        git("push", "-q", "origin", "main", cwd=primary)
+        after = self.head("main", primary)
+        self.host.pull(
+            LIB,
+            6,
+            "alice",
+            head="fix/b",
+            merged=True,
+            body=f"- Epic: {epic}",
+            sha=sha,
+            merge_commit=after,
+        )
+        return merged, before, after
+
+    def lib_spans(self, *commits: str) -> list[tuple[str, str]]:
+        """lib's ranges of a round recorded on commits."""
+        read = [arg for commit in commits for arg in ("--commit", commit)]
+        self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS), *read)
+        ranges = self.record(33, "epic")[1]["rounds"][0]["ranges"]
+        return [(span["from"], span["to"]) for span in ranges if span["repo"] == LIB]
+
+    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_a_merge_commit(self) -> None:
+        merged, before, after = self.patched(squashed=False)
+        self.assertEqual(self.lib_spans(merged, after), [(before, after)])
+
+    def test_an_epic_review_covers_a_repo_whose_patch_alone_merged_by_squash(self) -> None:
+        merged, before, after = self.patched(squashed=True)
+        self.assertEqual(self.lib_spans(merged, after), [(before, after)])
+
+    def test_an_epic_review_leaves_out_a_patch_naming_another_epic(self) -> None:
+        self.patched(squashed=False, epic=f"{REPO}#34")
+        self.assertEqual(self.lib_spans(), [])
+
+    def test_an_epic_review_refuses_merged_prs_that_go_unread_naming_its_rerun(self) -> None:
+        self.patched(squashed=False)
+        self.host.deny(f"/repos/{LIB}/pulls", 500)
+        run = self.epc(
+            "review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS), ok=False
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("run `epc review record 'owner/repo#33'", run.stderr)
         self.assertEqual(self.host.writes, [])
 
 

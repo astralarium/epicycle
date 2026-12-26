@@ -35,7 +35,11 @@ and prompt:
 Use `epc setup` to set up this folder
 ```
 
-The folder becomes a workspace, and each repo joins through a pull request that you merge.
+The agent takes the steps and tells you each one that is yours.
+
+The folder becomes a workspace.
+Ask the agent to adopt epicycle in the repos you choose:
+each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
 It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
 From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
@@ -69,6 +73,7 @@ Fix the typo on the login page
 `epc update` in the workspace's folder takes a new release; then ask an agent to update the repos.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it,
 and `epc repo combine <path>` brings in another clone.
+Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 List commands with `epc`; print usage with `epc <command> -h`.
 
 ## Configure
@@ -110,6 +115,7 @@ Codex sessions have these limits:
   [#28](https://github.com/astralarium/epicycle/issues/28).
 - The agents' own `gh` commands write to GitHub as you; `epc` writes as the app's bot.
   The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
+- Codex does not ask you before `epc repo add`.
 - Sizes have no effect: each agent runs on the session's model.
 - Agents have no tool limits: a reviewer can edit files.
 
