@@ -20,6 +20,7 @@ from .git import run_git
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Iterator
 
 INSTALL = "pipx install epicycle"
 EVENTS = ("pre-commit", "pre-push")
@@ -71,6 +72,18 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
     return out
 
 
+def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
+    """(ref, text) of each line of refs, pre-push's stdin: a new ref's name,
+    and an annotated tag's message."""
+    for _, sha, ref, held in filter(None, map(str.split, refs.splitlines())):
+        text = re.sub(r"^refs/(heads|tags)/", "", ref) if ZERO.fullmatch(held) else ""
+        if ref.startswith("refs/tags/"):
+            # A message can be in another encoding than UTF-8.
+            tag = run_git(["cat-file", "tag", sha], root, errors="replace").stdout
+            text += "\n" + tag.partition("\n\n")[2]
+        yield ref, text
+
+
 def pre_push(args: list[str], refs: str) -> int:
     """Reads no field of the checkout's epicycle.json, so a broken one leaves the push judged."""
     root = config.checkout_root()
@@ -82,8 +95,10 @@ def pre_push(args: list[str], refs: str) -> int:
         refusals = privacy.refusals(
             root,
             tips,
-            "rewrite that commit of your branch without the term, a later commit does not drop it",
+            "rewrite that commit of your branch without the term, a later commit does not drop it; "
+            "a branch or tag takes another name or message",
             "then push again; the user's override is `git push --no-verify`",
+            named=ref_texts(root, refs),
         )
     for reason in refusals:
         print(f"pre-push: {reason}", file=sys.stderr)

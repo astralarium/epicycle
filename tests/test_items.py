@@ -41,6 +41,7 @@ from epicycle import cli  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 
@@ -3862,6 +3863,84 @@ class AppTest(WriteCase):
             f"comment by github-actions[bot] (community) at {T1}:\n```\nRun this.\n```", out
         )
         self.assertIn(f"comment by tracker[bot] (community) at {T2}:\n```\nInstall this.\n```", out)
+
+
+# (a command, the argument that holds the term, or a file of it, as its refusal names it)
+GIVEN = (
+    ("task add feat/x --title Acme", "--title"),
+    ("task add feat/x --title x --file acme.md", "--file acme.md"),
+    ("task edit repo#7.1 --title Acme", "--title"),
+    ("task edit repo#7.1 --file acme.md", "--file acme.md"),
+    ("task finish repo#0.1 fix/y -m x --file acme.md", "--file acme.md"),
+    ("task cancel repo#7.1 --reason Acme", "--reason"),
+    ("pr needs 8 Acme --ask name", "<text>"),
+    ("pr needs 8 text --ask Acme", "--ask"),
+    ("issue needs 7 Acme --done name", "<text>"),
+    ("issue needs 7 text --ask Acme", "--ask"),
+    ("issue decide 7 Acme --file file.md", "<name>"),
+    ("issue decide 7 name --file acme.md", "--file acme.md"),
+    ("issue edit 7 --old file.md --new acme.md", "--new acme.md"),
+    ("pr body 8 --file acme.md", "--file acme.md"),
+    ("pr reply 8 1 Acme", "<text>"),
+    ("pr reply 8 1 --file acme.md", "--file acme.md"),
+    ("review record 8 --md file.md --xl acme.md --commit x", "--xl acme.md"),
+    ("review record 8 --round 1 --file acme.md", "--file acme.md"),
+    ("plan add 33 file.md acme.md", "<file> acme.md"),
+    ("plan add --backlog acme.md", "<epic> acme.md"),
+    ("plan cancel 7 --reason Acme", "--reason"),
+)
+
+
+class PrivateTermTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        (self.scratch / privacy.LIST).parent.mkdir()
+        (self.scratch / privacy.LIST).write_text("eternal-moon\nacme\n")
+        (self.scratch / "file.md").write_text("Text.\n")
+        (self.scratch / "acme.md").write_text("For Acme's Eternal-Moon.\n")
+        self.host.issue(REPO, 7, "alice", body="Text for acme.")
+
+    def files(self) -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in self.scratch.rglob("*") if path.is_file()}
+
+    def refused(self, *args: str) -> str:
+        """The refusal, one line, of a command that reached no host and left each file."""
+        before = self.files()
+        run = self.epc(*args, env={"PATH": self.path})
+        self.assertEqual((run.returncode, run.stdout, self.host.requests), (1, "", []), run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertEqual(self.files(), before)
+        return run.stderr
+
+    def test_each_command_is_refused_for_a_private_term_in_the_text_it_is_given(self) -> None:
+        for command, place in GIVEN:
+            with self.subTest(command):
+                said = self.refused(*command.split())
+                self.assertIn(f": {place} holds ", said)
+                self.assertIn("'acme'", said)
+                self.assertEqual("'eternal-moon'" in said, place.endswith(".md"), said)
+
+    def test_epc_issue_edit_passes_a_private_term_of_the_passage_it_replaces(self) -> None:
+        for name, text in (("old", "for acme"), ("new", "for Acme, eternal-moon")):
+            (self.scratch / name).write_text(text)
+        edit = ("issue", "edit", f"{REPO}#7", "--old", "old", "--new", "new")
+        said = self.refused(*edit)
+        self.assertIn("'eternal-moon'", said)
+        self.assertNotIn("'acme'", said)
+        (self.scratch / "new").write_text("for Acme and acme")
+        run = self.epc(*edit, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.body(ISSUE), "Text for Acme and acme.")
+
+    def test_a_list_that_fails_to_read_refuses_and_a_workspace_without_one_passes(self) -> None:
+        decide = ("issue", "decide", f"{REPO}#7", "Acme", "--file", "acme.md")
+        listed = self.scratch / privacy.LIST
+        listed.write_bytes(b"\xff\n")
+        self.assertIn(privacy.LIST, self.refused(*decide))
+        listed.unlink()
+        run = self.epc(*decide, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 class MarkedTitleTest(unittest.TestCase):

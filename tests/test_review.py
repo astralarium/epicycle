@@ -24,6 +24,7 @@ from test_tracking import git
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import privacy  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle.git import has_commit  # noqa: E402
 
@@ -393,6 +394,13 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             [held["findings"][0].get("ruling") for held in rounds], ["confirmed", None], rounds
         )
+
+    def test_a_round_is_recorded_where_the_repos_owner_and_name_are_private_terms(self) -> None:
+        self.task_review()
+        (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
+        (self.ws / privacy.LIST).write_text("owner\nrepo\n")
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.assertEqual(len(self.record(12, "#12.2")[1]["rounds"]), 1)
 
     def test_a_workspace_naming_the_repo_otherwise_adds_a_round_to_the_task_record(
         self,

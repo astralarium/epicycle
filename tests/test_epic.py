@@ -32,6 +32,7 @@ from test_tracking import overtaken  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import cli  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
@@ -345,6 +346,14 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 45, "alice", head="fix/g", body="## Delivers\n\n- Epic: #33")
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40", "- owner/lib#41"])
+
+    def test_a_refresh_lists_a_pr_whose_repos_owner_and_name_are_private_terms(self) -> None:
+        (self.scratch / privacy.LIST).parent.mkdir()
+        (self.scratch / privacy.LIST).write_text("owner\nlib\n")
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
+        self.refresh()
+        self.assertEqual(self.open_prs(), ["- owner/lib#41"])
 
     def test_a_patch_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(
         self,
