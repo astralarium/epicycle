@@ -465,17 +465,16 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
 
     @unittest.skipIf(os.geteuid() == 0, "root writes any folder")
-    def test_a_release_cached_in_read_only_folders_is_placed_in_a_workspace(self) -> None:
+    def test_a_release_cached_in_read_only_folders_is_placed_where_it_can_be_deleted(self) -> None:
         self.epc("--kit", "v0.9.0", "doctor", cwd=self.outside)
         cached = self.dir / "cache" / "kit" / "v0.9.0"
         ws = workspace(self.dir / "ws", "v0.9.0")
         for folder in [cached, *(path for path in cached.rglob("*") if path.is_dir())]:
             folder.chmod(0o555)
             self.addCleanup(folder.chmod, 0o755)
-            copy = ws / ".epicycle" / "v0.9.0" / folder.relative_to(cached)
-            self.addCleanup(lambda copy=copy: copy.exists() and copy.chmod(0o755))
         self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
         self.assertEqual(self.versions(ws), ["v0.9.0"])
+        shutil.rmtree(ws / ".epicycle" / "v0.9.0")
 
     def test_a_download_past_its_bounds_is_refused(self) -> None:
         for bound in ("DOWNLOAD_BYTES", "DOWNLOAD_SECONDS"):
@@ -485,6 +484,19 @@ class BootstrapTest(unittest.TestCase):
                 self.assertRaisesRegex(launcher.Failure, "cannot read the index .*: it "),
             ):
                 launcher.Releases(INDEX.as_uri(), self.dir / "cache").newest()
+
+    def test_the_newest_release_passes_over_a_trial(self) -> None:
+        trial = {"filename": "epicycle-0.11.0rc7-py3-none-any.whl"}
+        page = own_index(INDEX, self.dir / "index", {"v0.10.0": trial})
+        self.assertEqual(launcher.Releases(page.as_uri(), self.dir / "cache").newest(), "v0.9.0")
+
+    def test_an_index_whose_path_holds_an_escaped_at_sign_is_read(self) -> None:
+        folder = self.dir / "@home"
+        shutil.copytree(INDEX.parent, folder)
+        self.env["EPICYCLE_INDEX"] = (folder / INDEX.name).as_uri()
+        self.assertIn("%40home", self.env["EPICYCLE_INDEX"])
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
 
     def test_an_index_with_a_user_name_or_password_is_refused_and_not_repeated(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")

@@ -2695,7 +2695,9 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
         env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v
+            for k, v in os.environ.items()
+            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(self.host.env(token=""), PATH="/nonexistent")
         run = subprocess.run(

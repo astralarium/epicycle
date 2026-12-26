@@ -21,6 +21,8 @@ from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator as claimed  # noqa: E402
 from test_clone import release_kit  # noqa: E402
+from test_epicycle import copy_tree  # noqa: E402
+from test_epicycle import release_epc  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -476,14 +478,16 @@ class TwoWorkspacesTest(HostCase):
 class SetupTest(HostCase):
     def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)
-        index = release_kit(self.ws)
+        index, cache = release_kit(self.ws), self.ws / "cache"
+        copy_tree(release_epc(self.ws / "kit").parent.parent, cache / "kit" / "v0.10.0")
         env = {
             **self.host.app_env(),
             "EPICYCLE_INDEX": index.as_uri(),
+            "EPICYCLE_CACHE": str(cache),
         }
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)
-        pinned = {"version": "v0.9.0", "check": "true"}
+        pinned = {"version": "v0.10.0", "check": "true"}
         (source / "epicycle.json").write_text(json.dumps(pinned))
         self.commit(source, "chore: start")
         git("clone", "-q", "--bare", str(source), str(scratch / "repo.git"), cwd=scratch)

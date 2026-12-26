@@ -22,7 +22,9 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"
+    if k == "EPICYCLE_INDEX"
+    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    and k != "CLAUDE_PROJECT_DIR"
 }
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=CACHE)
 

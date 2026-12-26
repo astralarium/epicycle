@@ -21,6 +21,7 @@ from test_epicycle import ENV
 from test_epicycle import EPC as CHECKOUT_EPC
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
+from test_epicycle import copy_tree
 from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import release_epc
@@ -67,6 +68,23 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
+
+
+def other_release(epc: Path, cache: Path, version: str) -> Path:
+    """The kit of release_epc's epc as the release version in cache.
+    Its epicycle.json files may hold a field `other`, and its workspace block names version."""
+    kit = cache / "kit" / version
+    copy_tree(epc.parent.parent, kit)
+    (kit / "releases.json").write_text(json.dumps([{"version": version, "notes": ""}]))
+    fields = kit / "lib" / "epicycle" / "config.py"
+    text = fields.read_text()
+    for known in ("CHECKOUT_FIELDS = (", "WORKSPACE_FIELDS = ("):
+        assert known in text, known
+        text = text.replace(known, f'{known}Field("other", "", OPTIONAL), ')
+    fields.write_text(text)
+    with (kit / "blocks" / "workspace.md").open("a") as block:
+        block.write(f"\nWritten by {version}.\n")
+    return kit
 
 
 def snapshot(folder: str | Path) -> dict[str, tuple[str | bytes | None, int, int]]:
@@ -130,7 +148,7 @@ class CloneCase(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def pinned(self, version: str = "v0.9.0") -> Path:
+    def pinned(self, version: str = "v0.10.0") -> Path:
         return self.remote(
             {
                 "version": version,
@@ -209,11 +227,11 @@ class CloneTest(CloneCase):
         with self.subTest("the workspace is pinned at the repo's version"):
             self.assertEqual(
                 {k: v for k, v in self.config(ws).items() if k != "repos"},
-                {"version": "v0.9.0"},
+                {"version": "v0.10.0"},
             )
-            self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
+            self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0"])
             self.assertEqual(
-                (ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n"
+                (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
             )
         with self.subTest("the repo's setup ran in the checkout"):
             self.assertEqual(self.log.read_text(), f"setup {main}\n")
@@ -281,7 +299,7 @@ class CloneTest(CloneCase):
         self.clone(
             self.remote(
                 {
-                    "version": "v0.9.0",
+                    "version": "v0.10.0",
                     "check": "true",
                     "checkout": {"setup": setup},
                 }
@@ -344,6 +362,8 @@ class CloneTest(CloneCase):
         self,
     ) -> None:
         self.unread_index()
+        # The installed command leaves its release there.
+        copy_tree(EPC.parent.parent, self.dir / "cache" / "kit" / "v0.10.0")
         (self.outside / "epicycle.json").write_text(json.dumps({"repos": {}}))
         run(EPC, "install", cwd=self.outside, env=self.env)
         self.assertEqual(self.config(self.outside), {"repos": {}, "version": "v0.10.0"})
@@ -358,28 +378,63 @@ class CloneTest(CloneCase):
                 self.assertIn(f"run `epc --kit <version> {shlex.join(args)}`\n", result.stderr)
                 self.assertEqual(list(self.outside.iterdir()), [])
 
-    def test_epc_clone_of_a_repo_that_pins_a_newer_release_names_the_command_and_leaves_nothing(
+    def test_the_newest_release_that_the_repos_pin_runs_epc_clone_with_its_arguments(self) -> None:
+        older, newer = (
+            self.remote({"version": version, "other": 1}, name=name)
+            for name, version in (("older", "v0.8.0"), ("newer", "v0.9.0"))
+        )
+        for epc in (EPC, CHECKOUT_EPC):
+            with self.subTest(epc=epc):
+                args = ("clone", str(older), str(newer), "--dir", "my ws")
+                result = run(epc, *args, cwd=self.outside, env=self.env)
+                self.assertEqual((result.stdout, result.stderr), (f"v0.9.0 {' '.join(args)}\n", ""))
+                self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_epc_clone_leaves_the_workspace_of_the_release_that_its_repo_pins(self) -> None:
+        self.unread_index()
+        for version in ("v0.9.5", "v0.11.0"):
+            other_release(EPC, self.dir / "cache", version)
+            remote = self.remote({"version": version, "other": 1}, name=version)
+            with self.subTest(version):
+                self.clone(remote, "--dir", version)
+                ws = self.outside / version
+                self.assertEqual(self.config(ws)["version"], version)
+                self.assertIn(f"Written by {version}.", (ws / "AGENTS.md").read_text())
+            with self.subTest(version, into="the workspace"):
+                config = {**self.config(ws), "other": "x"}
+                (ws / "epicycle.json").write_text(json.dumps(config))
+                before = snapshot(ws)
+                self.clone(remote, "--dir", version)
+                self.assertEqual(snapshot(ws), before)
+
+    def test_epc_clone_by_a_pin_of_a_release_nobody_has_changes_nothing_and_names_the_fix(
         self,
     ) -> None:
-        ahead = self.remote({"version": "v0.11.0", "future": True}, name="ahead")
-        app = self.pinned()
-        index = self.env["EPICYCLE_INDEX"]
-        self.unread_index()
-        stderr = self.refused(app, ahead, "--dir", "my ws")
-        command = f"clone {app} {ahead} --dir 'my ws'"
-        self.assertRegex(stderr, r"\Aepc clone: [^\n]*v0\.11\.0[^\n]*v0\.10\.0[^\n]*\n\Z")
-        self.assertIn(f"run `epc --kit v0.11.0 {command}`\n", stderr)
+        lost = self.remote({"version": "v0.7.0"}, name="lost")
+        said = self.refused(lost)
+        self.assertRegex(said, r"\Aepc clone: [^\n]*v0\.7\.0[^\n]*`version`[^\n]* lost [^\n]*\n\Z")
         self.assertEqual(list(self.outside.iterdir()), [])
-        with self.subTest("into its missing primary checkout"):
-            self.env["EPICYCLE_INDEX"] = index
+        with self.subTest("the kit in its place is another release"):
+            kit = other_release(EPC, self.dir / "cache", "v0.7.0")
+            shutil.copy2(EPC.parent.parent / "releases.json", kit)
+            self.assertIn(str(kit), self.refused(lost))
+        with self.subTest("the workspace pins it"):
+            app = self.pinned()
             self.clone(app)
-            shutil.rmtree(self.outside / "app" / "main" / "app")
-            source = self.dir / "app-source"
-            (source / "epicycle.json").write_text(json.dumps({"version": "v0.11.0", "future": 1}))
-            git("commit", "-qam", "chore: update epicycle", cwd=source)
-            git("push", "-q", app, "main", cwd=source)
-            self.assertIn(f"`epc --kit v0.11.0 clone {app}`", self.refused(app))
-            self.assertFalse((self.outside / "app" / "main" / "app").exists())
+            path = self.outside / "app" / "epicycle.json"
+            path.write_text(path.read_text().replace("v0.10.0", "v0.6.0"))
+            before = snapshot(self.outside)
+            self.assertIn("`epc --kit <version> install <version>`", self.refused(app))
+            self.assertEqual(snapshot(self.outside), before)
+
+    def test_a_kit_run_from_a_version_folder_places_the_indexs_release_and_not_itself(self) -> None:
+        edited = self.dir / "ws" / ".epicycle" / "v0.10.0"
+        copy_tree(EPC.parent.parent, edited)
+        (edited / "lib" / "release").write_text("edited\n")
+        run(edited / "bin" / "epc", "init", "made", cwd=self.outside, env=self.env)
+        for versions in (self.dir / "cache" / "kit", self.outside / "made" / ".epicycle"):
+            with self.subTest(versions.name):
+                self.assertEqual((versions / "v0.10.0/lib/release").read_text(), "v0.10.0\n")
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
         app, lib = self.pinned(), self.remote(name="lib")
@@ -394,7 +449,7 @@ class CloneTest(CloneCase):
                     "app": {"remotes": {"origin": str(app)}},
                     "tools": {"remotes": {"origin": str(lib)}},
                 },
-                "version": "v0.9.0",
+                "version": "v0.10.0",
             },
         )
         before = snapshot(ws)
@@ -524,6 +579,16 @@ class ForkCloneTest(CloneCase):
             git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
             git("rev-parse", "HEAD", cwd=lib),
         )
+
+    def test_the_release_that_an_upstream_pins_runs_epc_clone_fork_ahead_of_the_fork(self) -> None:
+        source = self.remote({"version": "v0.9.0"}, name="tool")
+        shutil.copytree(source, self.github / "up" / "tool.git")
+        self.host.repo("up/tool")
+        self.host.forkable("up/tool", "alice/tool")
+        args = ("--fork", "https://github.com/up/tool.git", "--dir", "ws")
+        self.assertEqual(self.clone(*args).stdout, f"v0.9.0 clone {' '.join(args)}\n")
+        self.assertNotIn("/repos/alice/tool", self.host.answers)
+        self.assertFalse((self.outside / "ws").exists())
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env

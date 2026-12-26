@@ -16,7 +16,6 @@ from . import provider
 from . import style
 from .git import Failure as GitFailure
 from .git import has_ref
-from .workspace import OtherKit
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -92,10 +91,7 @@ def folder(cwd: Path) -> None:
         step(AGENT, "once the user agrees, run `epc init`")
         return
     try:
-        convert.convert(dry_run=True, worktrees=True, command="setup")
-    except OtherKit as error:
-        step(AGENT, str(error), again=False)
-        return
+        convert.convert(dry_run=True, worktrees=True)
     except GitFailure as error:
         style.say(f"epc: {error}")
         step(AGENT, "once the user agrees, make the fixes the refusals leave to you")

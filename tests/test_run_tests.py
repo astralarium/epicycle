@@ -56,7 +56,8 @@ class Two(unittest.TestCase):
         log()
 """
 
-# Passes when neither gh nor a variable gives a token, outside an agent session.
+# Passes when neither gh nor a variable gives a token, outside an agent session,
+# and the index is out of reach.
 LOGIN_SUITE = """import os
 import subprocess
 import unittest
@@ -66,6 +67,7 @@ class Login(unittest.TestCase):
     def test_finds_no_login(self):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
+        self.assertRegex(os.environ["EPICYCLE_INDEX"], "^file://.*/no-index$")
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
 """
 
@@ -314,14 +316,19 @@ class RunTestsTest(unittest.TestCase):
             self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
             self.assertTrue(root.name.startswith("epc-tests."), cache)
 
-    def test_a_test_finds_no_login_and_no_agent_session_of_the_machine(self) -> None:
+    def test_a_test_finds_no_login_no_agent_session_and_no_index_of_the_machine(self) -> None:
         (self.suite / "test_login.py").write_text(LOGIN_SUITE)
         tools = self.dir / "tools"
         tools.mkdir()
         (tools / "gh").write_text("#!/bin/sh\necho token\n")
         (tools / "gh").chmod(0o755)
         command, env = self.command(None)
-        env.update(GH_TOKEN="token", EPICYCLE_AGENT="1", PATH=f"{tools}{os.pathsep}{env['PATH']}")
+        env.update(
+            GH_TOKEN="token",
+            EPICYCLE_AGENT="1",
+            EPICYCLE_INDEX="https://index.invalid/",
+            PATH=f"{tools}{os.pathsep}{env['PATH']}",
+        )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

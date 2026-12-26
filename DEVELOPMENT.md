@@ -1,7 +1,7 @@
 # Development
 
 A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
-`bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+`releases.json`, `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
 Every other path of the kit that this file names is in the kit's repository.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
@@ -147,11 +147,16 @@ The installed `epc` holds a whole release.
 It puts that release into the cache ahead of each command but `epc guard` and `epc lock`,
 so a workspace that pins it needs no download.
 A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
-Inside a workspace the release that the workspace pins runs every command.
+Behind an index that asks for a login,
+`pip install epicycle==<version>` and then one `epc` command put that release into the cache.
+Inside a workspace the release that the workspace pins runs every command but two:
+the installed `epc` serves `epc lock`,
+and the release that a checkout pins runs the checkout's hooks.
 Outside a workspace the installed release runs,
 and `epc init`, `clone` and `convert` pin it where no repo names a release.
-`epc clone` and `epc convert` refuse a repo or a workspace that needs a newer release than runs,
-before they change anything.
+Where the workspace that `epc clone`, `convert` or `setup` joins pins another release,
+or the newest pin of the repos that make a new one names another,
+that release runs the command instead, before anything changes.
 An `epc` installed from a checkout is no release and never pins itself:
 name one, as in `epc --kit <version> init`.
 
@@ -275,6 +280,9 @@ with `EPICYCLE_INSTALLER=1`:
 A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
 and prints a line on stderr for each problem, with `failed: ` before it.
 This holds for every release from v0.2.0.
+
+`epc clone`, `convert` and `setup` hand over as `--kit <version>` does:
+the pinned release's `bin/epc` runs the same arguments in the process's place.
 
 ## Git hooks and agent guard
 

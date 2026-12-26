@@ -198,7 +198,7 @@ class DoctorTest(KitTest):
                 out = self.epc(path.parent.parent, "doctor").stdout
                 (line,) = [line for line in out.splitlines() if "note: main/consumer: pins" in line]
                 self.assertRegex(line, rf"{pins[0]}\b.*{pins[1]}\b")
-                self.assertTrue(line.endswith(f"`epc update` in {where}"), line)
+                self.assertTrue(line.endswith(f"`epc update v0.10.0` in {where}"), line)
 
     def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
         self,

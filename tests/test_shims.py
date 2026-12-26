@@ -31,7 +31,8 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if k == "EPICYCLE_INDEX"
+    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -126,7 +127,6 @@ class ShimTest(unittest.TestCase):
             PATH=f"{tools}{os.pathsep}{ENV.get('PATH', '')}",
             KIT_TEST_LOG=str(self.log),
             KIT_TEST_LFS_LOG=str(self.lfs_log),
-            EPICYCLE_INDEX=(self.dir / "absent.json").as_uri(),
             EPICYCLE_CACHE=str(self.dir / "cache"),
         )
 

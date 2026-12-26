@@ -57,7 +57,7 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for block in ("core.md", "style.md"):
+    for block in ("core.md", "style.md", "workspace.md"):
         shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     for version in ("v0.9.0", "v0.10.0"):
@@ -910,7 +910,8 @@ class HarnessTest(unittest.TestCase):
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache folder would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
-        ws = self.workspace()
+        pinned = json.dumps({"version": "v0.10.0", "check": "true"})
+        ws = self.workspace({"epicycle.json": pinned})
         (ws / "AGENTS.md").unlink()
         self.assertIn(str(blocked), self.epc("install", cwd=ws).stderr)
         self.assertTrue((ws / "AGENTS.md").is_file())
@@ -921,8 +922,8 @@ class HarnessTest(unittest.TestCase):
         lib = self.remote("lib")
         for where, *args in (
             (ws, "repo", "add", lib),
-            (ws, "install", "v0.10.0"),
-            (update_worktree(ws / "main" / "app"), "install", "v0.10.0"),
+            (ws, "install", "v0.9.0"),
+            (update_worktree(ws / "main" / "app"), "install", "v0.9.0"),
             (ws, "sync"),
         ):
             before = (where / "epicycle.json").read_text()
