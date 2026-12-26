@@ -26,6 +26,7 @@ from epicycle import environment
 from epicycle import guard
 from epicycle import harness
 from epicycle import layout
+from epicycle import privacy
 from epicycle import provider
 from epicycle import style
 
@@ -54,14 +55,10 @@ GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
-# The options of a gh command besides api that take a value, as far as a value can be free text.
-GH_TEXT = guard.Options(
-    short="RbFnt",
-    long=frozenset(
-        ("--repo", "--body", "--body-file", "--comment", "--notes", "--notes-file")
-        + ("--subject", "--title")
-    ),
-)
+# The gh groups whose writes hold text for people, and their options for it or for its file.
+TEXT_GROUPS = ("issue", "pr", "release", "discussion")
+TEXT = ("-b", "--body", "-t", "--title", "--subject", "-n", "--notes", "-c", "--comment")
+TEXT_FILES = ("-F", "--body-file", "--notes-file")
 AUTH_REFUSAL = (
     "gh auth reads the app's token alone here; "
     "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
@@ -1145,7 +1142,7 @@ def command_repo(args: list[str]) -> str | None:
             if repo:
                 return repo
         command = " ".join(("gh", *group, *action[:1]))
-        ahead += guard.read_options(rest, guard.SUBCOMMAND_OPTIONS.get(command, GH_TEXT))[0]
+        ahead += guard.read_options(rest, guard.SUBCOMMAND_OPTIONS.get(command, guard.GH_TEXT))[0]
     given = [value for option, value in ahead if option in ("-R", "--repo")]
     text = "".join(given[-1:]).removeprefix("=") or environment.GH_REPO.read()
     if not text:
@@ -1186,6 +1183,61 @@ def local(args: list[str]) -> bool:
     return not words or words[0] in GH_LOCAL or helped
 
 
+def file_text(name: str) -> str:
+    """The text of the file a gh option names; empty where it fails to read,
+    and for standard input and a pipe, which gh could not read again."""
+    try:
+        path = Path(name).resolve()
+        if name == "-" or path.is_relative_to("/dev") or not path.is_file():
+            return ""
+        return path.read_text("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
+
+
+def gh_text(args: list[str]) -> str:
+    """The titles, bodies and notes that `gh <args>` writes to the host, as far as its options,
+    its fields and their files hold them."""
+    write = guard.gh_write(args) or ""
+    group, action = [*write.split(" "), ""][:2]
+    rest = guard.read_options(args, guard.GH_OPTIONS, first=True)[1][1:]
+    out = []
+    if group == "api":
+        for option, value in guard.read_options(rest, guard.GH_API_OPTIONS)[0]:
+            value = value.removeprefix("=")
+            if option == "--input":
+                with contextlib.suppress(ValueError, RecursionError):
+                    out.append(privacy.written(json.loads(file_text(value))))
+            elif option in guard.FIELDS:
+                name, _, text = value.partition("=")
+                if option in ("-F", "--field") and text.startswith("@"):
+                    text = file_text(text[1:])
+                out.append(privacy.written({name: text}))
+    elif group in TEXT_GROUPS and action != "develop":
+        command = f"gh {group} {'create' if action == 'new' else action}"
+        options = guard.SUBCOMMAND_OPTIONS.get(command, guard.GH_TEXT)
+        for option, value in guard.read_options(rest, options)[0]:
+            # -c of gh discussion names a category.
+            if option in TEXT and (group, option) != ("discussion", "-c"):
+                out.append(value)
+            elif option in TEXT_FILES:
+                out.append(file_text(value.removeprefix("=")))
+    return "\n".join(out)
+
+
+def private_refusal(args: list[str], root: Path) -> str | None:
+    """Why `gh <args>` may not run: a private term of the workspace root in the text it writes.
+    An edit's too, though its item may hold the term already, which only the host knows."""
+    text = gh_text(args)
+    if not text.strip():
+        return None
+    try:
+        found = privacy.found(privacy.listed(root) or [], text)
+    except (OSError, UnicodeError) as error:
+        return f"not written: cannot read the private terms: {error}; fix that"
+    return f"not written: its text holds {privacy.named(found)}; leave that out" if found else None
+
+
 def token_auth(args: list[str]) -> list[str] | None:
     """The form of `gh <args>`, a gh auth command, that reads GH_TOKEN's login alone;
     None where gh has none."""
@@ -1207,7 +1259,8 @@ def gh(args: list[str], shim: str | Path) -> int:
     Where the token fails or the app is missing,
     a write prints the refusal and exits 1 without running gh;
     where the token fails, a read prints the refusal and gives gh NO_TOKEN.
-    With an app, gh auth runs only as token_auth gives it."""
+    With an app, gh auth runs only as token_auth gives it.
+    A private_refusal is printed and exits 1."""
     folder = Path(shim).resolve().parent
     env = environment.copy()
     root, here = folder.parent.parent, local(args)
@@ -1218,6 +1271,10 @@ def gh(args: list[str], shim: str | Path) -> int:
             print(f"epc gh shim: {AUTH_REFUSAL}", file=sys.stderr)
             return 1
         args = allowed
+    refused = None if here else private_refusal(args, root)
+    if refused:
+        print(f"epc gh shim: {refused}", file=sys.stderr)
+        return 1
     try:
         if here:
             find_app(*workspace_config(root))

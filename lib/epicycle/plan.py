@@ -602,6 +602,7 @@ def post(
     Each issue's body is issue_text's; the issue number fills its task ids.
     A rerun completes a failed post; a failure names each step left and the rerun.
     tracking.Owned stops the post with its own message.
+    A private term in any plan refuses the post ahead of the first write.
     The caller holds the plans' repos, so a second post finds this one's issues.
     Returns the issues posted."""
     found = checked(session, place, plans, before, made)
@@ -611,6 +612,10 @@ def post(
     # reference -> steps still to do, in order.
     todo = {}
     failing = ""
+    for plan in plans:
+        if (plan.repo, plan.branch) not in found.earlier:
+            text = issue_text(plan, place and short(*place, plan.repo), {})
+            session.check_private(plan.path, {"title": plan.title, "body": text})
     try:
         for plan in plans:
             issue = found.earlier.get((plan.repo, plan.branch))

@@ -182,7 +182,7 @@ RULES = (
         STASH_FIXES,
         allow=("list", "show"),
     ),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
+    Rule("gh pr merge", (), EVERY, "merges a pull request", f"the user merges; run {READY}"),
     Rule(
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
@@ -309,6 +309,14 @@ FIELDS = ("-F", "-f", "--field", "--raw-field")
 MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
 # GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
+# The options of a gh command that SUBCOMMAND_OPTIONS lacks, as far as a value can be free text.
+GH_TEXT = Options(
+    short="RbFnt",
+    long=frozenset(
+        ("--repo", "--body", "--body-file", "--comment", "--notes", "--notes-file")
+        + ("--subject", "--title")
+    ),
+)
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(
         short="mFCct",
@@ -372,6 +380,15 @@ SUBCOMMAND_OPTIONS = {
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr ready": GH_OPTIONS,
+    "gh pr edit": Options("RBbFmt", long=GH_TEXT.long),
+    "gh pr close": Options("Rc", long=GH_TEXT.long),
+    "gh pr reopen": Options("Rc", long=GH_TEXT.long),
+    "gh pr merge": Options("RAbFt", long=GH_TEXT.long),
+    "gh issue create": Options("RabFlmptT", long=GH_TEXT.long),
+    "gh issue close": Options("Rcr", long=GH_TEXT.long),
+    "gh issue reopen": Options("Rc", long=GH_TEXT.long),
+    "gh discussion create": Options("RbcFlt", long=GH_TEXT.long),
+    "gh discussion edit": Options("RbcFt", long=GH_TEXT.long),
     "gh pr review": Options(short="bFR", long=frozenset({"--body", "--body-file", "--repo"})),
     "gh pr create": Options(
         short="aBbFHlmprtTR",
@@ -911,7 +928,7 @@ def api_method(found: list[tuple[str, str]]) -> str:
         (value for option, value in reversed(found) if option in ("-X", "--method")), None
     )
     if method is not None:
-        return method.upper()
+        return method.removeprefix("=").upper()
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 

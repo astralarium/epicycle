@@ -682,6 +682,44 @@ class HookTest(unittest.TestCase):
         passed = push()
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
+    def test_pre_push_refuses_a_private_term_in_a_new_branch_or_a_tags_name_or_message(
+        self,
+    ) -> None:
+        work = app(self.dir, config())
+        remote = self.remote(work)
+        git("push", "-q", "origin", "main:refs/heads/feat/acme-old", cwd=work)
+        (self.dir / "ws" / ".epicycle").mkdir()
+        (self.dir / "ws" / ".epicycle" / "private-terms").write_text("acme\n")
+        for name, message in (("v1", "One"), ("v2", "For\n\nAcme."), ("acme-3", "Three")):
+            git("tag", "-a", "-m", message, name, cwd=work)
+        git("tag", "acme-4", cwd=work)
+        (work / "latin").write_bytes(b"Caf\xe9 acme\n")
+        git("tag", "-a", "-F", "latin", "v6", cwd=work)
+
+        def push(*refs: str) -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", "origin", *refs, cwd=work, check=False)
+
+        before = git("for-each-ref", cwd=remote).stdout
+        for ref, place in (
+            ("main:refs/heads/feat/acme", "refs/heads/feat/acme"),
+            ("v2", "refs/tags/v2"),
+            ("acme-3", "refs/tags/acme-3"),
+            ("acme-4", "refs/tags/acme-4"),
+            ("v6", "refs/tags/v6"),
+        ):
+            with self.subTest(ref):
+                refused = push(ref)
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(place, refused.stderr)
+                self.assertEqual(refused.stderr.count("'acme'"), 1, refused.stderr)
+        self.assertEqual(git("for-each-ref", cwd=remote).stdout, before)
+        self.assertNotIn("private term", push(":feat/acme-old").stderr)
+        git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=work)
+        for ref in ("v1", "main:refs/heads/feat/acme-old"):
+            with self.subTest(ref):
+                passed = push(ref)
+                self.assertEqual(passed.returncode, 0, passed.stderr)
+
 
 class EntryTest(unittest.TestCase):
     def setUp(self) -> None:

@@ -97,6 +97,19 @@ class MatcherTest(unittest.TestCase):
                     self.assertEqual([term.text for term in held], terms)
 
 
+class AddedTest(unittest.TestCase):
+    def test_a_write_adds_the_terms_that_the_text_its_item_holds_lacks(self) -> None:
+        acme, moon = terms = [privacy.term("acme"), privacy.term("eternal-moon")]
+        for held, text, adds in (
+            ("", "For Acme.", [acme]),
+            ("For acme.", "acme: In progress\nmore", []),
+            ("For acme.", "For acme and acme.", []),
+            ("For acme.", "For acme's eternal-moon.", [moon]),
+        ):
+            with self.subTest(held=held, text=text):
+                self.assertEqual(privacy.added(terms, text, held), adds)
+
+
 class ScanTest(unittest.TestCase):
     def setUp(self) -> None:
         patch = mock.patch.dict(os.environ, ENV, clear=True)

@@ -107,7 +107,9 @@ in a repo's `AGENTS.md` and run `epc install`.
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
-A push that holds a term is refused.
+A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
+A title, body or comment that `epc` or an agent's `gh` would write to GitHub is refused for a term:
+`epc` passes one the edited item holds already, and `gh` passes none.
 
 ## Codex
 

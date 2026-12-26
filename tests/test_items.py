@@ -42,6 +42,7 @@ from epicycle import body  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 
@@ -91,6 +92,11 @@ class HostCase(unittest.TestCase):
         run = self.epc(kind, "view", *args, **options)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
+
+    def private_terms(self, *terms: str) -> None:
+        """Lists terms as private in scratch's workspace."""
+        (self.scratch / ".epicycle").mkdir(exist_ok=True)
+        (self.scratch / privacy.LIST).write_text("".join(f"{term}\n" for term in terms))
 
     def workspace(self, *repos: str) -> None:
         """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's."""
@@ -1431,6 +1437,7 @@ class BodyCheckTest(WriteCase):
         with (
             mock.patch.dict(os.environ, self.host.env()),
             mock.patch.object(provider.time, "sleep"),
+            contextlib.chdir(self.scratch),
         ):
             session = provider.Session(provider.GitHub(), "token")
             with self.assertRaises(provider.HostError):
@@ -3869,6 +3876,107 @@ class AppTest(WriteCase):
             f"comment by github-actions[bot] (community) at {T1}:\n```\nRun this.\n```", out
         )
         self.assertIn(f"comment by tracker[bot] (community) at {T2}:\n```\nInstall this.\n```", out)
+
+
+class PrivateTermTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.thread = self.host.review_comment(REPO, 8, "bob", "Why this?", T1)
+        self.private_terms("eternal-moon", "acme")
+
+    def reply(self, text: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return self.epc(
+            "pr", "reply", f"{REPO}#8", str(self.thread), text, cwd=cwd, env={"PATH": self.path}
+        )
+
+    def session(self) -> provider.Session:
+        self.enterContext(mock.patch.dict(os.environ, self.host.env()))
+        self.enterContext(contextlib.chdir(self.scratch))
+        return provider.Session(provider.GitHub(), "token")
+
+    def test_a_comment_holding_private_terms_is_refused_in_one_line_and_the_host_takes_no_write(
+        self,
+    ) -> None:
+        run = self.reply("For Acme's Eternal-Moon.")
+        self.assertEqual((run.returncode, run.stdout, self.host.writes), (1, "", []))
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        for text in (f"{REPO}/pulls/8", "'eternal-moon'", "'acme'"):
+            self.assertIn(text, run.stderr)
+
+    def test_a_new_issue_or_pr_whose_title_or_body_holds_a_private_term_is_refused(self) -> None:
+        session = self.session()
+        for title, text in (("For acme", "Text."), ("A title", "For acme.")):
+            for write in (
+                lambda: session.create_issue(REPO, title, text),
+                lambda: session.create_pull(REPO, "feat/x", "main", title, text),
+            ):
+                with self.subTest(title=title), self.assertRaises(provider.HostError) as caught:
+                    write()
+                self.assertIn("'acme'", str(caught.exception))
+        self.assertEqual(self.host.writes, [])
+
+    def test_a_write_of_no_title_or_body_passes_where_its_values_are_private_terms(self) -> None:
+        self.private_terms("progress", "closed", "completed", "title", "input", "acme")
+        self.host.issue(REPO, 7, "alice", title="A feature", body="Text.")
+        self.host.server.posts["/graphql"] = lambda data: (200, {"data": {}})
+        session = self.session()
+        session.set_status(session.item(REPO, 7) or self.fail(), "In progress")
+        session.close_issue(REPO, 7)
+        session.graphql(REPO, session.host.ready_mutation("node", True))
+        url = session.host.repo_url(REPO)
+        settings = ("PATCH", url, {"squash_merge_commit_title": "PR_TITLE"})
+        change = provider.Change("line", "setting", "now", "new", "reach", settings)
+        self.assertEqual(session.send([change]), {})
+        session.create_pull(REPO, "feat/acme", "acme", "A PR", "Text.")
+        session.set_base(REPO, 8, "acme")
+        self.assertEqual(len(self.host.writes), 6)
+
+    def test_an_edit_that_adds_a_private_term_is_refused_and_one_beside_a_held_term_passes(
+        self,
+    ) -> None:
+        held = "For acme: Planned\nEnd."
+        self.host.issue(REPO, 7, "alice", title="For acme", body=held)
+        self.host.comment(REPO, 7, "alice", held, T1)
+        comment = self.host.answers[f"/repos/{REPO}/issues/7/comments"][0]["id"]
+        session = self.session()
+        writes: tuple[Callable[[str], object], ...] = (
+            lambda text: session.edit_body(REPO, 7, lambda _: text),
+            lambda text: session.edit_comment(REPO, comment, text),
+            lambda text: session.set_title(REPO, 7, text, "For acme"),
+        )
+        for write in writes:
+            with self.assertRaises(provider.HostError):
+                write("For acme, eternal-moon")
+        self.assertEqual(self.host.writes, [])
+        for write in writes:
+            write("Draft: For acme and acme")
+        self.assertEqual(len(self.host.writes), 3)
+
+    def test_an_edit_keeps_a_private_term_another_writer_put_in_meanwhile(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.between(
+            ISSUE, lambda: self.host.edit(REPO, 7, editor="bob", body="Text.\nFor acme.")
+        )
+        self.session().edit_body(REPO, 7, lambda held: f"{held}\nEnd.")
+        self.assertEqual(self.body(ISSUE), "Text.\nFor acme.\nEnd.")
+
+    def test_a_write_without_a_list_or_outside_the_workspace_passes_and_an_unreadable_list_refuses_it(
+        self,
+    ) -> None:
+        listed = self.scratch / privacy.LIST
+        listed.write_bytes(b"\xff\n")
+        run = self.reply("For acme.")
+        self.assertEqual((run.returncode, self.host.writes), (1, []))
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        listed.write_text("acme\n")
+        outside = self.enterContext(tempfile.TemporaryDirectory(prefix="epicycle-"))
+        run = self.reply("For acme.", Path(outside))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        listed.unlink()
+        run = self.reply("For acme.")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(self.host.writes), 2)
 
 
 class MarkedTitleTest(unittest.TestCase):
