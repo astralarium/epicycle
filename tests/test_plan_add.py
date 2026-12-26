@@ -89,7 +89,9 @@ class PlanAddTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         given = env or {}
         env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v
+            for k, v in os.environ.items()
+            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(
             GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given

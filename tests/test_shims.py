@@ -19,7 +19,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 LIB = ROOT / "lib"
-BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 KIT_PATHS = ("bin", "hooks", "lib", "blocks")
 NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
 sys.path.insert(0, str(LIB))
@@ -32,7 +31,8 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if k == "EPICYCLE_INDEX"
+    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -53,7 +53,8 @@ echo "{version} {name} $(pwd -P)" >>"$KIT_TEST_LOG"
 exec "$0.kit" "$@"
 """
 EPC = """#!/bin/sh
-PYTHONPATH="{lib}" exec "{python}" -B "{bootstrap}" "$@"
+PYTHONPATH="{lib}" exec "{python}" -B -P -c \\
+    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
 """
 # The shim every kit version writes and checks, byte for byte: a frozen interface.
 FROZEN_SHIM = (
@@ -115,7 +116,7 @@ class ShimTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         tools = self.dir / "tools"
         tools.mkdir()
-        (tools / "epc").write_text(EPC.format(lib=LIB, python=sys.executable, bootstrap=BOOTSTRAP))
+        (tools / "epc").write_text(EPC.format(lib=LIB, python=sys.executable))
         (tools / "git-lfs").write_text(STUB_LFS)
         for tool in ("epc", "git-lfs"):
             (tools / tool).chmod(0o755)
@@ -126,9 +127,7 @@ class ShimTest(unittest.TestCase):
             PATH=f"{tools}{os.pathsep}{ENV.get('PATH', '')}",
             KIT_TEST_LOG=str(self.log),
             KIT_TEST_LFS_LOG=str(self.lfs_log),
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
         )
 
     def git(

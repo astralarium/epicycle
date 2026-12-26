@@ -1,6 +1,6 @@
-# Cuts the next release from main: runs the check workflow, tags the next vMAJOR.MINOR.PATCH
-# (lib/epicycle/release.py), pushes the tag, and publishes the package to PyPI
-# through trusted publishing.
+# Cuts the next release from main: runs the check workflow, builds and tries the wheel
+# of the next vMAJOR.MINOR.PATCH (lib/epicycle/release.py), waits for the user's approval,
+# pushes the tag, and publishes that wheel to PyPI through trusted publishing.
 # The environments and ruleset it needs: DEVELOPMENT.md, Releases.
 name: release
 
@@ -37,29 +37,72 @@ jobs:
       contents: read
     uses: ./.github/workflows/check.yml
 
-  tag:
+  build:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: release # holds the key that may push a release tag
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.build.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }} # the commit the check ran on
-          fetch-depth: 0 # the history and tags since the previous release
+          fetch-depth: 0 # the history and every release tag
           persist-credentials: false
-      - id: tag
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - run: python -m pip install build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
+      # The tag stays in this job's clone.
+      - id: build
         env:
           MAJOR: ${{ inputs.major }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          args=()
-          if [ "$MAJOR" = true ]; then args=(--major); fi
+          args=(--build "$GITHUB_RUN_NUMBER")
+          if [ "$MAJOR" = true ]; then args+=(--major); fi
+          tag=$(PYTHONPATH=lib python -B -m epicycle.release "${args[@]}")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - run: PYTHONPATH=lib python -B -m epicycle.release --try dist/*.whl
+      # overwrite: a run holds one artifact of a name, which a re-run of this job replaces.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial
+          path: trial/
+          if-no-files-found: error
+          overwrite: true
+
+  tag:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release # waits for the user's approval; holds the key that may push a release tag
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }} # the commit the check ran on
+          fetch-depth: 0 # the history and every release tag
+          persist-credentials: false
+      - id: tag
+        env:
+          BUILT: ${{ needs.build.outputs.tag }}
+          MAJOR: ${{ inputs.major }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(--built "$BUILT")
+          if [ "$MAJOR" = true ]; then args+=(--major); fi
           tag=$(PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       # Only this step holds the key; the code run before it is reviewed main.
@@ -76,29 +119,8 @@ jobs:
             -o UserKnownHostsFile=$dir/known_hosts -o GlobalKnownHostsFile=/dev/null"
           git push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$TAG"
 
-  build:
-    needs: tag
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ needs.tag.outputs.tag }}
-          fetch-depth: 0 # setuptools-scm reads the version from the tag
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.x"
-      - run: python -m pip install build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
-      - run: python -m build --no-isolation --outdir dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist
-          path: dist/
-
   publish:
-    needs: build
+    needs: tag
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

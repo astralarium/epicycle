@@ -25,7 +25,6 @@ from epicycle import config
 from epicycle import environment
 from epicycle import guard
 from epicycle import harness
-from epicycle import launcher
 from epicycle import layout
 from epicycle import provider
 from epicycle import style
@@ -68,7 +67,7 @@ AUTH_REFUSAL = (
     "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
 )
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
-KIT_URL = launcher.REMOTE[: -len(".git")]
+KIT_URL = "https://github.com/astralarium/epicycle"
 PERMISSIONS = {
     "contents": "write",
     "issues": "write",

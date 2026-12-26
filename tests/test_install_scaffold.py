@@ -11,10 +11,10 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
-from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import block
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import serve
 from test_epicycle import served
@@ -29,12 +29,12 @@ CORE = (ROOT / "blocks" / "core.md").read_text()
 
 TMP: Path
 KIT: Path
+EPC: Path
 RELEASES: dict[str, str]
-COMMIT: str
 
 
 def setUpModule() -> None:
-    global TMP, KIT, RELEASES, COMMIT
+    global TMP, KIT, EPC, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-install-scaffold."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
@@ -45,9 +45,9 @@ def setUpModule() -> None:
             )
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    COMMIT = git("rev-parse", "HEAD", cwd=KIT)
-    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
+    git("tag", "-a", "v0.10.0", "-m", "Release", cwd=KIT)
+    RELEASES = served(serve(KIT, TMP), TMP / "cache")
+    EPC = release_epc(KIT)
 
 
 def tearDownModule() -> None:
@@ -108,7 +108,7 @@ class InstallScaffoldTest(unittest.TestCase):
         )
         self.assertEqual(
             json.loads((feature / "epicycle.json").read_text()),
-            {"version": "v0.1.0", "commit": COMMIT, "check": "true"},
+            {"version": "v0.10.0", "check": "true"},
         )
         self.assertEqual(block((feature / "AGENTS.md").read_text(), "core"), "\n" + CORE + "\n")
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
@@ -142,8 +142,7 @@ class InstallScaffoldTest(unittest.TestCase):
         self.assertEqual(
             json.loads((checkout / "epicycle.json").read_text()),
             {
-                "version": "v0.1.0",
-                "commit": COMMIT,
+                "version": "v0.10.0",
                 "check": {"feature": "make check", "pr": "make full"},
                 "checkout": {"setup": "true"},
             },
@@ -156,7 +155,7 @@ class InstallScaffoldTest(unittest.TestCase):
         result = self.epc("install", cwd=checkout)
         self.assertEqual(
             json.loads((checkout / "epicycle.json").read_text()),
-            {"version": "v0.1.0", "commit": COMMIT},
+            {"version": "v0.10.0"},
         )
         self.assertIn(
             "epc: warning: plain holds no check; declare check.feature in its epicycle.json\n",
@@ -176,7 +175,7 @@ class InstallScaffoldTest(unittest.TestCase):
         result = self.epc("install", cwd=checkout)
         with self.subTest("a second run changes no file"):
             self.assertEqual(tree(self.ws), before)
-            self.assertEqual(result.stdout, f"epc: installed v0.1.0 ({COMMIT[:12]})\n")
+            self.assertEqual(result.stdout, "epc: installed v0.10.0\n")
 
     def test_epc_install_keeps_a_claude_md_importing_agents_md(self) -> None:
         text = "# Claude\n\n@AGENTS.md\n"

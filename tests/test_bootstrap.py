@@ -1,9 +1,8 @@
-"""The installed epc command (packaging/epicycle_bootstrap.py) and its package."""
+"""The installed epc command (lib/epicycle/launcher.py) and the package that holds the kit."""
 
 from __future__ import annotations
 
 import importlib.metadata
-import io
 import json
 import os
 import re
@@ -11,39 +10,44 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import unittest
+import zipfile
+from collections.abc import Mapping
+from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from test_clone import release_kit
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
+from test_epicycle import copy_tree
 from test_epicycle import git
+from test_epicycle import index_entry
+from test_epicycle import own_index
 from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import tree
 from test_layout import off_layout_worktrees
 
 from epicycle import launcher  # noqa: E402
+from epicycle import release  # noqa: E402
 
-BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
+# python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
+# PYTHONPATH names lib/.
+INSTALLED = ("-P", "-c", "import sys; from epicycle.launcher import main; sys.exit(main())")
 STUB = FIXTURES / "bootstrap" / "epc"
 # The Python fixture kit, tagged only v1.0.0: its bin/epc imports each module of its lib/.
 BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
-# Kit modules the package ships under lib/: the launcher's, which read the config leniently.
-LAUNCHER_MODULES = (
-    "epicycle/__init__.py",
-    "epicycle/environment.py",
-    "epicycle/launcher.py",
-    "epicycle/layout.py",
-    "epicycle/lock.py",
-)
+# The top-level entries of the kit that the package holds.
+KIT_ENTRIES = ("bin", "lib", "hooks", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -53,21 +57,13 @@ REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
 
-# Build output that .gitignore ignores; a local build or editable install leaves it.
-BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
 
-
-def copy_package_files(root: Path, source: Path) -> None:
-    for name in PACKAGE_FILES:
-        if (root / name).is_dir():
-            shutil.copytree(
-                root / name,
-                source / name,
-                symlinks=True,
-                ignore=shutil.ignore_patterns(*BUILD_OUTPUT),
-            )
-        else:
-            shutil.copy2(root / name, source / name)
+def copy_tracked_files(source: Path) -> None:
+    """Copies each file the kit's checkout tracks, as its working tree holds it."""
+    for name in git("ls-files", "-z", cwd=ROOT).split("\0"):
+        if name and os.path.lexists(ROOT / name):
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, source / name, follow_symlinks=False)
 
 
 def missing_build_tools() -> list[str]:
@@ -93,64 +89,23 @@ def build_tools_path() -> str:
 
 
 TMP: Path
-REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
 PYKIT: Path
-PYKIT_REMOTE: Path
-PYKIT_ARCHIVES: Path
-PYKIT_COMMIT: str
+PYKIT_INDEX: Path
 TAG: str
 
 
 def setUpModule() -> None:
-    global TMP, REMOTE, ARCHIVES, COMMITS, PYKIT, PYKIT_REMOTE, PYKIT_ARCHIVES, PYKIT_COMMIT, TAG
+    global TMP, INDEX, PYKIT, PYKIT_INDEX, TAG
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-bootstrap-test."))
-    kit = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
-    (kit / "bin").mkdir()
-    (kit / "lib").mkdir()
-    shutil.copy2(STUB, kit / "bin" / "epc")
-    ARCHIVES = TMP / "archives"
-    ARCHIVES.mkdir()
-    COMMITS = {}
-    for version in ("v0.9.0", "v0.10.0"):
-        (kit / "lib" / "release").write_text(f"{version}\n")
-        git("add", "-A", cwd=kit)
-        git("commit", "-qm", f"feat: kit {version}", cwd=kit)
-        git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-        commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
-        git(
-            "archive",
-            "--format=tar.gz",
-            f"--prefix=epicycle-{commit}/",
-            "-o",
-            ARCHIVES / f"{commit}.tar.gz",
-            commit,
-            cwd=kit,
-        )
-    REMOTE = TMP / "remote.git"
-    run("git", "clone", "-q", "--bare", kit, REMOTE, cwd=TMP)
+    INDEX = release_kit(TMP)
     PYKIT = TMP / "pykit"
     shutil.copytree(BYTECODE_KIT, PYKIT, ignore=shutil.ignore_patterns("__pycache__"))
     run("git", "init", "-q", "-b", "main", PYKIT, cwd=TMP)
     git("add", "-A", cwd=PYKIT)
     git("commit", "-qm", "feat: kit v1.0.0", cwd=PYKIT)
     git("tag", "-a", "v1.0.0", "-m", "Release v1.0.0", cwd=PYKIT)
-    PYKIT_COMMIT = git("rev-parse", "HEAD", cwd=PYKIT)
-    PYKIT_ARCHIVES = TMP / "pykit-archives"
-    PYKIT_ARCHIVES.mkdir()
-    git(
-        "archive",
-        "--format=tar.gz",
-        f"--prefix=epicycle-{PYKIT_COMMIT}/",
-        "-o",
-        PYKIT_ARCHIVES / f"{PYKIT_COMMIT}.tar.gz",
-        PYKIT_COMMIT,
-        cwd=PYKIT,
-    )
-    PYKIT_REMOTE = TMP / "pykit.git"
-    run("git", "clone", "-q", "--bare", PYKIT, PYKIT_REMOTE, cwd=TMP)
+    PYKIT_INDEX = serve(PYKIT, TMP)
     # The bytecode tag of PATH's python3, which runs a fetched release's bin/epc.
     TAG = run(
         "python3", "-c", "import sys; print(sys.implementation.cache_tag)", cwd=TMP
@@ -161,16 +116,27 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None = None) -> Path:
-    """pin (version, commit) writes its epicycle.json;
+def install(folder: Path, version: str | None) -> Path:
+    """The lib/ of an installed package in folder: this checkout's launcher with the stub kit,
+    as the release version, or as a checkout where None."""
+    shutil.rmtree(folder, ignore_errors=True)
+    copy_tree(ROOT / "lib", folder / "lib")
+    (folder / "bin").mkdir()
+    shutil.copy2(STUB, folder / "bin" / "epc")
+    (folder / "lib" / "release").write_text(f"{version or 'checkout'}\n")
+    if version:
+        (folder / "releases.json").write_text(json.dumps([{"version": version, "notes": ""}]))
+    return folder / "lib"
+
+
+def checkout(path: Path, *, pin: str | None = None, kit: str | None = None) -> Path:
+    """pin writes an epicycle.json of that version;
     kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
     """
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
     if pin:
-        (path / "epicycle.json").write_text(
-            json.dumps({"version": pin[0], "commit": pin[1], "check": "true"})
-        )
+        (path / "epicycle.json").write_text(json.dumps({"version": pin, "check": "true"}))
     if kit:
         (path / "bin").mkdir()
         (path / "lib").mkdir()
@@ -184,13 +150,15 @@ def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None 
     return path
 
 
-def workspace(root: Path, version: str, commit: str | None = None, **primary: Any) -> Path:
+def workspace(root: Path, version: str, **primary: Any) -> Path:
     """A one-repo workspace at root pinned at version, holding primary's checkout() options."""
-    pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
     (root / "epicycle.json").write_text(
         json.dumps(
-            {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}
+            {
+                "repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}},
+                "version": version,
+            }
         )
     )
     checkout(root / "main" / "app", **primary)
@@ -219,25 +187,19 @@ def workspace(root: Path, version: str, commit: str | None = None, **primary: An
 class BootstrapTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = dict(
-            ENV,
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
-            PYTHONPATH=str(ROOT / "lib"),
-        )
+        self.env = served(INDEX, self.dir / "cache")
+        self.installed(None)
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
+    def installed(self, version: str | None) -> None:
+        self.env["PYTHONPATH"] = str(install(self.dir / "installed", version))
+
     def offline(self) -> None:
-        self.env.update(
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_CACHE=str(self.dir / "empty-cache"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
+        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
 
     def run_epc(self, *args: object, cwd: str | Path) -> subprocess.CompletedProcess[str]:
-        return run(sys.executable, "-B", BOOTSTRAP, *args, cwd=cwd, env=self.env, check=False)
+        return run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=self.env, check=False)
 
     def epc(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
@@ -251,16 +213,15 @@ class BootstrapTest(unittest.TestCase):
         return result.stderr
 
     def versions(self, ws: Path) -> list[str]:
-        return (
-            sorted(p.name for p in (ws / ".epicycle").iterdir())
-            if (ws / ".epicycle").exists()
-            else []
-        )
+        return self.names(ws / ".epicycle")
+
+    def names(self, folder: Path) -> list[str]:
+        return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
 
     def test_the_epc_command_in_a_subfolder_of_a_task_worktree_runs_the_version_the_workspace_pins(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.9.0"])
+        ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(
             self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat/data" / "1.1" / "app" / "src"),
             "v0.9.0 doctor -v\n",
@@ -268,26 +229,69 @@ class BootstrapTest(unittest.TestCase):
         for where in (ws, ws / "main" / "app" / "src", ws / "feat/data" / "app", ws / ".tasks"):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("worktree", "list", cwd=where), "v0.9.0 worktree list\n")
+        for command in ("init", "clone", "convert"):
+            with self.subTest(command):
+                self.assertEqual(self.epc(command, cwd=ws), f"v0.9.0 {command}\n")
 
-    def test_epc_guard_h_outside_a_workspace_with_an_empty_cache_runs_the_newest_releases_help(
+    def test_the_installed_release_runs_outside_a_workspace_and_in_one_that_pins_nothing_offline(
         self,
     ) -> None:
-        for option in ("-h", "--help"):
-            with self.subTest(option=option):
-                self.assertEqual(
-                    self.epc("guard", option, cwd=self.outside), f"v0.10.0 guard {option}\n"
-                )
-
-    def test_the_epc_command_fetches_a_pinned_version_missing_from_the_workspace_into_its_version_folder_and_runs_it_again_without_the_network(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertEqual(self.versions(ws), [])
-        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
-        self.assertEqual(self.versions(ws), ["v0.9.0"])
-        self.assertEqual((ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n")
+        self.installed("v0.11.0")
         self.offline()
-        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
+        ws = workspace(self.dir / "ws", "")
+        for cwd, args in (
+            (self.outside, ("doctor",)),
+            (checkout(self.dir / "project", pin="v0.9.0") / "src", ("install", "1.0.0")),
+            (self.outside, ("guard", "-h")),
+            (self.outside, ("guard", "--cwd", ".")),
+            (self.outside, ("init",)),
+            (ws, ("convert",)),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.epc(*args, cwd=cwd), f"v0.11.0 {' '.join(args)}\n")
+        self.assertEqual(self.versions(ws), [])
+
+    def test_each_command_but_the_guard_and_the_lock_keeps_the_installed_release_in_the_cache(
+        self,
+    ) -> None:
+        self.installed("v0.11.0")
+        self.offline()
+        cache = self.dir / "cache" / "kit"
+        self.epc("guard", cwd=self.outside)
+        self.epc("lock", "--", "true", cwd=self.outside)
+        self.assertEqual(self.names(cache), [])
+        ws = workspace(self.dir / "ws", "v0.11.0")
+        self.assertEqual(
+            self.epc("hook", "pre-commit", cwd=ws / "main" / "app"), "v0.11.0 hook pre-commit\n"
+        )
+        self.assertEqual(self.names(cache), ["v0.11.0"])
+        with self.subTest("a workspace runs its release after an upgrade of the package"):
+            shutil.rmtree(ws / ".epicycle")
+            self.installed("v0.12.0")
+            self.assertEqual(self.epc("doctor", cwd=ws), "v0.11.0 doctor\n")
+            self.assertEqual(self.names(cache), ["v0.11.0", "v0.12.0"])
+
+    def test_the_installed_release_is_placed_where_the_cache_cannot_be_written(self) -> None:
+        self.installed("v0.11.0")
+        self.offline()
+        (self.dir / "cache").write_text("")
+        ws = workspace(self.dir / "ws", "v0.11.0")
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.11.0 doctor\n")
+
+    def test_a_workspace_fetches_its_pinned_release_once_and_the_next_takes_it_from_the_cache_offline(
+        self,
+    ) -> None:
+        for name in ("first", "next"):
+            with self.subTest(name):
+                ws = workspace(self.dir / name, "v0.9.0")
+                app = ws / "main" / "app"
+                self.assertEqual(self.epc("doctor", cwd=app), "v0.9.0 doctor\n")
+                self.offline()
+                self.assertEqual(
+                    self.epc("hook", "commit-msg", cwd=app), "v0.9.0 hook commit-msg\n"
+                )
+                self.assertEqual(self.versions(ws), ["v0.9.0"])
+                shutil.rmtree(ws)
 
     def test_the_epc_command_fetches_again_over_a_version_folder_that_lacks_bin_epc(self) -> None:
         linked = self.dir / "linked"
@@ -308,55 +312,241 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(self.versions(ws), ["v0.9.0"])
         self.assertTrue((linked / "lib").is_dir())
 
-    def test_a_fetch_keeps_the_version_folder_a_concurrent_run_placed_meanwhile(self) -> None:
-        folder = self.dir / "v0.9.0"
-        (folder / "lib").mkdir(parents=True)
+    def test_processes_that_place_one_version_at_once_leave_one_whole_folder(self) -> None:
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        command = [sys.executable, "-B", *INSTALLED, "doctor"]
+        runs = [
+            subprocess.Popen(command, cwd=ws, env=self.env, stdout=subprocess.PIPE, text=True)
+            for _ in range(4)
+        ]
+        self.assertEqual([run.communicate()[0] for run in runs], ["v0.9.0 doctor\n"] * 4)
+        cache = self.dir / "cache" / "kit"
+        for folder in (ws / ".epicycle", cache):
+            self.assertEqual(self.names(folder), ["v0.9.0"])
+        self.assertEqual(tree(ws / ".epicycle" / "v0.9.0"), tree(cache / "v0.9.0"))
 
-        def placed(tree: Path) -> None:
-            shutil.copytree(tree / "bin", folder / "bin")
-            (folder / "theirs").touch()
-
-        with (
-            mock.patch.dict(os.environ, self.env, clear=True),
-            mock.patch.object(launcher, "compile_library", placed),
-        ):
-            launcher.version_folder(folder, "v0.9.0")
-        self.assertTrue((folder / "theirs").is_file())
-        self.assertEqual([p.name for p in self.dir.glob("*v0.9.0*")], ["v0.9.0"])
-
-    def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(
+    def test_place_keeps_a_release_placed_meanwhile_and_clears_only_the_folders_of_dead_runs(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.10.0"])
-        stderr = self.refused("doctor", cwd=ws / "main" / "app")
-        self.assertEqual(
-            stderr,
-            f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
-            f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n",
-        )
-        self.assertEqual(self.versions(ws), [])
+        def make(folder: Path, name: str) -> None:
+            (folder / "bin").mkdir(parents=True)
+            (folder / "bin" / "epc").write_text(name)
 
-    def test_a_fetch_that_fails_midway_leaves_no_version_folder(self) -> None:
+        for name in ("absent", "damaged"):
+            with self.subTest(name):
+                place = self.dir / name / "v0.9.0"
+                for left in ("dead", "alive"):
+                    (place.parent / f"{launcher.PLACING}{left}").mkdir(parents=True)
+                os.utime(place.parent / f"{launcher.PLACING}dead", (0, 0))
+                if name == "damaged":
+                    (place / "lib").mkdir(parents=True)
+
+                def write(made: Path) -> None:
+                    make(made, "ours")
+                    make(place, "theirs")
+
+                launcher.place(place, write)
+                self.assertEqual((place / "bin" / "epc").read_text(), "theirs")
+                self.assertEqual(self.names(place.parent), [f"{launcher.PLACING}alive", "v0.9.0"])
+
+    def assert_index_refused(self, url: str, reason: str) -> None:
+        """A workspace command is refused in one line that has url and reason,
+        and leaves no folder in the workspace or the cache."""
+        self.env["EPICYCLE_INDEX"] = url
+        ws = Path(tempfile.mkdtemp(dir=self.dir)) / "ws"
+        workspace(ws, "v0.9.0")
+        said = self.refused("doctor", cwd=ws)
+        self.assertRegex(said, r"\Aepc: [^\n]+\n\Z")
+        self.assertIn(url, said)
+        self.assertIn(reason, said)
+        self.assertEqual((self.versions(ws), self.names(self.dir / "cache" / "kit")), ([], []))
+
+    def test_a_wheel_that_is_not_the_releases_is_refused_and_leaves_no_folder(self) -> None:
+        page = own_index(INDEX, self.dir / "index", {})
+        wheel = page.parent / "epicycle-0.9.0-py3-none-any.whl"
+        whole = wheel.read_bytes()
+
+        def change(**fields: object) -> None:
+            data = json.loads(page.read_text())
+            data["files"] = [{**index_entry(wheel), **fields}]
+            page.write_text(json.dumps(data))
+
+        for name, fields in (("another", {"sha256": "0" * 64}), ("none", {})):
+            with self.subTest(sha256=name):
+                change(hashes=fields)
+                self.assert_index_refused(page.as_uri(), "SHA-256")
+        with self.subTest("cut off"):
+            change()
+            wheel.write_bytes(whole[:-30])
+            self.assert_index_refused(page.as_uri(), "SHA-256")
+        with self.subTest("not a zip"):
+            change()
+            self.assert_index_refused(page.as_uri(), "is damaged")
+        for name in ("a wrong checksum", "an unknown compression"):
+            with self.subTest(name):
+                with zipfile.ZipFile(wheel, "w") as packed:
+                    packed.writestr("epicycle_kit/bin/epc", "")
+                    packed.writestr("epicycle_kit/lib/a.py", "content of a")
+                    packed.writestr("epicycle_kit/lib/b.py", "")
+                    if name == "an unknown compression":
+                        packed.getinfo("epicycle_kit/lib/a.py").compress_type = 99
+                wheel.write_bytes(wheel.read_bytes().replace(b"content of a", b"another text"))
+                change()
+                self.assert_index_refused(page.as_uri(), "is damaged")
+        with self.subTest("another layout"):
+            with zipfile.ZipFile(wheel, "w") as packed:
+                packed.writestr("epicycle_bootstrap.py", "")
+            change()
+            self.assert_index_refused(page.as_uri(), "has no epicycle_kit/bin/epc")
+        with self.subTest("missing"):
+            wheel.unlink()
+            self.assert_index_refused(page.as_uri(), "cannot fetch v0.9.0")
+
+    def test_a_page_that_is_not_an_index_of_api_version_1_is_refused(self) -> None:
+        page = self.dir / "index.json"
+        meta = {"api-version": "1.0"}
+        for text, reason in (
+            ("<html>portal</html>", "is not a project's page"),
+            ("[]", "is not a project's page"),
+            (json.dumps({"meta": meta}), "is not a project's page"),
+            (json.dumps({"meta": meta, "files": [{}]}), "is not a project's page"),
+            (json.dumps({"meta": {"api-version": "2.0"}, "files": []}), "API version 2.0"),
+        ):
+            with self.subTest(text):
+                page.write_text(text)
+                self.assert_index_refused(page.as_uri(), reason)
+        page.unlink()
+        self.assert_index_refused(page.as_uri(), "cannot read")
+
+    def http_index(self, cuts: Sequence[str] = (), moved: Mapping[str, str] | None = None) -> str:
+        """The URL of a server of the index's folder, which sends half of each path in cuts
+        and redirects each path in moved to its target."""
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                target = (moved or {}).get(self.path)
+                if target:
+                    self.send_response(302)
+                    self.send_header("Location", target)
+                    self.end_headers()
+                    return
+                file = INDEX.parent / self.path.rpartition("/")[2]
+                if not self.path.startswith("/simple/") or not file.is_file():
+                    self.send_error(404)
+                    return
+                whole = file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(whole)))
+                self.end_headers()
+                self.wfile.write(whole[: len(whole) // 2] if file.name in cuts else whole)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def test_a_download_that_the_connection_cuts_off_is_refused(self) -> None:
+        for name, reason in (
+            ("epicycle-0.9.0-py3-none-any.whl", "SHA-256"),
+            ("index.json", "is not a project's page"),
+        ):
+            with self.subTest(name):
+                url = self.http_index(cuts=[name])
+                self.assert_index_refused(f"{url}/simple/index.json", reason)
+
+    def test_a_wheels_relative_url_is_read_from_the_address_an_index_redirects_to(self) -> None:
+        url = self.http_index(moved={"/index": "/simple/index.json"})
+        self.env["EPICYCLE_INDEX"] = f"{url}/index"
         ws = workspace(self.dir / "ws", "v0.9.0")
-        commit = COMMITS["v0.9.0"]
-        served = self.dir / "served"
-        served.mkdir()
-        whole = (ARCHIVES / f"{commit}.tar.gz").read_bytes()
-        (served / f"{commit}.tar.gz").write_bytes(whole[:-30])
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{served}/{{commit}}.tar.gz"
-        self.assertRegex(
-            self.refused("doctor", cwd=ws / "main" / "app"),
-            rf"^epc: archive of {commit[:12]} is unreadable",
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any folder")
+    def test_a_release_cached_in_read_only_folders_is_placed_where_it_can_be_deleted(self) -> None:
+        self.epc("--kit", "v0.9.0", "doctor", cwd=self.outside)
+        cached = self.dir / "cache" / "kit" / "v0.9.0"
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        for folder in [cached, *(path for path in cached.rglob("*") if path.is_dir())]:
+            folder.chmod(0o555)
+            self.addCleanup(folder.chmod, 0o755)
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
+        self.assertEqual(self.versions(ws), ["v0.9.0"])
+        shutil.rmtree(ws / ".epicycle" / "v0.9.0")
+
+    def test_a_download_past_its_bounds_is_refused(self) -> None:
+        for bound in ("DOWNLOAD_BYTES", "DOWNLOAD_SECONDS"):
+            with (
+                self.subTest(bound),
+                mock.patch.object(launcher, bound, 1e-9),
+                self.assertRaisesRegex(launcher.Failure, "cannot read the index .*: it "),
+            ):
+                launcher.Releases(INDEX.as_uri(), self.dir / "cache").newest()
+
+    def test_the_newest_release_passes_over_a_trial(self) -> None:
+        trial = {"filename": "epicycle-0.11.0rc7-py3-none-any.whl"}
+        page = own_index(INDEX, self.dir / "index", {"v0.10.0": trial})
+        self.assertEqual(launcher.Releases(page.as_uri(), self.dir / "cache").newest(), "v0.9.0")
+
+    def test_an_index_whose_path_holds_an_escaped_at_sign_is_read(self) -> None:
+        folder = self.dir / "@home"
+        shutil.copytree(INDEX.parent, folder)
+        self.env["EPICYCLE_INDEX"] = (folder / INDEX.name).as_uri()
+        self.assertIn("%40home", self.env["EPICYCLE_INDEX"])
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
+
+    def test_an_index_with_a_user_name_or_password_is_refused_and_not_repeated(self) -> None:
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        for user in ("alice@", "alice:s3cret@", "alice:s3/cret@"):
+            with self.subTest(user):
+                self.env["EPICYCLE_INDEX"] = f"https://{user}example.invalid/simple/epicycle/"
+                said = self.refused("doctor", cwd=ws)
+                self.assertRegex(said, r"\Aepc: EPICYCLE_INDEX [^\n]+\n\Z")
+                for word in ("alice", "s3", "cret@"):
+                    self.assertNotIn(word, said)
+        for name, target in (
+            ("a port", "http://alice:s3/cret@files.invalid/"),
+            ("another scheme", "other://alice:s3cret@files.invalid/"),
+        ):
+            with self.subTest(redirect=name):
+                url = f"{self.http_index(moved={'/index': target})}/index"
+                self.env["EPICYCLE_INDEX"] = url
+                said = self.refused("doctor", cwd=ws)
+                self.assertRegex(said, rf"\Aepc: cannot read the index {url}: [^\n]+\n\Z")
+                for word in ("alice", "s3", "cret@"):
+                    self.assertNotIn(word, said)
+        page = self.dir / "index.json"
+        data = json.loads(INDEX.read_text())
+        for file in data["files"]:
+            file["url"] = "http://alice:s3/cret@files.invalid/x.whl"
+        page.write_text(json.dumps(data))
+        self.env["EPICYCLE_INDEX"] = page.as_uri()
+        said = self.refused("doctor", cwd=ws)
+        self.assertIn("cannot fetch v0.9.0", said)
+        for word in ("alice", "s3", "cret@"):
+            self.assertNotIn(word, said)
+
+    def test_a_pin_of_a_release_nobody_has_is_refused_with_the_command_that_sets_another(
+        self,
+    ) -> None:
+        ws = workspace(self.dir / "ws", "v7.7.7")
+        self.assertEqual(
+            self.refused("doctor", cwd=ws),
+            f"epc: the index {INDEX.as_uri()} has no release v7.7.7; {REPIN}\n",
         )
-        self.assertEqual(self.versions(ws), [])
-        self.assertFalse((self.dir / "cache" / f"{commit}.tar.gz").exists())
-        (served / f"{commit}.tar.gz").write_bytes(whole)
-        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
+        ws = workspace(self.dir / "repo-ws", "v0.9.0", pin="v7.7.7")
+        self.assertIn(
+            "has no release v7.7.7; run `epc update <version>` in a task worktree of app\n",
+            self.refused("hook", "pre-commit", cwd=ws / "main" / "app"),
+        )
 
     def test_epc_hook_in_a_checkout_pinned_at_another_version_than_the_workspace_runs_the_checkouts_version(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.10.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        ws = workspace(self.dir / "ws", "v0.10.0", pin="v0.9.0")
         for where in (
             ws / "main" / "app",
             ws / "feat/data" / "app" / "src",
@@ -375,9 +565,7 @@ class BootstrapTest(unittest.TestCase):
         ws, worktree = off_layout_worktrees(self.dir)["off-layout, two repos"]
         data = json.loads((ws / "epicycle.json").read_text())
         (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-        (worktree / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-        )
+        (worktree / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
         )
@@ -386,7 +574,7 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_setup(
         self,
     ) -> None:
-        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        project = checkout(self.dir / "project", pin="v0.9.0")
         self.offline()
         self.assertEqual(
             self.refused("hook", "pre-commit", cwd=project / "src"),
@@ -402,9 +590,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.10.0 hook pre-commit\n"
         )
-        (beside / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
-        )
+        (beside / "epicycle.json").write_text(json.dumps({"version": "v0.9.0"}))
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.9.0 hook pre-commit\n"
         )
@@ -468,17 +654,6 @@ class BootstrapTest(unittest.TestCase):
                     f"v0.9.0 {' '.join(command)}\n",
                 )
 
-    def test_the_epc_command_refuses_a_workspace_pin_of_a_commit_without_a_version(self) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        data = json.loads((ws / "epicycle.json").read_text())
-        del data["version"]
-        data["commit"] = COMMITS["v0.9.0"]
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        self.assertEqual(
-            self.refused("doctor", cwd=ws),
-            f"epc: {ws / 'epicycle.json'} pins a commit and no version; {REPIN}\n",
-        )
-
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(
         self,
     ) -> None:
@@ -537,9 +712,9 @@ class BootstrapTest(unittest.TestCase):
         ):
             git("worktree", "add", "-q", "-b", name, self.dir / name, cwd=ws / "main" / repo)
             (self.dir / name / "lib" / "release").write_text(f"{name}\n")
-        for folder, command, tree in (
+        for folder, command, runs in (
             (self.dir / "main-kit", "hook", "main-kit"),
-            (self.dir / "main-kit", "doctor", "v0.10.0"),
+            (self.dir / "main-kit", "doctor", "checkout"),
             (self.dir / "main-tool", "hook", "kit primary"),
             (self.dir / "release-kit", "hook", "v0.9.0"),
             (on_main / "main" / "app", "hook", "kit primary"),
@@ -548,38 +723,11 @@ class BootstrapTest(unittest.TestCase):
             (on_main / "main" / "tool", "hook", "kit primary"),
             (released / "feat/data" / "app", "hook", "v0.9.0"),
             (released / "main" / "tool", "hook", "v0.9.0"),
-            (lone, "doctor", "v0.10.0"),
+            (lone, "doctor", "checkout"),
         ):
             with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
-                self.assertEqual(self.epc(command, cwd=folder / "src"), f"{tree} {command}\n")
+                self.assertEqual(self.epc(command, cwd=folder / "src"), f"{runs} {command}\n")
         self.assertIn("run `epc setup`", self.refused("hook", cwd=lone))
-
-    def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
-        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
-        for where in (self.outside, project / "src"):
-            with self.subTest(where=where.name):
-                self.assertEqual(self.epc("install", "1.0.0", cwd=where), "v0.10.0 install 1.0.0\n")
-        self.assertTrue((self.dir / "cache" / COMMITS["v0.10.0"] / "bin" / "epc").is_file())
-        # The release folder is cached; a later run reads the remote's tags only.
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
-        self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
-
-    def test_outside_a_workspace_with_the_remote_unreachable_the_newest_cached_release_runs_except_for_a_command_that_pins(
-        self,
-    ) -> None:
-        remote = self.dir / "remote.git"
-        self.env["EPICYCLE_REMOTE"] = str(remote)
-        self.assertIn(str(remote), self.refused("-h", cwd=self.outside))
-        shutil.copytree(REMOTE, remote)
-        self.epc("doctor", cwd=self.outside)
-        shutil.rmtree(remote)
-        result = self.run_epc("-h", cwd=self.outside)
-        self.assertEqual((result.returncode, result.stdout), (0, "v0.10.0 -h\n"), result.stderr)
-        (line,) = result.stderr.splitlines()
-        self.assertIn(str(remote), line)
-        for command in launcher.NEWEST:
-            with self.subTest(command=command):
-                self.assertIn(str(remote), self.refused(command, cwd=self.outside))
 
     def test_epc_version_prints_the_installed_version_and_the_workspaces_pin_without_the_network(
         self,
@@ -597,15 +745,6 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("where", "..", cwd=where), f"{where.parent}\n")
 
-    def test_the_epc_command_runs_init_clone_and_convert_from_the_newest_release_inside_a_workspace_too(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertEqual(self.epc("init", cwd=ws), "v0.10.0 init\n")
-        self.assertEqual(self.epc("clone", "url", cwd=ws / "main" / "app"), "v0.10.0 clone url\n")
-        self.assertEqual(self.epc("convert", cwd=ws), "v0.10.0 convert\n")
-        self.assertEqual(self.versions(ws), [])
-
     def test_epc_setup_runs_the_release_the_workspace_pins(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         for where in (ws, ws / ".tasks" / "feat/data" / "1.1" / "app"):
@@ -621,71 +760,11 @@ class BootstrapTest(unittest.TestCase):
         )
         self.assertEqual(self.epc("--kit=v0.10.0", "doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
-    def test_the_epc_command_caches_a_download_only_once_it_reads_as_the_commits_archive(
-        self,
-    ) -> None:
-        newest = COMMITS["v0.10.0"]
-        served = self.dir / "served"
-        served.mkdir()
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{served}/{{commit}}.tar.gz"
-        cached = self.dir / "cache" / f"{newest}.tar.gz"
-        for name, content in (
-            ("a web page", b"<html>portal</html>"),
-            ("another commit's archive", (ARCHIVES / f"{COMMITS['v0.9.0']}.tar.gz").read_bytes()),
-        ):
-            with self.subTest(served=name):
-                (served / f"{newest}.tar.gz").write_bytes(content)
-                self.assertRegex(
-                    self.refused("doctor", cwd=self.outside), r"^epc: archive (of|for) "
-                )
-                self.assertFalse(cached.exists())
-                self.assertFalse((self.dir / "cache" / newest).exists())
-        shutil.copy(ARCHIVES / f"{newest}.tar.gz", served)
-        self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
-        self.assertTrue(cached.is_file())
-
-    def test_a_download_the_connection_cuts_off_midway_fails_in_one_line_naming_its_url(
-        self,
-    ) -> None:
-        whole = (ARCHIVES / f"{COMMITS['v0.10.0']}.tar.gz").read_bytes()
-
-        class Cut(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(whole)))
-                self.end_headers()
-                self.wfile.write(whole[: len(whole) // 2])
-
-            def log_message(self, format: str, *args: object) -> None:
-                pass
-
-        server = HTTPServer(("127.0.0.1", 0), Cut)
-        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        served = f"http://127.0.0.1:{server.server_port}"
-        self.env["EPICYCLE_ARCHIVE"] = f"{served}/{{commit}}.tar.gz"
-        url = f"{served}/{COMMITS['v0.10.0']}.tar.gz"
-        self.assertRegex(
-            self.refused("doctor", cwd=self.outside),
-            rf"\Aepc: cannot download {re.escape(url)}: IncompleteRead\([^\n]*\n\Z",
-        )
-        self.assertFalse((self.dir / "cache" / COMMITS["v0.10.0"]).exists())
-
-    def test_the_epc_command_downloads_again_over_a_cached_archive_that_fails_to_read(self) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        commit = COMMITS["v0.9.0"]
-        cached = self.dir / "cache" / f"{commit}.tar.gz"
-        cached.parent.mkdir()
-        cached.write_bytes(b"<html>portal</html>")
-        self.assertEqual(self.epc("doctor", cwd=ws), "v0.9.0 doctor\n")
-        self.assertEqual(cached.read_bytes(), (ARCHIVES / f"{commit}.tar.gz").read_bytes())
-
     def test_the_epc_command_refuses_a_workspace_pin_that_names_no_release(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9")
         self.assertEqual(
             self.refused("doctor", cwd=ws),
-            f"epc: 'v0.9' is no release version (vMAJOR.MINOR.PATCH); {REPIN}\n",
+            f"epc: 'v0.9' is not a release version (vMAJOR.MINOR.PATCH); {REPIN}\n",
         )
 
     def test_the_epc_command_names_a_kit_it_cannot_run_without_a_traceback(self) -> None:
@@ -698,6 +777,17 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.run_epc("guard", cwd=ws).returncode, 2)
 
 
+class ReleaseOrderTest(unittest.TestCase):
+    def test_a_trial_of_a_release_comes_after_the_releases_before_it_and_ahead_of_its_own(
+        self,
+    ) -> None:
+        ordered = ["v0.1.9", "v0.2.0rc7", "v0.2.0rc10", "v0.2.0", "v0.2.1rc1", "v0.2.1", "v0.10.0"]
+        self.assertEqual(sorted(reversed(ordered), key=launcher.release_order), ordered)
+        for version in ("v0.2", "0.2.0", "v0.2.0rc", "v0.2.0rc0", "v0.2.0rc07", "v0.2.0-rc7", None):
+            with self.subTest(version=version):
+                self.assertIsNone(launcher.release_key(version))
+
+
 class ReleaseBytecodeTest(unittest.TestCase):
     """A temporary directory per test, served the Python fixture kit's release v1.0.0,
     with PYTHONPYCACHEPREFIX unset."""
@@ -706,24 +796,18 @@ class ReleaseBytecodeTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = dict(
-            ENV,
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(PYKIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{PYKIT_ARCHIVES}/{{commit}}.tar.gz",
-            PYTHONPATH=str(ROOT / "lib"),
-        )
+        self.env = dict(served(PYKIT_INDEX, self.dir / "cache"), PYTHONPATH=str(ROOT / "lib"))
         self.env.pop("PYTHONPYCACHEPREFIX", None)
         self.ws = workspace(self.dir / "ws", "v1.0.0")
         self.folder = self.ws / ".epicycle" / "v1.0.0"
 
-    def run_epc(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
-        command = (sys.executable, "-B", BOOTSTRAP, "doctor")
+    def run_epc(self, cwd: Path, *kit: str, **env: str) -> subprocess.CompletedProcess[str]:
+        command = (sys.executable, "-B", *INSTALLED, *kit, "doctor")
         return run(*command, cwd=cwd, env=dict(self.env, **env), check=False)
 
-    def epc(self, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    def epc(self, cwd: Path, *kit: str, **env: str) -> subprocess.CompletedProcess[str]:
         """A run that succeeds and prints the release's output."""
-        result = self.run_epc(cwd, **env)
+        result = self.run_epc(cwd, *kit, **env)
         self.assertEqual((result.returncode, result.stdout), (0, self.OUTPUT), result.stderr)
         return result
 
@@ -766,8 +850,8 @@ class ReleaseBytecodeTest(unittest.TestCase):
     ) -> None:
         outside = self.dir / "outside"
         outside.mkdir()
-        self.epc(outside)
-        self.assert_holds_bytecode(self.dir / "cache" / PYKIT_COMMIT)
+        self.epc(outside, "--kit", "v1.0.0")
+        self.assert_holds_bytecode(self.dir / "cache" / "kit" / "v1.0.0")
 
     def test_a_run_of_a_fetched_release_reads_an_edited_module_over_its_bytecode(self) -> None:
         self.epc(self.ws)
@@ -832,116 +916,40 @@ class ReleaseBytecodeTest(unittest.TestCase):
         self.assertEqual(list(self.folder.rglob("__pycache__")), [])
 
 
-def archive(*names: str, links: dict[str, str] | None = None) -> bytes:
-    """A release's archive: links, name -> target, then a file per name, under one top folder."""
-    data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w:gz") as tar:
-        for name, target in (links or {}).items():
-            link = tarfile.TarInfo(f"kit/{name}")
-            link.type, link.linkname = tarfile.SYMTYPE, target
-            tar.addfile(link)
-        for name in names:
-            tar.addfile(tarfile.TarInfo(f"kit/{name}"))
-    return data.getvalue()
-
-
-class ReleaseTreeTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.target = Path(tempfile.mkdtemp(dir=TMP))
-
-    def test_write_tree_writes_an_archives_consumer_entries_and_no_other_top_level_entry(
+class UpgradeTest(unittest.TestCase):
+    def test_after_an_upgrade_a_workspace_keeps_its_release_and_its_sync_places_the_new_one_a_repo_pins(
         self,
     ) -> None:
-        kept = (
-            "bin/epc",
-            "lib/epicycle/cli.py",
-            "hooks/pre-commit",
-            "skills/plan/SKILL.md",
-            "agents/reviewer.md",
-            "blocks/core.md",
-            "DEVELOPMENT.md",
-            "LICENSE",
-        )
-        skipped = (
-            "AGENTS.md",
-            "CLAUDE.md",
-            "README.md",
-            "tests/run-tests",
-            "docs/skills/verify/SKILL.md",
-            ".claude/settings.json",
-            ".github/workflows/check.yml",
-            "check",
-            "epicycle.json",
-            "ruff.toml",
-            "pyproject.toml",
-            "packaging/bootstrap.py",
-        )
-        links = {".agents/skills": "../skills"}
-        launcher.write_tree(archive(*kept, *skipped, links=links), "0" * 40, self.target)
-        written = (p.relative_to(self.target) for p in self.target.rglob("*") if not p.is_dir())
-        self.assertEqual(sorted(p.as_posix() for p in written), sorted(kept))
-        self.assertEqual(
-            sorted(p.name for p in self.target.iterdir()),
-            sorted({name.split("/")[0] for name in kept}),
+        folder = Path(tempfile.mkdtemp(dir=TMP)).resolve()
+        package = folder / "package"
+        env = dict(
+            served(folder / "absent.json", folder / "cache"), PYTHONPATH=str(package / "lib")
         )
 
-    def test_write_tree_refuses_an_unsafe_path_in_an_entry_it_writes_and_in_one_it_skips(
-        self,
-    ) -> None:
-        cases: tuple[tuple[str, dict[str, str]], ...] = (
-            ("lib/../out", {}),
-            ("docs/../out", {}),
-            ("lib/link/out", {"lib/link": ".."}),
-            ("docs/link/out", {"docs/link": ".."}),
-        )
-        for name, links in cases:
-            with self.subTest(name=name), self.assertRaises(launcher.Failure) as raised:
-                launcher.write_tree(archive(name, links=links), "0" * 40, self.target)
-            self.assertIn(f"kit/{name}", str(raised.exception))
+        def installed(version: str) -> None:
+            shutil.rmtree(package, ignore_errors=True)
+            for name in KIT_ENTRIES:
+                source = ROOT / name
+                if source.is_dir():
+                    copy_tree(source, package / name)
+            (package / "releases.json").write_text(json.dumps([{"version": version, "notes": ""}]))
 
+        def epc(*args: str, cwd: Path) -> None:
+            run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=env)
 
-class PackageSourceTest(unittest.TestCase):
-    def test_the_launcher_modules_import_no_kit_module_besides_layout_and_environment(self) -> None:
-        for module in LAUNCHER_MODULES:
-            imported = re.findall(
-                r"^from \.(\w*) import (.+)$", (ROOT / "lib" / module).read_text(), re.M
-            )
-            names = {name.strip() for package, names in imported for name in names.split(",")}
-            with self.subTest(module=module):
-                self.assertLessEqual(names, {"layout", "environment"})
-                self.assertNotIn("import epicycle", (ROOT / "lib" / module).read_text())
-
-    def test_the_package_tests_build_from_a_source_holding_no_ignored_build_output(self) -> None:
-        base = Path(tempfile.mkdtemp(dir=TMP))
-        root, source = base / "root", base / "source"
-        for name in PACKAGE_FILES:
-            if (ROOT / name).is_dir():
-                (root / name).mkdir(parents=True)
-                (root / name / "module.py").write_text("")
-            else:
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text("")
-        leftovers = (
-            "packaging/epicycle_bootstrap.egg-info/PKG-INFO",
-            "packaging/__pycache__/module.pyc",
-            "packaging/build/lib/module.py",
-            "packaging/dist/package.whl",
-        )
-        for leftover in leftovers:
-            (root / leftover).parent.mkdir(parents=True, exist_ok=True)
-            (root / leftover).write_text("")
-        source.mkdir()
-        copy_package_files(root, source)
-        copied = sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file())
-        self.assertEqual(
-            copied,
-            sorted(
-                [
-                    *(n for n in PACKAGE_FILES if not (ROOT / n).is_dir()),
-                    *(f"{n}/module.py" for n in PACKAGE_FILES if (ROOT / n).is_dir()),
-                ]
-            ),
-        )
+        source = checkout(folder / "app", pin="v0.11.0")
+        installed("v0.11.0")
+        epc("clone", str(source), "--dir", "ws", cwd=folder)
+        ws = folder / "ws"
+        before = tree(ws / ".epicycle" / "v0.11.0")
+        installed("v0.12.0")
+        config = source / "epicycle.json"
+        config.write_text(json.dumps({"version": "v0.12.0", "check": "true"}))
+        git("commit", "-qam", "chore: update epicycle", cwd=source)
+        epc("sync", cwd=ws)
+        self.assertEqual(json.loads((ws / "epicycle.json").read_text())["version"], "v0.11.0")
+        self.assertEqual(tree(ws / ".epicycle" / "v0.11.0"), before)
+        self.assertEqual(tree(ws / ".epicycle" / "v0.12.0"), tree(package))
 
 
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
@@ -949,6 +957,7 @@ class PackageTest(unittest.TestCase):
     """The package built once, as the release workflow builds it."""
 
     VERSION = "1.2.3"
+    TRIAL = "1.2.3rc7"
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -963,18 +972,34 @@ class PackageTest(unittest.TestCase):
         cls.tag = f"v{cls.VERSION}"
         cls.source = cls.dir / "source"
         run("git", "init", "-q", "-b", "main", cls.source, cwd=cls.dir)
-        copy_package_files(ROOT, cls.source)
+        copy_tracked_files(cls.source)
         git("add", "-A", cwd=cls.source)
         git("commit", "-qm", "feat: package", cwd=cls.source)
-        git("tag", "-a", cls.tag, "-m", f"Release {cls.tag}", cwd=cls.source)
-        workflow = WORKFLOW.read_text()
-        cls.builds = re.findall(r"- run: python -m build(.*)", workflow)
-        for arguments in cls.builds:
-            run(sys.executable, "-m", "build", *arguments.split(), cwd=cls.source)
-        cls.dists = cls.source / "dist"
+        git("tag", "-a", "v1.2.2", "-m", "Release v1.2.2", cwd=cls.source)
+        git("commit", "-q", "--allow-empty", "-m", "fix: change", cwd=cls.source)
+        built = cls.release("--build", "7")
+        if built.stdout != f"{cls.tag}\n":
+            raise AssertionError(built.stdout + built.stderr)
+        cls.wheel = cls.source / "dist" / f"epicycle-{cls.VERSION}-py3-none-any.whl"
+        cls.trial = cls.source / "trial" / f"epicycle-{cls.TRIAL}-py3-none-any.whl"
         cls.venvs = 0
 
-    def venv(self, *requirements: str) -> Path:
+    @classmethod
+    def release(cls, *args: object) -> subprocess.CompletedProcess[str]:
+        return run(
+            *(sys.executable, "-B", "-m", "epicycle.release", *args),
+            cwd=cls.source,
+            env=dict(
+                ENV,
+                PYTHONPATH="lib",
+                GITHUB_STEP_SUMMARY=str(cls.dir / "summary"),
+                GITHUB_REPOSITORY="owner/kit",
+                GITHUB_RUN_ID="123",
+            ),
+            check=False,
+        )
+
+    def venv(self, wheel: Path) -> Path:
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
@@ -986,9 +1011,7 @@ class PackageTest(unittest.TestCase):
             "-q",
             "--disable-pip-version-check",
             "--no-index",
-            "--find-links",
-            self.dists,
-            *requirements,
+            wheel,
             cwd=self.dir,
         )
         return path
@@ -1001,22 +1024,53 @@ class PackageTest(unittest.TestCase):
             cwd=self.dir,
         ).stdout.strip()
 
-    def test_the_package_builds_with_python_m_build_and_installs_into_a_fresh_virtual_environment(
+    def test_the_wheel_holds_each_tracked_file_of_the_kits_folders_with_its_execute_bit_and_releases_json(
         self,
     ) -> None:
-        venv = self.venv("epicycle")
-        self.assertEqual(self.installed(venv, "epicycle"), self.VERSION)
+        tracked = {
+            name: line.startswith("100755")
+            for line, name in (
+                entry.split("\t")
+                for entry in git("ls-files", "-s", "--", *KIT_ENTRIES, cwd=self.source).splitlines()
+            )
+        }
+        for path, version in ((self.wheel, self.VERSION), (self.trial, self.TRIAL)):
+            with self.subTest(version=version):
+                self.assertEqual(list(path.parent.iterdir()), [path])
+                with zipfile.ZipFile(path) as wheel:
+                    held = {
+                        info.filename.removeprefix("epicycle_kit/"): bool(
+                            info.external_attr >> 16 & 0o111
+                        )
+                        for info in wheel.infolist()
+                        if not info.filename.startswith(f"epicycle-{version}.dist-info/")
+                    }
+                    releases = json.loads(wheel.read("epicycle_kit/releases.json"))
+                self.assertEqual(held, {**tracked, "releases.json": False})
+                self.assertEqual(
+                    releases,
+                    [
+                        {"version": f"v{version}", "notes": "No breaking changes."},
+                        {"version": "v1.2.2", "notes": "Release v1.2.2"},
+                    ],
+                )
+
+    def test_epc_runs_from_an_installed_wheel(self) -> None:
+        venv = self.venv(self.wheel)
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
         result = run(venv / "bin" / "epc", "--version", cwd=ws, env=ENV)
         self.assertEqual(result.stdout.splitlines()[0], f"epc {self.VERSION}")
+        kit = self.epc_module(venv, "epicycle_kit.lib.epicycle.launcher").parents[2]
+        self.assertIn(venv.resolve(), kit.parents)
+        run(kit / "bin" / "epc", "-h", cwd=self.dir, env=ENV)
 
     def editable(self) -> tuple[Path, Path]:
         type(self).venvs += 1
         source, venv = self.dir / f"checkout-{self.venvs}", self.dir / f"venv-{self.venvs}"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        copy_package_files(ROOT, source)
+        copy_tracked_files(source)
         git("add", "-A", cwd=source)
         git("commit", "-qm", "feat: package", cwd=source)
         run(sys.executable, "-m", "venv", venv, cwd=self.dir)
@@ -1044,110 +1098,83 @@ class PackageTest(unittest.TestCase):
         ).stdout
         return Path(found.strip()).resolve()
 
-    def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(
+    def test_an_editable_install_runs_epc_from_its_checkout_and_follows_an_edited_launcher(
         self,
     ) -> None:
         source, venv = self.editable()
-        launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(
-            launcher.read_text().replace(
-                'LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "checkout epc lock ', 1
-            )
-        )
-        self.assertTrue(
-            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
-                "usage: checkout epc lock "
-            )
-        )
         ws = workspace(self.dir / "editable", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
 
-    def test_an_edit_to_the_checkouts_launcher_shows_at_the_next_epc_with_no_reinstall(
-        self,
-    ) -> None:
-        source, venv = self.editable()
-        self.assertTrue(
-            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
-                "usage: epc lock "
-            )
-        )
+        def usage() -> str:
+            return run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout
+
+        self.assertTrue(usage().startswith("usage: epc lock "), usage())
         launcher = source / "lib" / "epicycle" / "launcher.py"
         launcher.write_text(
             launcher.read_text().replace(
                 'LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1
             )
         )
-        self.assertTrue(
-            run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith(
-                "usage: edited epc lock "
-            )
-        )
+        self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
 
-    def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self) -> None:
-        source, venv = self.editable()
-        lock = source / "lib" / "epicycle" / "lock.py"
-        lock.write_text(
-            lock.read_text().replace(
-                "MARKER = environment.TURN.name", 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1
-            )
-        )
-        cache = self.dir / "editable-cache"
-        result = run(
-            venv / "bin" / "epc",
-            "lock",
-            "--",
-            sys.executable,
-            "-c",
-            "import os; print(os.environ['EPICYCLE_CHECKOUT_TURN'])",
-            cwd=self.dir,
-            env=dict(ENV, EPICYCLE_CACHE=str(cache)),
-        )
-        pid, _, check = result.stdout.strip().partition(":")
-        self.assertTrue(pid.isdigit(), result.stdout)
-        self.assertEqual(check, str(cache.resolve() / "lock" / "check"))
-        self.assertTrue((cache / "lock" / "check").is_file())
-
-    def test_the_package_ships_epicycle_lock_py_and_the_installed_epc_imports_it(self) -> None:
-        venv = self.venv("epicycle")
-        found = self.epc_module(venv, "epicycle.lock")
-        self.assertIn(venv.resolve(), found.parents)
-        self.assertEqual(found.parts[-2:], ("epicycle", "lock.py"))
-
-    def test_the_package_ships_epicycle_environment_py_and_the_installed_epc_imports_it(
+    def test_an_installed_trial_makes_a_workspace_that_pins_it_offline_and_epc_update_moves_it_to_the_release(
         self,
     ) -> None:
-        venv = self.venv("epicycle")
-        found = self.epc_module(venv, "epicycle.environment")
-        self.assertIn(venv.resolve(), found.parents)
-        self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
+        epc = self.venv(self.trial) / "bin" / "epc"
+        env = served(self.dir / "absent.json", self.dir / "cache")
+        env["PATH"] = os.pathsep.join((str(epc.parent), env["PATH"]))
+        source = checkout(self.dir / "remote" / "app", pin=f"v{self.TRIAL}")
+        run(epc, "clone", source, "--dir", "made", cwd=self.dir, env=env)
+        ws = self.dir / "made"
 
-    def test_the_installed_epc_runs_each_folders_kit_version(self) -> None:
-        venv = self.venv("epicycle")
-        env = dict(
-            ENV,
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
-        )
-        outside = self.dir / "epc-outside"
-        outside.mkdir()
-        ws = workspace(self.dir / "epc", "v0.9.0")
-        for cwd, expected in (
-            (ws / "feat/data" / "app", "v0.9.0 doctor -v\n"),
-            (outside, "v0.10.0 doctor -v\n"),
-        ):
-            with self.subTest(cwd=cwd.name):
-                self.assertEqual(
-                    run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected
-                )
+        def pinned() -> str:
+            return json.loads((ws / "epicycle.json").read_text())["version"]
 
-    def test_the_package_builds_at_the_version_of_its_release_tag(self) -> None:
-        self.assertEqual(len(self.builds), 1, self.builds)
-        built = sorted(p.name for p in self.dists.iterdir())
+        self.assertEqual(pinned(), f"v{self.TRIAL}")
+        run(epc, "worktree", "add", "feat/x", cwd=ws, env=env)
+        commit = ("git", "commit", "-q", "--allow-empty", "-m")
+        app = ws / "feat/x" / "app"
+        self.assertNotEqual(run(*commit, "no type", cwd=app, env=env, check=False).returncode, 0)
+        run(*commit, "feat: a change", cwd=app, env=env)
+        page = self.dir / "index.json"
+        entry = {**index_entry(self.wheel), "url": self.wheel.as_uri()}
+        page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [entry]}))
+        env["EPICYCLE_INDEX"] = page.as_uri()
+        updated = run(epc, "update", cwd=ws, env=env)
+        self.assertEqual(pinned(), self.tag)
+        self.assertIn(f"{self.tag}:", updated.stdout)
+        self.assertIn(self.tag, run(epc, "--version", cwd=ws, env=env).stdout)
+
+    def test_the_build_writes_the_versions_and_the_notes_to_the_runs_page(self) -> None:
         self.assertEqual(
-            built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"]
+            (self.dir / "summary").read_text(),
+            release.summary(self.tag, f"v{self.TRIAL}", "No breaking changes.", "owner/kit", "123"),
         )
+
+    def test_the_builds_trial_fails_a_wheel_without_releases_json_and_one_that_checks_no_commit(
+        self,
+    ) -> None:
+        result = self.release("--try", self.wheel)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        damaged = self.dir / self.wheel.name
+        unchecked = b"\n\ndef run(hook: str = '') -> int:\n    return 0\n"
+        for name, added, said in (
+            ("releases.json", None, "is no release"),
+            ("lib/epicycle/check.py", unchecked, "check.commit"),
+        ):
+            with self.subTest(name):
+                with zipfile.ZipFile(self.wheel) as wheel, zipfile.ZipFile(damaged, "w") as packed:
+                    for info in wheel.infolist():
+                        content = wheel.read(info)
+                        if info.filename == f"epicycle_kit/{name}":
+                            if added is None:
+                                continue
+                            content += added
+                        packed.writestr(info, content)
+                result = self.release("--try", damaged)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(said, result.stderr)
 
     def test_the_release_workflow_tags_from_the_release_environment_and_publishes_from_pypi(
         self,
@@ -1163,28 +1190,7 @@ class PackageTest(unittest.TestCase):
             {"tag": ["release"], "publish": ["pypi"]},
         )
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
-        self.assertEqual(re.findall(r"--outdir (\S+)", workflow), ["dist"])
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
-
-    def test_the_sdist_holds_the_package_files_alone(self) -> None:
-        with tarfile.open(self.dists / f"epicycle-{self.VERSION}.tar.gz") as sdist:
-            held = sorted(
-                m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name
-            )
-        self.assertEqual(
-            held,
-            sorted(
-                [
-                    "LICENSE",
-                    "PKG-INFO",
-                    "README.md",
-                    *(f"lib/{m}" for m in LAUNCHER_MODULES),
-                    "packaging/epicycle_bootstrap.py",
-                    "pyproject.toml",
-                    "setup.cfg",
-                ]
-            ),
-        )
 
 
 if __name__ == "__main__":

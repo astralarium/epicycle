@@ -29,7 +29,8 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if k == "EPICYCLE_INDEX"
+    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -61,7 +62,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 def config(**changes: object) -> dict[str, object]:
     """A change to None leaves its field out."""
-    data = {"version": "", "commit": "", "check": {"commit": CHECK}}
+    data = {"version": "", "check": {"commit": CHECK}}
     for key, value in changes.items():
         data[key] = value
     return {k: v for k, v in data.items() if v is not None}
@@ -640,7 +641,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
-            "unknown field 'gates'; epicycle.json holds version, commit, check, checkout",
+            "unknown field 'gates'; epicycle.json holds version, check, checkout",
             self.refusal(gates="true"),
         )
         kit_config.Config(config(checkout={"setup": "true"}))

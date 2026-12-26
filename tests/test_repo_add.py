@@ -22,13 +22,14 @@ from unittest import mock
 from hoststub import HostStub
 from hoststub import Json
 from test_clone import SETUP
+from test_clone import other_release
 from test_clone import release_kit
 from test_clone import snapshot
 from test_convert import unstamped
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 from test_tracking import overtaken
 
@@ -44,17 +45,17 @@ FORK = "https://github.com/alice/lib.git"
 USER_TOKEN = "usertoken"
 
 
-# setUpModule's folder, and the remote, archives and release commits serving the fixture kit.
+# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-repo-add-test.")).resolve()
-    KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
+    INDEX = release_kit(TMP)
+    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -68,8 +69,7 @@ class RepoAddCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
@@ -87,8 +87,7 @@ class RepoAddCase(unittest.TestCase):
                     config
                     if config is not None
                     else {
-                        "version": "v0.9.0",
-                        "commit": COMMITS["v0.9.0"],
+                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": {"setup": SETUP},
                     }
@@ -150,8 +149,7 @@ class RepoAddTest(RepoAddCase):
                         "app": {"remotes": {"origin": app_remote}},
                         "lib": {"remotes": {"origin": str(lib_remote)}},
                     },
-                    "version": "v0.9.0",
-                    "commit": COMMITS["v0.9.0"],
+                    "version": "v0.10.0",
                 },
             )
         with self.subTest("a second add changes no file"):
@@ -292,6 +290,37 @@ class RepoAddTest(RepoAddCase):
         self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
         self.assertEqual(list(self.config()["repos"]), ["app"])
 
+    def test_a_repo_that_pins_a_newer_release_than_the_workspace_names_the_workspaces_update(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        update = f"run `epc update v0.11.0` in {ws}"
+        pin = {"version": "v0.11.0", "check": "true"}
+        with self.subTest("a field that the workspace's release does not know"):
+            before = self.config()
+            ahead = self.remote("ahead", config={**pin, "other": 1})
+            self.assertTrue(self.refused(ahead, cwd=ws).endswith(f"{update}\n"))
+            self.assertEqual(self.config(), before)
+            self.assertFalse((ws / "main" / "ahead").exists())
+        with self.subTest("in a new worktree"):
+            source = self.dir / "app-source"
+            (source / "epicycle.json").write_text(json.dumps({**pin, "other": 1}))
+            git("commit", "-qam", "chore: update epicycle", cwd=source)
+            git("push", "-q", self.dir / "app.git", "main", cwd=source)
+            added = self.epc("worktree", "add", "fix/x", cwd=ws, check=False)
+            self.assertEqual(added.returncode, 1, added.stdout)
+            self.assertIn(update, added.stderr)
+        with self.subTest("a missing primary checkout that epc sync clones"):
+            shutil.rmtree(ws / "main" / "app")
+            synced = self.epc("sync", cwd=ws, check=False)
+            self.assertEqual(synced.returncode, 1, synced.stdout)
+            self.assertIn(update, synced.stderr)
+        with self.subTest("a config that it reads"):
+            other_release(EPC, self.dir / "cache", "v0.11.0")
+            added = self.epc("repo", "add", self.remote("lib", config=pin), cwd=ws, check=False)
+            self.assertIn(update, added.stdout)
+            self.assertIn("lib", self.config()["repos"])
+
     def test_epc_repo_add_outside_a_workspace_refuses_naming_epc_clone(self) -> None:
         remote = self.remote("lib")
         self.assertEqual(
@@ -302,9 +331,7 @@ class RepoAddTest(RepoAddCase):
     def test_epc_repo_add_to_an_empty_workspace_clones_the_repo_into_main(self) -> None:
         ws = self.outside / "empty"
         ws.mkdir()
-        (ws / "epicycle.json").write_text(
-            json.dumps({"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
-        )
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {}, "version": "v0.10.0"}))
         remote = self.remote("lib")
         self.epc("repo", "add", remote, cwd=ws)
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
@@ -405,7 +432,7 @@ class RepoAddTest(RepoAddCase):
         self,
     ) -> None:
         app = os.path.relpath(self.remote("app"), self.outside)
-        theirs = {"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]}
+        theirs = {"repos": {}, "version": "v0.10.0"}
         for name, *args in (("one", "init", "one"), ("two", "clone", app, "--dir", "two")):
             ws = self.outside / name
             with self.subTest(args[0]):
@@ -416,6 +443,7 @@ class RepoAddTest(RepoAddCase):
                     "workspace",
                     str(ws),
                     lambda ws=ws: (ws / "epicycle.json").write_text(json.dumps(theirs)),
+                    EPC,
                 )
                 self.assertEqual(refused.returncode, 1, refused.stdout)
                 self.assertIn("`epc repo add ", refused.stderr)

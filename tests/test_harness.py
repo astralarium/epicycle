@@ -19,11 +19,12 @@ from unittest import mock
 from test_clone import STUB
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
+from test_epicycle import serve
 from test_epicycle import update_worktree
 from test_tracking import overtaken
 
@@ -39,30 +40,26 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 
 
 TMP: Path
-KIT_REMOTE: Path
-ARCHIVES: Path
-COMMITS: dict[str, str]
+INDEX: Path
+EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    global TMP, INDEX, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
     shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
     (kit / "bin").mkdir()
-    shutil.copy2(EPC, kit / "bin" / "epc")
+    shutil.copy2(ROOT / "bin" / "epc", kit / "bin" / "epc")
     shutil.copytree(
         ROOT / "lib" / "epicycle",
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for block in ("core.md", "style.md"):
+    for block in ("core.md", "style.md", "workspace.md"):
         shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
-    ARCHIVES = TMP / "archives"
-    ARCHIVES.mkdir()
-    COMMITS = {}
     for version in ("v0.9.0", "v0.10.0"):
         if version == "v0.10.0":
             git("rm", "-rq", "skills/skill-three", cwd=kit)
@@ -70,18 +67,8 @@ def setUpModule() -> None:
         git("add", "-A", cwd=kit)
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-        commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
-        git(
-            "archive",
-            "--format=tar.gz",
-            f"--prefix=epicycle-{commit}/",
-            "-o",
-            ARCHIVES / f"{commit}.tar.gz",
-            commit,
-            cwd=kit,
-        )
-    KIT_REMOTE = TMP / "kit.git"
-    run("git", "clone", "-q", "--bare", kit, KIT_REMOTE, cwd=TMP)
+    INDEX = serve(kit, TMP)
+    EPC = release_epc(kit)
 
 
 def tearDownModule() -> None:
@@ -109,8 +96,7 @@ class HarnessTest(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_REMOTE=str(KIT_REMOTE),
-            EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+            EPICYCLE_INDEX=INDEX.as_uri(),
         )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
@@ -124,7 +110,7 @@ class HarnessTest(unittest.TestCase):
         """files map path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        config = config or {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}
+        config = config or {"version": "v0.9.0", "check": "true"}
         files = dict(
             {"epicycle.json": json.dumps(config), "AGENTS.md": f"# {name}\n"}, **(files or {})
         )
@@ -281,7 +267,6 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         config = json.loads((ws / "epicycle.json").read_text())
         config["version"] = "main"
-        config.pop("commit", None)
         (ws / "epicycle.json").write_text(json.dumps(config))
         self.assert_warned_once(
             self.launched_guard(ws, "git stash"), "no primary checkout holds bin/epc"
@@ -391,7 +376,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
         self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
         config = json.loads((ws / "epicycle.json").read_text())
-        self.assertEqual((config["version"], config["commit"]), ("v0.10.0", COMMITS["v0.10.0"]))
+        self.assertEqual(config["version"], "v0.10.0")
         self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
         self.assertEqual(
             self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/v0.10.0/skills/skill-one"
@@ -513,9 +498,7 @@ class HarnessTest(unittest.TestCase):
             "\n@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n", (ws / "AGENTS.md").read_text()
         )
         source = self.dir / "lib-source"
-        (source / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-        )
+        (source / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
         git("add", "epicycle.json", cwd=source)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: take epicycle", cwd=source)
         git("push", "-q", self.dir / "lib.git", "main", cwd=source)
@@ -651,40 +634,6 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("epc: .claude/agents/agent-one.md ", out)
         self.assertFalse(mine.is_symlink())
         self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
-
-    def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(
-        self,
-    ) -> None:
-        env = dict(
-            self.env,
-            EPICYCLE_REMOTE=str(self.dir / "absent.git"),
-            EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz",
-        )
-        guard = [
-            sys.executable,
-            "-B",
-            "-c",
-            LAUNCHER,
-            "guard",
-            "--cwd",
-            self.outside,
-            "--",
-            "git stash",
-        ]
-        passed = self.piped(guard, self.outside, "", env)
-        self.assertEqual((passed.returncode, passed.stderr), (0, ""))
-        releases = launcher.Releases(remote=env["EPICYCLE_REMOTE"], cache=env["EPICYCLE_CACHE"])
-        for version, verdict in (("v0.9.0", 0), ("v0.10.0", 2)):
-            commit = COMMITS[version]
-            (releases.cache / commit / "bin").mkdir(parents=True)
-            stub = releases.cache / commit / "bin" / "epc"
-            stub.write_text(f'#!/bin/sh\necho "{version} $*" >&2\nexit {verdict}\n')
-            stub.chmod(0o755)
-            releases.store(releases.tag_entry(version), commit.encode())
-        ran = self.piped(guard, self.outside, "", env)
-        self.assertEqual(
-            (ran.returncode, ran.stderr), (2, f"v0.10.0 guard --cwd {self.outside} -- git stash\n")
-        )
 
     def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self) -> None:
         ws = self.workspace()
@@ -889,7 +838,7 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         for where in (ws, update_worktree(ws / "main" / "app")):
             path = where / "epicycle.json"
-            moved = dict(json.loads(path.read_text()), version="v0.11.0", commit="1" * 40)
+            moved = dict(json.loads(path.read_text()), version="v0.11.0")
             with self.subTest(where=where.name):
                 refused = overtaken(
                     ("update",),
@@ -903,13 +852,13 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
                 self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
                 self.assertEqual(json.loads(path.read_text()), moved)
-            path.write_text(json.dumps(dict(moved, version="v0.9.0", commit=COMMITS["v0.9.0"])))
+            path.write_text(json.dumps(dict(moved, version="v0.9.0")))
 
     def test_epc_install_at_the_pin_refuses_where_another_command_moved_it_meanwhile(self) -> None:
         app = self.workspace() / "main" / "app"
         ws, path = app.parent.parent, app / "epicycle.json"
         pinned = path.read_text()
-        moved = dict(json.loads(pinned), version="v0.10.0", commit=COMMITS["v0.10.0"])
+        moved = dict(json.loads(pinned), version="v0.10.0")
 
         def move() -> None:
             path.write_text(json.dumps(moved))
@@ -952,7 +901,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(installed.returncode, 0, installed.stderr)
         self.assertEqual(
             json.loads(path.read_text()),
-            dict(changed, version="v0.10.0", commit=COMMITS["v0.10.0"]),
+            dict(changed, version="v0.10.0"),
         )
 
     def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_or_pin_is_refused(
@@ -961,7 +910,8 @@ class HarnessTest(unittest.TestCase):
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache folder would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
-        ws = self.workspace()
+        pinned = json.dumps({"version": "v0.10.0", "check": "true"})
+        ws = self.workspace({"epicycle.json": pinned})
         (ws / "AGENTS.md").unlink()
         self.assertIn(str(blocked), self.epc("install", cwd=ws).stderr)
         self.assertTrue((ws / "AGENTS.md").is_file())
@@ -972,8 +922,8 @@ class HarnessTest(unittest.TestCase):
         lib = self.remote("lib")
         for where, *args in (
             (ws, "repo", "add", lib),
-            (ws, "install", "v0.10.0"),
-            (update_worktree(ws / "main" / "app"), "install", "v0.10.0"),
+            (ws, "install", "v0.9.0"),
+            (update_worktree(ws / "main" / "app"), "install", "v0.9.0"),
             (ws, "sync"),
         ):
             before = (where / "epicycle.json").read_text()

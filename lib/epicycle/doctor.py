@@ -40,18 +40,13 @@ from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
-from .install import COMMIT
 from .install import HANDED_OFF
 from .install import INSTALLER
-from .install import PIN_COMMIT
 from .install import RELEASE
-from .install import Releases
 from .install import config_problems
 from .install import marked_files
 from .install import project_blocks
-from .install import release_pin
 from .install import runs_installer
-from .launcher import short
 from .workspace import gh_default_problem
 from .workspace import pin_note
 
@@ -64,10 +59,6 @@ if TYPE_CHECKING:
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-
-
-def pins_commit(config: dict[str, Any]) -> bool:
-    return isinstance(config.get(PIN_COMMIT), str) and bool(COMMIT.fullmatch(config[PIN_COMMIT]))
 
 
 VERIFY_SKILL = kit_check.VERIFY_SKILL
@@ -179,32 +170,6 @@ def check_claude_file(root: Path) -> list[str]:
     return []
 
 
-def pin_problems(releases: Releases, config: dict[str, Any], where: str) -> list[str]:
-    """where says where `epc update` runs; config_problems reports a version that is not a non-empty
-    string."""
-    version = config.get("version")
-    if not isinstance(version, str) or not version:
-        return []
-    if not RELEASE.fullmatch(version):
-        return [
-            f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` {where}"
-        ]
-    commit = config["commit"]
-    try:
-        resolved = releases.resolve(version)
-    except launcher.Failure as error:
-        return [f"{CONFIG}: {error}"]
-    return (
-        []
-        if resolved == commit
-        else [
-            f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}; "
-            f"run `epc update {version}` {where}"
-        ]
-    )
-
-
 def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | None, list[str]]:
     """Returns (folder or None, problems)."""
     folder = launcher.version_tree(workspace.root, version)
@@ -220,9 +185,6 @@ def pinned_blocks(
     workspace: layout.Workspace, root: Path, config: dict[str, Any]
 ) -> tuple[dict[str, str] | None, list[str]]:
     """(the blocks of the version folder the checkout pins, the problems reading them)."""
-    problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
-    if problems:
-        return None, problems
     folder, problems = placed_folder(workspace, config["version"])
     if folder is None:
         return None, problems
@@ -242,7 +204,7 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     try:
         _, config = kit_config.read(root)
         version = config.get("version") if isinstance(config, dict) else None
-        # Only epc update replaces such a version, with or without a commit.
+        # Only epc update replaces such a version.
         unreleased = (
             pinned and isinstance(version, str) and bool(version) and not RELEASE.fullmatch(version)
         )
@@ -267,11 +229,14 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
     elif config is not None and unreleased:
-        problems += pin_problems(Releases(), config, f"in a task worktree of {root.name}")
-    elif config is not None and pins_commit(config) and release_pin(config.get("version"), None)[0]:
+        problems.append(
+            f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
+            f"run `epc update <version>` in a task worktree of {root.name}"
+        )
+    elif config is not None and launcher.pinned_version(config):
         texts, found = pinned_blocks(workspace, root, config)
         problems += found
-        at = f"kit commit {short(config['commit'])}"
+        at = f"kit {config['version']}"
     if texts is not None:
         assert at
         problems += check_verify_skill(root, texts, at)
@@ -322,13 +287,9 @@ def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]
         config is not None
         and workspace.version != layout.MAIN
         and not is_kit(root)
-        and pins_commit(config)
         and isinstance(config.get("version"), str)
         and RELEASE.fullmatch(config["version"])
     ):
-        problems = pin_problems(Releases(), config, f"in a task worktree of {root.name}")
-        if problems:
-            return problems
         folder, problems = placed_folder(workspace, config["version"])
         if folder is None:
             return problems
@@ -347,7 +308,7 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
         ]
     except Failure as error:
         return [f"{label}: {error}"], None
-    version, commit = workspace.version, workspace.commit
+    version = workspace.version
     if version == layout.MAIN:
         try:
             return problems, launcher.kit_primary(workspace)
@@ -361,12 +322,6 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
         return problems + [
             f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"
         ], None
-    if isinstance(commit, str) and commit:
-        found = pin_problems(
-            Releases(), {"version": version, "commit": commit}, "at the workspace root"
-        )
-        if found:
-            return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
     folder, found = placed_folder(workspace, version)
     return problems + found, folder
 
@@ -862,9 +817,7 @@ def workspace_doctor(
     """Returns (problems, notices), with offer those naming epc doctor --fix for its changes."""
     from epicycle import provider
 
-    workspace = layout.Workspace(
-        Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit
-    )
+    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version)
     shared = sync.shared_line(workspace)
     if shared is not None:
         return [shared], []
@@ -1066,10 +1019,6 @@ def lock_problems(directory: Path) -> list[str]:
     ]
 
 
-def pin_label(version: str | None, commit: str | None) -> str:
-    return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
-
-
 def doctor(
     directory: Path, checkout_alone: bool = False, offer: bool = True
 ) -> tuple[list[str], list[tuple[str, str]], str]:
@@ -1086,13 +1035,12 @@ def doctor(
         return (
             checkout_problems(workspace, place.root),
             [],
-            pin_label(*launcher.read_pin(place.root)),
+            str(launcher.read_pin(place.root)),
         )
     problems, notices = workspace_doctor(workspace, offer)
     problems += lock_problems(directory)
-    pinned = pin_label(workspace.version, workspace.commit)
     return (
         problems,
         notices,
-        "the kit's working tree" if workspace.version == layout.MAIN else pinned,
+        "the kit's working tree" if workspace.version == layout.MAIN else str(workspace.version),
     )

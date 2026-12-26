@@ -24,7 +24,7 @@ from test_epicycle import workspace
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "check": "true"}
+CONFIG = {"version": "", "check": "true"}
 HOLDERS = {
     "simulator": {
         "docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
@@ -56,7 +56,7 @@ def setUpModule() -> None:
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
+    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:
@@ -73,7 +73,7 @@ class UiDriverBlocksTest(unittest.TestCase):
         shutil.copytree(shape, path, dirs_exist_ok=True)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent.parent, "install")
+        self.epc(path.parent.parent, "install", "v0.1.0")
         return path
 
     def epc(self, cwd: Path, *args: object) -> subprocess.CompletedProcess[str]:

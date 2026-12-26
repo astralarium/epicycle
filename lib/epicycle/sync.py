@@ -73,7 +73,7 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
             layout.read_config(root)
         except layout.LayoutError as error:
             unread.append(str(error))
-        pins.add(launcher.read_pin(root)[0])
+        pins.add(launcher.read_pin(root))
     return [
         entry
         for entry in sorted(folder.iterdir())
@@ -573,7 +573,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
-            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, {})
+            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, ws)
         except Failure as error:
             failed.append(str(error))
             continue
@@ -631,12 +631,12 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
     for repo, primary in primaries.items():
         if not (primary / layout.CONFIG).is_file():
             continue
-        version = launcher.read_pin(primary)[0]
+        version = launcher.read_pin(primary)
         if ws.version != layout.MAIN and launcher.release_key(version):
             if not (Path(ws.root) / layout.VERSIONS / str(version)).is_dir():
                 continue  # place_versions named the release that it could not fetch
         own = launcher.is_own_kit(primary)
-        kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
+        kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary))
         try:
             problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
         except config.ConfigError as error:

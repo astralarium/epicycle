@@ -101,7 +101,7 @@ and `tests/lint <path>...` on the files changed.
 | Change | Check |
 | -- | -- |
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `lib/epicycle/release.py`, `.github/workflows/` | `./check --full` |
 
 A commit runs `./check --changed`, which runs no test:
 run the tests the change touches before it (Quick runs).
@@ -110,7 +110,8 @@ run the tests the change touches before it (Quick runs).
 ## User checks
 
 A release: run the `release` workflow on `main` (`gh workflow run release`).
-It tags `main` as the next `vMAJOR.MINOR.PATCH` and publishes it (`DEVELOPMENT.md`, Releases).
+The run builds a trial wheel and waits: try it, then approve the run
+(`DEVELOPMENT.md`, Try the wheel).
 
 ## Golden file at a revision
 

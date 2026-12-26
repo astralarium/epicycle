@@ -182,20 +182,20 @@ class SyncTest(BlockCase):
         result = self.sync()
         self.assertTrue((folder / "bin" / "epc").is_file())
         (line,) = [line for line in result.stdout.splitlines() if "epc update" in line]
-        self.assertTrue(line.endswith(f"`epc update` in {self.ws}"), line)
+        self.assertTrue(line.endswith(f"`epc update v0.10.0` in {self.ws}"), line)
         self.epc_at(self.ws, "doctor")
 
     def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(
         self,
     ) -> None:
         folder = self.merged_update()
-        (self.dir / "cache" / f"{test_epicycle.KIT_SECOND}.tar.gz").unlink()
-        self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        shutil.rmtree(self.dir / "cache" / "kit" / "v0.10.0")
+        self.offline()
         skill = self.ws / ".claude" / "skills" / "skill-two"
         skill.unlink()
         result = self.sync(ok=False)
         self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
-        self.assertIn(f"{self.dir}/absent/{test_epicycle.KIT_SECOND}", result.stderr)
+        self.assertIn(self.env["EPICYCLE_INDEX"], result.stderr)
         self.assertFalse(folder.exists())
         self.assertEqual(self.head(self.main), git("rev-parse", "main", cwd=self.origin))
         self.assertTrue(skill.exists())
@@ -208,7 +208,7 @@ class SyncTest(BlockCase):
         self,
     ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
-        self.edit_config(self.main, version="", commit="")
+        self.edit_config(self.main, version="")
         commit(self.main, "chore: drop the pin")
         result = self.sync(ok=False)
         self.assertIn(
@@ -235,8 +235,8 @@ class DoctorTest(BlockCase):
         shim.write_text(shim.read_text() + "# edited\n")
         result = self.epc_at(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit commit "
-            f"{test_epicycle.KIT_FIRST[:12]} at word ",
+            f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit v0.9.0 "
+            "at word ",
             result.stderr,
         )
         self.assertIn(
@@ -289,7 +289,7 @@ class ReadyTest(BlockCase):
     ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
         feature = self.feature()
-        self.edit_config(feature, version="", commit="")
+        self.edit_config(feature, version="")
         commit(feature, "chore: drop the pin")
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
@@ -337,7 +337,7 @@ class ReadyTest(BlockCase):
         self,
     ) -> None:
         feature = self.feature()
-        self.edit_config(feature, version="v0.10.0", commit=test_epicycle.KIT_SECOND)
+        self.edit_config(feature, version="v0.10.0")
         commit(feature, "chore: move the pin")
         sha = self.head(feature)
         result = self.ready_on(sha, ok=False)

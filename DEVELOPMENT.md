@@ -1,7 +1,7 @@
 # Development
 
 A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
-`bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
+`releases.json`, `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` and `blocks/`.
 Every other path of the kit that this file names is in the kit's repository.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
@@ -30,7 +30,7 @@ pipx install epicycle                                   # or: uv tool install ep
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-Then, in the workspace's `epicycle.json`, set `"version": "main"`, remove `commit`
+Then, in the workspace's `epicycle.json`, set `"version": "main"`
 and run `epc sync`.
 At the workspace's root,
 install the launcher editable from the primary checkout, with pipx:
@@ -91,10 +91,10 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `hooks/` | git hooks |
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
-| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+| `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
 
 A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
-since a launcher writes only the entries it knows.
+since the package holds only these folders.
 
 ## The consumer interface
 
@@ -134,13 +134,31 @@ An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
-the launcher's kit releases, the locks in `lock/` and the agents' tokens in `agent/`.
+the kit's releases in `kit/<version>/`, the locks in `lock/`
+and the agents' tokens in `agent/`.
 `lock/check` and `lock/holder` are the check turn's.
 An empty file in `lock/workspace/`, `lock/repo/` or `lock/item/`,
 named by the SHA-256 of the lowered name,
 is the lock of the commands that write that workspace, repo, issue or PR
 (`alone` in `lib/epicycle/lock.py`).
 These files stay: a deleted one would let two commands in.
+
+The installed `epc` holds a whole release.
+It puts that release into the cache ahead of each command but `epc guard` and `epc lock`,
+so a workspace that pins it needs no download.
+A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
+Behind an index that asks for a login,
+`pip install epicycle==<version>` and then one `epc` command put that release into the cache.
+Inside a workspace the release that the workspace pins runs every command but two:
+the installed `epc` serves `epc lock`,
+and the release that a checkout pins runs the checkout's hooks.
+Outside a workspace the installed release runs,
+and `epc init`, `clone` and `convert` pin it where no repo names a release.
+Where the workspace that `epc clone`, `convert` or `setup` joins pins another release,
+or the newest pin of the repos that make a new one names another,
+that release runs the command instead, before anything changes.
+An `epc` installed from a checkout is no release and never pins itself:
+name one, as in `epc --kit <version> init`.
 
 An adopted repo holds the items below.
 `epc install` writes a missing `core` block and `CLAUDE.md`,
@@ -200,7 +218,7 @@ A check reads these variables:
 
 `epc update` moves the pin in one change on a branch
 and prints the release notes since the old pin:
-the `BREAKING CHANGE:` footers, which name the edits each consumer makes.
+the edits each consumer makes (Releases).
 
 The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
 Its interface holds for every v0.2.x kit and every later launcher:
@@ -262,6 +280,9 @@ with `EPICYCLE_INSTALLER=1`:
 A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
 and prints a line on stderr for each problem, with `failed: ` before it.
 This holds for every release from v0.2.0.
+
+`epc clone`, `convert` and `setup` hand over as `--kit <version>` does:
+the pinned release's `bin/epc` runs the same arguments in the process's place.
 
 ## Git hooks and agent guard
 
@@ -438,17 +459,70 @@ Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Act
 gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-It runs `./check --full` on `main` through the check workflow,
-waits for the approval the environment `release` asks,
-tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
-and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
-and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
-The commits since the previous tag pick the bump;
-the tag message holds their `BREAKING CHANGE:` footers,
+Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
+
+1. `check` runs `./check --full` on `main` through the check workflow.
+2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
+   the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
+   and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
+   It installs the release's wheel, makes a workspace with it, without an index,
+   and commits there against a failing check.
+   The run's page then shows both versions and the message of the tag.
+3. `tag` waits for your approval, which the environment `release` asks.
+   It then makes the tag again, refuses where it differs from the build's,
+   and pushes it with `RELEASE_KEY`.
+4. `publish` sends the wheel in `dist`, and no source archive,
+   through PyPI trusted publishing, from the environment `pypi`.
+
+Each wheel holds `releases.json`, every release up to its own with the message of its tag;
+the build writes it, and git ignores it.
+The commits since the previous tag pick the bump.
+Where the released commit holds `releases/<tag>.md`, its text is the tag message,
+the release's notes; an empty file is refused.
+Else the tag message holds the commits' `BREAKING CHANGE:` footers,
 and the title of a breaking commit without a readable one.
 A footer opening with `none` is left out.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
-A run failing after its tag is pushed resumes with "Re-run failed jobs".
-A new run refuses while `main`'s head carries that tag; once `main` moves,
-it releases the next version, and the failed version stays unpublished.
+
+### Try the wheel
+
+While the run waits for your approval, install its trial wheel in an environment of its own.
+Try it on a throwaway repo without an `epicycle.json`:
+its workspace and an adoption there pin the trial, so each command and hook runs it.
+In a new shell, with the run's ID from its page:
+
+```sh
+mkdir ~/epc-trial && cd ~/epc-trial
+export EPICYCLE_CACHE="$PWD/cache"
+gh run download <run id> --repo astralarium/epicycle --name trial
+python3 -m venv venv
+venv/bin/pip install ./epicycle-*.whl
+export PATH="$PWD/venv/bin:$PATH"
+epc --version                       # epc <version>rc<run number>
+epc clone <url> --dir workspace     # the throwaway repo
+```
+
+Start the trial's agent sessions from this shell too: only there does `epc` run the trial.
+Your installed `epc` stays as it is.
+
+Then approve or reject the run on its page, and delete `~/epc-trial` and the throwaway repo.
+GitHub fails a run that waits 30 days, and a waiting run holds back the next one.
+
+### When a job fails
+
+- `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
+- `tag`, where its tag differs from the build's: start another run.
+- `tag` for another reason, or `publish`: choose "Re-run failed jobs",
+  which sends the same wheel, up to 30 days after the run started.
+  A re-run of `tag` asks for your approval again.
+
+Once the tag is pushed, "Re-run all jobs" and a new run refuse while `main`'s head carries it.
+Once `main` moves, a new run releases the next version, and the failed version stays unpublished.
+
+### After a release
+
+Yank a broken release on PyPI, with a reason, and never delete it:
+a pin of a yanked release still installs, and `epc update` passes over it.
+An installed `epc` places the releases after it too, so these stay as they are:
+the wheel's name, its folder `epicycle_kit/`, `bin/epc` in it and the form of `releases.json`.

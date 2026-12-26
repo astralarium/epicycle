@@ -150,8 +150,7 @@ ENTRY_CHECK = Field(
 
 # A checkout's `epicycle.json`.
 VERSION = Field("version", "the pinned release; install writes it", PINNED)
-COMMIT = Field("commit", "the pinned release's commit; install writes it", PINNED)
-CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS)
+CHECKOUT_FIELDS = (VERSION, *COMMAND_FIELDS)
 
 REMOTES = Field(
     "remotes",
@@ -215,7 +214,6 @@ WORKSPACE_FIELDS = (
         "the workspace's pin; version main runs the kit's primary checkout in place",
         OPTIONAL,
     ),
-    Field("commit", "the pinned version's commit", OPTIONAL),
     AGENT,
     MODELS,
 )
@@ -572,11 +570,6 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
     for field in WORKSPACE_FIELDS:
         if not field.fields:
             out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
-    if data.get("commit") is not None:
-        if data.get("version") is None:
-            out.append("commit takes the version it belongs to")
-        elif data.get("version") == layout.MAIN:
-            out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     if AGENT.name in data:
         out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
@@ -599,7 +592,6 @@ def load_workspace(root: str | Path) -> layout.Workspace:
         root,
         {name: dict(entry) for name, entry in data["repos"].items()},
         data.get("version"),
-        data.get("commit"),
     )
 
 
@@ -626,30 +618,24 @@ def nesting(text: str, at: int) -> int:
     return depth
 
 
-def pinned_text(text: str, config: dict[str, Any], version: str, commit: str) -> str:
-    """The config text with the pin set, keeping the project's layout where it can."""
-    want = dict(config, version=version, commit=commit)
-    edited, missing = text, []
-    for key, value in (("version", version), ("commit", commit)):
-        pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
-        if top:
-            edited = edited[: top.start()] + top.group(1) + json.dumps(value) + edited[top.end() :]
-        else:
-            missing.append(f'"{key}": {json.dumps(value)},')
-    # Missing keys open the object, each followed by the space before its first key.
-    opening = re.match(r"\s*\{(\s*)", edited)
-    if missing and opening:
+def pinned_text(text: str, config: dict[str, Any], version: str) -> str:
+    """The config text with the version set, keeping the project's layout where it can."""
+    want = dict(config, version=version)
+    edited = text
+    pattern = re.compile(r'("version"\s*:\s*)"[^"\\]*"')
+    top = next((m for m in pattern.finditer(text) if nesting(text, m.start()) == 1), None)
+    opening = re.match(r"\s*\{(\s*)", text)
+    if top:
+        edited = text[: top.start()] + top.group(1) + json.dumps(version) + text[top.end() :]
+    elif opening:
+        # A missing key opens the object, followed by the space before its first key.
         space = opening.group(1) or " "
-        edited = (
-            edited[: opening.end()]
-            + "".join(pin + space for pin in missing)
-            + edited[opening.end() :]
-        )
+        pin = f'"version": {json.dumps(version)},'
+        edited = text[: opening.end()] + pin + space + text[opening.end() :]
     try:
         if json.loads(edited) == want:
             return edited
     except ValueError:
         pass
-    ordered = {"version": version, "commit": commit, **want}
+    ordered = {"version": version, **want}
     return json.dumps(ordered, indent=2) + "\n"

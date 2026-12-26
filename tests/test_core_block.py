@@ -38,7 +38,7 @@ CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
 STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
-CONFIG = {"version": "", "commit": "", "check": "true"}
+CONFIG = {"version": "", "check": "true"}
 
 
 TMP: Path
@@ -59,7 +59,7 @@ def setUpModule() -> None:
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
+    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:
@@ -188,7 +188,7 @@ class CoreBlockTest(unittest.TestCase):
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent.parent, "install")
+        self.epc(path.parent.parent, "install", "v0.1.0")
         return path
 
     def epc(
@@ -236,7 +236,7 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
         commit(path, "docs: drop the core markers")
         ws = path.parent.parent
-        self.epc(ws, "install")
+        self.epc(ws, "install", "v0.1.0")
         self.assertIn("/blocks/core.md\n", (ws / "AGENTS.md").read_text())
         self.epc(path, "install", "v0.1.0")
         self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
@@ -291,7 +291,7 @@ class CoreBlockTest(unittest.TestCase):
         with open(path / "AGENTS.md", "a") as f:
             f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
         result = self.epc(path, "update")
-        self.assertIn("already on the newest release v0.1.0 (", result.stdout)
+        self.assertIn("already on the newest release v0.1.0\n", result.stdout)
         self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
 
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
@@ -393,7 +393,7 @@ class CoreBlockTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
         notes = "BREAKING CHANGE:\nreplace the prose block's markers with the core block's"
         git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
-        env = served(*serve(kit, folder), folder / "cache")
+        env = served(serve(kit, folder), folder / "cache")
         path = self.consumer(SHAPES / "titled")
         self.epc(path, "install", "v0.1.0", env=env)
         with open(path / "AGENTS.md", "a") as f:

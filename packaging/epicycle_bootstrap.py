@@ -1,10 +1,6 @@
-"""The installed `epc` command: runs the `bin/epc` of the kit version a command takes.
+"""The `epc` command of an editable install made before the package held the kit.
 
-Usage: epc [--kit <version>] <command> [<arguments>]
-
-Version choice and fetching: `lib/epicycle/launcher.py`, shipped as `epicycle.launcher`.
-
-Environment: `epc -h` lists each variable.
+The package leaves this file out; astralarium/epicycle#10 removes it.
 """
 
 from __future__ import annotations

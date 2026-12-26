@@ -28,7 +28,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import git as kit_git  # noqa: E402
 from epicycle import install  # noqa: E402
-from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import sync  # noqa: E402
@@ -36,7 +35,11 @@ from epicycle import sync  # noqa: E402
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
 atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+}
 ENV.update(
     GIT_CONFIG_GLOBAL=str(GITCONFIG),
     GIT_CONFIG_NOSYSTEM="1",
@@ -552,7 +555,7 @@ class LayoutTest(unittest.TestCase):
         cases = [
             (
                 dict(FIXTURE, peers=["lib"]),
-                "unknown field 'peers'; the workspace's epicycle.json holds repos, version, commit",
+                "unknown field 'peers'; the workspace's epicycle.json holds repos, version",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "upstream": "v"}}),
@@ -605,12 +608,6 @@ class LayoutTest(unittest.TestCase):
     def test_a_workspace_pin_breaking_its_shape_is_refused_naming_it(self) -> None:
         cases = [
             (dict(FIXTURE, version=""), "version must be a non-empty string"),
-            (dict(FIXTURE, commit=1), "commit must be a non-empty string"),
-            ({"repos": FIXTURE["repos"], "commit": "c"}, "commit takes the version it belongs to"),
-            (
-                dict(FIXTURE, version="main", commit="c"),
-                "version main runs the kit's primary checkout and takes no commit",
-            ),
         ]
         for data, named in cases:
             with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:
@@ -934,7 +931,6 @@ class RemoteUrlTest(unittest.TestCase):
         reads: dict[str, Callable[[], object]] = {
             "git": lambda: kit_git.git("ls-remote", url, cwd=self.dir),
             "sync": lambda: sync.ls_remote(self.dir, url),
-            "launcher": lambda: launcher.Releases(remote=url).tags(),
             "install": lambda: install.git("ls-remote", url, cwd=self.dir),
         }
         for name, read in reads.items():
@@ -945,29 +941,6 @@ class RemoteUrlTest(unittest.TestCase):
                 self.assertIn(f"http://{host}/kit.git", said)
                 self.assertIn(f"'http://{host}'", said)
                 self.assertNotIn("alice", said)
-
-    def test_a_kit_remote_without_releases_is_named_without_its_user_part(self) -> None:
-        kit = self.dir / "kit"
-        kit_git.git("init", "-q", "--bare", str(kit), cwd=self.dir)
-        kit_git.git(
-            "config",
-            "--file",
-            ".gitconfig",
-            f"url.{kit}.insteadOf",
-            "https://s3cret@example.com/k",
-            cwd=self.dir,
-        )
-        os.environ["GIT_CONFIG_GLOBAL"] = str(self.dir / ".gitconfig")
-        os.environ["EPICYCLE_REMOTE"] = "https://s3cret@example.com/k"
-        os.environ["EPICYCLE_CACHE"] = str(self.dir / "cache")
-        releases = install.Releases()
-        for read in (
-            releases.newest,
-            lambda: releases.resolve("v1.0.0"),
-            lambda: install.newest_release(releases, []),
-        ):
-            with self.assertRaisesRegex(Exception, "^https://example.com/k has no"):
-                read()
 
 
 if __name__ == "__main__":

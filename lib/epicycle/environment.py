@@ -20,11 +20,11 @@ class Variable:
         return os.environ.get(self.name) or self.default
 
 
-REMOTE = Variable("EPICYCLE_REMOTE", "kit git URL", "https://github.com/astralarium/epicycle.git")
-ARCHIVE = Variable(
-    "EPICYCLE_ARCHIVE",
-    "archive URL with {commit}",
-    "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz",
+INDEX = Variable(
+    "EPICYCLE_INDEX",
+    "the index page that lists the kit's releases, in the Simple API's JSON form; "
+    "it takes no user name or password",
+    "https://pypi.org/simple/epicycle/",
 )
 CACHE = Variable(
     "EPICYCLE_CACHE",
@@ -92,8 +92,7 @@ NO_COLOR = Variable("NO_COLOR", "set, drops the color of a terminal's output", l
 TERM = Variable("TERM", "the terminal's kind; dumb takes no color", listed=False)
 
 VARIABLES = (
-    REMOTE,
-    ARCHIVE,
+    INDEX,
     CACHE,
     GITHUB_API,
     GITHUB_GIT,

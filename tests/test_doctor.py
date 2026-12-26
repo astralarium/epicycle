@@ -108,7 +108,7 @@ class DoctorTest(KitTest):
         self.epc(outside, "clone", remote, "--dir", "cloned")
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
-        self.assertIn(f"epc doctor: ok: v0.9.0 ({test_epicycle.KIT_FIRST[:12]})", result.stdout)
+        self.assertIn("epc doctor: ok: v0.9.0", result.stdout)
 
     def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
         self,
@@ -189,7 +189,7 @@ class DoctorTest(KitTest):
         ahead = self.consumer(ws="ahead")
         self.epc(update_worktree(ahead), "update", "v0.10.0")
         merge_update(ahead)
-        behind = self.consumer(ws="behind", workspace_pin=("v0.10.0", None))
+        behind = self.consumer(ws="behind", workspace_pin="v0.10.0")
         for path, pins, where in (
             (ahead, ("v0.10.0", "v0.9.0"), str(ahead.parent.parent.resolve())),
             (behind, ("v0.9.0", "v0.10.0"), "a task worktree of consumer"),
@@ -198,7 +198,7 @@ class DoctorTest(KitTest):
                 out = self.epc(path.parent.parent, "doctor").stdout
                 (line,) = [line for line in out.splitlines() if "note: main/consumer: pins" in line]
                 self.assertRegex(line, rf"{pins[0]}\b.*{pins[1]}\b")
-                self.assertTrue(line.endswith(f"`epc update` in {where}"), line)
+                self.assertTrue(line.endswith(f"`epc update v0.10.0` in {where}"), line)
 
     def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
         self,
@@ -257,7 +257,7 @@ class DoctorTest(KitTest):
         self.assertTrue(link.is_symlink())
         self.assertEqual(result.stderr, "")
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[-1], f"epc doctor: ok: v0.9.0 ({test_epicycle.KIT_FIRST[:12]})")
+        self.assertEqual(lines[-1], "epc doctor: ok: v0.9.0")
         self.assertIn(".claude/skills", "\n".join(lines[:-1]))
 
     def test_epc_doctor_fix_reports_a_failed_local_fix_and_exits_1(self) -> None:
@@ -405,10 +405,7 @@ class DoctorTest(KitTest):
         }
         ws.mkdir()
         (ws / "epicycle.json").write_text(
-            json.dumps(
-                {"repos": repos, "version": "v0.9.0", "commit": test_epicycle.KIT_FIRST}, indent=2
-            )
-            + "\n"
+            json.dumps({"repos": repos, "version": "v0.9.0"}, indent=2) + "\n"
         )
         app, lib = ws / "main" / "app", ws / "main" / "lib"
         for repo in (app, lib):

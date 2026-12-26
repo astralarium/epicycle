@@ -19,7 +19,7 @@ from . import style
 SETUP = """Print what holds in this folder and the next step, with who takes it.
 Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
-INIT = """Build an empty workspace pinned at the newest release."""
+INIT = """Build an empty workspace pinned at the release of this `epc`."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
@@ -63,7 +63,8 @@ Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 UPDATE = """Move the pin to the version and print the release notes since;
 make their edits in the same change.
-Without a version, on the newest release, `epc update` fills the blocks as `epc install` does.
+Without a version, the pin moves to the newest release that is not yanked, never to an older one;
+on the newest release, `epc update` fills the blocks as `epc install` does.
 Refuses in a primary checkout."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
@@ -422,7 +423,7 @@ without a repo it is of the current checkout's repo, else of the workspace's onl
 Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
 Issues, PRs, comments and commit messages hold `#<n>.<k>`, from another repo
 `<owner>/<repo>#<n>.<k>`; `<repo>#<n>.<k>`, with the repo's folder, is for `epc` commands.
-A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
+A <version> is a release, vMAJOR.MINOR.PATCH; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
         field_table(

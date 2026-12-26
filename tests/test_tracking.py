@@ -54,7 +54,11 @@ NO_ISSUE = 'feat/x has no feature issue in owner/repo; open one titled "`feat/x`
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
 atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+}
 ENV.update(
     GIT_CONFIG_GLOBAL=str(GITCONFIG),
     GIT_CONFIG_NOSYSTEM="1",
@@ -86,13 +90,14 @@ def overtaken(
     kind: str,
     name: str,
     act: Callable[[], object],
+    epc: Path = ROOT / "bin" / "epc",
 ) -> subprocess.CompletedProcess[str]:
     """`epc <args>`, started while this process holds name of kind.
     act runs once the command says that it waits for name, ahead of the release."""
     env = epc_env(env)
     with mock.patch.dict(os.environ, env, clear=True), lock.alone(kind, name):
         process = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+            [sys.executable, "-B", str(epc), *args],
             cwd=cwd,
             env=env,
             stdout=subprocess.PIPE,
