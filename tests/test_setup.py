@@ -17,7 +17,6 @@ from unittest import mock
 
 import test_epicycle
 from hoststub import HostStub
-from hoststub import Json
 from test_clone import snapshot
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -27,6 +26,7 @@ from test_epicycle import git
 from test_epicycle import run
 
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
+from epicycle import hooks  # noqa: E402
 from epicycle import setup  # noqa: E402
 
 FEATURE = setup.FEATURE
@@ -197,23 +197,19 @@ class WorkspaceTest(SetupTest):
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
         self.host.answers["/repos/alice/consumer"].update(SETTINGS)
-        self.list("consumer", managed=True)
+        self.list("consumer")
 
-    def list(self, name: str, managed: bool | None = None, url: str | None = None) -> None:
+    def list(self, name: str, url: str | None = None) -> None:
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
-        entry: Json = {"remotes": {"origin": url or f"https://github.com/alice/{name}.git"}}
-        if managed is not None:
-            entry["managed"] = managed
-        data["repos"][name] = entry
+        origin = url or f"https://github.com/alice/{name}.git"
+        data["repos"][name] = {"remotes": {"origin": origin}}
         path.write_text(json.dumps(data, indent=2) + "\n")
 
-    def add(
-        self, name: str, managed: bool | None = None, url: str | None = None, **repo: object
-    ) -> None:
+    def add(self, name: str, url: str | None = None, **repo: object) -> None:
         """Lists a cloned repo lacking epicycle.json; GitHub serves it unless repo is missing."""
         self.clone(self.source(name), self.ws / "main" / name)
-        self.list(name, managed, url)
+        self.list(name, url)
         if url is None and not repo.pop("missing", False):
             self.host.repo(f"alice/{name}", **repo)  # ty: ignore[invalid-argument-type]
 
@@ -233,7 +229,7 @@ class WorkspaceTest(SetupTest):
 
         link = "https://github.com/alice/{}/pull/4"
         rows = [
-            ("none", lambda name: None, "agent: ", "`adopt.md`"),
+            ("begun", lambda name: None, "agent: ", "`adopt.md`"),
             ("draft", lambda name: pull(name, draft=True), "agent: ", "`adopt.md`"),
             ("ready", pull, "user: ", f"merge {link.format('ready')}"),
             ("closed", lambda name: pull(name, state="closed"), "user: ", "reopen it"),
@@ -246,15 +242,16 @@ class WorkspaceTest(SetupTest):
         ]
         for name, hosted, who, named in rows:
             with self.subTest(row=name):
-                self.host.repo(f"alice/{name}")
+                self.add(name)
                 hosted(name)
-                self.list(name, managed=True)
+                if name in ("begun", "closed"):
+                    git("branch", FEATURE, cwd=self.ws / "main" / name)
                 held = config.load_workspace(self.ws)
                 out = io.StringIO()
                 with inside(self.ws, self.env), contextlib.redirect_stdout(out):
                     session = setup.login(self.ws)
                     assert session is not None
-                    setup.adoption(session, held, name)
+                    self.assertTrue(setup.adoption(session, held, name))
                 (line,) = steps(out.getvalue())
                 self.assertTrue(line.startswith(f"{who}{name}: "), line)
                 self.assertIn(named, line)
@@ -265,66 +262,51 @@ class WorkspaceTest(SetupTest):
         self.host.repo("alice/read", push=False)
         self.host.repo("alice/app")
         rows = [
-            ("https://example.invalid/app.git", False, "its origin is off GitHub"),
-            ("https://github.com/alice/gone.git", True, "not found on GitHub"),
-            ("https://github.com/alice/read.git", True, "no write access"),
-            ("https://github.com/alice/fork.git", False, "a fork"),
-            ("https://github.com/alice/fork.git", True, None),
-            ("https://github.com/alice/app.git", False, None),
+            ("https://example.invalid/app.git", "its origin is off GitHub"),
+            ("https://github.com/alice/gone.git", "not found on GitHub"),
+            ("https://github.com/alice/read.git", "no write access"),
+            ("https://github.com/alice/fork.git", "a fork"),
+            ("https://github.com/alice/app.git", None),
         ]
         with inside(self.ws, self.env), contextlib.redirect_stdout(io.StringIO()):
             session = setup.login(self.ws)
             assert session is not None
-            for url, managed, reason in rows:
-                with self.subTest(url=url, managed=managed):
-                    self.assertEqual(setup.unfit(session, url, managed), reason)
+            for url, reason in rows:
+                with self.subTest(url=url):
+                    self.assertEqual(setup.unfit(session, url), reason)
 
-    def test_the_offer_names_the_repos_the_user_has_not_answered_for_that_can_adopt(self) -> None:
+    def test_repos_without_the_kit_are_offered_and_leave_the_workspace_set_up(self) -> None:
         self.add("app")
-        self.add("lib", managed=False)
         self.add("forked", fork=True)
         self.add("read", push=False)
-        self.add("web")
-        out = self.printed(self.laid_out())
-        self.assertIn("forked: unmanaged: a fork\n", out)
-        self.assertIn("read: unmanaged: no write access\n", out)
-        self.assertIn("lib: unmanaged, left alone\n", out)
-        offer, last = steps(out)
-        self.assertIn(f"`epc repo manage app web` in a terminal, in {self.ws}", offer)
-        self.assertTrue(offer.startswith("user: "), offer)
-        self.assertIn("set up", last)
-
-    def test_a_workspace_of_repos_left_alone_is_set_up(self) -> None:
-        self.add("app", managed=False)
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        del data["repos"]["consumer"]
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-        shutil.rmtree(self.ws / "main" / "consumer")
-        run(EPC, "install", cwd=self.ws, env=self.env)
-        self.assertEqual(self.step(self.ws), "user: the folder is set up: give an agent work")
-
-    def test_an_adopted_repo_beside_one_left_alone_is_set_up_though_doctor_asks_its_check(
-        self,
-    ) -> None:
-        self.add("app")
+        for name in ("forked", "read"):
+            self.host.pull(f"alice/{name}", 4, "alice", head=FEATURE)
+            git("branch", FEATURE, cwd=self.ws / "main" / name)
+        self.add("closed")
+        self.host.pull("alice/closed", 4, "alice", head=FEATURE, state="closed")
         ws = self.laid_out()
         doctor = run(EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn("main/app: ", doctor.stdout)
-        self.assertIn("set up", steps(self.printed(ws))[-1])
+        out = self.printed(ws)
+        for name, reason in (("forked", "a fork"), ("read", "no write access")):
+            self.assertIn(f"{name}: without the kit: {reason}\n", out)
+        (offer,) = [line for line in out.splitlines() if "`adopt.md`" in line]
+        self.assertTrue(offer.startswith("without the kit: app, closed; "), offer)
+        self.assertEqual(steps(out), ["user: the folder is set up: give an agent work"])
 
-    def test_a_failing_doctor_is_the_last_step(self) -> None:
-        (self.laid_out() / "main" / "consumer" / "CLAUDE.md").unlink()
-        line = self.step(self.ws)
-        self.assertTrue(line.startswith("agent: "), line)
-        self.assertIn("`epc doctor`", line)
+    def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
+        self.add("read", push=False)
+        self.host.file("alice/read", "epicycle.json", "{}")
+        self.assertIn("agent: read: the adoption is merged", self.step(self.ws))
 
     def test_a_repo_github_does_not_find_names_the_way_out_beside_the_others_step(self) -> None:
-        self.add("gone", managed=True, missing=True)
-        self.add("app", managed=True)
+        self.add("gone", missing=True)
+        self.add("app")
+        self.host.pull("alice/app", 4, "alice", head=FEATURE)
         gone, app = steps(self.printed(self.ws))
         self.assertTrue(gone.startswith("user: gone: not found on GitHub"), gone)
-        self.assertIn(f"`epc repo unmanage gone` in a terminal, in {self.ws}", gone)
-        self.assertIn("app: adopt it", app)
+        self.assertIn(str(self.ws / "epicycle.json"), gone)
+        self.assertIn("app: read and merge", app)
 
     def test_an_adopted_repo_github_leaves_unread_is_never_set_up(self) -> None:
         ws = self.laid_out()
@@ -332,22 +314,37 @@ class WorkspaceTest(SetupTest):
         out = self.printed(ws, status=1)
         self.assertEqual(steps(out), [])
         self.assertIn("GitHub went unread", out)
+        self.assertIn("run `epc setup` again", out)
         self.host.deny("/repos/alice/consumer", 404)
         line = self.step(ws)
         self.assertTrue(line.startswith("user: consumer: not found on GitHub"), line)
-        self.assertIn("`epc repo unmanage consumer`", line)
+
+    def test_doctors_failure_of_a_repo_without_the_kit_is_the_last_step(self) -> None:
+        self.add("app")
+        self.laid_out()
+        gone = self.ws / "feat/x" / "app"
+        git("worktree", "add", "-q", "-b", "feat/x", gone, cwd=self.ws / "main" / "app")
+        shutil.rmtree(gone.parent)
+        self.assertIn("`epc doctor`", self.step(self.ws))
+
+    def test_a_failing_doctor_is_the_last_step(self) -> None:
+        (self.laid_out() / "main" / "consumer" / "CLAUDE.md").unlink()
+        line = self.step(self.ws)
+        self.assertTrue(line.startswith("agent: "), line)
+        self.assertIn("`epc doctor`", line)
 
     def test_a_setting_doctor_needs_changed_is_the_last_step(self) -> None:
         self.host.answers["/repos/alice/consumer"]["allow_merge_commit"] = True
         self.assertIn("`epc doctor`", self.step(self.laid_out()))
 
     def test_each_adoption_under_way_gets_its_step(self) -> None:
-        self.add("app", managed=True)
-        self.add("lib", managed=True)
+        self.add("app")
+        self.add("lib")
         self.host.pull("alice/app", 4, "alice", head=FEATURE)
+        git("branch", FEATURE, cwd=self.ws / "main" / "lib")
         app, lib = steps(self.printed(self.ws))
         self.assertIn("user: app: read and merge", app)
-        self.assertIn("agent: lib: adopt it", lib)
+        self.assertIn("agent: lib: go on with its adoption", lib)
 
     def test_an_agent_session_without_epicycle_agent_reads_of_a_new_session_first(self) -> None:
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
@@ -429,7 +426,6 @@ class AdoptionTest(SetupTest):
         git("switch", "-q", "-c", "fix/x", cwd=self.ws)
         self.command("convert", "--worktrees")
         self.on_github()
-        self.command("repo", "manage", "app")
         self.adopt()
         self.merge()
 
@@ -452,15 +448,10 @@ class AdoptionTest(SetupTest):
         self.command("convert", "--worktrees")
         self.on_github()
 
-        offer, last = self.setup_steps()
-        self.assertIn("`epc repo manage app`", offer)
-        self.assertIn("set up", last)
-        self.command("repo", "manage", "app")
-
-        (line,) = self.setup_steps()
-        self.assertIn("agent: app: adopt it, as `adopt.md`", line)
+        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
         self.adopt()
-
+        (line,) = self.setup_steps()
+        self.assertIn("agent: app: go on with its adoption, as `adopt.md`", line)
         self.merge()
 
         (line,) = self.setup_steps()
@@ -469,10 +460,17 @@ class AdoptionTest(SetupTest):
 
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
 
-    def test_an_adoption_ended_as_adopt_md_says_leaves_the_repo_alone(self) -> None:
+    def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up_without_the_kits_hooks(
+        self,
+    ) -> None:
+        personal = self.dir / "gitconfig"
+        personal.write_text(
+            f"[include]\n\tpath = {self.env.get('GIT_CONFIG_GLOBAL', os.devnull)}\n"
+            "[core]\n\thooksPath = /elsewhere\n"
+        )
+        self.env["GIT_CONFIG_GLOBAL"] = str(personal)
         self.command("convert", "--worktrees")
         self.on_github()
-        self.command("repo", "manage", "app")
         self.adopt()
         (number,) = self.host.pulls["alice/app"]
         # The stub gives a PR opened through its API a head of its own.
@@ -481,11 +479,14 @@ class AdoptionTest(SetupTest):
         self.host.edit("alice/app", number, state="closed")
         self.command("task", "cancel", "app#0.1", FEATURE, "--reason", "declined")
         self.assertFalse((self.ws / FEATURE / "app").exists())
-        self.assertEqual(git("branch", "--list", FEATURE, cwd=self.ws / "main" / "app"), "")
-        self.command("repo", "unmanage", "app")
-        result = run(EPC, "setup", cwd=self.ws, env=self.env)
-        self.assertIn("app: unmanaged, left alone\n", result.stdout)
-        self.assertEqual(steps(result.stdout), ["user: the folder is set up: give an agent work"])
+        main = self.ws / "main" / "app"
+        self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")
+        self.assertTrue(hooks.is_shim(main / ".git/hooks/commit-msg", "commit-msg"))
+        self.command("sync")
+        self.assertFalse((main / ".git/hooks/commit-msg").exists())
+        held = run("git", "config", "core.hooksPath", cwd=main, env=self.env).stdout
+        self.assertEqual(held.strip(), "/elsewhere")
+        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
 
 
 if __name__ == "__main__":

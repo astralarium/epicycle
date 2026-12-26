@@ -14,7 +14,8 @@ run git and the project's commands inside a checkout (`cd <folder> && …` or `g
 - `.epicycle/` holds the kit's version folders and `private-terms`;
   `.notes/` holds local notes, untracked.
 - `epc` works the same from anywhere here.
-- The pinned kit's `core` block follows while no managed repo's `AGENTS.md` holds it.
-- Each managed repo's own `AGENTS.md` follows, imported from its primary checkout.
-- For an unmanaged repo, whose entry in `epicycle.json` lacks `"managed": true`,
-  its conventions note follows instead: `.notes/unmanaged/<repo>.md`.
+- The pinned kit's `core` block follows while no repo that uses the kit
+  holds it in its `AGENTS.md`.
+- Each repo's own `AGENTS.md`, else its `CLAUDE.md`, follows, imported from its primary checkout.
+- The conventions note of a repo without `epicycle.json`, `.notes/conventions/<repo>.md`,
+  follows its guidelines.

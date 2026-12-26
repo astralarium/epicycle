@@ -11,7 +11,6 @@ from pathlib import Path
 
 from . import environment
 from . import layout
-from .layout import managed
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -139,11 +138,11 @@ CHECKOUT = Field(
     ),
 )
 COMMAND_FIELDS = (CHECK, CHECKOUT)
-# The commit hook reads a checkout's `epicycle.json` alone, so a workspace entry's `check` takes
-# no `commit`.
+# A workspace entry's `check` serves a checkout without `epicycle.json`, whose pre-commit hook
+# runs no check: it takes no `commit`.
 ENTRY_CHECK = Field(
     CHECK.name,
-    "as a checkout's, for an unmanaged repo or a branch without `epicycle.json`",
+    "as a checkout's, for a checkout without `epicycle.json`",
     OPTIONAL,
     tuple(field for field in CHECK.fields if field.name != "commit"),
     command=True,
@@ -167,22 +166,15 @@ REMOTES = Field(
         Field("<remote>", "another remote's URL", OPTIONAL),
     ),
 )
-MANAGED = Field(
-    layout.MANAGED,
-    "true once the user accepts the repo's `epicycle.json`, hooks, skills and `AGENTS.md`, "
-    "false once they leave the repo alone; `epc repo manage` and `epc repo unmanage` set it",
-    OPTIONAL,
-)
 REPO_FIELDS = (
     REMOTES,
     ENTRY_CHECK,
     Field(
         CHECKOUT.name,
-        "as a checkout's, for an unmanaged repo or a branch without `epicycle.json`",
+        "as a checkout's, for a checkout without `epicycle.json`",
         OPTIONAL,
         CHECKOUT.fields,
     ),
-    MANAGED,
 )
 APP = Field("app", "the app ID, a positive integer")
 KEY = Field("key", "the path to the app's key")
@@ -211,10 +203,6 @@ REPOS = Field(
     "the workspace's repos",
     fields=(Field("<repo>", "the repo's entry", fields=REPO_FIELDS),),
 )
-
-# The commands that set MANAGED to true and to false.
-MANAGE = "epc repo manage {repo}"
-UNMANAGE = "epc repo unmanage {repo}"
 
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
@@ -308,21 +296,6 @@ def accounts(data: dict[str, Any]) -> list[str] | None:
     return list({name.lower(): name for name in value}.values())
 
 
-def missing_config(root: str | Path, managed: bool) -> str | None:
-    """Why the checkout at root, of a managed repo, holds no epicycle.json,
-    and what brings it one; None where it holds one or the repo is unmanaged."""
-    if not managed or (Path(root) / CONFIG).is_file():
-        return None
-    place = layout.locate(Path(root).resolve())
-    if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
-        assert place.folder is not None
-        return (
-            f"the checkout's branch holds no {CONFIG} yet; "
-            f"run `epc worktree merge {shlex.quote(place.folder)}`"
-        )
-    return f"its default branch holds no {CONFIG}; its check applies once a branch adding it merges"
-
-
 def default_holds_config(place: layout.Place) -> bool:
     """Whether the default branch of the repo of place holds an epicycle.json:
     read at origin/HEAD, else in the primary checkout."""
@@ -335,13 +308,19 @@ def default_holds_config(place: layout.Place) -> bool:
     return (layout.path(place.workspace, place.repo) / CONFIG).is_file()
 
 
-def no_check(repo: str, root: str | Path, managed: bool) -> str:
-    """The warning for the checkout of repo at root, which holds no check."""
-    missing = missing_config(root, managed)
-    if missing:
-        return f"{repo}: {missing}"
-    home = f"its {CONFIG}" if managed else f"the workspace's entry for {repo}"
-    return f"{repo} holds no check; declare check.feature in {home}"
+def no_check(repo: str, root: str | Path) -> str:
+    """The warning for the checkout of repo at root, which holds no check;
+    it names what brings the checkout one."""
+    if (Path(root) / CONFIG).is_file():
+        return f"{repo} holds no check; declare check.feature in its {CONFIG}"
+    place = layout.locate(Path(root).resolve())
+    if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
+        assert place.folder is not None
+        return (
+            f"{repo}: the checkout's branch holds no {CONFIG} yet; "
+            f"run `epc worktree merge {shlex.quote(place.folder)}`"
+        )
+    return f"{repo} holds no check; declare check.feature in the workspace's entry for {repo}"
 
 
 def lacks_check(repo: str, kind: str) -> str:
@@ -353,13 +332,12 @@ def lacks_check(repo: str, kind: str) -> str:
 BASE_KEY = "epicycleBase"
 
 
-def warn_no_check(prefix: str, repo: str, root: str | Path, managed: bool) -> None:
-    print(f"{prefix}: warning: {no_check(repo, root, managed)}", file=sys.stderr)
+def warn_no_check(prefix: str, repo: str, root: str | Path) -> None:
+    print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
 
 class Config:
-    """The commands for a checkout, from a managed repo's epicycle.json
-    or the workspace's entry for the repo.
+    """The commands for a checkout, from its epicycle.json or the workspace's entry for the repo.
     A check not named there is None, but check_pr falls back to check_feature."""
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -501,8 +479,6 @@ def repo_problems(name: str, entry: object) -> list[str]:
             for remote, url in remotes.items()
             if holds_user(url)
         ]
-    if MANAGED.name in entry and not isinstance(entry[MANAGED.name], bool):
-        out.append(f"repos.{name}.{MANAGED.name} must be true or false")
     return out + group_problems(entry, f"repos.{name}.", (ENTRY_CHECK, CHECKOUT))
 
 
@@ -599,25 +575,8 @@ def load_workspace(root: str | Path) -> layout.Workspace:
     )
 
 
-def answered(workspace: layout.Workspace, repo: str) -> bool:
-    """Whether the user accepted repo's own files or left the repo alone."""
-    entry = workspace.repos.get(repo)
-    return isinstance(entry, dict) and MANAGED.name in entry
-
-
-def unread(workspace: layout.Workspace, repo: str, root: str | Path) -> str | None:
-    """The line for repo's checkout at root, which holds an epicycle.json
-    the user neither accepted nor left alone; None for any other checkout."""
-    if answered(workspace, repo) or not (Path(root) / CONFIG).is_file():
-        return None
-    return (
-        f"{repo} is unmanaged and its {CONFIG} unread; the user runs "
-        f"`{MANAGE.format(repo=repo)}`, or `{UNMANAGE.format(repo=repo)}` to leave it alone"
-    )
-
-
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:
-    if managed(workspace, repo) and (Path(root) / CONFIG).is_file():
+    if (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
         raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")

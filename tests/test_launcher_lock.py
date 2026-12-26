@@ -202,10 +202,7 @@ class LauncherLockTest(unittest.TestCase):
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
 
     def repo(self, name: str, config: Mapping[str, object] | str) -> Path:
-        self.repos[name] = {
-            "remotes": {"origin": f"https://example.invalid/{name}.git"},
-            "managed": True,
-        }
+        self.repos[name] = {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
         (self.ws / "epicycle.json").write_text(
             json.dumps({"repos": self.repos, "version": "v0.9.0"})
         )

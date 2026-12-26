@@ -419,8 +419,8 @@ def no_note(workspace: layout.Workspace, repo: str) -> str:
         os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)
     ).as_posix()
     return (
-        f"the unmanaged repo {repo} lacks its conventions note {note}; the deliver skill writes it before the "
-        "repo's first feature"
+        f"{repo} holds no {CONFIG} and lacks its conventions note {note}; the deliver skill writes it "
+        "before the repo's first feature"
     )
 
 
@@ -468,7 +468,7 @@ def repo_settings(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
 ) -> Checked | None:
     """None for an origin no host serves.
-    An unmanaged repo, and one whose primary checkout is missing, takes only a fork's settings.
+    A repo whose primary checkout lacks epicycle.json takes only a fork's settings.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
 
@@ -483,8 +483,8 @@ def repo_settings(
     try:
         session = user_session(host, sessions)
         primary = layout.path(workspace, repo)
-        managed = kit_config.managed(workspace, repo) and (primary / ".git").exists()
-        judge = partial(provider.Session.settings, repo=name, unmanaged=not managed)
+        kit = (primary / CONFIG).is_file()
+        judge = partial(provider.Session.settings, repo=name, kit=kit)
         found = judge(session)
         return Checked(session, host.full_name(session.repo(name), name), judge, found)
     except provider.HostError as error:
@@ -520,17 +520,13 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
 
 
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
-    """(host, name there) of a managed repo that has an origin on a host,
+    """(host, name there) of a repo holding epicycle.json that has an origin on a host,
     whose agent accounts doctor checks unless it is a fork."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
     primary = layout.path(workspace, repo)
-    if (
-        kit_config.repo_problems(repo, entry)
-        or not (primary / ".git").exists()
-        or not kit_config.managed(workspace, repo)
-    ):
+    if kit_config.repo_problems(repo, entry) or not (primary / CONFIG).is_file():
         return None
     host, name = provider.provider(kit_config.origin(entry))
     if host is None:
@@ -545,7 +541,7 @@ def access_checks(
     sessions: dict[str, provider.Session | str],
     teams: dict[str, provider.Team],
 ) -> tuple[dict[str, Checked], dict[str, Organization]]:
-    """The agent accounts' settings of each managed repo that is no fork,
+    """The agent accounts' settings of each repo holding epicycle.json that is no fork,
     and by its login lowercased each organization owning one, where there is an agent account.
     teams: the team the user chose to approve, by its organization's login lowercased.
     Leaves out a repo that fails to read, which its settings' notice names,
@@ -869,29 +865,15 @@ def workspace_doctor(
                 missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
             problems.append(missing)
             continue
-        managed = kit_config.managed(workspace, repo)
-        unread = kit_config.unread(workspace, repo, primary)
-        if unread:
-            notices.append((style.NEEDS, f"{rel}: {unread}"))
-        elif managed or not kit_config.answered(workspace, repo):
-            with contextlib.suppress(Failure):
-                if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
-                    missing = kit_config.missing_config(primary, managed)
-                    kind = style.NOTE if missing else style.NEEDS
-                    line = missing or kit_config.no_check(repo, primary, managed)
-                    notices.append((kind, f"{rel}: {line}"))
-            if (
-                not kit_config.answered(workspace, repo)
-                and not harness.conventions_note(workspace, repo).is_file()
-            ):
-                notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
-        if managed and not kit_config.repo_problems(repo, workspace.repos[repo]):
+        with contextlib.suppress(Failure):
+            if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
+                notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
+        if not kit_config.repo_problems(repo, workspace.repos[repo]):
             notices += [
                 (style.NOTE, f"{rel}: {notice}")
                 for notice in entry_doubles(workspace, repo, primary)
             ]
-        # The default branch of a managed repo holds no epicycle.json until its adoption merges.
-        if managed and (primary / CONFIG).is_file():
+        if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
             except launcher.Failure as error:
@@ -899,7 +881,9 @@ def workspace_doctor(
             note = pin_note(workspace, repo)
             if note:
                 notices.append((style.NOTE, f"{rel}: {note[1]}"))
-        if managed:
+        elif not harness.conventions_note(workspace, repo).is_file():
+            notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
+        if layout.uses_kit(primary):
             problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
         problems += moved_worktrees(workspace, repo, rel)
         problems += [

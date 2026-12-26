@@ -983,10 +983,7 @@ class DoctorCase(HostCase):
         other = self.ws / "main" / "other"
         test_epicycle.copy_tree(self.primary, other)
         workspace = json.loads((self.ws / "epicycle.json").read_text())
-        workspace["repos"]["other"] = {
-            "remotes": {"origin": f"https://github.com/{ORG}/other"},
-            "managed": True,
-        }
+        workspace["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{ORG}/other"}}
         (self.ws / "epicycle.json").write_text(json.dumps(workspace))
         self.harness(self.primary)
         self.host.repo(OTHER)

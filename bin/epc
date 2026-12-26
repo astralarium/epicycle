@@ -128,9 +128,6 @@ def check(pr: bool) -> int:
             f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`"
         )
     ws = kit_config.load_workspace(place.workspace.root) if place else None
-    unread = kit_config.unread(ws, repo, root) if ws and repo else None
-    if unread:
-        raise Failure(unread)
     try:
         commands = (
             kit_config.checkout_commands(ws, repo, root) if ws and repo else kit_config.load(root)
@@ -138,15 +135,14 @@ def check(pr: bool) -> int:
     except Failure as error:
         raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
     command = commands.check_pr if pr else commands.check_feature
-    managed = ws is None or kit_config.managed(ws, repo)
     if command is None:
         name = repo or root.name
         if commands.holds_check:
             print(f"epc check: {kit_config.lacks_check(name, 'pr' if pr else 'feature')}")
         else:
-            kit_config.warn_no_check("epc check", name, root, managed)
+            kit_config.warn_no_check("epc check", name, root)
         return 0
-    turn.check_in_turn(command, root, "pr" if pr else "feature", managed)
+    turn.check_in_turn(command, root, "pr" if pr else "feature")
     return 0
 
 
@@ -209,8 +205,6 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
             from epicycle import combine
 
             return combine.combine(args.path, args.repo, args.remote)
-        if args.command == "repo" and args.action in ("manage", "unmanage"):
-            return workspace.manage(args.repos, args.action == "manage")
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":

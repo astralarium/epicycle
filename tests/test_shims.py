@@ -13,7 +13,6 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
-from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -26,8 +25,6 @@ NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit",
 sys.path.insert(0, str(LIB))
 from epicycle import config  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import layout  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -147,8 +144,7 @@ class ShimTest(unittest.TestCase):
     ) -> Path:
         ws = self.dir / "ws"
         (ws / "main" / "app").mkdir(parents=True)
-        remotes = {"origin": "https://example.invalid/app.git"}
-        repo = {"remotes": remotes, "managed": True, **(entry or {})}
+        repo = {"remotes": {"origin": "https://example.invalid/app.git"}, **(entry or {})}
         (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": repo}, "version": version}))
         for name in ("v1.0.0", "v2.0.0"):
             self.version_folder(ws, name)
@@ -376,10 +372,10 @@ class ShimTest(unittest.TestCase):
         self.assertNotEqual(pushed.returncode, 0)
         self.assertIn("pre-push: refusing an update of main on origin", pushed.stderr)
 
-    def test_an_unmanaged_repos_worktree_outside_the_workspace_without_epicycle_json_runs_no_hook(
+    def test_a_linked_worktree_outside_the_workspace_holding_no_epicycle_json_runs_no_check(
         self,
     ) -> None:
-        ws = self.workspace(pin=None, entry={"managed": False})
+        ws = self.workspace(pin=None)
         main, beside = ws / "main" / "app", self.dir / "beside"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=main)
@@ -470,50 +466,50 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(files(), before)
 
-    def test_only_a_managed_repos_epicycle_json_picks_the_version_that_runs_its_hooks(self) -> None:
-        ws = self.workspace(version="v2.0.0", pin="v1.0.0")
-        data = json.loads((ws / "epicycle.json").read_text())
-        for managed, version in ((True, "v1.0.0"), (False, "v2.0.0")):
-            with self.subTest(managed=managed):
-                data["repos"]["app"]["managed"] = managed
-                (ws / "epicycle.json").write_text(json.dumps(data))
-                with mock.patch.object(launcher, "version_folder", lambda folder, *_: folder):
-                    tree = launcher.kit_tree(ws / "main" / "app", launcher.HOOK)
-                self.assertEqual(tree.name, version)
+    def test_removing_the_shims_unsets_their_hooks_path_and_leaves_a_repos_own_hooks(self) -> None:
+        main = self.workspace() / "main" / "app"
+        hooks = self.hooks_dir(main)
 
-    def test_the_kits_own_tree_is_a_managed_repos_or_one_of_the_kits_origin_awaiting_the_answer(
-        self,
-    ) -> None:
-        ws = self.dir / "ws"
-        for name in ("other", "kit"):
-            (ws / "main" / name / "bin").mkdir(parents=True)
-            (ws / "main" / name / "bin" / "epc").write_text("")
-            (ws / "main" / name / "epicycle.json").write_text("{}")
-        (ws / "main" / "kit" / "epicycle.json").write_text('{"version": "v1.0.0"}')
-        ours = {"remotes": {"origin": "git@github.com:Up/kit.git"}}
-        theirs = {"remotes": {"origin": "https://example.invalid/other.git"}}
-        accepted, left = {"managed": True}, {"managed": False}
-        with mock.patch.dict(os.environ, EPICYCLE_REMOTE="https://github.com/up/kit"):
-            for other, kit, primary in (
-                (left, accepted, "kit"),
-                (theirs, accepted, "kit"),
-                (theirs, ours, "kit"),
-                (accepted, ours, "other"),
-                (theirs, {**ours, **left}, None),
-                (left, theirs, None),
-            ):
-                found = layout.Workspace(ws, {"other": other, "kit": kit}, "main")
-                with self.subTest(other=other, kit=kit):
-                    if primary:
-                        self.assertEqual(launcher.kit_primary(found), ws / "main" / primary)
-                        continue
-                    named = (
-                        "kit"
-                        if "remotes" in kit and kit["remotes"] == ours["remotes"]
-                        else "<repo>"
-                    )
-                    with self.assertRaisesRegex(launcher.Failure, f"`epc repo manage {named}`"):
-                        launcher.kit_primary(found)
+        def held() -> str:
+            get = ("config", "--local", "--get", "core.hooksPath")
+            return self.git(*get, cwd=main, check=False).stdout.strip()
+
+        def remove() -> str:
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                with contextlib.redirect_stdout(out):
+                    kit_hooks.remove_shims(main)
+            return out.getvalue()
+
+        self.write_shims(main)
+        own = hooks / "commit-msg"
+        own.write_text("#!/bin/sh\necho own\n")
+        self.git("config", "core.hooksPath", hooks, cwd=main)
+        (main / ".gitattributes").write_text("*.bin filter=lfs\n")
+        self.git("add", ".gitattributes", cwd=main)
+        self.assertIn("lfs install --local`", remove())
+        self.assertEqual([path for path in map(hooks.joinpath, NAMES) if path.exists()], [own])
+        self.assertEqual(held(), "")
+
+        with self.subTest("a shim another command removes meanwhile"):
+            own.unlink()
+            self.write_shims(main)
+
+            def meanwhile(*args: str, cwd: Path) -> str | None:
+                (hooks / "pre-push").unlink(missing_ok=True)
+                return read_git(*args, cwd=cwd)
+
+            read_git = kit_hooks.read_git
+            with mock.patch.object(kit_hooks, "hooks_dir", return_value=hooks):
+                with mock.patch.object(kit_hooks, "read_git", meanwhile):
+                    remove()
+            self.assertFalse(any((hooks / name).exists() for name in NAMES))
+
+        for value in (str(hooks), ".husky/_"):
+            with self.subTest(value):
+                self.git("config", "core.hooksPath", value, cwd=main)
+                self.assertEqual(remove(), "")
+                self.assertEqual(held(), value)
 
     def test_a_shim_missing_edited_or_turned_aside_is_named_with_the_fix(self) -> None:
         main = self.workspace() / "main" / "app"
@@ -564,12 +560,9 @@ class ShimTest(unittest.TestCase):
         )
         self.assertEqual(problems(), [])
 
-    def test_a_users_core_hookspath_is_named_with_the_install_and_overridden_in_a_managed_repo(
-        self,
-    ) -> None:
+    def test_a_users_core_hookspath_is_named_with_the_fix_and_overridden(self) -> None:
         main = self.workspace() / "main" / "app"
         self.write_shims(main)
-        keep = partial(kit_hooks.keep_shims, managed=True)
         personal = self.dir / "gitconfig"
         personal.write_text("[core]\n\thooksPath = /elsewhere\n")
         env = dict(self.env, GIT_CONFIG_GLOBAL=str(personal))
@@ -577,10 +570,10 @@ class ShimTest(unittest.TestCase):
             (None, kit_hooks.write_shims),
             (".husky/_", kit_hooks.write_shims),
             ("", kit_hooks.write_shims),
-            (None, keep),
-            (".husky/_", keep),
+            (None, kit_hooks.keep_shims),
+            (".husky/_", kit_hooks.keep_shims),
         ):
-            with self.subTest(own=own, act=act):
+            with self.subTest(own=own, act=act.__name__):
                 self.git("config", "--unset-all", "core.hooksPath", cwd=main, check=False)
                 if own is not None:
                     self.git("config", "core.hooksPath", own, cwd=main)
@@ -595,8 +588,9 @@ class ShimTest(unittest.TestCase):
         self.git("config", "--unset-all", "core.hooksPath", cwd=main)
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(kit_hooks.hooks_path_source(main), ("", ""))
+        (main / "epicycle.json").unlink()
         with mock.patch.dict(os.environ, env, clear=True):
-            kit_hooks.keep_shims(main, managed=False)
+            kit_hooks.keep_shims(main)
         self.assertEqual(
             self.git("config", "core.hooksPath", cwd=main, env=env).stdout.strip(), "/elsewhere"
         )
@@ -626,9 +620,9 @@ class ShimTest(unittest.TestCase):
                         with contextlib.redirect_stdout(io.StringIO()):
                             if raises:
                                 with self.assertRaisesRegex(config.ConfigError, "--unset-all"):
-                                    kit_hooks.keep_shims(main, managed=True)
+                                    kit_hooks.keep_shims(main)
                                 continue
-                            kit_hooks.keep_shims(main, managed=True)
+                            kit_hooks.keep_shims(main)
                 held = self.git("config", "--get", "core.hooksPath", cwd=main, check=False)
                 self.assertEqual(held.stdout, "")
 

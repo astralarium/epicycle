@@ -15,7 +15,6 @@ import unittest
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
@@ -222,8 +221,7 @@ def served(remote: str | Path, archives: str | Path, cache: str | Path) -> dict[
 
 def workspace(folder: Path, name: str, pin: tuple[str | None, str | None] | None = None) -> Path:
     """The workspace's pin as (version, commit)."""
-    remotes = {"origin": f"https://example.invalid/{name}.git"}
-    config: dict[str, Any] = {"repos": {name: {"remotes": remotes, "managed": True}}}
+    config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -1143,7 +1141,7 @@ class DefaultVersionTest(KitTest):
         self.assertIn("v7.7.7", failed)
         self.assertEqual(self.versions(path), ["v0.9.0"])
 
-    def test_a_repo_added_and_managed_whose_pin_is_behind_the_workspaces_leaves_doctor_passing(
+    def test_a_repo_added_whose_pin_is_behind_the_workspaces_leaves_doctor_passing(
         self,
     ) -> None:
         origin = self.dir / "consumer.git"
@@ -1153,7 +1151,6 @@ class DefaultVersionTest(KitTest):
         pin = {"repos": {}, "version": "v0.10.0", "commit": KIT_SECOND}
         (ws / "epicycle.json").write_text(json.dumps(pin) + "\n")
         self.epc(ws, "repo", "add", origin)
-        self.epc(ws, "repo", "manage", "consumer")
         self.assertEqual(self.versions(ws / "main" / "consumer"), ["v0.10.0", "v0.9.0"])
         self.epc(ws, "doctor")
 

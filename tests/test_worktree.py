@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import builtins
+import contextlib
+import io
 import json
 import os
 import re
@@ -45,6 +47,7 @@ from test_tracking import git as host_git  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
 from epicycle import config  # noqa: E402
+from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -186,7 +189,6 @@ class WorktreeTestCase(unittest.TestCase):
         self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
-        self.epc("repo", "manage", *names, cwd=self.ws)
         return self.ws
 
     def refused(
@@ -1064,10 +1066,9 @@ class WorktreeAddTest(WorktreeTestCase):
         setup = (
             'git config core.hooksPath .husky/_ && test "$(basename "$(dirname "$PWD")")" = main'
         )
-        self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
-        managed = self.epc("repo", "manage", "app", cwd=self.ws)
+        cloned = self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
         main = self.ws / "main" / "app"
-        self.assertIn(".husky/_", managed.stdout)
+        self.assertIn(".husky/_", cloned.stdout)
         self.assertEqual(self.branch_config("core.hooksPath", main), "")
         self.refused("feat/x", cwd=self.ws)
         self.assertEqual(self.branch_config("core.hooksPath", main), "")
@@ -1080,7 +1081,6 @@ class WorktreeAddTest(WorktreeTestCase):
             ': >"$(git rev-parse --git-common-dir)/config.lock"; exit 3; }'
         )
         self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
-        self.epc("repo", "manage", "app", cwd=self.ws)
         error = self.refused("feat/x", cwd=self.ws)
         self.assertIn("checkout.setup exited 3", error)
         self.assertIn("--unset-all core.hooksPath", error)
@@ -1096,6 +1096,108 @@ class WorktreeAddTest(WorktreeTestCase):
         self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
         self.assertEqual(self.branch_config("core.hooksPath", ws / "main" / "plain"), ".husky/_")
 
+    def test_a_branch_without_epicycle_json_leaves_the_repos_shims_on(self) -> None:
+        ws = self.workspace("app")
+        clone = self.scratch()
+        git("switch", "-qc", "feat/old", cwd=clone)
+        git("rm", "-q", "epicycle.json", cwd=clone)
+        git("commit", "-qm", "chore: drop the file", cwd=clone)
+        git("push", "-q", "origin", "feat/old", cwd=clone)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"].update(checkout={"setup": "git config core.hooksPath .husky/_"})
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("worktree", "add", "feat/old", "--take", cwd=ws)
+        self.assertEqual(self.branch_config("core.hooksPath", ws / "main" / "app"), "")
+
+    def test_a_worktree_holding_epicycle_json_turns_the_shims_on_before_its_setup_until_none_does(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
+        shim = ws / "main" / "plain" / ".git" / "hooks" / "commit-msg"
+        self.assertFalse(shim.exists())
+        clone = self.scratch("plain")
+        git("switch", "-qc", "chore/epicycle", cwd=clone)
+        pinned = json.loads((ws / "main" / "app" / "epicycle.json").read_text())
+        pinned["checkout"] = {"setup": f"test -f {shlex.quote(str(shim))}"}
+        (clone / "epicycle.json").write_text(json.dumps(pinned))
+        git("add", "epicycle.json", cwd=clone)
+        git("commit", "-qm", "chore: adopt", cwd=clone)
+        git("push", "-q", "origin", "chore/epicycle", cwd=clone)
+        self.epc("worktree", "add", "chore/epicycle", "--take", "--repo", "plain", cwd=ws)
+        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
+
+        # The branch lands and the default branch drops the file: one sync removes both.
+        git("rm", "-q", "epicycle.json", cwd=clone)
+        git("commit", "-qm", "chore: drop the file", cwd=clone)
+        git("push", "-q", "origin", "HEAD:main", cwd=clone)
+        self.epc("sync", cwd=ws)
+        self.assertFalse((ws / "chore/epicycle" / "plain").exists())
+        self.assertFalse(shim.exists())
+
+    def adopted_elsewhere(self, branch: str) -> Path:
+        """Pushes an epicycle.json to origin's branch of plain, which held none;
+        returns the shim commit-msg of plain."""
+        clone = self.scratch("plain")
+        git("switch", "-q", branch, cwd=clone)
+        shutil.copy(self.ws / "main" / "app" / "epicycle.json", clone)
+        git("add", "epicycle.json", cwd=clone)
+        git("commit", "-qm", "chore: adopt", cwd=clone)
+        git("push", "-q", "origin", branch, cwd=clone)
+        shim = self.ws / "main" / "plain" / ".git" / "hooks" / "commit-msg"
+        self.assertFalse(shim.exists())
+        return shim
+
+    def plain_feature(self) -> None:
+        """A workspace whose repo plain, without epicycle.json, has the feature feat/x."""
+        ws = self.workspace("app")
+        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
+
+    def test_epc_worktree_add_take_turns_the_shims_on_where_the_branch_gained_epicycle_json(
+        self,
+    ) -> None:
+        self.plain_feature()
+        self.publish(self.ws / "feat/x" / "plain")
+        shim = self.adopted_elsewhere("feat/x")
+        self.epc("worktree", "add", "feat/x", "--take", "--repo", "plain", cwd=self.ws)
+        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
+
+    def test_epc_worktree_merge_turns_the_shims_on_where_the_base_gained_epicycle_json(
+        self,
+    ) -> None:
+        self.plain_feature()
+        shim = self.adopted_elsewhere("main")
+        self.epc("worktree", "merge", "feat/x", "--repo", "plain", cwd=self.ws)
+        self.assertTrue((self.ws / "feat/x" / "plain" / "epicycle.json").is_file())
+        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
+
+    def test_matching_the_shims_waits_for_a_command_that_makes_the_repo_use_the_kit(self) -> None:
+        self.plain_feature()
+        primary = self.ws / "main" / "plain"
+        match = (
+            f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
+            "from epicycle import config, workspace\n"
+            "sys.exit('; '.join(workspace.match_shims(config.load_workspace(sys.argv[1]))) or None)"
+        )
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            with harness.alone(self.ws):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    hooks.write_shims(primary)
+                matching = subprocess.Popen(
+                    [sys.executable, "-B", "-c", match, self.ws],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                assert matching.stderr is not None
+                # Ends at the line naming the wait, or at the end of a run that waits for nothing.
+                matching.stderr.readline()
+                shutil.copy(self.ws / "main" / "app" / "epicycle.json", primary)
+            err = matching.communicate()[1]
+        self.assertEqual(matching.returncode, 0, err)
+        self.assertTrue(hooks.is_shim(primary / ".git" / "hooks" / "commit-msg", "commit-msg"))
+
     def test_a_failing_setup_leaves_the_worktree_in_place_and_exits_non_zero(self) -> None:
         self.epc(
             "clone",
@@ -1104,7 +1206,6 @@ class WorktreeAddTest(WorktreeTestCase):
             "ws",
             cwd=self.outside,
         )
-        self.epc("repo", "manage", "app", cwd=self.ws)
         stderr = self.refused("feat/x", cwd=self.ws)
         feature = self.ws / "feat/x" / "app"
         self.assertIn(f"checkout.setup exited 1 in {feature}", stderr)
@@ -1331,7 +1432,7 @@ class WorktreeAddTest(WorktreeTestCase):
     def test_epc_worktree_add_on_a_feature_whose_epicycle_json_holds_a_check_gives_no_warning(
         self,
     ) -> None:
-        ws, feature, checkout = self.plain_task(managed=True)
+        ws, feature, checkout = self.plain_task()
         (checkout / "epicycle.json").write_text(json.dumps({"check": "true"}))
         git("add", "epicycle.json", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: take epicycle", cwd=checkout)
@@ -1907,25 +2008,26 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertEqual(sorted(p.name for p in (ws / "feat/y").iterdir()), ["app"])
 
-    def test_epc_repo_add_where_a_setup_fails_still_gives_each_open_folder_a_peer_of_the_new_repo(
+    def test_epc_repo_add_whose_setup_fails_still_gives_each_open_folder_a_peer_of_the_new_repo(
         self,
     ) -> None:
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        data = json.loads((ws / "epicycle.json").read_text())
-        app = data["repos"]["app"]
-        app.update(managed=False, checkout={"setup": "exit 3"})
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        result = self.epc("repo", "add", self.remote("lib"), cwd=ws, check=False)
+        result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), cwd=ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'app'}", result.stderr)
+        self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
         self.assertEqual(self.peer_lock(ws / "feat/x" / "lib"), "epicycle peer")
 
-    def test_epc_repo_manage_writes_the_shims_of_every_repo_when_a_setup_fails(self) -> None:
+    def test_epc_repo_add_writes_the_shims_of_every_new_repo_when_a_setup_fails(self) -> None:
         ws = self.workspace("app")
-        for name, code in (("lib", 3), ("zed", 4)):
-            self.epc("repo", "add", self.remote(name, setup=f"exit {code}"), cwd=ws)
-        result = self.epc("repo", "manage", "lib", "zed", cwd=ws, check=False)
+        result = self.epc(
+            "repo",
+            "add",
+            self.remote("lib", setup="exit 3"),
+            self.remote("zed", setup="exit 4"),
+            cwd=ws,
+            check=False,
+        )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for repo, code in (("lib", 3), ("zed", 4)):
             with self.subTest(repo=repo):
@@ -1997,7 +2099,6 @@ class WorktreeRemoveTest(WorktreeTestCase):
 
     def test_epc_worktree_remove_keeps_a_worktree_whose_teardown_fails(self) -> None:
         self.epc("clone", self.remote("app", teardown="exit 3"), "--dir", "ws", cwd=self.outside)
-        self.epc("repo", "manage", "app", cwd=self.ws)
         ws, feature = self.feature()
         stderr = self.refused("feat/x", cwd=ws, action="remove")
         self.assertIn(
@@ -2449,7 +2550,6 @@ class WorktreeSubmoduleTest(WorktreeTestCase):
             git("push", "-q", "-f", lib, "main", cwd=vendor)
             git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=lib)
         self.epc("clone", app, "--dir", "ws", cwd=self.outside)
-        self.epc("repo", "manage", "app", cwd=self.ws)
         for name in others:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
 
@@ -3732,18 +3832,16 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual((feature / "latin.txt").read_bytes(), b"caf\xe9 cr\xe8me\n")
 
-    def test_epc_task_finish_takes_any_message_in_an_unmanaged_repo(
+    def test_epc_task_finish_takes_any_message_in_a_repo_without_its_own_epicycle_json(
         self,
     ) -> None:
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"].update(check="true", managed=False)
+        data["repos"]["plain"].update(check="true")
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
-        checkout = self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain"
-        (checkout / "epicycle.json").write_text('{"check": "exit 3"}')
-        self.commit(checkout)
+        self.commit(self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain")
         self.finish("plain#1.1", "feat/x", "-m", "Land the work.")
         self.assertEqual(
             self.message("HEAD", self.ws / "feat/x" / "plain"), "Land the work.\n\nTask: #1.1"
@@ -5709,7 +5807,7 @@ class WorktreeCheckTest(WorktreeTestCase):
         """Returns (the feature worktree, the primary checkout)."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"].update(check={"feature": "true", "pr": merge}, managed=True)
+        data["repos"]["plain"]["check"] = {"feature": "true", "pr": merge}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         feature = self.ws / "feat/x" / "plain"
@@ -5754,7 +5852,7 @@ class WorktreeCheckTest(WorktreeTestCase):
         entry(None)
         for _ in range(2):
             run = self.epc("worktree", "check", "feat/x", cwd=self.ws)
-            self.assertIn("holds no epicycle.json", run.stderr)
+            self.assertIn("plain holds no check", run.stderr)
         entry({"pr": "exit 3"})
         self.assertIn("exit 3", self.refused("feat/x", cwd=self.ws, action="check"))
 
@@ -5762,9 +5860,6 @@ class WorktreeCheckTest(WorktreeTestCase):
         self,
     ) -> None:
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["managed"] = True
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
         primary = self.ws / "main" / "plain"
         (primary / "epicycle.json").write_text(json.dumps({"check": "true"}))
@@ -5809,26 +5904,6 @@ class WorktreeCheckTest(WorktreeTestCase):
                 git("reset", "-q", "--hard", head, cwd=feature)
                 git("clean", "-qfd", cwd=feature)
 
-    def test_the_check_of_an_unread_epicycle_json_is_refused_and_records_no_pass(self) -> None:
-        _, feature, checkout = self.plain_task(check="true")
-        for folder in (feature, checkout):
-            (folder / "epicycle.json").write_text('{"check": "true"}')
-            self.commit(folder)
-        head = self.head("HEAD", feature)
-        for args, cwd in (
-            (("check",), feature),
-            (("worktree", "check", "feat/x"), self.ws),
-            (("worktree", "merge", "feat/x"), self.ws),
-            (("task", "finish", "plain#1.1", "feat/x", "-m", "feat: land the work"), self.ws),
-        ):
-            with self.subTest(args=args):
-                result = self.epc(*args, cwd=cwd, check=False)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                self.assertIn("`epc repo manage plain`", result.stderr)
-        self.assertEqual(self.branch_config(self.KEY, self.ws / "main" / "plain"), "")
-        self.assertEqual(self.head("HEAD", feature), head)
-
     def test_epc_worktree_check_passes_a_config_error_through_unchanged(self) -> None:
         feature, primary = self.checked()
         (feature / "epicycle.json").write_text("[")
@@ -5848,6 +5923,22 @@ class WorktreeCheckTest(WorktreeTestCase):
         )
         self.assertNotIn("stays unchecked", stderr)
         self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_epc_worktree_check_refuses_an_unreadable_config_before_any_check_runs(self) -> None:
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app,lib", cwd=ws)
+        ran = self.dir / "ran"
+        for name, text in (
+            ("app", json.dumps({"check": {"feature": f"touch {ran}"}})),
+            ("lib", "["),
+        ):
+            checkout = ws / "feat/x" / name
+            (checkout / "epicycle.json").write_text(text)
+            hookless = ("-c", "core.hooksPath=/dev/null")
+            git(*hookless, "commit", "-qam", "chore: edit the config", cwd=checkout)
+        stderr = self.refused("feat/x", "--repo", "app,lib", cwd=ws, action="check")
+        self.assertIn(str(ws / "feat/x" / "lib"), stderr)
+        self.assertFalse(ran.exists())
 
     def test_epc_worktree_check_refuses_a_feature_worktree_off_a_clean_branch_recording_nothing(
         self,
@@ -6634,7 +6725,7 @@ class SyncTest(WorktreeTestCase):
         self.epc("worktree", "add", "feat/x", cwd=ws)
         remote = self.remote("lib")
         data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["lib"] = {"remotes": {"origin": str(remote)}, "managed": True}
+        data["repos"]["lib"] = {"remotes": {"origin": str(remote)}}
         (ws / "epicycle.json").write_text(json.dumps(data))
         self.log.unlink()
         out = self.sync().stdout
@@ -7253,10 +7344,7 @@ class SyncTest(WorktreeTestCase):
             shutil.copytree(versions / "v0.9.0", versions / "v0.10.0")
             data = json.loads(path.read_text())
             data.update(version="v0.10.0", commit=COMMITS["v0.10.0"])
-            data["repos"]["web"] = {
-                "remotes": {"origin": "https://example.invalid/web.git"},
-                "managed": True,
-            }
+            data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
             path.write_text(json.dumps(data))
 
         synced = overtaken(("sync",), self.env, ws, "workspace", str(ws), holder)
@@ -7300,7 +7388,6 @@ class SyncTest(WorktreeTestCase):
     ) -> None:
         prune = 'echo "prune $(pwd -P) $(ls ..)" >>"$KIT_TEST_LOG"'
         self.epc("clone", self.remote("app", prune=prune), "--dir", "ws", cwd=self.outside)
-        self.epc("repo", "manage", "app", cwd=self.ws)
         feature = self.merged_feature()
         self.log.unlink()
         self.sync()
@@ -7313,7 +7400,6 @@ class SyncTest(WorktreeTestCase):
         line = "docs/site: run `x`"
         app = self.remote("app", prune=f"echo '{line}'")
         self.epc("clone", app, "--dir", "ws", cwd=self.outside)
-        self.epc("repo", "manage", "app", cwd=self.ws)
         result = self.sync()
         self.assertNotIn(line, result.stdout)
         self.assertIn(line, result.stderr.splitlines())

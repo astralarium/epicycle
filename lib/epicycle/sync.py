@@ -15,7 +15,6 @@ from . import agent
 from . import config
 from . import epic
 from . import harness
-from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -52,7 +51,7 @@ def release_folder(entry: Path) -> bool:
 def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     """Returns (the version folders no pin names, the config of each checkout failing to read).
     A version folder is a real folder named as a release and holding no .git.
-    Pins come from ws and, for its managed repos, from checkouts at a place of the layout
+    Pins come from ws, from checkouts at a place of the layout
     and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
@@ -60,14 +59,8 @@ def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
     roots = set()
     for found in layout.checkouts(ws):
         assert found.root is not None
-        if config.managed(ws, found.repo):
-            roots.add(found.root)
-    roots |= {
-        tree
-        for repo in ws.repos
-        if config.managed(ws, repo)
-        for tree in layout.linked_worktrees(layout.path(ws, repo))
-    }
+        roots.add(found.root)
+    roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
     # A config epc doctor reports can hold a version that is no string.
     pins: set[str | None] = {str(ws.version)}
     unread = []
@@ -581,11 +574,13 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             failed.append(str(error))
             continue
         print(f"epc: cloned {config.origin(entry)} into {primary}")
+        found = workspace.match_shims(ws, [repo])
+        if found:
+            failed += found
+            continue
         try:
-            if config.managed(ws, repo):
-                hooks.write_shims(primary)
             workspace.setup(ws, repo, primary)
-        except (Failure, config.ConfigError) as error:
+        except Failure as error:
             failed.append(str(error))
     return failed
 
@@ -618,7 +613,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     failed = []
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
-    failed += workspace.write_shims(ws)
+    failed += workspace.match_shims(ws)
     failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     failed += delete_unused_versions(ws)
@@ -630,7 +625,7 @@ def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str
 
     failed = []
     for repo, primary in primaries.items():
-        if not config.managed(ws, repo):
+        if not (primary / layout.CONFIG).is_file():
             continue
         version = launcher.read_pin(primary)[0]
         if ws.version != layout.MAIN and launcher.release_key(version):
@@ -862,11 +857,10 @@ def sync(cwd: str | Path | None = None) -> int:
         steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
         if steps:
             print(f"epc: {steps}")
-    failed += workspace.write_shims(ws)
     failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     for repo in primaries:
-        note = workspace.pin_note(ws, repo) if config.managed(ws, repo) else None
+        note = workspace.pin_note(ws, repo)
         if note and note[0]:
             print(f"epc: {layout.PRIMARY}/{repo}: {note[1]}")
     sys.stdout.flush()
@@ -893,6 +887,8 @@ def sync(cwd: str | Path | None = None) -> int:
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
+    # A removed worktree can have been the last checkout holding epicycle.json.
+    failed += workspace.match_shims(ws)
     elsewhere: set[tuple[str, str]] = set()
     failed += host_steps(ws, features, elsewhere)
     print_kept(ws, todo, elsewhere)

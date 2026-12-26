@@ -30,7 +30,7 @@ class CheckBaseTest(unittest.TestCase):
         os.environ["EPICYCLE_CHECK_BASE"] = "inherited"
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-check.")).resolve()
         self.addCleanup(shutil.rmtree, self.ws)
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {"managed": True}}}))
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
         self.primary = self.ws / "main" / "app"
         self.primary.mkdir(parents=True)
         git("init", "-q", "-b", "main", cwd=self.primary)

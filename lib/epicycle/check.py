@@ -442,8 +442,6 @@ def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
 def run(hook: str = "pre-commit") -> int:
     try:
         root = config.checkout_root()
-        if not (root / layout.CONFIG).is_file():  # a branch of a managed repo without the file
-            return 0
         cfg = config.load(root)
     except config.ConfigError as error:
         print(f"{hook}: {error}", file=sys.stderr)

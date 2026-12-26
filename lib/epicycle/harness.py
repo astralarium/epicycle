@@ -84,17 +84,21 @@ sys.exit(agent.gh(sys.argv[1:], __file__))
 """
 # Required Claude permissions: ask before edits to .epicycle/, the kit config, each repo's config
 # in every checkout, the agent settings and the gh shim. An Edit rule covers every edit tool.
-ASK = tuple(
-    f"Edit({path})"
-    for path in (
-        "/.epicycle/**",
-        "/epicycle.json",
-        "/**/epicycle.json",
-        "/.claude/settings.json",
-        "/.claude/settings.local.json",
-        "/.codex/hooks.json",
-        f"/{GH_SHIM}",
-    )
+# And before the command that adds a repo, whose setup, hooks and agent instructions run here.
+ASK = (
+    *(
+        f"Edit({path})"
+        for path in (
+            "/.epicycle/**",
+            "/epicycle.json",
+            "/**/epicycle.json",
+            "/.claude/settings.json",
+            "/.claude/settings.local.json",
+            "/.codex/hooks.json",
+            f"/{GH_SHIM}",
+        )
+    ),
+    "Bash(epc repo add:*)",
 )
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {
@@ -111,8 +115,9 @@ IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
 # The depth below the workspace root of a feature worktree: <type>/<slug>/<repo>.
 SCAN_DEPTH = 3
-# The folder of conventions notes, <repo>.md each: what deliver learned of an unmanaged repo.
-CONVENTIONS_NOTES = ".notes/unmanaged"
+# The folder of conventions notes, <repo>.md each: what deliver learned of a repo without
+# epicycle.json beyond its own AGENTS.md or CLAUDE.md.
+CONVENTIONS_NOTES = ".notes/conventions"
 
 
 class Failure(config.ConfigError):
@@ -121,6 +126,16 @@ class Failure(config.ConfigError):
 
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
+
+
+def guide(primary: Path) -> Path:
+    """The file of the checkout primary with the repo's guidelines: its AGENTS.md, present or not,
+    unless only a CLAUDE.md that does more than import it is there."""
+    agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
+    if not agents.exists() and claude.is_file():
+        if check.AGENTS_IMPORT.sub("", claude.read_text(errors="replace")).strip():
+            return claude
+    return agents
 
 
 def toml_string(text: str, multiline: bool = False) -> str:
@@ -335,11 +350,6 @@ class Harness:
             if (primary / ".git").exists():
                 yield repo, primary
 
-    def managed_primaries(self) -> Iterator[tuple[str, Path]]:
-        for repo, primary in self.primaries():
-            if config.managed(self.workspace, repo):
-                yield repo, primary
-
     def rel(self, path: str | Path) -> str:
         return Path(os.path.relpath(path, self.root)).as_posix()
 
@@ -435,11 +445,11 @@ class Harness:
         kit: Container[str],
         keep: Callable[[Path], bool] = lambda entry: True,
     ) -> None:
-        """Adds to wanted a link to each managed repo's own entry in its primary's folder rel,
+        """Adds to wanted a link to each own entry of a repo, in its primary's folder rel,
         leaving out a name two repos share and a name kit takes;
         keep(path) tells a repo's own entry, by default each entry."""
         found = {}
-        for repo, primary in self.managed_primaries():
+        for repo, primary in self.primaries():
             folder = primary / rel
             if folder.is_dir() and not folder.is_symlink():
                 for entry in sorted(folder.iterdir()):
@@ -535,8 +545,9 @@ class Harness:
         self.place(CODEX_AGENTS, None, wanted)
 
     def holds_core(self) -> bool:
-        """Whether an AGENTS.md the workspace imports holds the core block."""
-        for _, primary in self.managed_primaries():
+        for _, primary in self.primaries():
+            if not (primary / layout.CONFIG).is_file():
+                continue
             try:
                 found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
             except config.ConfigError:
@@ -545,11 +556,14 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held: set[str]) -> str:
+    def block_text(self, held: set[str], current: set[str]) -> str:
         """The workspace block: the kit's text,
         then an import of the kit tree's core block
-        where no import holds it, then an import of each managed repo's primary AGENTS.md
-        and each other repo's conventions note, present or not.
+        where the AGENTS.md of no primary holding epicycle.json has it,
+        then an import of each repo's primary guide,
+        followed for a repo without epicycle.json by one of its conventions note, present or not.
+        A repo whose primary checkout is missing keeps the imports that current holds,
+        the lines of the block now.
         Imports held, those the user's text has, are left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
@@ -559,9 +573,14 @@ class Harness:
         imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            own = config.managed(self.workspace, repo)
-            path = primary / AGENTS_MD if own else conventions_note(self.workspace, repo)
-            imports.append(f"@{self.rel(path)}")
+            note = conventions_note(self.workspace, repo)
+            kit = (primary / layout.CONFIG).is_file()
+            wanted = [f"@{self.rel(path)}" for path in (guide(primary), *([] if kit else [note]))]
+            if not (primary / ".git").exists():
+                every = (primary / AGENTS_MD, primary / CLAUDE_MD, note)
+                kept = [f"@{self.rel(path)}" for path in every]
+                wanted = [line for line in kept if line in current] or wanted
+            imports += wanted
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
@@ -578,7 +597,7 @@ class Harness:
             if i not in inside
             for word in line.split()
         }
-        text = self.block_text(held)
+        text = self.block_text(held, {lines[i].strip() for i in inside})
         if not found:
             lines = check.with_block(lines, BLOCK, text)
         else:

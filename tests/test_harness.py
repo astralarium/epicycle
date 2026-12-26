@@ -98,8 +98,6 @@ HOLDS_STYLE = (
     + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
     + "<!-- epicycle:style -->\n"
 )
-# The keys of an epicycle.json's checkout.
-COMMANDS = ("setup", "teardown", "prune")
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 
@@ -170,7 +168,6 @@ class HarnessTest(unittest.TestCase):
         self, files: Mapping[str, str | None] | None = None, env: Mapping[str, str] | None = None
     ) -> Path:
         self.epc("clone", self.remote(files=files), "--dir", "ws", cwd=self.outside, env=env)
-        self.epc("repo", "manage", "app", cwd=self.outside / "ws", env=env)
         return self.outside / "ws"
 
     def guard(
@@ -285,7 +282,9 @@ class HarnessTest(unittest.TestCase):
         config["version"] = "main"
         config.pop("commit", None)
         (ws / "epicycle.json").write_text(json.dumps(config))
-        self.assert_warned_once(self.launched_guard(ws, "git stash"), "`epc repo manage <repo>`")
+        self.assert_warned_once(
+            self.launched_guard(ws, "git stash"), "no primary checkout holds bin/epc"
+        )
 
     def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspaces_epicycle_json_is_not_valid_json(
         self,
@@ -371,8 +370,7 @@ class HarnessTest(unittest.TestCase):
         shared = {".claude/skills/shared/SKILL.md": "# Shared\n"}
         for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
             run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
-        self.epc("convert", cwd=folder)
-        out = self.epc("repo", "manage", "app", "lib", cwd=folder).stdout
+        out = self.epc("convert", cwd=folder).stdout
         self.assertIn(
             "epc: .claude/skills/shared is left out: the repos app, lib each hold one\n", out
         )
@@ -419,7 +417,6 @@ class HarnessTest(unittest.TestCase):
         self.epc("clone", remote, "--dir", "ws", cwd=self.outside)
         ws = self.outside / "ws"
         pinned = json.loads((ws / "epicycle.json").read_text())
-        pinned["repos"]["kit"]["managed"] = True
         (ws / "epicycle.json").write_text(json.dumps({"repos": pinned["repos"], "version": "main"}))
         workspace = config.load_workspace(ws)
         harness.Harness(workspace, harness.kit_tree(workspace)).write()
@@ -455,19 +452,32 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace()
         self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CORE}), cwd=ws)
-        self.epc("repo", "manage", "lib", cwd=ws)
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("core.md", agents)
 
-    def test_the_workspaces_agents_md_imports_each_unmanaged_repos_conventions_note_alone(
+    def test_the_workspace_keeps_its_core_block(self) -> None:
+        ws = self.workspace()
+        files = {"AGENTS.md": HOLDS_CORE, "epicycle.json": None}
+        self.epc("repo", "add", self.remote("lib", files=files), cwd=ws)
+        self.assertIn(CORE_IMPORT, (ws / "AGENTS.md").read_text())
+
+    def test_the_workspaces_agents_md_imports_the_guide_and_note_of_a_repo_without_epicycle_json(
         self,
     ) -> None:
         ws = self.workspace()
-        for name in ("lib", "web"):
-            self.epc("repo", "add", self.remote(name, files={"epicycle.json": None}), cwd=ws)
+        for name, files in (
+            ("lib", {}),
+            ("web", {"AGENTS.md": None, "CLAUDE.md": "# web\n"}),
+            ("docs", {"AGENTS.md": None, "CLAUDE.md": "@AGENTS.md\n"}),
+        ):
+            files = {"epicycle.json": None, **files}
+            self.epc("repo", "add", self.remote(name, files=files), cwd=ws)
         self.assertIn(
-            "\n@main/app/AGENTS.md\n@.notes/unmanaged/lib.md\n@.notes/unmanaged/web.md\n",
+            "\n@main/app/AGENTS.md\n"
+            "@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n"
+            "@main/web/CLAUDE.md\n@.notes/conventions/web.md\n"
+            "@main/docs/AGENTS.md\n@.notes/conventions/docs.md\n",
             (ws / "AGENTS.md").read_text(),
         )
         workspace = config.load_workspace(ws)
@@ -476,12 +486,11 @@ class HarnessTest(unittest.TestCase):
                 harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
             )
 
-    def test_the_workspaces_agents_md_imports_no_note_for_a_managed_repo(
+    def test_the_workspaces_agents_md_imports_no_note_for_a_repo_holding_epicycle_json(
         self,
     ) -> None:
         ws = self.workspace()
         self.epc("repo", "add", self.remote("lib"), cwd=ws)
-        self.epc("repo", "manage", "lib", cwd=ws)
         added = (ws / "AGENTS.md").read_text()
         shutil.rmtree(ws / "main" / "lib")
         self.epc("install", cwd=ws)
@@ -491,52 +500,29 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
                 self.assertNotIn("@.notes/", agents)
 
-    def test_a_repos_own_files_stay_unused_until_the_workspace_records_it_as_managed(
+    def test_epc_sync_puts_a_repo_to_use_once_its_default_branch_holds_epicycle_json(
         self,
     ) -> None:
         ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib", files={"epicycle.json": None}), cwd=ws)
-        agents, lib = (ws / "AGENTS.md").read_text(), ws / "main" / "lib"
-        self.assertIn("\n@.notes/unmanaged/lib.md\n", agents)
-        source, ran = self.dir / "lib-source", self.dir / "ran"
-        commands = {"check": f"touch {ran}", "checkout": dict.fromkeys(COMMANDS, f"touch {ran}")}
-        pin = {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]}
-        (source / "epicycle.json").write_text(json.dumps({**pin, **commands}))
-        skill = source / ".claude" / "skills" / "own-skill" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        skill.write_text("# Own skill\n")
-        git("add", "-A", cwd=source)
+        files = {"epicycle.json": None, **OWN_SKILL}
+        self.epc("repo", "add", self.remote("lib", files=files), cwd=ws)
+        skill = ws / ".claude/skills/own-skill"
+        self.assertEqual(self.link(skill), "../../main/lib/.claude/skills/own-skill")
+        self.assertIn(
+            "\n@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n", (ws / "AGENTS.md").read_text()
+        )
+        source = self.dir / "lib-source"
+        (source / "epicycle.json").write_text(
+            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
+        )
+        git("add", "epicycle.json", cwd=source)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: take epicycle", cwd=source)
         git("push", "-q", self.dir / "lib.git", "main", cwd=source)
-        link, shim = ws / ".claude/skills/own-skill", lib / ".git/hooks/pre-commit"
-        for args, cwd, status, named in (
-            (("sync",), ws, 0, 0),
-            (("install",), ws, 0, 0),
-            (("worktree", "add", "feat/x", "--repo", "lib"), ws, 0, 1),
-            (("check",), ws / "feat/x" / "lib", 1, 1),
-        ):
-            with self.subTest(args=args):
-                result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=self.env, check=False)
-                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-                self.assertEqual(result.stderr.count("`epc repo manage lib`"), named, result.stderr)
-                self.assertNotIn("holds no check", result.stderr)
-                self.assertTrue((lib / "epicycle.json").is_file())
-                self.assertFalse(ran.exists())
-                self.assertFalse(link.is_symlink())
-                self.assertFalse(shim.exists())
-                self.assertEqual((ws / "AGENTS.md").read_text(), agents)
-        data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["lib"]["managed"] = True
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        with self.subTest("a managed repo's sync writes its shims, links and import"):
-            result = self.epc("sync", cwd=ws)
-            self.assertNotIn("epc repo manage", result.stderr)
-            self.assertTrue(ran.exists())
-            self.assertEqual(self.link(link), "../../main/lib/.claude/skills/own-skill")
-            self.assertEqual(shim.read_text(), hooks.shim("pre-commit"))
-            agents = (ws / "AGENTS.md").read_text()
-            self.assertIn("\n@main/lib/AGENTS.md\n", agents)
-            self.assertNotIn("@.notes/", agents)
+        self.epc("sync", cwd=ws)
+        self.assertTrue(hooks.is_shim(ws / "main/lib/.git/hooks/pre-commit", "pre-commit"))
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/lib/AGENTS.md\n", agents)
+        self.assertNotIn("@.notes/", agents)
 
     def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self) -> None:
         ws = self.workspace()
@@ -794,7 +780,9 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
-        with self.subTest("asks before an edit of the kit's files and the agent settings"):
+        with self.subTest(
+            "asks before an edit of the kit's files and the agent settings, and before the command that adds a repo"
+        ):
             self.assertEqual(
                 ask,
                 [
@@ -805,6 +793,7 @@ class HarnessTest(unittest.TestCase):
                     "Edit(/.claude/settings.local.json)",
                     "Edit(/.codex/hooks.json)",
                     "Edit(/.claude/shims/gh)",
+                    "Bash(epc repo add:*)",
                 ],
             )
         for rel in (".ignore", ".gitignore"):
@@ -971,11 +960,7 @@ class HarnessTest(unittest.TestCase):
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache folder would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
-        self.epc("clone", self.remote(), "--dir", "ws", cwd=self.outside)
-        ws = self.outside / "ws"
-        listed = json.loads((ws / "epicycle.json").read_text())
-        listed["repos"]["app"]["managed"] = True
-        (ws / "epicycle.json").write_text(json.dumps(listed))
+        ws = self.workspace()
         (ws / "AGENTS.md").unlink()
         self.assertIn(str(blocked), self.epc("install", cwd=ws).stderr)
         self.assertTrue((ws / "AGENTS.md").is_file())

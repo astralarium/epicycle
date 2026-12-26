@@ -15,6 +15,7 @@ from . import layout
 from . import provider
 from . import style
 from .git import Failure as GitFailure
+from .git import has_ref
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -22,6 +23,7 @@ FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
 AGAIN = ", then run `epc setup` again"
 NOT_FOUND = "not found on GitHub"
+OFF_HOST = "its origin is off GitHub"
 USER, AGENT = "user", "agent"
 NEW_SESSION = (
     "if this session started before the workspace, it lacks the workspace's skills and guard: "
@@ -73,7 +75,7 @@ def login(cwd: Path) -> provider.Session | None:
         return None
     problem = agent.app_problem(cwd)
     if problem:
-        step(USER, f"in a terminal: {problem}")
+        step(USER, problem)
         return None
     return session
 
@@ -92,101 +94,113 @@ def folder(cwd: Path) -> None:
         convert.convert(dry_run=True, worktrees=True)
     except GitFailure as error:
         style.say(f"epc: {error}")
-        step(AGENT, "once the user agrees, make the fixes the refusals name")
+        step(AGENT, "once the user agrees, make the fixes the refusals leave to you")
         return
     step(AGENT, "once the user agrees, run `epc convert --worktrees`")
 
 
 def workspace(root: Path, session: provider.Session) -> None:
-    """A line for each unmanaged repo, then each adoption's step, else the last step."""
+    """The step of each adoption under way, then a line on the repos without the kit,
+    then the last step where no adoption is under way."""
     held = config.load_workspace(root)
     if not held.repos:
         step(AGENT, "run `epc repo add <url>...` with the URLs the user gives")
         return
-    managed = [name for name in held.repos if layout.managed(held, name)]
-    offered = []
-    for name in (name for name in held.repos if name not in managed):
-        if config.answered(held, name):
-            print(f"{name}: unmanaged, left alone")
-            continue
-        reason = unfit(session, config.origin(held.repos[name]), managed=False)
-        print(f"{name}: unmanaged" + (f": {reason}" if reason else ""))
-        if not reason:
-            offered.append(name)
-    if offered:
-        step(
-            USER,
-            f"to adopt the workflow in {', '.join(offered)}, run "
-            f"`epc repo manage {' '.join(offered)}` in a terminal, in {root}",
-        )
-    pending = False
-    for name in managed:
-        url = config.origin(held.repos[name])
+    pending, offered, kitless = False, [], []
+    for name in held.repos:
         adopted = (layout.path(held, name) / layout.CONFIG).is_file()
+        if not adopted:
+            kitless.append(name)
         # Read for an adopted repo too: a host that leaves it unread ends the run.
-        reason = unfit(session, url, managed=True)
-        if adopted and reason != NOT_FOUND:
-            continue
-        pending = True
-        if reason:
+        reason = unfit(session, config.origin(held.repos[name]))
+        if reason == NOT_FOUND:
+            pending = True
             step(
                 USER,
-                f"{name}: {reason}; to leave it alone, run `epc repo unmanage {name}` in a "
-                f"terminal, in {root}",
+                f"{name}: {reason}; give your login access, or correct or drop its entry "
+                f"in {root / layout.CONFIG}",
             )
+        elif adopted:
+            continue
+        elif reason != OFF_HOST and adoption(session, held, name, begun=reason is None):
+            pending = True
+        elif reason:
+            style.say(f"{name}: without the kit: {reason}")
         else:
-            adoption(session, held, name)
+            offered.append(name)
+    if offered:
+        style.say(
+            f"without the kit: {', '.join(offered)}; once the user asks for the kit in a repo, "
+            "an agent adopts it there, as `adopt.md` of the deliver skill says"
+        )
     if pending:
         return
     problems, notices, _ = doctor.doctor(root)
-    found = problems + [text for kind, text in notices if kind == style.NEEDS]
-    alone = tuple(f"{layout.PRIMARY}/{name}: " for name in held.repos if name not in managed)
-    if any(not line.startswith(alone) for line in found):
+    passed = tuple(f"{layout.PRIMARY}/{name}: " for name in kitless)
+    needs = [text for kind, text in notices if kind == style.NEEDS and not text.startswith(passed)]
+    if problems or needs:
         step(AGENT, "run `epc doctor`, and fix what each line names")
     else:
         step(USER, "the folder is set up: give an agent work", again=False)
 
 
-def unfit(session: provider.Session, url: str, managed: bool) -> str | None:
-    """Why the repo at url takes no adoption, else None. A fork the user manages takes one."""
+def unfit(session: provider.Session, url: str) -> str | None:
+    """Why the repo at url takes no adoption, else None."""
     host, repo = provider.provider(url)
     if host is None or repo is None:
-        return "its origin is off GitHub"
+        return OFF_HOST
     try:
         data = session.repo(repo)
     except provider.HostError as error:
         if error.status != 404:
             raise
         return NOT_FOUND
-    if host.fork(data) and not managed:
+    if host.fork(data):
         return "a fork"
     return None if host.pushes(data) else "no write access"
 
 
-def adoption(session: provider.Session, held: layout.Workspace, name: str) -> None:
-    """The step of the adoption of the repo name, which unfit passed."""
+def adoption(
+    session: provider.Session, held: layout.Workspace, name: str, begun: bool = True
+) -> bool:
+    """Prints the step of the adoption under way in the repo name, which GitHub serves;
+    returns whether one is.
+    begun: whether one that is not merged counts.
+    A closed PR counts while the primary checkout holds its branch:
+    ending the adoption drops the branch."""
     host, repo = provider.provider(config.origin(held.repos[name]))
     assert host is not None and repo is not None
+    primary = layout.path(held, name)
+    cloned = (primary / ".git").exists()
     branch = host.default_branch(session.repo(repo))
     if branch and session.holds(repo, layout.CONFIG, branch):
-        primary = layout.path(held, name)
         several = name if len(held.repos) > 1 else None
         # `epc sync` leaves a primary on a work branch where it is.
-        move = (primary / ".git").exists() and work_branch_line(primary, primary, several, branch)
+        move = cloned and work_branch_line(primary, primary, several, branch)
         if move:
             step(USER, f"{name}: {move}, in a terminal in {held.root}")
         else:
             step(AGENT, f"{name}: the adoption is merged on GitHub; run `epc sync`")
-        return
+        return True
+    if not begun:
+        return False
     pulls = session.head_pulls(repo, FEATURE)
     pull = pulls[-1] if pulls else None
     link = f"https://github.com/{pull.repo}/pull/{pull.number}" if pull else ""
+    local = cloned and has_ref(primary, f"refs/heads/{FEATURE}")
     if pull and pull.state == "open":
         step(USER, f"{name}: read and merge {link}")
-    elif pull and pull.state == "closed":
+    elif local and pull and pull.state == "closed":
         step(
             USER,
             f"{name}: {link} closed unmerged; reopen it, or tell the agent to end the adoption",
         )
+    elif local or pull and pull.state == "draft":
+        step(
+            AGENT,
+            f"{name}: go on with its adoption, as `adopt.md` of the deliver skill says",
+            again=False,
+        )
     else:
-        step(AGENT, f"{name}: adopt it, as `adopt.md` of the deliver skill says", again=False)
+        return False
+    return True

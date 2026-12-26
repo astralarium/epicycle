@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import pty
@@ -26,6 +27,7 @@ from test_epicycle import KitTest
 from test_epicycle import git
 
 from epicycle import doctor
+from epicycle import hooks
 from epicycle import provider
 
 REPO = "owner/consumer"
@@ -795,7 +797,7 @@ class DoctorFixTest(FixLines, HostCase):
         del writes[:]
         self.assertEqual(self.doctor(), [])
 
-    def test_epc_doctor_fix_writes_the_missing_shims_of_a_managed_repo(self) -> None:
+    def test_epc_doctor_fix_writes_a_missing_shim(self) -> None:
         shim = self.ws / "main" / "consumer" / ".git" / "hooks" / "pre-commit"
         shim.unlink()
         self.piped()
@@ -1088,30 +1090,29 @@ class DoctorFixTest(FixLines, HostCase):
         self,
     ) -> None:
         self.host.settings(REPO, reported=["test"], actions_approve=True)
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [])
         self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
 
-    def unmanaged(self) -> None:
+    def leave_kit(self) -> None:
         primary = self.ws / "main" / "consumer"
-        config = json.loads((self.ws / "epicycle.json").read_text())
-        del config["repos"]["consumer"]["managed"]
-        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("rm", "-q", "epicycle.json", cwd=primary)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
+        with contextlib.redirect_stdout(io.StringIO()):
+            hooks.remove_shims(primary)
         self.harness(primary)
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_without_epicycle_json(self) -> None:
         self.differing()
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [])
 
     def test_epc_doctor_fix_plans_no_change_to_a_repo_without_epicycle_json(self) -> None:
         self.differing()
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.fix().stdout.splitlines(), self.shown())
         self.assertEqual(self.host.writes, [])
 
@@ -1132,7 +1133,7 @@ class DoctorFixTest(FixLines, HostCase):
             "Features"
         )
         self.assertEqual(self.doctor(), [line])
-        self.unmanaged()
+        self.leave_kit()
         self.assertEqual(self.doctor(), [line])
         lines = self.fix(answer="n\n").stdout.splitlines()
         declined = [

@@ -22,9 +22,10 @@ In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace pinned at the newest release."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
-A repo's own files stay unused until the user runs `epc repo manage <repo>`."""
+Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
 CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
+Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 --fork makes the user's fork where none exists,
 gives a listed upstream or fork both remotes,
 waits up to five minutes for GitHub to serve each fork, then turns its issues on,
@@ -32,14 +33,6 @@ all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 Refuses --fork in an agent session."""
-REPO_MANAGE = """Record that the user accepts each repo's `epicycle.json`, hooks, skills and `AGENTS.md`,
-then write their hook shims and the harness and run the setups.
-Where one of the repos cannot be managed, it records none.
-Refused in an agent session."""
-REPO_UNMANAGE = """Record that the user leaves each repo alone, whatever files it holds,
-then remove the kit's hook shims from it and write the harness.
-Where one of the repos is not listed, it records none.
-Refused in an agent session."""
 REPO_COMBINE = """Bring the branches and tags of another clone into a repo, as its remote `clone-<folder>`,
 and name what stays only in the clone, each with what to do.
 Nothing in the clone is written.
@@ -50,7 +43,7 @@ Turn on the fork's Issues on GitHub.
 Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout, fetch each pinned release that is missing,
-write each managed repo's hook shims and the harness,
+write the hook shims and the harness,
 remove merged feature folders.
 A fork's refused sync prints one note.
 An owned feature's PR with a stale recorded base gets its base set again.
@@ -217,7 +210,7 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
 A ready PR has no Needs attention: ready removes the section with all text in it.
 Ready refuses
-in a managed repo, a title with ` (#<n>)` and description
+in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
 there, a title without `!` where a commit of the feature is breaking,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
@@ -345,8 +338,8 @@ An entry is a name the harness takes at launch, an alias for Claude Code.
 Codex loads the table once its harness runs `epc agent env`.
 A models field that breaks its schema warns on stderr and leaves the built-in table."""
 CHECK = """Run check.feature, or with --pr check.pr, of the checkout holding the current directory,
-from its root, in the machine's check turn: of a managed repo's own epicycle.json,
-else of the workspace's entry for the repo.
+from its root, in the machine's check turn: of its own epicycle.json,
+else of the workspace's entry for its repo.
 The check reads EPICYCLE_CHECK_KIND, feature or pr, and EPICYCLE_CHECK_BASE,
 the commit to measure its change from.
 A failing check or a refusal by the lock exits 1; a checkout with no check warns,
@@ -595,7 +588,7 @@ def parser() -> Root:
     command.argument(
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )
-    actions = add_group(top, "repo", "Manage the workspace's repos")
+    actions = add_group(top, "repo", "Add or combine the workspace's repos")
     command = add_command(actions, "add", "Add repos to the workspace", REPO_ADD)
     command.argument(
         "urls",
@@ -608,10 +601,6 @@ def parser() -> Root:
         action="store_true",
         help="clone the user's fork of each URL as origin and list the URL as upstream",
     )
-    command = add_command(actions, "manage", "Accept repos' own epicycle files", REPO_MANAGE)
-    command.argument("repos", nargs="+", metavar="<repo>", help="a repo the workspace lists")
-    command = add_command(actions, "unmanage", "Leave repos' own files unused", REPO_UNMANAGE)
-    command.argument("repos", nargs="+", metavar="<repo>", help="a repo the workspace lists")
     command = add_command(actions, "combine", "Combine another clone into a repo", REPO_COMBINE)
     command.argument("path", metavar="<path>", help="a path in the clone")
     command.argument(
