@@ -916,6 +916,7 @@ class Based:
     bases: repo -> the base its issue's Base line gives; a differing base is refused.
     others: repo -> the other orchestrator its Owner line names.
     mine: the repos whose Owner line names this workspace's orchestrator.
+    unread: the repos whose feature issue the host left unread.
     A host failure warns; with the agents' app it refuses, as nothing is claimed."""
 
     def __init__(
@@ -929,6 +930,7 @@ class Based:
     ) -> None:
         self.ws, self.branch, self.rerun, self.take = ws, branch, rerun, take
         self.bases, self.found, self.others, self.mine, sessions = {}, {}, {}, set(), {}
+        self.unread = set()
         for repo in repos:
             host, own = served(ws, repo)
             if host is None:
@@ -961,6 +963,7 @@ class Based:
                     ) from None
                 print(unread(branch, error, "its base stays local"), flush=True)
                 self.bases.pop(repo, None)
+                self.unread.add(repo)
                 continue
             self.found[repo] = issues, issue, based
 

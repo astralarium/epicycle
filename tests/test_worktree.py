@@ -29,6 +29,7 @@ from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import contents
 from test_epicycle import copy_tree
+from test_epicycle import epc_branch
 from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import run
@@ -863,7 +864,7 @@ class WorktreeAddTest(WorktreeTestCase):
                 stderr = self.refused("feat/x", *args, cwd=ws)
                 self.assertEqual(
                     stderr,
-                    "epc worktree add: feat/x exists on origin; leave the branch, or at the "
+                    "epc worktree add: feat/x exists on origin; name another branch, or at the "
                     "user's word run `epc worktree add feat/x --take`\n",
                 )
                 self.assertFalse((ws / "feat/x").exists())
@@ -891,26 +892,158 @@ class WorktreeAddTest(WorktreeTestCase):
                     len(git("worktree", "list", cwd=ws / "main" / "app").splitlines()), 1
                 )
 
-    def test_epc_worktree_add_takes_an_existing_local_branch_outside_type_slug_as_it_is(
+    def test_epc_worktree_add_resumes_a_feature_it_started_on_its_branch(self) -> None:
+        ws, feature = self.feature()
+        self.commit(feature)
+        tip = self.head("HEAD", feature)
+        git("worktree", "remove", feature, cwd=ws / "main" / "app")
+        self.push_commit("app")
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        self.assertEqual(self.head("HEAD", feature), tip)
+
+    def test_epc_worktree_add_refuses_a_local_branch_it_did_not_start_with_the_commits_only_it_holds(
         self,
     ) -> None:
         ws = self.workspace("app")
-        git("branch", "patch-1", cwd=ws / "main" / "app")
-        self.epc("worktree", "add", "patch-1", cwd=ws)
-        self.assertEqual(git("branch", "--show-current", cwd=ws / "patch-1" / "app"), "patch-1")
+        primary = ws / "main" / "app"
+        git("switch", "-q", "-c", "feat/x", cwd=primary)
+        self.commit(primary)
+        git("switch", "-q", "main", cwd=primary)
+        stderr = self.refused("feat/x", cwd=ws)
+        self.assertIn(" 1 of its commits ", stderr)
+        self.assertFalse((ws / "feat/x").exists())
+        delete, rerun = re.findall(r"`([^`]*)`", stderr)
+        self.assertEqual(rerun, "epc worktree add feat/x")
+        run(*shlex.split(delete), cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "app"), "feat/x")
 
-    def test_epc_worktree_add_takes_an_existing_local_branch_as_it_is(self) -> None:
+    def test_epc_worktree_add_names_taking_over_a_local_branch_whose_commits_origin_holds(
+        self,
+    ) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        git("branch", "feat/x", cwd=primary)
-        tip = self.head("feat/x", primary)
-        self.push_commit("app")
-        out = self.epc("worktree", "add", "feat/x", cwd=ws).stdout
-        feature = ws / "feat/x" / "app"
-        self.assertIn(f"epc: added {feature} on feat/x", out)
-        self.assertEqual(self.head("HEAD", feature), tip)
-        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "")
-        self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", primary), "")
+        tip = self.push_commit("app", "feat/x")
+        git("fetch", "-q", "origin", cwd=primary)
+        git("branch", "-q", "--no-track", "feat/x", "origin/feat/x", cwd=primary)
+        stderr = self.refused("feat/x", cwd=ws)
+        self.assertNotIn("branch -D", stderr)
+        (command,) = re.findall(r"`([^`]*)`", stderr)
+        self.assertEqual(command, "epc worktree add feat/x --take")
+        self.epc(*shlex.split(command)[1:], cwd=ws)
+        self.assertEqual(self.head("HEAD", ws / "feat/x" / "app"), tip)
+
+    def test_epc_worktree_add_names_no_take_or_removal_of_a_default_branch_named_develop(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, bare = ws / "main" / "app", self.dir / "app.git"
+        git("branch", "develop", "main", cwd=bare)
+        git("symbolic-ref", "HEAD", "refs/heads/develop", cwd=bare)
+        git("fetch", "-q", "origin", cwd=primary)
+        git("remote", "set-head", "origin", "develop", cwd=primary)
+        for local in (False, True):
+            with self.subTest(local=local):
+                if local:
+                    git("branch", "-q", "--no-track", "develop", "main", cwd=primary)
+                self.assertEqual(
+                    self.refused("develop", cwd=ws),
+                    "epc worktree add: develop is the default branch of app; name another branch\n",
+                )
+
+    def github(self) -> HostStub:
+        """Serves app's origin as GitHub's example/app, git still fetching its local remote."""
+        ws = self.workspace("app")
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        host.permission("example/app", "alice", "write")
+        host.stored = "token"
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        host.cli(folder)
+        path = f"{folder}{os.pathsep}{self.env['PATH']}"
+        self.env = dict(self.env, **host.env(), PATH=path)
+        return host
+
+    def test_epc_worktree_add_of_a_branch_on_github_names_the_ways_on_of_its_pr(self) -> None:
+        host = self.github()
+        clone = self.scratch()
+        tips = {}
+        for name in ("open", "issue", "merged", "later", "closed", "reclosed", "none"):
+            git("switch", "-q", "-c", f"feat/{name}", "origin/main", cwd=clone)
+            (clone / f"{name}.txt").write_text("work\n")
+            git("add", "-A", cwd=clone)
+            git("commit", "-qm", "feat: work", cwd=clone)
+            git("push", "-q", "origin", f"feat/{name}", cwd=clone)
+            tips[name] = self.head("HEAD", clone)
+        host.pull("example/app", 1, "alice", head="feat/open", sha=tips["open"])
+        host.issue("example/app", 2, "alice", title="`feat/issue`: a feature", body="")
+        host.pull("example/app", 3, "alice", head="feat/merged", merged=True, sha=tips["merged"])
+        host.pull("example/app", 4, "alice", head="feat/later", merged=True, sha="a" * 40)
+        host.pull("example/app", 5, "alice", head="feat/closed", state="closed")
+        host.pull(
+            "example/app", 6, "alice", head="feat/reclosed", merged=True, sha=tips["reclosed"]
+        )
+        host.pull("example/app", 7, "alice", head="feat/reclosed", state="closed")
+        # name: (the reference named, takes it over, removes it, names the last commit)
+        rows = {
+            "open": ("example/app#1", True, False, False),
+            "issue": ("example/app#2", True, False, False),
+            "merged": ("example/app#3", False, True, False),
+            "later": (None, True, True, True),
+            "closed": ("example/app#5", True, True, False),
+            "reclosed": ("example/app#6", False, True, False),
+            "none": (None, True, True, True),
+        }
+        for name, (reference, takes, removes, commit) in rows.items():
+            with self.subTest(name):
+                stderr = self.refused(f"feat/{name}", cwd=self.ws)
+                self.assertEqual(stderr.count("\n"), 1, stderr)
+                self.assertEqual(f"`epc worktree add feat/{name} --take`" in stderr, takes, stderr)
+                page = f"https://github.com/example/app/branches/all?query=feat%2F{name}"
+                self.assertEqual(page in stderr, removes, stderr)
+                if reference:
+                    self.assertIn(reference, stderr)
+                else:
+                    self.assertNotIn("example/app#", stderr)
+                last = git("log", "-1", "--format=%h %as", f"feat/{name}", cwd=clone)
+                short, date = last.split()
+                self.assertEqual(short in stderr and date in stderr, commit, stderr)
+                self.assertFalse((self.ws / "feat" / name).exists())
+
+    def test_epc_worktree_add_reads_the_prs_upstream_has_of_a_branch(self) -> None:
+        host = self.github()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host.repo("up/app")
+        tip = self.push_commit("app", "feat/x")
+        host.pull("up/app", 9, "alice", head="feat/x", head_repo="example/app", sha=tip)
+        stderr = self.refused("feat/x", cwd=self.ws)
+        self.assertIn("up/app#9", stderr)
+        self.assertNotIn("https://", stderr)
+
+    def test_epc_worktree_add_reads_the_feature_issue_once_for_its_refusal(self) -> None:
+        host = self.github()
+        self.push_commit("app", "feat/x")
+        self.refused("feat/x", cwd=self.ws)
+        listed = [path for path in host.server.requests if "/issues?state=open" in path]
+        self.assertEqual(len(listed), 1, host.server.requests)
+
+    def test_epc_worktree_add_with_a_host_that_does_not_answer_refuses_without_the_prs_state(
+        self,
+    ) -> None:
+        self.github()
+        self.push_commit("app", "feat/x")
+        self.env["EPICYCLE_GITHUB_API"] = "http://127.0.0.1:9"
+        stderr = self.refused("feat/x", cwd=self.ws)
+        self.assertIn("`epc worktree add feat/x --take`", stderr)
+        self.assertNotIn("https://", stderr)
+        self.assertFalse((self.ws / "feat/x").exists())
 
     def test_epc_task_start_refuses_an_id_outside_the_form_and_an_id_naming_a_repo_outside_the_workspace_in_one_line(
         self,
@@ -927,6 +1060,38 @@ class WorktreeAddTest(WorktreeTestCase):
             "epc task start: the workspace holds no repo web; it holds app\n",
         )
         self.assertFalse((ws / ".tasks").exists())
+
+    def test_epc_task_start_on_a_local_branch_add_did_not_start_names_commands_that_work(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        for name in ("behind", "ahead", "diverged"):
+            git("branch", f"feat/{name}", "main", cwd=self.dir / "app.git")
+        self.push_commit("app", "feat/behind")
+        primary = ws / "main" / "app"
+        git("fetch", "-q", "origin", cwd=primary)
+        made = git("commit-tree", "main^{tree}", "-p", "main", "-m", "feat: local", cwd=primary)
+        ahead = git(
+            "commit-tree", "main^{tree}", "-p", "origin/feat/ahead", "-m", "feat: on", cwd=primary
+        )
+        # name: the local branch's commit: behind origin's, ahead of it, diverged, without one
+        rows = {"behind": "main", "ahead": ahead, "diverged": made, "local": made}
+        for number, (name, at) in enumerate(rows.items(), 1):
+            with self.subTest(name):
+                branch = f"feat/{name}"
+                git("branch", "-q", "--no-track", branch, at, cwd=primary)
+                stderr = self.refused(
+                    f"app#{number}.1", branch, cwd=ws, command="task", action="start"
+                )
+                for command in re.findall(r"`([^`]*)`", stderr):
+                    program, *args = shlex.split(command)
+                    if program == "git":
+                        git(*args, cwd=ws)
+                    else:
+                        self.epc(*args, cwd=ws)
+                self.assertEqual(git("branch", "--show-current", cwd=ws / branch / "app"), branch)
+                if at != "main":
+                    self.assertEqual(self.head("HEAD", ws / branch / "app"), at)
 
     def test_epc_task_start_creates_the_task_branch_from_the_feature_head_under_tasks(self) -> None:
         ws = self.workspace("app")
@@ -1251,10 +1416,10 @@ class WorktreeAddTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        git("branch", "feat/x", cwd=primary)
+        epc_branch(primary, "feat/x")
         self.epc("worktree", "add", "feat/x", "--base", "main", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "main")
-        git("branch", "feat/y", cwd=primary)
+        epc_branch(primary, "feat/y")
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=primary)
         self.assertEqual(
             self.refused("feat/y", "--base", "main", cwd=ws),
@@ -1454,10 +1619,27 @@ class WorktreeTakeTest(WorktreeTestCase):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         git("branch", "feat/x", cwd=primary)
+        held = self.head("feat/x", primary)
         tip = self.push_commit("app", "feat/x")
         self.take()
         self.assertEqual(self.head("feat/x", primary), tip)
         self.assertEqual(self.head("HEAD", ws / "feat/x" / "app"), tip)
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", primary), held)
+
+    def test_epc_worktree_add_take_refuses_a_local_branch_it_did_not_start_holding_commits_origins_lacks(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        local = git("commit-tree", "main^{tree}", "-p", "main", "-m", "feat: local", cwd=primary)
+        git("branch", "feat/x", local, cwd=primary)
+        self.push_commit("app", "feat/x")
+        stderr = self.refused("feat/x", "--take", cwd=ws)
+        self.assertIn(" 1 of its commits ", stderr)
+        self.assertIn(f"`git -C {primary} branch -D feat/x`", stderr)
+        self.assertIn("`epc worktree add feat/x --take`", stderr)
+        self.assertEqual(self.head("feat/x", primary), local)
+        self.assertFalse((ws / "feat/x").exists())
 
     def test_epc_worktree_add_take_fast_forwards_the_feature_worktree_a_stale_branch_has_checked_out(
         self,
@@ -1510,7 +1692,7 @@ class WorktreeTakeTest(WorktreeTestCase):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         local = git("commit-tree", "main^{tree}", "-p", "main", "-m", "feat: local", cwd=primary)
-        git("branch", "feat/x", local, cwd=primary)
+        epc_branch(primary, "feat/x", local)
         self.push_commit("app", "feat/x")
         self.assertEqual(
             self.refused("feat/x", "--take", cwd=ws),

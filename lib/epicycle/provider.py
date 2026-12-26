@@ -1259,6 +1259,11 @@ class GitHub:
     def people_page(self, org: str) -> str:
         return f"https://github.com/orgs/{org}/people"
 
+    def branch_page(self, repo: str, branch: str) -> str:
+        """The page listing branch of repo, where the user deletes it."""
+        query = urllib.parse.quote(branch, safe="")
+        return f"https://github.com/{repo}/branches/all?query={query}"
+
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
 
@@ -1460,8 +1465,10 @@ class GitHub:
     def milestone_issues_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
-    def head_pulls_url(self, repo: str, branch: str, state: str = "all") -> str:
-        head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
+    def head_pulls_url(
+        self, repo: str, branch: str, state: str = "all", fork: str | None = None
+    ) -> str:
+        head = urllib.parse.quote(f"{(fork or repo).split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
     def open_pulls_url(self, repo: str) -> str:
@@ -3218,13 +3225,16 @@ class Session:
             if "pull_request" not in data
         ]
 
-    def head_pulls(self, repo: str, branch: str, state: str = "all") -> list[Details]:
+    def head_pulls(
+        self, repo: str, branch: str, state: str = "all", fork: str | None = None
+    ) -> list[Details]:
+        """The PRs of repo from branch of repo itself, or of fork, oldest first."""
         found = (
             self.host.pull_details(repo, data)
-            for data in self.pages(self.host.head_pulls_url(repo, branch, state))
+            for data in self.pages(self.host.head_pulls_url(repo, branch, state, fork))
         )
         return sorted(
-            (pull for pull in found if not pull.fork and pull.head == branch),
+            (pull for pull in found if pull.fork == (fork is not None) and pull.head == branch),
             key=lambda pull: pull.number,
         )
 

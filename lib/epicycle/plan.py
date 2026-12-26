@@ -789,9 +789,11 @@ def patch_owner(
         return tracking.claim_name(session)
     except provider.HostError as error:
         add = tracking.add_command(ws, patch.name, pull.head)
+        steps = worktree.add_steps(ws, patch.name, pull.head, add)
+        word = "" if steps == [add] else "at the user's word "
         print(
             f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
-            f"line; run `{add}` to write the line",
+            f"line; {word}run {worktree.run_steps(steps)} to write the line",
             file=out,
             flush=True,
         )

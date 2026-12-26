@@ -76,7 +76,9 @@ applies the repos' settings and roles after one question, then reports.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
 The user runs --fix; an agent runs `epc sync` for the same local fixes."""
 WORKTREE_ADD = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
-A local branch is taken as it is.
+A local branch that add started in this workspace resumes.
+Add refuses any other local branch, and a branch that origin alone holds, naming the ways on;
+--take takes a local branch whose commits origin's holds.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
 --take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
@@ -85,7 +87,7 @@ With the agents' app, the feature issue's Owner line names the orchestrator that
 the sessions of one workspace, as `<login>/<id>`.
 Before it adds a worktree, add writes the line where the issue has none
 and refuses another orchestrator's feature; --take rewrites the line.
-For a feature the workspace owns, add does with the branch what --take does.
+For a feature the workspace owns, add creates and fast-forwards the branch as --take does.
 Where the line goes unread or unwritten, it refuses and names the rerun."""
 WORKTREE_MERGE = """Finish a merge of <base> in a task folder.
 A clean merge runs no check.feature; --continue runs it.
@@ -665,7 +667,7 @@ def parser() -> Root:
     command.argument(
         "--take",
         action="store_true",
-        help="take over a branch that origin has and the workspace lacks",
+        help="take over a branch origin holds, or a local one whose commits origin's holds",
     )
     command = add_command(actions, "merge", "Merge the base into the worktree", WORKTREE_MERGE)
     mode = command.exclusive()

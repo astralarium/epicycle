@@ -29,6 +29,7 @@ from . import lock
 from . import notes
 from . import style
 from .git import Failure
+from .git import branch_config
 from .git import git
 from .git import has_ref
 from .git import is_bare
@@ -793,6 +794,18 @@ def work_branch(checkout: str | Path, default: str | None) -> str | None:
     return held if has_ref(checkout, f"refs/remotes/origin/{default}") else None
 
 
+def start_commit(checkout: str | Path, rev: str, ref: str) -> str:
+    """The start commit of a branch at rev, its merge base with ref; rev where git finds none."""
+    found = read_git("merge-base", rev, ref, cwd=checkout)
+    return found or git("rev-parse", rev, cwd=checkout)
+
+
+def start_command(primary: str | Path, branch: str, start: str) -> str:
+    """The command recording start as branch's start commit, so that add takes the branch."""
+    key = shlex.quote(f"branch.{branch}.{config.START_KEY}")
+    return f"git -C {shlex.quote(str(primary))} config {key} {start}"
+
+
 def work_branch_line(
     checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
@@ -804,10 +817,13 @@ def work_branch_line(
     if default is None or held is None or held.split("/")[0].lower() == layout.PRIMARY:
         return None
     add = ["epc", "worktree", "add", held, *(["--repo", repo] if repo else [])]
-    return (
-        f"{primary} is on {held}, not {default}; the user commits any changes, then runs "
-        f"`git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}`, then `{shlex.join(add)}`"
-    )
+    commands = [f"git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}"]
+    if branch_config(checkout, held, config.START_KEY) is None:
+        head = f"refs/heads/{held}"
+        start = start_commit(checkout, head, f"refs/remotes/origin/{default}")
+        commands.append(start_command(primary, held, start))
+    steps = ", then ".join(f"`{command}`" for command in [*commands, shlex.join(add)])
+    return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
 
 
 def drop_folder(folder: Path) -> bool:

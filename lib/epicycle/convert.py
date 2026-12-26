@@ -44,6 +44,7 @@ from .workspace import resolved_pin
 from .workspace import same_path
 from .workspace import setup
 from .workspace import spec
+from .workspace import start_command
 from .workspace import url_key
 from .workspace import work_branch_line
 from .workspace import write_config
@@ -860,9 +861,8 @@ def base_lines(worktrees: list[Worktree], linked: list[Worktree]) -> list[str]:
         if default and branch_config(tree.home, tree.branch, worktree.START_KEY) is not None:
             continue
         config_set = f"git -C {shlex.quote(str(tree.primary))} config"
-        start_key = shlex.quote(f"branch.{tree.branch}.{worktree.START_KEY}")
         commands = [] if default else [f"{config_set} {shlex.quote(key)} {shlex.quote(base)}"]
-        commands.append(f"{config_set} {start_key} {start}")
+        commands.append(start_command(tree.primary, tree.branch, start))
         named = "" if default else f"base {base}, "
         out.append(
             f"the feature {tree.branch} of {tree.name}: {named}start {start[:12]}; run "
