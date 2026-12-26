@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from typing import cast
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -1209,6 +1210,33 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
 
 
+class EpicOfTest(unittest.TestCase):
+    def test_an_issue_belongs_to_its_parent_and_a_patch_to_its_epic_lines_epic(self) -> None:
+        class Session:
+            def milestones(self, repo: str, state: str) -> list[provider.Milestone]:
+                return [provider.Milestone(1, "01", "Epic: owner/repo#33")]
+
+            def trusted(self, repo: str, author: str) -> bool:
+                return True
+
+        named, other = ("owner/repo", 33), ("owner/repo", 30)
+        cases: list[tuple[str, tuple[str, int] | None, str, tuple[str, int] | None]] = [
+            ("issue", named, "", named),
+            ("issue", other, "- Epic: #33", None),
+            ("issue", None, "- Epic: #33", None),
+            ("pr", None, "- Epic: #33", named),
+            ("pr", None, "- Epic: #30", None),
+        ]
+        for kind, parent, text, found in cases:
+            item = provider.Details(
+                *("owner/repo", 18, kind, "open", "alice", "title", text),
+                *((), "01", "", "", False),
+                parent=parent,
+            )
+            with self.subTest(kind=kind, parent=parent, body=text):
+                self.assertEqual(tracking.epic_of(cast(provider.Session, Session()), item), found)
+
+
 class BaseLineTest(unittest.TestCase):
     def test_a_base_line_follows_the_list_opening_the_body(self) -> None:
         self.assertEqual(
@@ -1340,6 +1368,33 @@ class FeaturePullTest(HostCase):
         self.epic(REPO)
         self.finish_task()
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
+
+    def test_a_feature_follows_its_parent_where_its_milestone_names_two_epics(self) -> None:
+        self.workspace("repo")
+        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {REPO}#30\nEpic: {REPO}#33")
+        for number, rule in ((30, "The first."), (33, "The parent.")):
+            self.host.issue(
+                REPO, number, "alice", title="An epic", body=f"## Decisions\n\n- {rule}"
+            )
+            self.host.set_status(REPO, number)
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.issue(
+            REPO,
+            18,
+            "alice",
+            title="`feat/x`: a feature",
+            body="## Tasks\n\n- [ ] `#18.1` First: Planned",
+            milestone="owner/repo 01",
+        )
+        self.host.set_status(REPO, 18, "Todo")
+        self.finish_task()
+        self.assertEqual(self.made()["body"].split("\n")[:2], ["- Closes #18", "- Epic: #33"])
+        self.assertEqual(
+            [self.host.status_name(REPO, number) for number in (30, 33)], ["Backlog", "In progress"]
+        )
+        brief = self.epc("review", "view", str(self.made()["number"])).stdout
+        self.assertIn(f"Decisions of {REPO}#33:\n- The parent.", brief)
+        self.assertNotIn("The first.", brief)
 
     def epic_of_12(self, epic_repo: str = REPO) -> None:
         self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {epic_repo}#33")

@@ -638,6 +638,15 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
+    def test_an_epic_review_leaves_out_a_feature_moved_to_another_epic_by_hand(self) -> None:
+        self.squashed(14, 15)
+        self.host.edit(REPO, 15, body="- Closes #14\n- Epic: #33")
+        before, head = self.epic()
+        self.host.sub_issues(REPO, 34, (REPO, 14))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, head),)])
+
     def stacked_on_a_squash(self, held_by_child: bool, child_squashed: bool = False) -> str:
         """feat/p's PR 15, squash-merged into main, and feat/c's PR 17, which holds feat/p's commit:
         merged into feat/p before the squash where held_by_child is False,
@@ -1965,6 +1974,7 @@ class ReviewViewTest(ReviewCase):
     ) -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12))
         start = self.feature_pull(milestone="01 Kit")
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.epc(

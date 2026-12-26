@@ -2040,6 +2040,7 @@ class TaskViewTest(TaskStartCase):
     def epic(self, author: str = "alice") -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12))
 
     def test_epc_task_view_repo_12_2_prints_its_line_its_section_its_worktree_its_branch_and_its_review_range(
         self,

@@ -1045,19 +1045,14 @@ class Based:
 
 
 def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int] | None:
-    named = []
-    if item.milestone:
-        milestone = next(
-            (
-                held
-                for held in session.milestones(item.repo, "open")
-                if held.title == item.milestone
-            ),
-            None,
-        )
-        named = epic.epics_named(milestone.description) if milestone else []
-    named = named or epic.pull_epics(session, item)
-    return named[0] if named else None
+    """The epic a PR or issue belongs to: for an issue its parent, where an open milestone
+    names that as an epic; for a patch's PR the one its Epic line names."""
+    if item.kind == "pr":
+        return next(iter(epic.pull_epics(session, item)), None)
+    if item.parent is None:
+        return None
+    named = epic.milestone_epics(session, [item.repo, item.parent[0]])
+    return item.parent if membership.key(item.parent) in named else None
 
 
 def open_pull(

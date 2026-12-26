@@ -212,6 +212,17 @@ class PlanAddTest(unittest.TestCase):
         )
         self.assertEqual(self.subs(), [12, 34, 35, 13])
 
+    def test_a_rerun_after_a_failed_priority_write_places_the_issue_before_the_named_one(
+        self,
+    ) -> None:
+        path = f"/repos/{REPO}/issues/33/sub_issues/priority"
+        args = ("--before", "13", self.file("a.md", "`feat/a`: one"))
+        self.host.refuse(path)
+        self.post(*args, ok=False)
+        self.host.refuse(path, None)
+        self.post(*args)
+        self.assertEqual(self.subs(), [12, 34, 13])
+
     def test_epc_plan_add_sets_the_feature_issue_type_where_the_host_offers_it_and_posts_without_one_where_it_offers_none(
         self,
     ) -> None:
@@ -1332,25 +1343,62 @@ class PlanAddPullTest(HostCase):
         self.assertIn(f"{REPO}#40 Closes #41, already\n", self.add().stdout)
         self.assertEqual(len(self.issue_posts()), 1)
 
-    def test_epc_plan_add_pr_rerun_refuses_an_issue_whose_epic_line_and_milestone_disagree_naming_the_fix(
+    def test_epc_plan_add_pr_rerun_after_a_failed_sub_issue_step_places_the_issue(self) -> None:
+        self.finished_patch()
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")
+        self.add(ok=False)
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues", None)
+        self.add()
+        self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 41)])
+        self.assertEqual(len(self.issue_posts()), 1)
+
+    def test_epc_plan_add_pr_rerun_refuses_an_issue_without_a_parent_in_another_milestone_naming_the_fix(
         self,
     ) -> None:
         self.finished_patch()
         self.add()
-        self.host.edit(
-            REPO, 41, body=self.host.issues[REPO][41]["body"].replace("- Epic: #33\n", "")
-        )
+        self.host.sub_issues(REPO, 33)
         writes = len(self.host.writes)
+        run = self.epc("plan", "add", "--backlog", "--pr", "40", ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for value in (f"{REPO}#41", "01 Kit", "epc plan add <epic> --pr 40"):
+            self.assertIn(value, run.stderr)
+        self.host.sub_issues(REPO, 33, (REPO, 41))
+        self.host.edit(REPO, 41, milestone=None)
         run = self.add(ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr),
-            (
-                1,
-                f"epc plan add: {REPO}#41 holds no Epic line and the milestone 01 Kit, which disagree; restore its Epic "
-                "line, or clear its milestone, then run `epc plan add 33 --pr 40` again\n",
-            ),
-        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for value in (f"{REPO}#41", "01 Kit", "epc plan add 33 --pr 40"):
+            self.assertIn(value, run.stderr)
         self.assertEqual(len(self.host.writes), writes)
+
+    def test_epc_plan_add_pr_rerun_under_another_epic_of_the_milestone_writes_the_issues_epic_line(
+        self,
+    ) -> None:
+        self.finished_patch()
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")
+        self.add(ok=False)
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33\nEpic: {REPO}#34")
+        self.host.issue(REPO, 34, "alice", title="The next epic", milestone="01 Kit")
+        self.host.sub_issues(REPO, 34)
+        self.epc("plan", "add", "34", "--pr", "40")
+        self.assertEqual(self.host.subs[(REPO, 34)], [(REPO, 41)])
+        self.assertTrue(self.host.issues[REPO][41]["body"].startswith("- Epic: #34\n"))
+
+    def test_epc_plan_add_pr_rerun_of_an_issue_under_a_parent_that_is_no_epic_asks_to_remove_the_link(
+        self,
+    ) -> None:
+        self.finished_patch()
+        self.add()
+        self.host.issue(REPO, 99, "alice", title="A tracking issue")
+        self.host.sub_issues(REPO, 33)
+        self.host.sub_issues(REPO, 99, (REPO, 41))
+        run = self.add(ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        for value in (f"{REPO}#41", f"{REPO}#99", "epc plan add 33 --pr 40"):
+            self.assertIn(value, run.stderr)
+        self.host.sub_issues(REPO, 99)
+        self.add()
+        self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 41)])
 
     def test_epc_plan_add_pr_rerun_into_another_place_refuses_naming_the_rerun_of_its_own_place(
         self,
@@ -1361,14 +1409,12 @@ class PlanAddPullTest(HostCase):
         self.host.issue(REPO, 34, "alice", title="The next epic", milestone="02 Next")
         self.host.sub_issues(REPO, 34)
         writes = len(self.host.writes)
-        said = (
-            f"epc plan add: {REPO}#41, the feature issue made from {REPO}#40, holds Epic: {REPO}#33 and the "
-            "milestone 01 Kit; run `epc plan add 33 --pr 40`\n"
-        )
         for args in (("--backlog", "--pr", "40"), ("34", "--pr", "40")):
             with self.subTest(args=args):
                 run = self.epc("plan", "add", *args, ok=False)
-                self.assertEqual((run.returncode, run.stderr), (1, said))
+                self.assertEqual(run.returncode, 1, run.stderr)
+                for value in (f"{REPO}#41", f"{REPO}#33", "epc plan add 33 --pr 40"):
+                    self.assertIn(value, run.stderr)
         self.assertEqual(len(self.host.writes), writes)
 
     def test_epc_plan_add_backlog_pr_opens_the_feature_issue_outside_an_epic_dropping_the_prs_epic_line(
@@ -1389,10 +1435,7 @@ class PlanAddPullTest(HostCase):
             self.body(PULL), "- Closes #41\n\n" + PULL_HEAD[len("- Epic: #33\n\n") :] + PULL_TAIL
         )
         run = self.epc("plan", "add", "33", "--pr", "40", ok=False)
-        self.assertIn(
-            "holds no Epic line and the milestone none; run `epc plan add --backlog --pr 40`\n",
-            run.stderr,
-        )
+        self.assertIn("run `epc plan add --backlog --pr 40`\n", run.stderr)
 
     def test_epc_plan_add_pr_into_another_epic_sets_the_prs_epic_line_to_the_issues_epic(
         self,

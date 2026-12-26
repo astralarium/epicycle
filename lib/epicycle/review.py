@@ -659,7 +659,7 @@ def epic_merges(
     ws: layout.Workspace, session: provider.Session, held: provider.Details
 ) -> list[provider.Details]:
     """The merged PRs of the epic: those of its sub-issues' features,
-    and those of each repo, the epic's and the workspace's, whose Epic line names it."""
+    and the patches of each repo, the epic's and the workspace's, whose Epic line names it."""
     pulls = {
         pull.key: pull
         for sub in session.sub_issues(held.repo, held.number)
@@ -669,9 +669,9 @@ def epic_merges(
     repos = [held.repo, *epic.workspace_repos(ws.root, session.host)]
     for repo in {repo.lower(): repo for repo in repos}.values():
         # No PR updated before the epic opened holds work of it.
-        for pull in session.merged_pulls(repo, "", "", held.created):
-            if pull.key not in pulls and epic.names_epic(session, pull, held):
-                pulls[pull.key] = pull
+        merged = session.merged_pulls(repo, "", "", held.created)
+        for pull in epic.patches_of(session, held, merged, set(pulls)):
+            pulls[pull.key] = pull
     return list(pulls.values())
 
 
