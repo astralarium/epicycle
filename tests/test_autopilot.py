@@ -275,43 +275,42 @@ class StartableTaskTest(PilotCase):
 
         return move
 
-    def test_epc_autopilot_ends_on_a_task_that_can_start_only_past_its_first_pass_with_none_in_progress(
+    def test_epc_autopilot_names_a_task_that_can_start_once_none_is_in_progress(
         self,
     ) -> None:
         self.make("feat/x", 12)
         self.epic_led((REPO, 12))
         self.epc("epic", "refresh", f"{REPO}#33")
 
-        with self.subTest("a line of the first pass"):
+        with self.subTest("a task that can start at the start"):
             run = self.pilot()
             self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start"]))
-        with self.subTest("a new line beside the running task of a patch without an issue"):
+        with self.subTest("none beside the running task of a patch without an issue"):
             self.epc("feature", "start", "fix/p", "--peers", "none")
             self.epc("task", "start", "repo#0.1", "fix/p")
             run = self.pilot(self.lines("Blocked by #9", "Planned"))
-            self.assertEqual((run.status, run.lines[-1]), (None, "repo#12.2: can start"))
+            self.assertEqual((run.status, run.lines), (None, []))
+        with self.subTest("once the running task ends"):
+            tree = str(self.ws / ".tasks/fix/p/repo-0.1/repo")
+            run = self.pilot(lambda: git("worktree", "remove", tree, cwd=self.primary))
+            self.assertEqual((run.status, run.lines[0]), (0, "repo#12.2: can start"))
         with self.subTest("a new line with none in progress, a blocked task's worktree aside"):
-            git("worktree", "remove", str(self.ws / ".tasks/fix/p/repo-0.1/repo"), cwd=self.primary)
             self.lines("Planned", "Planned")()
             self.epc("task", "start", "repo#12.1", "feat/x")
             run = self.pilot(self.lines("Blocked by #9", "a1b2c3d4e5f6", "Planned"))
             self.assertEqual(run.status, 0)
             self.assertIn("repo#12.3: can start", run.lines)
 
-    def test_epc_autopilot_runs_a_clean_merge_in_the_pass_a_task_that_can_start_ends(
+    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_a_task_that_can_start(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.epic_led((REPO, 12))
         self.epc("epic", "refresh", f"{REPO}#33")
-        self.lines("Blocked by #9")()
+        self.lines("Planned")()
 
-        def move() -> None:
-            self.advance()
-            self.lines("Planned")()
-
-        run = self.pilot(move)
-        self.assertEqual((run.status, run.ran()), (0, ["epc feature merge --clean-only feat/x"]))
+        run = self.pilot(self.advance)
+        self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
 
 
@@ -420,7 +419,7 @@ class ExitTest(PilotCase):
         self.assertEqual(run.status, 0, run.err)
         self.assertEqual(len([line for line in run.lines if "build failure" in line]), 2, run.lines)
 
-    def test_epc_autopilot_exits_once_a_step_is_left_that_its_first_pass_did_not_hold(self) -> None:
+    def test_epc_autopilot_exits_once_a_step_is_left_that_was_not_due_at_its_start(self) -> None:
         self.make("feat/x", 12, pull=13)
         run = self.pilot(lambda: self.advance(name="feat-x.txt", fetch=False))
         self.assertEqual(run.status, 0)
@@ -443,7 +442,7 @@ class ExitTest(PilotCase):
         self.assertIn(wanted[0], run.lines)
         self.assertIn("epc feature merge --continue feat/x", wanted[0])
 
-    def test_epc_autopilot_prints_the_steps_its_first_pass_leaves_once_and_keeps_running(
+    def test_epc_autopilot_prints_the_steps_left_at_its_start_once_and_keeps_running(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -649,10 +648,10 @@ class StateTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.advance(fetch=False)
-        self.host.deny(f"/repos/{REPO}/pulls", 500)
-        run = self.pilot(
-            lambda: None, lambda: self.host.deny(f"/repos/{REPO}/pulls", None), polls=2
-        )
+        # The plan alone reads the milestones.
+        milestones = f"/repos/{REPO}/milestones"
+        self.host.deny(milestones, 500)
+        run = self.pilot(lambda: None, lambda: self.host.deny(milestones, None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
@@ -871,16 +870,16 @@ class StateTest(PilotCase):
                 os.kill(os.getpid(), signal.SIGTERM)
             return due(*args)
 
-        hand_over = autopilot.Autopilot.hand_over
+        print_held = autopilot.Autopilot.print_held
 
         def again(pilot: autopilot.Autopilot) -> None:
             if stepped.exists():
                 os.kill(os.getpid(), signal.SIGINT)
-            hand_over(pilot)
+            print_held(pilot)
 
         with (
             mock.patch("epicycle.steps.due", interrupted),
-            mock.patch.object(autopilot.Autopilot, "hand_over", again),
+            mock.patch.object(autopilot.Autopilot, "print_held", again),
         ):
             run = self.pilot(epc=self.stub_epc(f"echo '{LinesTest.MISMATCH}'; : > {stepped}"))
         self.assertEqual((run.status, run.ran()), (0, ["epc sync"]))
