@@ -77,6 +77,14 @@ COMPACTED = (
     "The session was compacted. A skill's text above may be an old copy: "
     "load it again before you use it. If you orchestrate, then run `epc next`."
 )
+# The PreCompact hook: its output joins the instructions for a compaction's summary.
+# `|| true`: exit 2 blocks the compaction, and a release without the command exits 2.
+COMPACTING_HOOK = "epc agent compacting || true"
+COMPACTING = (
+    "Leave out rules that AGENTS.md, a skill or an issue holds: the session reads them again. "
+    "Keep the user's decisions that are recorded nowhere else, what is in progress, "
+    "and the next step."
+)
 GH_SHIM = ".claude/shims/gh"
 # The gh shim loads epicycle.agent from the kit tree's lib, {lib}, relative to the workspace root.
 GH_SHIM_TEXT = """#!/usr/bin/env python3
@@ -144,6 +152,11 @@ def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
 
 def compacted() -> int:
     print(COMPACTED)
+    return 0
+
+
+def compacting() -> int:
+    print(COMPACTING)
     return 0
 
 
@@ -281,8 +294,12 @@ def has_hook(settings: object, event: str, command: str, matcher: str | None = N
     return False
 
 
-# (command, matcher) of Claude's SessionStart hooks.
-SESSION_HOOKS = ((ENV_HOOK, None), (COMPACT_HOOK, "compact"))
+# (event, command, matcher) of Claude's session hooks.
+SESSION_HOOKS = (
+    ("SessionStart", ENV_HOOK, None),
+    ("SessionStart", COMPACT_HOOK, "compact"),
+    ("PreCompact", COMPACTING_HOOK, None),
+)
 
 
 def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) -> T:
@@ -295,7 +312,7 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dict[str, Any]:
     """data, an agent settings object, with the guard hook beside its other hooks.
-    excludes is None but for Claude's settings, which also get the SessionStart hooks,
+    excludes is None but for Claude's settings, which also get the session hooks,
     the ask entries and these claudeMdExcludes, and lose the kit's stale ones."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
@@ -304,11 +321,11 @@ def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dic
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
     if excludes is None:
         return data
-    for command, matcher in SESSION_HOOKS:
-        if not has_hook(data, "SessionStart", command, matcher):
+    for event, command, matcher in SESSION_HOOKS:
+        if not has_hook(data, event, command, matcher):
             entry: dict[str, Any] = {} if matcher is None else {"matcher": matcher}
             entry["hooks"] = [{"type": "command", "command": command}]
-            member(hooks, "SessionStart", list, f"{rel}: hooks", []).append(entry)
+            member(hooks, event, list, f"{rel}: hooks", []).append(entry)
     allowed = member(data, "permissions", dict, rel, {})
     present = member(allowed, "ask", list, f"{rel}: permissions", [])
     present += [entry for entry in ASK if entry not in present]
@@ -326,9 +343,9 @@ def settings_gaps(data: dict[str, Any], excludes: Excludes | None) -> list[str]:
     if excludes is None:
         return gaps
     gaps += [
-        f"lacks the SessionStart hook `{command}`"
-        for command, matcher in SESSION_HOOKS
-        if not has_hook(data, "SessionStart", command, matcher)
+        f"lacks the {event} hook `{command}`"
+        for event, command, matcher in SESSION_HOOKS
+        if not has_hook(data, event, command, matcher)
     ]
     allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
     present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []

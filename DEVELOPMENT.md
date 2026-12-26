@@ -117,7 +117,8 @@ only branches without the file still use the check and checkout commands of its 
 `epc doctor` names them, and `epc doctor --fix` removes them.
 In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
 from loading a second copy of an imported repo's instructions from a checkout,
-and a `SessionStart` hook of `compact` runs `epc agent compacted`.
+a `SessionStart` hook of `compact` runs `epc agent compacted`,
+and a `PreCompact` hook runs `epc agent compacting`.
 The harness removes its own stale excludes and keeps every other entry of the settings.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
