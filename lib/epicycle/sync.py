@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -737,8 +738,8 @@ def delete_work_folders(ws: layout.Workspace, session: provider.Session) -> list
             # A listed repo's own name, such as app-2 beside app, is no <repo>-<n>.
             if entry.name in ws.repos or repo not in ws.repos or not WORK_NUMBER.fullmatch(number):
                 continue
-            # The link first: is_dir follows one.
-            if not entry.is_symlink() and entry.is_dir():
+            # lstat raises for an unreadable entry, where is_dir can answer False.
+            if stat.S_ISDIR(entry.lstat().st_mode):
                 folders.append((entry, repo, number))
     except OSError as error:
         return [f"cannot read {notes}: {error}; make it readable, then run `epc sync` again"]
