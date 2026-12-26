@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
-from test_epic import in_process  # noqa: E402
+from test_epic import main_here  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -104,7 +104,7 @@ class InProcessCase(PlanMoveCase):
     ) -> subprocess.CompletedProcess[str]:
         if args[0] != "plan" or self.spawned:
             return super().epc(*args, ok=ok, env=env)
-        run = in_process(args, epc_env({**ENV, **self.host.env(), **(env or {})}), self.ws)
+        run = main_here(args, epc_env({**ENV, **self.host.env(), **(env or {})}), self.ws)
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run

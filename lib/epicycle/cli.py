@@ -1,11 +1,13 @@
-"""epc's argument parser: each command's summary, description and arguments."""
+"""epc's commands: each one's help, arguments and function, and the run of one."""
 
 from __future__ import annotations
 
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from collections.abc import Iterable
+from pathlib import Path
 from textwrap import fill
 from typing import Any
 from typing import NoReturn
@@ -14,7 +16,33 @@ from typing import Optional
 from . import config
 from . import environment
 from . import launcher
+from . import layout
 from . import style
+
+import epicycle
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import epicycle.agent
+    import epicycle.autopilot
+    import epicycle.combine
+    import epicycle.convert
+    import epicycle.doctor
+    import epicycle.epic
+    import epicycle.install
+    import epicycle.items
+    import epicycle.listing
+    import epicycle.plan
+    import epicycle.provider
+    import epicycle.review
+    import epicycle.setup
+    import epicycle.steps
+    import epicycle.sync
+    import epicycle.tasks
+    import epicycle.turn
+    import epicycle.watch
+    import epicycle.workspace
+    import epicycle.worktree
 
 SETUP = """Print what holds in this folder and the next step, with who takes it.
 Setup changes nothing: run it again after each step.
@@ -511,7 +539,7 @@ class Command:
         return Exclusive(self._parser.add_mutually_exclusive_group(required=required))
 
 
-def add_command(
+def add_parser(
     parent: argparse._SubParsersAction[Parser],
     name: str,
     summary: str,
@@ -530,11 +558,28 @@ def add_command(
     return Command(parser)
 
 
+def add_command(
+    parent: argparse._SubParsersAction[Parser],
+    name: str,
+    summary: str,
+    description: str,
+    *,
+    run: Callable[[argparse.Namespace], int],
+    writes: bool | str = True,
+    **options: Any,
+) -> Command:
+    """A command that runs, as add_parser adds it.
+    writes: whether it writes to a git repository, or the option with which it does."""
+    command = add_parser(parent, name, summary, description, **options)
+    command._parser.set_defaults(run=run, writes=writes)
+    return command
+
+
 def add_group(
     parent: argparse._SubParsersAction[Parser], name: str, summary: str, **options: Any
 ) -> argparse._SubParsersAction[Parser]:
     """Returns the group's commands' parent."""
-    group = add_command(parent, name, summary, summary, **options)
+    group = add_parser(parent, name, summary, summary, **options)
     return group.subcommands(
         dest="action", required=True, metavar="<command>", title="commands", parser_class=Parser
     )
@@ -553,17 +598,50 @@ def repo_option(command: Command, help: str) -> None:
     command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
 
 
+def run_doctor(args: argparse.Namespace) -> int:
+    if args.yes and not args.fix:
+        command_parser(parser(), "doctor").error("--yes needs --fix")
+    doctor = epicycle.doctor
+    if args.fix:
+        return doctor.fix(Path.cwd(), args.yes)
+    alone = environment.INSTALLER.read() == "1"  # a handed-off doctor
+    return doctor.report(*doctor.doctor(Path.cwd(), checkout_alone=alone))
+
+
+def served_ahead(args: argparse.Namespace) -> int:
+    """For guard, hook and lock, which bin/epc runs before it reads the parser."""
+    raise config.ConfigError("guard, hook and lock go first after epc; put the command first")
+
+
 def parser() -> Root:
     root = Root(prog="epc")
     top = root.add_subparsers(
         dest="command", required=True, metavar="<command>", parser_class=Parser
     )
     root.children = top.choices
-    add_command(top, "setup", "Print the next step in setting up a folder", SETUP)
-    add_command(top, "init", "Initialize an empty workspace", INIT).argument(
-        "dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here"
+    add_command(
+        top,
+        "setup",
+        "Print the next step in setting up a folder",
+        SETUP,
+        run=lambda a: launcher.handing_over(epicycle.setup.main),
     )
-    command = add_command(top, "clone", "Clone git repos into a new workspace", CLONE)
+    add_command(
+        top,
+        "init",
+        "Initialize an empty workspace",
+        INIT,
+        run=lambda a: epicycle.workspace.init(a.dir),
+    ).argument("dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here")
+    command = add_command(
+        top,
+        "clone",
+        "Clone git repos into a new workspace",
+        CLONE,
+        run=lambda a: launcher.handing_over(
+            lambda: epicycle.workspace.clone(a.urls, a.dir, fork=a.fork)
+        ),
+    )
     command.argument(
         "urls",
         nargs="+",
@@ -579,7 +657,13 @@ def parser() -> Root:
         help="clone the user's fork of each URL, as `repo add --fork` does",
     )
     command = add_command(
-        top, "convert", "Convert a checkout, or several, into a workspace", CONVERT
+        top,
+        "convert",
+        "Convert a checkout, or several, into a workspace",
+        CONVERT,
+        run=lambda a: launcher.handing_over(
+            lambda: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees)
+        ),
     )
     command.argument(
         "paths",
@@ -595,7 +679,13 @@ def parser() -> Root:
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )
     actions = add_group(top, "repo", "Add or combine the workspace's repos")
-    command = add_command(actions, "add", "Add repos to the workspace", REPO_ADD)
+    command = add_command(
+        actions,
+        "add",
+        "Add repos to the workspace",
+        REPO_ADD,
+        run=lambda a: epicycle.workspace.repo_add(a.urls, fork=a.fork),
+    )
     command.argument(
         "urls",
         nargs="+",
@@ -607,7 +697,13 @@ def parser() -> Root:
         action="store_true",
         help="clone the user's fork of each URL as origin and list the URL as upstream",
     )
-    command = add_command(actions, "combine", "Combine another clone into a repo", REPO_COMBINE)
+    command = add_command(
+        actions,
+        "combine",
+        "Combine another clone into a repo",
+        REPO_COMBINE,
+        run=lambda a: epicycle.combine.combine(a.path, a.repo, a.remote),
+    )
     command.argument("path", metavar="<path>", help="a path in the clone")
     command.argument(
         "--repo",
@@ -618,15 +714,27 @@ def parser() -> Root:
     command.argument(
         "--remote", metavar="<name>", help="the remote name the clone's URL takes in the repo"
     )
-    add_command(top, "sync", "Sync the workspace", SYNC)
-    command = add_command(top, "install", "Install the epicycle workflow", INSTALL)
+    add_command(top, "sync", "Sync the workspace", SYNC, run=lambda a: epicycle.sync.sync())
+    command = add_command(
+        top,
+        "install",
+        "Install the epicycle workflow",
+        INSTALL,
+        run=lambda a: epicycle.install.install(Path.cwd(), a.version, update=False),
+    )
     command.argument(
         "version",
         nargs="?",
         metavar="<version>",
         help="a release; default: the pin, else the workspace's",
     )
-    command = add_command(top, "update", "Update the epicycle workflow", UPDATE)
+    command = add_command(
+        top,
+        "update",
+        "Update the epicycle workflow",
+        UPDATE,
+        run=lambda a: epicycle.install.install(Path.cwd(), a.version, update=True),
+    )
     command.argument(
         "version", nargs="?", metavar="<version>", help="a release; default: the newest"
     )
@@ -635,6 +743,8 @@ def parser() -> Root:
         "doctor",
         "Check the setup; --fix fixes it",
         DOCTOR,
+        run=run_doctor,
+        writes="fix",
         allow_abbrev=False,
     )
     command.argument(
@@ -644,7 +754,13 @@ def parser() -> Root:
     )
     command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
     actions = add_group(top, "worktree", "Feature worktrees")
-    command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
+    command = add_command(
+        actions,
+        "add",
+        "Start a feature worktree",
+        WORKTREE_ADD,
+        run=lambda a: epicycle.worktree.add(a.branch, a.repos, a.base, a.peers, take=a.take),
+    )
     command.argument(
         "branch",
         metavar="<issue>|<branch>",
@@ -673,7 +789,15 @@ def parser() -> Root:
         action="store_true",
         help="take over a branch origin holds, or a local one whose commits origin's holds",
     )
-    command = add_command(actions, "merge", "Merge the base into the worktree", WORKTREE_MERGE)
+    command = add_command(
+        actions,
+        "merge",
+        "Merge the base into the worktree",
+        WORKTREE_MERGE,
+        run=lambda a: epicycle.worktree.merge(
+            a.branch, a.base, a.repos, a.resume, abort=a.abort, clean_only=a.clean_only
+        ),
+    )
     mode = command.exclusive()
     mode.argument(
         "--continue",
@@ -703,7 +827,11 @@ def parser() -> Root:
         help="the repo to merge in; default: the current directory's repo",
     )
     command = add_command(
-        actions, "check", "Run check.pr and record the head it passed on", WORKTREE_CHECK
+        actions,
+        "check",
+        "Run check.pr and record the head it passed on",
+        WORKTREE_CHECK,
+        run=lambda a: epicycle.worktree.check(a.branch, a.repos),
     )
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument(
@@ -714,32 +842,73 @@ def parser() -> Root:
         metavar="<name>",
         help="a repo to check; repeat or comma-separate; default: each repo of the feature",
     )
-    add_command(actions, "remove", "Remove a worktree", WORKTREE_REMOVE).argument(
+    add_command(
+        actions,
+        "remove",
+        "Remove a worktree",
+        WORKTREE_REMOVE,
+        run=lambda a: epicycle.worktree.remove(a.names),
+    ).argument(
         "names",
         nargs="+",
         metavar="<branch>|<task>",
         help="feature branches, or a task and, for a patch's task, its branch",
     )
-    add_command(actions, "list", "List features and their state", WORKTREE_LIST)
+    add_command(
+        actions,
+        "list",
+        "List features and their state",
+        WORKTREE_LIST,
+        run=lambda a: epicycle.listing.list_worktrees(),
+        writes=False,
+    )
     actions = add_group(top, "task", "Tasks of a feature issue")
     task_help = "the task, `<repo>#<n>.<k>`"
     branch_help = "the patch's branch, for a task `<repo>#0.1`"
-    command = add_command(actions, "add", "Add a task to a feature issue", TASK_ADD)
+    command = add_command(
+        actions,
+        "add",
+        "Add a task to a feature issue",
+        TASK_ADD,
+        run=lambda a: epicycle.tasks.add(a.feature, a.title, a.file, a.after),
+    )
     command.argument("feature", metavar="<issue>|<branch>", help="the feature issue, or its branch")
     command.argument("--after", metavar="<task>", help="the task the new one follows")
     command.argument("--title", required=True, metavar="<title>", help="the task's title")
     command.argument("--file", metavar="<section>", help="a file with the task's section")
-    command = add_command(actions, "edit", "Edit a task's title and section", TASK_EDIT)
+    command = add_command(
+        actions,
+        "edit",
+        "Edit a task's title and section",
+        TASK_EDIT,
+        run=lambda a: epicycle.tasks.edit(a.task, a.title, a.file),
+    )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("--title", metavar="<title>", help="the task's new title")
     command.argument("--file", metavar="<section>", help="a file with the task's new section")
-    command = add_command(actions, "block", "Block a task on an issue or PR", TASK_BLOCK)
+    command = add_command(
+        actions,
+        "block",
+        "Block a task on an issue or PR",
+        TASK_BLOCK,
+        run=lambda a: epicycle.tasks.block(a.task, a.item),
+    )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("item", metavar="<issue>|<pr>", help="the issue or PR the task waits on")
-    add_command(actions, "unblock", "Unblock a task", TASK_UNBLOCK).argument(
-        "task", metavar="<task>", help=task_help
+    add_command(
+        actions,
+        "unblock",
+        "Unblock a task",
+        TASK_UNBLOCK,
+        run=lambda a: epicycle.tasks.unblock(a.task),
+    ).argument("task", metavar="<task>", help=task_help)
+    command = add_command(
+        actions,
+        "start",
+        "Start a task worktree",
+        TASK_START,
+        run=lambda a: epicycle.tasks.start(a.task, a.branch, take=a.take),
     )
-    command = add_command(actions, "start", "Start a task worktree", TASK_START)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument(
         "branch",
@@ -750,7 +919,13 @@ def parser() -> Root:
     command.argument(
         "--take", action="store_true", help="start from the branch's head, leaving the task's line"
     )
-    command = add_command(actions, "finish", "Commit a task to the feature", TASK_FINISH)
+    command = add_command(
+        actions,
+        "finish",
+        "Commit a task to the feature",
+        TASK_FINISH,
+        run=lambda a: epicycle.tasks.finish(a.task, a.message, a.branch, a.file, a.epic),
+    )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.argument("-m", "--message", metavar="<message>", help="the commit's message")
@@ -758,15 +933,42 @@ def parser() -> Root:
         "--file", metavar="<sections>", help="a file with the sections of a patch's PR"
     )
     command.argument("--epic", metavar="<epic>", help="the epic named by a patch's Epic line")
-    command = add_command(actions, "cancel", "Cancel a task", TASK_CANCEL)
+    command = add_command(
+        actions,
+        "cancel",
+        "Cancel a task",
+        TASK_CANCEL,
+        run=lambda a: epicycle.tasks.cancel(a.task, a.reason, a.branch),
+    )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.argument("--reason", required=True, metavar="<text>", help="why the task is cancelled")
-    command = add_command(actions, "view", "View a task's context", TASK_VIEW)
+    command = add_command(
+        actions,
+        "view",
+        "View a task's context",
+        TASK_VIEW,
+        run=lambda a: epicycle.tasks.view(a.task, a.branch),
+        writes=False,
+    )
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
-    add_command(top, "next", "Name the workspace's due steps", NEXT)
-    command = add_command(top, "watch", "Wait for changes on the git host", WATCH)
+    add_command(
+        top,
+        "next",
+        "Name the workspace's due steps",
+        NEXT,
+        run=lambda a: epicycle.steps.main(),
+        writes=False,
+    )
+    command = add_command(
+        top,
+        "watch",
+        "Wait for changes on the git host",
+        WATCH,
+        run=lambda a: epicycle.watch.main(a.prs, a.repo, a.since, Path.cwd()),
+        writes=False,
+    )
     command.argument(
         "--pr",
         dest="prs",
@@ -784,7 +986,11 @@ def parser() -> Root:
         help="count changes after this ISO 8601 time; default: the host's time at its first answer",
     )
     command = add_command(
-        top, "autopilot", "Run the due steps and wait for the orchestrator's turn", AUTOPILOT
+        top,
+        "autopilot",
+        "Run the due steps and wait for the orchestrator's turn",
+        AUTOPILOT,
+        run=lambda a: epicycle.autopilot.main(a.since),
     )
     command.argument(
         "--since",
@@ -807,11 +1013,19 @@ def parser() -> Root:
                 if kind == "PR"
                 else "",
             ),
+            run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
+            writes=False,
         )
         command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
         command = add_command(
-            actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun)
+            actions,
+            "needs",
+            "Raise an item for the user",
+            NEEDS.format(noun=noun),
+            run=lambda a: epicycle.items.needs(
+                a.command, a.item, a.ask, a.done, a.text, a.repo, a.assign
+            ),
         )
         command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
         command.argument(
@@ -821,14 +1035,26 @@ def parser() -> Root:
         command.argument("--done", metavar="<name>", help="the item to check")
         command.argument("--assign", action="store_true", help="assign the user")
         repo_option(command, f"the {kind}'s repo")
-    command = add_command(issue, "decide", "Record a Decision", DECIDE)
+    command = add_command(
+        issue,
+        "decide",
+        "Record a Decision",
+        DECIDE,
+        run=lambda a: epicycle.items.decide(a.item, a.name, a.file, a.repo),
+    )
     command.argument("item", metavar="<issue>", help="the issue")
     command.argument("name", metavar="<name>", help="the Decision's name")
     command.argument(
         "--file", required=True, metavar="<file>", help="a file with the Decision's text"
     )
     repo_option(command, "the issue's repo")
-    command = add_command(issue, "edit", "Replace a passage of an issue's body", EDIT)
+    command = add_command(
+        issue,
+        "edit",
+        "Replace a passage of an issue's body",
+        EDIT,
+        run=lambda a: epicycle.items.edit(a.item, a.old, a.new, a.repo),
+    )
     command.argument("item", metavar="<issue>", help="the issue")
     command.argument(
         "--old", required=True, metavar="<file>", help="a file with the passage as it is"
@@ -837,26 +1063,58 @@ def parser() -> Root:
         "--new", required=True, metavar="<file>", help="a file with the text in its place"
     )
     repo_option(command, "the issue's repo")
-    command = add_command(pr, "body", "Write a PR's sections", BODY)
+    command = add_command(
+        pr,
+        "body",
+        "Write a PR's sections",
+        BODY,
+        run=lambda a: epicycle.items.pr_body(a.item, a.file, a.repo),
+    )
     command.argument("item", metavar="<pr>", help="the PR")
     command.argument(
         "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
     )
     repo_option(command, "the PR's repo")
-    command = add_command(pr, "ready", "Mark a PR ready to merge", READY)
+    command = add_command(
+        pr,
+        "ready",
+        "Mark a PR ready to merge",
+        READY,
+        run=lambda a: epicycle.items.ready(a.item, a.repo),
+    )
     command.argument("item", metavar="<pr>", help="the PR")
     repo_option(command, "the PR's repo")
-    command = add_command(pr, "reply", "Reply to a review comment", REPLY)
+    command = add_command(
+        pr,
+        "reply",
+        "Reply to a review comment",
+        REPLY,
+        run=lambda a: epicycle.items.reply(a.item, a.comment, a.text, a.file, a.repo),
+    )
     command.argument("item", metavar="<pr>", help="the PR")
     command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
     command.argument("text", nargs="?", metavar="<text>", help="the reply's text")
     command.argument("--file", metavar="<file>", help="a file with the reply's text")
     repo_option(command, "the PR's repo")
-    command = add_command(pr, "draft", "Return a PR to draft", DRAFT)
+    command = add_command(
+        pr,
+        "draft",
+        "Return a PR to draft",
+        DRAFT,
+        run=lambda a: epicycle.items.draft(a.item, a.repo),
+    )
     command.argument("item", metavar="<pr>", help="the PR")
     repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")
-    command = add_command(actions, "record", "Record a review round", REVIEW_RECORD)
+    command = add_command(
+        actions,
+        "record",
+        "Record a review round",
+        REVIEW_RECORD,
+        run=lambda a: epicycle.review.record(
+            a.item, a.outputs, a.files, a.branch, a.round, commits=a.commits
+        ),
+    )
     command.argument(
         "item", metavar="<pr>|<epic>|<task>", help="the PR, epic or feature issue, or a task"
     )
@@ -890,50 +1148,100 @@ def parser() -> Root:
         help="a file of rulings on the round",
     )
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
-    add_command(actions, "view", "View a review's context", REVIEW_VIEW).argument(
-        "item", metavar="<pr>|<epic>", help="the PR, epic or feature issue"
-    )
+    add_command(
+        actions,
+        "view",
+        "View a review's context",
+        REVIEW_VIEW,
+        run=lambda a: epicycle.review.view(a.item),
+        writes=False,
+    ).argument("item", metavar="<pr>|<epic>", help="the PR, epic or feature issue")
     actions = add_group(top, "plan", "Plan feature issues")
-    command = add_command(actions, "add", "Post a plan's feature issues", PLAN_ADD)
+    command = add_command(
+        actions,
+        "add",
+        "Post a plan's feature issues",
+        PLAN_ADD,
+        run=lambda a: epicycle.plan.main(
+            a.epic, a.before, a.files, a.backlog, a.pr, out=sys.stdout
+        ),
+    )
     command.argument("epic", nargs="?", metavar="<epic>", help="the epic the features join")
     command.argument("files", nargs="*", metavar="<file>", help="a file with a feature issue")
     command.argument("--before", metavar="<issue>", help="the feature the new ones precede")
     command.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument("--pr", metavar="<pr>", help="a patch's open PR")
-    command = add_command(actions, "move", "Move a feature to an epic or the backlog", PLAN_MOVE)
+    command = add_command(
+        actions,
+        "move",
+        "Move a feature to an epic or the backlog",
+        PLAN_MOVE,
+        run=lambda a: epicycle.plan.move(a.item, a.epic, a.before, a.backlog, out=sys.stdout),
+    )
     command.argument("item", metavar="<issue>", help="the feature issue")
     mode = command.exclusive(required=True)
     mode.argument("--epic", metavar="<epic>", help="the epic to move the feature to")
     mode.argument("--backlog", action="store_true", help="move the feature to the backlog")
     command.argument("--before", metavar="<issue>", help="the feature the moved one precedes")
-    command = add_command(actions, "cancel", "Cancel a feature", PLAN_CANCEL)
+    command = add_command(
+        actions,
+        "cancel",
+        "Cancel a feature",
+        PLAN_CANCEL,
+        run=lambda a: epicycle.plan.cancel(a.item, a.reason, out=sys.stdout),
+    )
     command.argument("item", metavar="<issue>", help="the feature issue")
     command.argument(
         "--reason", required=True, metavar="<text>", help="why the feature is cancelled"
     )
     actions = add_group(top, "epic", "Epics")
-    command = add_command(actions, "refresh", "Update epic status", EPIC_REFRESH)
+    command = add_command(
+        actions,
+        "refresh",
+        "Update epic status",
+        EPIC_REFRESH,
+        run=lambda a: epicycle.epic.main(a.item, a.repo, a.take, out=sys.stdout),
+    )
     command.argument("item", metavar="<epic>", help="the epic issue")
     command.argument(
         "--take", action="store_true", help="make this workspace's orchestrator the epic's lead"
     )
     repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
-    add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(
-        "name", nargs="?", metavar="<name>", help="another workspace"
+    add_command(
+        actions,
+        "setup",
+        "Set up the agents' app on GitHub",
+        AGENT_SETUP,
+        run=lambda a: epicycle.agent.setup(a.name),
+    ).argument("name", nargs="?", metavar="<name>", help="another workspace")
+    add_command(
+        actions,
+        "env",
+        "Print the agent session's environment",
+        AGENT_ENV,
+        run=lambda a: epicycle.agent.env(Path.cwd()),
+        writes=False,
     )
-    add_command(actions, "env", "Print the agent session's environment", AGENT_ENV)
-    command = add_command(top, "check", "Run check.feature or check.pr in the check turn", CHECK)
+    command = add_command(
+        top,
+        "check",
+        "Run check.feature or check.pr in the check turn",
+        CHECK,
+        run=lambda a: epicycle.turn.check_checkout(a.pr),
+        writes=False,
+    )
     command.argument("--pr", action="store_true", help="run check.pr in place of check.feature")
     add_command(
         top,
         "lock",
         "Run a command in the machine's check turn",
         launcher.LOCK_DESCRIPTION,
+        run=served_ahead,
         usage=launcher.LOCK_SYNOPSIS,
         add_help=False,
     ).argument("-h", action="help", help="print this usage and run no command")
-    command = add_command(top, "hook", "Run a git hook", HOOK)
+    command = add_command(top, "hook", "Run a git hook", HOOK, run=served_ahead)
     command.argument("name", metavar="<name>", help="the hook's name")
     command.argument(
         "arguments",
@@ -941,9 +1249,9 @@ def parser() -> Root:
         metavar="<git's arguments>",
         help="the arguments git passes the hook",
     )
-    command = add_command(top, "guard", "Judge an agent's command", GUARD)
+    command = add_command(top, "guard", "Judge an agent's command", GUARD, run=served_ahead)
     command.argument("--cwd", metavar="<dir>", help="the directory the command runs in")
-    command.argument("command", nargs="*", metavar="<command>", help="the command to judge")
+    command.argument("judged", nargs="*", metavar="<command>", help="the command to judge")
     return root
 
 
@@ -970,3 +1278,47 @@ def rows(root: Parser) -> str:
     listed = [(" ".join(("epc", *words)), summary) for words, summary, _ in commands(root)]
     width = max(len(command) for command, _ in listed)
     return "\n".join(f"{command:<{width}}  {summary}" for command, summary in listed)
+
+
+def main(argv: list[str]) -> int:
+    """Runs the command argv names, or without one lists the commands."""
+    root = parser()
+    if not argv:
+        print(rows(root))
+        return 0
+    args = root.parse_args(argv)
+    label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
+    return refused_writes(label, dispatch(args, label))
+
+
+def dispatch(args: argparse.Namespace, label: str) -> int:
+    from . import lock
+    from .git import Failure
+
+    try:
+        if args.writes if isinstance(args.writes, bool) else getattr(args, args.writes):
+            config.require_git()
+        return args.run(args)
+    except (
+        config.ConfigError,
+        Failure,
+        launcher.Failure,
+        layout.LayoutError,
+        lock.Refusal,
+    ) as error:
+        style.error(f"epc {label}", str(error))
+        return 1
+
+
+def refused_writes(label: str, status: int) -> int:
+    """status, or 1 where a command exited 0 past a refused host write, printing the refusal,
+    or past an edit that overwrote another writer's or went unchecked."""
+    provider = sys.modules.get("epicycle.provider")
+    unsettled = provider is not None and bool(provider.UNSETTLED)
+    if unsettled:
+        provider.UNSETTLED.clear()
+    agent = sys.modules.get("epicycle.agent")
+    if status == 0 and agent is not None and agent.REFUSED:
+        style.error(f"epc {label}", str(agent.REFUSED[0]))
+        return 1
+    return status or int(unsettled)

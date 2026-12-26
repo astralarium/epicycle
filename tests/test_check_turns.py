@@ -1702,6 +1702,8 @@ class LoadedTest(unittest.TestCase):
         waits = {
             "a check": "from epicycle import turn; turn.run_passing(['true'], '.', {}, turn=False)",
             "a watch": "from epicycle import watch; watch.Waiter('epc watch', sys.stderr, print)",
+            "a fork": "from unittest import mock; from epicycle import workspace; "
+            "workspace.await_fork(mock.Mock(), 'me/app', 'owner/app', 'epc clone')",
         }
         for name, wait in waits.items():
             with self.subTest(name):

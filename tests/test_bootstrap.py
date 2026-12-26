@@ -1110,7 +1110,7 @@ class PackageTest(unittest.TestCase):
         )
         self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
 
-    def test_an_installed_trial_makes_a_workspace_that_pins_it_offline_and_epc_update_moves_it_to_the_release(
+    def test_an_installed_trial_makes_a_workspace_with_its_skills_and_agents_offline_and_epc_update_moves_it_to_the_release(
         self,
     ) -> None:
         epc = self.venv(self.trial) / "bin" / "epc"
@@ -1123,7 +1123,20 @@ class PackageTest(unittest.TestCase):
         def pinned() -> str:
             return json.loads((ws / "epicycle.json").read_text())["version"]
 
+        def linked(version: str) -> None:
+            kit = (ws / ".epicycle" / version).resolve()
+            for folder in ("skills", "agents"):
+                for source in (self.source / folder).iterdir():
+                    link = ws / ".claude" / folder / source.name
+                    self.assertEqual(link.resolve(strict=True), kit / folder / source.name)
+            for skill in (self.source / "skills").iterdir():
+                self.assertTrue((ws / ".claude/skills" / skill.name / "SKILL.md").is_file())
+                self.assertTrue((ws / ".agents/skills" / skill.name / "SKILL.md").is_file())
+            for agent in (self.source / "agents").iterdir():
+                self.assertTrue((ws / ".codex/agents" / f"{agent.stem}.toml").is_file())
+
         self.assertEqual(pinned(), f"v{self.TRIAL}")
+        linked(f"v{self.TRIAL}")
         run(epc, "worktree", "add", "feat/x", cwd=ws, env=env)
         commit = ("git", "commit", "-q", "--allow-empty", "-m")
         app = ws / "feat/x" / "app"
@@ -1143,6 +1156,7 @@ class PackageTest(unittest.TestCase):
         env["EPICYCLE_INDEX"] = page.as_uri()
         updated = run(epc, "update", cwd=ws, env=env)
         self.assertEqual(pinned(), self.tag)
+        linked(self.tag)
         self.assertIn(f"{self.tag}:", updated.stdout)
         self.assertIn(self.tag, run(epc, "--version", cwd=ws, env=env).stdout)
 

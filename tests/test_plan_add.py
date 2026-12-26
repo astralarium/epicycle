@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
-from test_epic import in_process  # noqa: E402
+from test_epic import main_here  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -97,7 +97,7 @@ class PlanAddTest(unittest.TestCase):
             GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given
         )
         if args and not self.spawned:
-            run = in_process(args, epc_env(env), self.scratch)
+            run = main_here(args, epc_env(env), self.scratch)
         else:
             run = subprocess.run(
                 [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -15,7 +14,6 @@ import time
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -39,6 +37,7 @@ from test_tracking import git  # noqa: E402
 from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
+from epicycle import cli  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -1357,30 +1356,24 @@ class BodyCheckTest(WriteCase):
         self.host.server.posts["/graphql"] = failing
 
     def ask_here(self) -> tuple[int, str]:
-        """(bin/epc's exit status, its stderr) of ask, in this process with its wait mocked."""
-        loader = SourceFileLoader("epc_bin", str(ROOT / "bin" / "epc"))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        epc = importlib.util.module_from_spec(spec)
-        loader.exec_module(epc)
+        """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
         env = {
             k: v
             for k, v in os.environ.items()
             if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
-        argv = ["epc", "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
+        argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
         err, held = io.StringIO(), os.getcwd()
         os.chdir(self.scratch)
         try:
             with (
                 mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
-                mock.patch.object(sys, "argv", argv),
                 mock.patch.object(provider.time, "sleep"),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(err),
             ):
-                return epc.main(), err.getvalue()
+                return cli.main(argv), err.getvalue()
         finally:
             os.chdir(held)
 

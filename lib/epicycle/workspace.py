@@ -989,6 +989,9 @@ def take_forks(
 
 
 def await_fork(session: provider.Session, fork: str, upstream: str, rerun: str) -> None:
+    from . import turn
+
+    turn.load_kit()
     branch = session.default_branch(fork) or session.default_branch(upstream)
     began, pause = time.monotonic(), FORK_PAUSE
     while not session.serves(fork, branch):
