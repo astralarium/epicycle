@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -37,6 +38,8 @@ from .git import task_branch
 from .git import uncommitted_lines
 
 ORIGIN_TIMEOUT = 60
+# The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
+WORK_NUMBER = re.compile(r"[1-9][0-9]*")
 
 
 def release_folder(entry: Path) -> bool:
@@ -720,11 +723,55 @@ def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str
     return list(dict.fromkeys(failed))
 
 
+def delete_work_folders(ws: layout.Workspace, session: provider.Session) -> list[str]:
+    """Deletes each folder <ws>/.notes/<repo>-<n> of working files
+    whose issue or PR <n> of <repo> session's host shows as closed or merged.
+    Returns the failures."""
+    notes, failed = ws.root / ".notes", []
+    if notes.is_symlink():
+        return []
+    folders = []
+    try:
+        for entry in sorted(notes.iterdir()) if notes.is_dir() else []:
+            repo, _, number = entry.name.rpartition("-")
+            # A listed repo's own name, such as app-2 beside app, is no <repo>-<n>.
+            if entry.name in ws.repos or repo not in ws.repos or not WORK_NUMBER.fullmatch(number):
+                continue
+            # The link first: is_dir follows one.
+            if not entry.is_symlink() and entry.is_dir():
+                folders.append((entry, repo, number))
+    except OSError as error:
+        return [f"cannot read {notes}: {error}; make it readable, then run `epc sync` again"]
+    for folder, repo, number in folders:
+        host, own = tracking.served(ws, repo)
+        if host is not session.host:
+            continue
+        reference = f"{own}#{number}"
+        try:
+            item = session.item(own, int(number))
+        except provider.HostError as error:
+            failed.append(
+                f"{reference} went unread, so {folder} stays: {error}; run `epc sync` again"
+            )
+            continue
+        if item is None or item.state not in ("closed", "merged"):
+            continue
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            failed.append(
+                f"cannot delete {folder}: {error}; fix what the error names, then run `epc sync` again"
+            )
+            continue
+        print(f"epc: deleted {folder}, the working files of {reference}, which is {item.state}")
+    return failed
+
+
 def host_steps(
     ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
 ) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
-    and sets each stale PR base again.
+    sets each stale PR base again and deletes the working files of closed items.
     `epc:` lines report the work done.
     elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
@@ -746,6 +793,7 @@ def host_steps(
         found += set_stale_bases(ws, session)
         sys.stdout.flush()
         found += items.check_assignees(session, repos, sys.stdout)
+        found += delete_work_folders(ws, session)
         # The steps' failures that a refusal caused give way to its line,
         # one for each limit's end, which tokens can share.
         texts = [str(refusal) for refusal in refusals.values()]

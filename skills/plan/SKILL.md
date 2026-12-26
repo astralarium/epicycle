@@ -49,7 +49,9 @@ When the feature is next:
 ## Research
 
 Research is planning's first step and also runs on its own.
-Brief the planner with the question and a research report file in the session scratchpad.
+Brief the planner with the question and a research report file.
+The report and the plan file of an open issue go to `<ws>/.notes/<repo>-<n>/`,
+else to the session scratchpad.
 Open research is a question issue.
 
 ## Brief
@@ -58,7 +60,7 @@ The planner's brief names:
 
 - the scope, the epic, its open features and each repo's base branch;
 - the research report, where one exists;
-- the plan file, in the session scratchpad;
+- the plan file, placed as Research says;
 - the folder of this skill: the planner reads Outlines, Issues and `templates/`.
 
 ## User decisions

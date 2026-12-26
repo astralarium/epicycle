@@ -45,6 +45,7 @@ SYNC = """Clone missing repos, sync each fork's default branch with its upstream
 fast-forward each primary checkout, fetch each pinned release that is missing,
 write the hook shims and the harness,
 remove merged feature folders.
+It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
