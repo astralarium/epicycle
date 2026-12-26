@@ -948,7 +948,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, commit, agent, models", found)
+        self.assertIn("repos, version, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,

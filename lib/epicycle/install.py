@@ -28,14 +28,11 @@ from .check import outside_code
 from .check import read_lines
 from .check import words
 from .launcher import release_order
-from .launcher import short
 
 KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
 RELEASE = launcher.RELEASE
-COMMIT = launcher.COMMIT
-PIN_COMMIT = kit_config.COMMIT.name
 MARKER_TEXT = "<!-- epicycle:"
 INSTALLER = "bin/epc"
 
@@ -59,13 +56,8 @@ KIT_ENV = kit_config.project_env()
 
 
 class Releases(launcher.Releases):
-    def __init__(self) -> None:
-        super().__init__()
-        self.listed = {}  # release -> commit, as listed_releases() last read them
-
     def listed_releases(self) -> list[str]:
-        self.listed = self.tags("refs/tags/v*")
-        return list(self.listed)
+        return list(self.tags("refs/tags/v*"))
 
 
 def requested_version(version: str | None) -> str | None:
@@ -81,7 +73,6 @@ def newest_release(releases: Releases, listed: list[str]) -> str:
 def pin_field_problems(config: dict[str, Any], pinned: bool, repo: str | None = None) -> list[str]:
     """repo, for a fix made in a task worktree of it and not where the command ran."""
     install = "run `epc install`" + (f" in a task worktree of {repo}" if repo else "")
-    where = f"in a task worktree of {repo}, " if repo else ""
     problems = []
     for key in kit_config.PIN:
         value = config.get(key)
@@ -89,12 +80,6 @@ def pin_field_problems(config: dict[str, Any], pinned: bool, repo: str | None = 
             problems.append(f"{key} must be a string")
         elif pinned and not value:
             problems.append(f"{key} is required; {install}")
-    commit = config.get(PIN_COMMIT)
-    if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
-        problems.append(
-            f"{PIN_COMMIT} must be a full 40-character commit id; "
-            f"{where}delete {PIN_COMMIT}, then run `epc install`"
-        )
     return problems
 
 
@@ -169,11 +154,6 @@ def checkout_place(directory: Path) -> layout.Place:
     return place
 
 
-def release_pin(version: object, commit: object) -> list[str | None]:
-    """[version, commit], each None unless a non-empty string."""
-    return [value if isinstance(value, str) and value else None for value in (version, commit)]
-
-
 def install(directory: Path, version: str | None = None, update: bool = False) -> int:
     place = checkout_place(directory)
     requested = requested_version(version)
@@ -202,24 +182,24 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
             )
         primary = launcher.kit_primary(place.workspace)
         texts = kit_check.kit_blocks(primary)
-        return lay_out(root, update, text, config, None, None, texts)
-    pinned = release_pin(config.get("version"), config.get("commit"))
+        return lay_out(root, update, text, config, None, texts)
+    pinned = launcher.pinned_version(config)
     releases = Releases()
-    from_pin = not requested and not update and bool(pinned[0])
+    from_pin = not requested and not update and bool(pinned)
     newest = not requested and (
-        update or not (pinned[0] or RELEASE.fullmatch(place.workspace.version or ""))
+        update or not (pinned or RELEASE.fullmatch(place.workspace.version or ""))
     )
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0] or ""):
+    if (from_pin or newest and update) and not RELEASE.fullmatch(pinned or ""):
         raise Failure(
-            f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
+            f"{CONFIG} pins {pinned}, which is no release version (vMAJOR.MINOR.PATCH); "
             f"run `epc update <version>` in a task worktree of {place.repo}"
         )
     listed = releases.listed_releases() if newest else []
     version = requested or (
-        pinned[0]
+        pinned
         if from_pin
         else newest_release(releases, listed)
         if newest
@@ -228,18 +208,15 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
     assert version is not None  # the last case: the workspace pins a release
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
-    commit = releases.listed.get(version) or releases.resolve(version)
-    if from_pin and pinned[1] and pinned[1] != commit:
-        raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
     if newest and update:
-        if pinned == [version, commit]:
-            print(f"epc: already on the newest release {version} ({short(commit)})")
+        if pinned == version:
+            print(f"epc: already on the newest release {version}")
             update = False  # go on as epc install at this pin
-        if release_order(pinned[0]) > release_order(version):
+        if release_order(pinned) > release_order(version):
             raise Failure(
-                f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.shown}"
+                f"{CONFIG} pins {pinned}, past {version}, the newest release of {releases.shown}"
             )
-    moves = any(held not in (None, new) for held, new in zip(pinned, (version, commit)))
+    moves = pinned not in (None, version)
     if place.kind == "primary" and moves:
         command = " ".join(filter(None, ["epc", "update" if update else "install", requested]))
         raise Failure(
@@ -250,16 +227,16 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
     def read_again() -> tuple[str | None, dict[str, Any]]:
         """checkout_config now; refuses a pin that another command moved."""
         text, config = checkout_config(place)
-        if not requested or pinned == [version, commit]:
-            held = release_pin(config.get("version"), None)[0]
+        if not requested or pinned == version:
+            held = launcher.pinned_version(config)
             command = "update" if update else "install"
-            workspace.refuse_moved(str(root), pinned[0], held, version, command)
+            workspace.refuse_moved(str(root), pinned, held, version, command)
         return text, config
 
-    folder = launcher.workspace_release(place.workspace, version, commit, releases)
+    folder = launcher.workspace_release(place.workspace, version, releases)
     # A handed-off epc leaves the notes to the one that called it.
     reads = update and environment.INSTALLER.read() != "1"
-    with notes.shown(releases, pinned[0], version if reads else None):
+    with notes.shown(releases, pinned, version if reads else None):
         if environment.INSTALLER.read() != "1" and not runs_installer(folder):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
             read_again()
@@ -270,14 +247,14 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
                 [str(command), "update" if update else "install", version], cwd=root, env=env
             ).returncode
         # A checkout that keeps its pin writes none, so it goes on where nothing locks.
-        keeps = pinned == [version, commit]
+        keeps = pinned == version
         alone = harness.alone_where_possible if keeps else harness.alone
         with alone(place.workspace.root):
             text, config = read_again()
             # Until the pin is written, another command may delete the folder: place it again.
-            folder = launcher.workspace_release(place.workspace, version, commit, releases)
+            folder = launcher.workspace_release(place.workspace, version, releases)
             texts = kit_check.kit_blocks(folder)
-            return lay_out(root, update, text, config, version, commit, texts)
+            return lay_out(root, update, text, config, version, texts)
 
 
 def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
@@ -327,7 +304,6 @@ def lay_out(
     text: str | None,
     config: dict[str, Any],
     version: str | None,
-    commit: str | None,
     texts: dict[str, str],
 ) -> int:
     """Fills the checkout's blocks from texts, pins it and writes the repo's shims;
@@ -371,24 +347,19 @@ def lay_out(
         layout.write_whole(path, "".join(lines))
     before = config.get("version")
     if text is None:
-        pin = {"version": version, "commit": commit} if version else {}
+        pin = {"version": version} if version else {}
         layout.write_whole(
             root / CONFIG, json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n"
         )
         print(f"epc: created {CONFIG}")
-    elif version is not None and (before, config.get("commit")) != (version, commit):
-        assert commit is not None
-        layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, version, commit))
+    elif version is not None and before != version:
+        layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, version))
     if version is None:
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
+    elif update and before:
+        print(f"epc: updated {before} to {version}")
     else:
-        assert commit is not None
-        if update and before and config.get("commit"):
-            print(
-                f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})"
-            )
-        else:
-            print(f"epc: installed {version} ({short(commit)})")
+        print(f"epc: installed {version}")
     for line in done:
         print(f"epc: {line}")
     if config.get("check") is None:

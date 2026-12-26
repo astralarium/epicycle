@@ -24,7 +24,7 @@ from test_epicycle import workspace
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "check": "true"}
+CONFIG = {"version": "", "check": "true"}
 HOLDERS = {
     "simulator": {
         "docs/skills/simulator-workflow/SKILL.md": "ui-workflow",

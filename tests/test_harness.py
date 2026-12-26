@@ -124,7 +124,7 @@ class HarnessTest(unittest.TestCase):
         """files map path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        config = config or {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}
+        config = config or {"version": "v0.9.0", "check": "true"}
         files = dict(
             {"epicycle.json": json.dumps(config), "AGENTS.md": f"# {name}\n"}, **(files or {})
         )
@@ -281,7 +281,6 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         config = json.loads((ws / "epicycle.json").read_text())
         config["version"] = "main"
-        config.pop("commit", None)
         (ws / "epicycle.json").write_text(json.dumps(config))
         self.assert_warned_once(
             self.launched_guard(ws, "git stash"), "no primary checkout holds bin/epc"
@@ -391,7 +390,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
         self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
         config = json.loads((ws / "epicycle.json").read_text())
-        self.assertEqual((config["version"], config["commit"]), ("v0.10.0", COMMITS["v0.10.0"]))
+        self.assertEqual(config["version"], "v0.10.0")
         self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
         self.assertEqual(
             self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/v0.10.0/skills/skill-one"
@@ -513,9 +512,7 @@ class HarnessTest(unittest.TestCase):
             "\n@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n", (ws / "AGENTS.md").read_text()
         )
         source = self.dir / "lib-source"
-        (source / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-        )
+        (source / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
         git("add", "epicycle.json", cwd=source)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: take epicycle", cwd=source)
         git("push", "-q", self.dir / "lib.git", "main", cwd=source)
@@ -889,7 +886,7 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         for where in (ws, update_worktree(ws / "main" / "app")):
             path = where / "epicycle.json"
-            moved = dict(json.loads(path.read_text()), version="v0.11.0", commit="1" * 40)
+            moved = dict(json.loads(path.read_text()), version="v0.11.0")
             with self.subTest(where=where.name):
                 refused = overtaken(
                     ("update",),
@@ -903,13 +900,13 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
                 self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
                 self.assertEqual(json.loads(path.read_text()), moved)
-            path.write_text(json.dumps(dict(moved, version="v0.9.0", commit=COMMITS["v0.9.0"])))
+            path.write_text(json.dumps(dict(moved, version="v0.9.0")))
 
     def test_epc_install_at_the_pin_refuses_where_another_command_moved_it_meanwhile(self) -> None:
         app = self.workspace() / "main" / "app"
         ws, path = app.parent.parent, app / "epicycle.json"
         pinned = path.read_text()
-        moved = dict(json.loads(pinned), version="v0.10.0", commit=COMMITS["v0.10.0"])
+        moved = dict(json.loads(pinned), version="v0.10.0")
 
         def move() -> None:
             path.write_text(json.dumps(moved))
@@ -952,7 +949,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(installed.returncode, 0, installed.stderr)
         self.assertEqual(
             json.loads(path.read_text()),
-            dict(changed, version="v0.10.0", commit=COMMITS["v0.10.0"]),
+            dict(changed, version="v0.10.0"),
         )
 
     def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_or_pin_is_refused(

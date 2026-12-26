@@ -27,7 +27,7 @@ pipx install epicycle                                   # or: uv tool install ep
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-Then, in the workspace's `epicycle.json`, set `"version": "main"`, remove `commit`
+Then, in the workspace's `epicycle.json`, set `"version": "main"`
 and run `epc sync`.
 At the workspace's root,
 install the launcher editable from the primary checkout, with pipx:

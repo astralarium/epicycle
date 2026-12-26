@@ -149,16 +149,14 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None = None) -> Path:
-    """pin (version, commit) writes its epicycle.json;
+def checkout(path: Path, *, pin: str | None = None, kit: str | None = None) -> Path:
+    """pin writes an epicycle.json of that version;
     kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
     """
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
     if pin:
-        (path / "epicycle.json").write_text(
-            json.dumps({"version": pin[0], "commit": pin[1], "check": "true"})
-        )
+        (path / "epicycle.json").write_text(json.dumps({"version": pin, "check": "true"}))
     if kit:
         (path / "bin").mkdir()
         (path / "lib").mkdir()
@@ -172,13 +170,15 @@ def checkout(path: Path, *, pin: tuple[str, str] | None = None, kit: str | None 
     return path
 
 
-def workspace(root: Path, version: str, commit: str | None = None, **primary: Any) -> Path:
+def workspace(root: Path, version: str, **primary: Any) -> Path:
     """A one-repo workspace at root pinned at version, holding primary's checkout() options."""
-    pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
     (root / "epicycle.json").write_text(
         json.dumps(
-            {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}
+            {
+                "repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}},
+                "version": version,
+            }
         )
     )
     checkout(root / "main" / "app", **primary)
@@ -248,7 +248,7 @@ class BootstrapTest(unittest.TestCase):
     def test_the_epc_command_in_a_subfolder_of_a_task_worktree_runs_the_version_the_workspace_pins(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.9.0"])
+        ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(
             self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat/data" / "1.1" / "app" / "src"),
             "v0.9.0 doctor -v\n",
@@ -312,18 +312,6 @@ class BootstrapTest(unittest.TestCase):
         self.assertTrue((folder / "theirs").is_file())
         self.assertEqual([p.name for p in self.dir.glob("*v0.9.0*")], ["v0.9.0"])
 
-    def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.10.0"])
-        stderr = self.refused("doctor", cwd=ws / "main" / "app")
-        self.assertEqual(
-            stderr,
-            f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
-            f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n",
-        )
-        self.assertEqual(self.versions(ws), [])
-
     def test_a_fetch_that_fails_midway_leaves_no_version_folder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         commit = COMMITS["v0.9.0"]
@@ -344,7 +332,7 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_in_a_checkout_pinned_at_another_version_than_the_workspace_runs_the_checkouts_version(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.10.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        ws = workspace(self.dir / "ws", "v0.10.0", pin="v0.9.0")
         for where in (
             ws / "main" / "app",
             ws / "feat/data" / "app" / "src",
@@ -363,9 +351,7 @@ class BootstrapTest(unittest.TestCase):
         ws, worktree = off_layout_worktrees(self.dir)["off-layout, two repos"]
         data = json.loads((ws / "epicycle.json").read_text())
         (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
-        (worktree / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"})
-        )
+        (worktree / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n"
         )
@@ -374,7 +360,7 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_setup(
         self,
     ) -> None:
-        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        project = checkout(self.dir / "project", pin="v0.9.0")
         self.offline()
         self.assertEqual(
             self.refused("hook", "pre-commit", cwd=project / "src"),
@@ -390,9 +376,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.10.0 hook pre-commit\n"
         )
-        (beside / "epicycle.json").write_text(
-            json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
-        )
+        (beside / "epicycle.json").write_text(json.dumps({"version": "v0.9.0"}))
         self.assertEqual(
             self.epc("hook", "pre-commit", cwd=beside / "src"), "v0.9.0 hook pre-commit\n"
         )
@@ -455,17 +439,6 @@ class BootstrapTest(unittest.TestCase):
                     self.epc(*command, cwd=ws / "feat/data" / "app" / "src"),
                     f"v0.9.0 {' '.join(command)}\n",
                 )
-
-    def test_the_epc_command_refuses_a_workspace_pin_of_a_commit_without_a_version(self) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        data = json.loads((ws / "epicycle.json").read_text())
-        del data["version"]
-        data["commit"] = COMMITS["v0.9.0"]
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        self.assertEqual(
-            self.refused("doctor", cwd=ws),
-            f"epc: {ws / 'epicycle.json'} pins a commit and no version; {REPIN}\n",
-        )
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(
         self,
@@ -543,7 +516,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("run `epc setup`", self.refused("hook", cwd=lone))
 
     def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self) -> None:
-        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        project = checkout(self.dir / "project", pin="v0.9.0")
         for where in (self.outside, project / "src"):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("install", "1.0.0", cwd=where), "v0.10.0 install 1.0.0\n")

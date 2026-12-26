@@ -145,7 +145,6 @@ class WorktreeTestCase(unittest.TestCase):
                 json.dumps(
                     {
                         "version": "v0.9.0",
-                        "commit": COMMITS["v0.9.0"],
                         "check": "true",
                         "checkout": checkout,
                     }
@@ -7525,7 +7524,7 @@ class SyncTest(WorktreeTestCase):
         def holder() -> None:
             shutil.copytree(versions / "v0.9.0", versions / "v0.10.0")
             data = json.loads(path.read_text())
-            data.update(version="v0.10.0", commit=COMMITS["v0.10.0"])
+            data.update(version="v0.10.0")
             data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
             path.write_text(json.dumps(data))
 

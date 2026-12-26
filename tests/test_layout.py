@@ -552,7 +552,7 @@ class LayoutTest(unittest.TestCase):
         cases = [
             (
                 dict(FIXTURE, peers=["lib"]),
-                "unknown field 'peers'; the workspace's epicycle.json holds repos, version, commit",
+                "unknown field 'peers'; the workspace's epicycle.json holds repos, version",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "upstream": "v"}}),
@@ -605,12 +605,6 @@ class LayoutTest(unittest.TestCase):
     def test_a_workspace_pin_breaking_its_shape_is_refused_naming_it(self) -> None:
         cases = [
             (dict(FIXTURE, version=""), "version must be a non-empty string"),
-            (dict(FIXTURE, commit=1), "commit must be a non-empty string"),
-            ({"repos": FIXTURE["repos"], "commit": "c"}, "commit takes the version it belongs to"),
-            (
-                dict(FIXTURE, version="main", commit="c"),
-                "version main runs the kit's primary checkout and takes no commit",
-            ),
         ]
         for data, named in cases:
             with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:

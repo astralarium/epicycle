@@ -208,7 +208,7 @@ class SyncTest(BlockCase):
         self,
     ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
-        self.edit_config(self.main, version="", commit="")
+        self.edit_config(self.main, version="")
         commit(self.main, "chore: drop the pin")
         result = self.sync(ok=False)
         self.assertIn(
@@ -235,8 +235,8 @@ class DoctorTest(BlockCase):
         shim.write_text(shim.read_text() + "# edited\n")
         result = self.epc_at(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit commit "
-            f"{test_epicycle.KIT_FIRST[:12]} at word ",
+            f"epc doctor: failed: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit v0.9.0 "
+            "at word ",
             result.stderr,
         )
         self.assertIn(
@@ -289,7 +289,7 @@ class ReadyTest(BlockCase):
     ) -> None:
         self.epc_at(self.ws, "install", "v0.10.0")
         feature = self.feature()
-        self.edit_config(feature, version="", commit="")
+        self.edit_config(feature, version="")
         commit(feature, "chore: drop the pin")
         sha = self.head(feature)
         self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
@@ -337,7 +337,7 @@ class ReadyTest(BlockCase):
         self,
     ) -> None:
         feature = self.feature()
-        self.edit_config(feature, version="v0.10.0", commit=test_epicycle.KIT_SECOND)
+        self.edit_config(feature, version="v0.10.0")
         commit(feature, "chore: move the pin")
         sha = self.head(feature)
         result = self.ready_on(sha, ok=False)

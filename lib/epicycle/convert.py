@@ -1209,14 +1209,14 @@ def moved_path(path: Path, moves: Iterable[Move]) -> Path:
 REPO_ONLY = ".mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents"
 
 
-def stage_version(root: Path, version: str, commit: str | None) -> Path:
-    """A temporary folder beside root holding the version folder of the pin (version, commit),
+def stage_version(root: Path, version: str) -> Path:
+    """A temporary folder beside root holding the version folder of the pinned version,
     which proves the pin runs before anything moves."""
     stage = None
     try:
         beside = next(folder for folder in root.parents if folder.is_dir())
         stage = Path(tempfile.mkdtemp(dir=beside, prefix=f".{root.name}.epicycle-"))
-        launcher.version_folder(stage / version, version, commit)
+        launcher.version_folder(stage / version, version)
     except BaseException as error:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
@@ -1581,7 +1581,7 @@ class Plan:
             assert self.root
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
         if self.workspace is None:
-            version = self.pinned[0] if self.pinned else "the newest release"
+            version = self.pinned or "the newest release"
             out.append(f"pin the workspace at {version}")
         for branch, repos in self.peers.items():
             assert self.root
@@ -1593,15 +1593,13 @@ class Plan:
         out += [f"by hand: {line}" for line in self.bases + self.updates]
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
-    def move(self, root: Path, version: str | None, commit: str | None) -> None:
-        """Places the version folder of the pin (version, commit) of a new workspace at root,
+    def move(self, root: Path, version: str | None) -> None:
+        """Places the version folder of the version a new workspace at root pins,
         and moves the checkouts and the worktrees, as place does;
         a signal while place holds rolls back,
         and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
-            stage = (
-                stage_version(root, version, commit) if self.workspace is None and version else None
-            )
+            stage = stage_version(root, version) if self.workspace is None and version else None
             try:
                 leaving = [(move.source, move.target) for move in self.new if move.moves]
                 leaving += [(tree.path, tree.target) for tree in self.strays if tree.path.exists()]
@@ -1641,13 +1639,11 @@ class Plan:
     def run(self) -> int:
         root = self.root
         assert root
-        version, commit = (
-            resolved_pin(self.pinned, None) if self.workspace is None else (None, None)
-        )
+        version = resolved_pin(self.pinned, None) if self.workspace is None else None
         self.placed = False
         with self.listing(root):
             try:
-                self.move(root, version, commit)
+                self.move(root, version)
             except KeyboardInterrupt:
                 if not self.placed:
                     raise Failure("interrupted; moved none") from None
@@ -1661,7 +1657,7 @@ class Plan:
                 ) from None
             remove_emptied(root, self.strays, [move.target for move in self.moves])
             if self.workspace is None:
-                if write_config(root, self.remotes, version, commit):
+                if write_config(root, self.remotes, version):
                     print(f"epc: wrote {root / CONFIG}")
             elif self.remotes:
                 add_to_config(root, self.remotes)

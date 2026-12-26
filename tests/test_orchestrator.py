@@ -484,7 +484,7 @@ class SetupTest(HostCase):
         }
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)
-        pinned = {"version": "v0.9.0", "commit": commits["v0.9.0"], "check": "true"}
+        pinned = {"version": "v0.9.0", "check": "true"}
         (source / "epicycle.json").write_text(json.dumps(pinned))
         self.commit(source, "chore: start")
         git("clone", "-q", "--bare", str(source), str(scratch / "repo.git"), cwd=scratch)

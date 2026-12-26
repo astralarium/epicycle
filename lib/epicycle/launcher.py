@@ -22,6 +22,10 @@ from pathlib import Path
 from . import environment
 from . import layout
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
+
 REMOTE = environment.REMOTE.default
 ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
@@ -136,14 +140,14 @@ class Releases:
     def tag_entry(self, version: str) -> str:
         return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
 
-    def newest(self) -> tuple[str, str]:
-        """(version, commit) of the newest release."""
+    def newest(self) -> str:
+        """The newest release."""
         tags = self.tags("refs/tags/v*")
         if not tags:
             raise Failure(f"{self.shown} has no release (vMAJOR.MINOR.PATCH tag)")
         version = max(tags, key=lambda tag: release_key(tag) or ())
         self.store(self.tag_entry(version), tags[version].encode())
-        return version, tags[version]
+        return version
 
     def resolve(self, version: str) -> str:
         """The commit of a release, cached once listed."""
@@ -296,21 +300,14 @@ def compile_library(tree: Path) -> None:
         subprocess.run([*command, str(tree / "lib")], capture_output=True)
 
 
-def version_folder(
-    folder: str | Path, version: str, commit: str | None = None, releases: Releases | None = None
-) -> Path:
+def version_folder(folder: str | Path, version: str, releases: Releases | None = None) -> Path:
     """Returns folder where it holds bin/epc.
-    Else fetches the release under a temporary name, compiles its lib/ and renames it into place;
-    refuses a release whose commit differs from commit."""
+    Else fetches the release under a temporary name, compiles its lib/ and renames it into place."""
     folder = Path(folder)
     if (folder / COMMAND).is_file():
         return folder
     releases = releases or Releases()
-    resolved = releases.resolve(version)
-    if commit and resolved != commit:
-        raise PinFailure(
-            f"{version} points at {short(resolved)}, but the pin's commit is {short(commit)}"
-        )
+    commit = releases.resolve(version)
     folder.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
     aside = None
@@ -318,7 +315,7 @@ def version_folder(
         umask = os.umask(0)
         os.umask(umask)
         tmp.chmod(0o777 & ~umask)
-        fill(tmp, resolved, releases)
+        fill(tmp, commit, releases)
         compile_library(tmp)
         if not (folder / COMMAND).is_file():
             aside = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
@@ -338,39 +335,33 @@ def version_folder(
 
 
 def workspace_release(
-    workspace: layout.Workspace,
-    version: str | None,
-    commit: str | None = None,
-    releases: Releases | None = None,
+    workspace: layout.Workspace, version: str | None, releases: Releases | None = None
 ) -> Path:
     if not isinstance(version, str) or not RELEASE.fullmatch(version):
         raise PinFailure(f"{version!r} is no release version (vMAJOR.MINOR.PATCH)")
-    return version_folder(
-        Path(workspace.root) / layout.VERSIONS / version, version, commit, releases
-    )
+    return version_folder(Path(workspace.root) / layout.VERSIONS / version, version, releases)
 
 
 def cached_release(version: str | None = None, releases: Releases | None = None) -> Path:
     releases = releases or Releases()
-    if version:
-        commit = releases.resolve(version)
-    else:
-        version, commit = releases.newest()
-    return version_folder(releases.cache / commit, version, commit, releases)
+    version = version or releases.newest()
+    return version_folder(releases.cache / releases.resolve(version), version, releases)
 
 
-def read_pin(root: str | Path) -> tuple[str | None, str | None]:
-    """(version, commit); None for a field the config leaves unpinned.
-    (None, None) where the config fails to read; the running kit reports that."""
+def pinned_version(config: dict[str, Any]) -> str | None:
+    """None where config's version is missing, empty or no string."""
+    version = config.get("version")
+    return version if isinstance(version, str) and version else None
+
+
+def read_pin(root: str | Path) -> str | None:
+    """The version root's config pins.
+    None where the config fails to read; the running kit reports that."""
     try:
         data = layout.read_config(root) or {}
     except layout.LayoutError:
         data = {}
-    version, commit = data.get("version"), data.get("commit")
-    return (
-        version if isinstance(version, str) and version else None,
-        commit if isinstance(commit, str) and commit else None,
-    )
+    return pinned_version(data)
 
 
 def is_own_kit(root: Path | None) -> bool:
@@ -378,7 +369,7 @@ def is_own_kit(root: Path | None) -> bool:
         root is not None
         and (root / COMMAND).is_file()
         and (root / layout.CONFIG).is_file()
-        and read_pin(root)[0] is None
+        and read_pin(root) is None
     )
 
 
@@ -524,8 +515,6 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
             return newest
     workspace = layout.read_workspace(root)
     picking = found.root if found and found.repo else None
-    if workspace.commit is not None and not workspace.version:
-        raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
         primary = kit_primary(workspace)
         own = picking if found and found.repo == primary.name else None
@@ -534,12 +523,12 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
         return cached_release(releases=releases)
     if picking:
         pinned = read_pin(picking)
-        if pinned[0]:
-            return workspace_release(workspace, *pinned, releases)
+        if pinned:
+            return workspace_release(workspace, pinned, releases)
     if not workspace.version:
         return cached_release(releases=releases)
     try:
-        return workspace_release(workspace, workspace.version, workspace.commit, releases)
+        return workspace_release(workspace, workspace.version, releases)
     except PinFailure as error:
         raise PinFailure(f"{error}; {REPIN}")
 

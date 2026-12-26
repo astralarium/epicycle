@@ -38,7 +38,7 @@ CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
 STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
-CONFIG = {"version": "", "commit": "", "check": "true"}
+CONFIG = {"version": "", "check": "true"}
 
 
 TMP: Path
@@ -291,7 +291,7 @@ class CoreBlockTest(unittest.TestCase):
         with open(path / "AGENTS.md", "a") as f:
             f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
         result = self.epc(path, "update")
-        self.assertIn("already on the newest release v0.1.0 (", result.stdout)
+        self.assertIn("already on the newest release v0.1.0\n", result.stdout)
         self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
 
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:

@@ -114,17 +114,10 @@ class Workspace:
     root     the workspace folder
     repos    repo name -> its entry
     version  the pin's version, as written; None where unpinned
-    commit   the pin's commit, as written; None where unpinned
     """
 
-    def __init__(
-        self,
-        root: str | Path,
-        repos: dict[str, Any],
-        version: str | None = None,
-        commit: str | None = None,
-    ) -> None:
-        self.root, self.repos, self.version, self.commit = Path(root), repos, version, commit
+    def __init__(self, root: str | Path, repos: dict[str, Any], version: str | None = None) -> None:
+        self.root, self.repos, self.version = Path(root), repos, version
 
 
 def refuse_read_only(path: Path) -> None:
@@ -195,7 +188,7 @@ def read_workspace(root: str | Path) -> Workspace:
         raise LayoutError(f"{Path(root) / CONFIG} holds no repos")
     data = read_config(root)
     assert data is not None
-    return Workspace(root, dict(repos), data.get("version"), data.get("commit"))
+    return Workspace(root, dict(repos), data.get("version"))
 
 
 def folder(workspace: Workspace, branch: str) -> Path:

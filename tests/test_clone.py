@@ -143,7 +143,6 @@ class CloneCase(unittest.TestCase):
         return self.remote(
             {
                 "version": version,
-                "commit": COMMITS[version],
                 "check": "true",
                 "checkout": {"setup": SETUP},
             }
@@ -219,7 +218,7 @@ class CloneTest(CloneCase):
         with self.subTest("the workspace is pinned at the repo's version"):
             self.assertEqual(
                 {k: v for k, v in self.config(ws).items() if k != "repos"},
-                {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]},
+                {"version": "v0.9.0"},
             )
             self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.9.0"])
             self.assertEqual(
@@ -261,7 +260,7 @@ class CloneTest(CloneCase):
         with self.subTest("the workspace is pinned at the newest release"):
             self.assertEqual(
                 {k: v for k, v in self.config(ws).items() if k != "repos"},
-                {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
+                {"version": "v0.10.0"},
             )
             self.assertEqual(
                 (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
@@ -292,7 +291,6 @@ class CloneTest(CloneCase):
             self.remote(
                 {
                     "version": "v0.9.0",
-                    "commit": COMMITS["v0.9.0"],
                     "check": "true",
                     "checkout": {"setup": setup},
                 }
@@ -343,9 +341,7 @@ class CloneTest(CloneCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ws = self.outside / "ws"
-        self.assertEqual(
-            self.config(ws), {"repos": {}, "version": "v0.10.0", "commit": COMMITS["v0.10.0"]}
-        )
+        self.assertEqual(self.config(ws), {"repos": {}, "version": "v0.10.0"})
         self.assertEqual(
             (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
         )
@@ -367,7 +363,6 @@ class CloneTest(CloneCase):
                     "tools": {"remotes": {"origin": str(lib)}},
                 },
                 "version": "v0.9.0",
-                "commit": COMMITS["v0.9.0"],
             },
         )
         before = snapshot(ws)

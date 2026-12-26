@@ -131,7 +131,6 @@ class ConvertTest(unittest.TestCase):
         return self.remote(
             {
                 "version": "v0.9.0",
-                "commit": COMMITS["v0.9.0"],
                 "check": "true",
                 "checkout": {"setup": SETUP},
             },
@@ -205,7 +204,6 @@ class ConvertTest(unittest.TestCase):
             {
                 "repos": {"app": {"remotes": {"origin": str(remote)}}},
                 "version": "v0.9.0",
-                "commit": COMMITS["v0.9.0"],
             },
         )
         self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.9.0"])
@@ -270,19 +268,12 @@ class ConvertTest(unittest.TestCase):
         )
 
     def test_epc_convert_refuses_a_pin_that_cannot_run_before_anything_moves(self) -> None:
-        for name, config in (
-            ("mismatch", {"version": "v0.9.0", "commit": COMMITS["v0.10.0"], "check": "true"}),
-            ("absent", {"version": "v0.8.0", "check": "true"}),
-        ):
-            with self.subTest(name):
-                app = self.checkout(self.remote(config, name=name), self.outside / name)
-                before = snapshot(self.outside)
-                stderr = self.refused(cwd=app)
-                self.assertRegex(
-                    stderr, r"^epc convert: (v0\.9\.0 points at|.* has no tag v0\.8\.0)"
-                )
-                self.assertEqual(snapshot(self.outside), before)
-                self.assertFalse((self.dir / "cache" / f"{COMMITS['v0.10.0']}").exists())
+        config = {"version": "v0.8.0", "check": "true"}
+        app = self.checkout(self.remote(config), self.outside / "app")
+        before = snapshot(self.outside)
+        stderr = self.refused(cwd=app)
+        self.assertRegex(stderr, r"^epc convert: .* has no tag v0\.8\.0")
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_beside_a_folder_it_cannot_write_refuses_naming_it_before_anything_moves(
         self,
@@ -861,7 +852,7 @@ class ConvertTest(unittest.TestCase):
         root, moves, refusals = convert.in_place(app)
         plan = convert.Plan(root, None, moves, refusals, worktrees=True)
         with (
-            mock.patch.object(convert, "resolved_pin", return_value=("v0.9.0", COMMITS["v0.9.0"])),
+            mock.patch.object(convert, "resolved_pin", return_value="v0.9.0"),
             mock.patch.object(convert, "stage_version", return_value=None),
             mock.patch.object(convert, "place", side_effect=KeyboardInterrupt),
         ):
@@ -887,7 +878,7 @@ class ConvertTest(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
-            mock.patch.object(convert, "resolved_pin", return_value=("v0.9.0", COMMITS["v0.9.0"])),
+            mock.patch.object(convert, "resolved_pin", return_value="v0.9.0"),
             mock.patch.object(convert, "stage_version", return_value=None),
             mock.patch.object(convert, "place", side_effect=signalled),
         ):
@@ -1049,7 +1040,6 @@ class ConvertTest(unittest.TestCase):
                     "lib": {"remotes": {"origin": str(lib_remote)}},
                 },
                 "version": "v0.9.0",
-                "commit": COMMITS["v0.9.0"],
             },
         )
         self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
@@ -1105,7 +1095,7 @@ class ConvertTest(unittest.TestCase):
         ws = self.outside / "ws"
         lib = self.checkout(self.pinned(name="lib"), self.outside / "elsewhere" / "lib")
         before = snapshot(lib)
-        theirs = json.dumps({"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        theirs = json.dumps({"repos": {}, "version": "v0.9.0"})
 
         def made() -> None:
             ws.mkdir()
@@ -1671,7 +1661,7 @@ class ConvertTest(unittest.TestCase):
         self.convert(cwd=kit)
         self.assertEqual(
             {k: v for k, v in self.config(kit).items() if k != "repos"},
-            {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
+            {"version": "v0.10.0"},
         )
 
     def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(
@@ -1710,7 +1700,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual((main / ".git" / "hooks" / "pre-commit").read_text(), own)
         self.assertEqual(
             {k: v for k, v in self.config(app).items() if k != "repos"},
-            {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]},
+            {"version": "v0.10.0"},
         )
 
     def test_epc_convert_refuses_a_hook_of_the_repos_own_before_anything_moves(self) -> None:

@@ -101,39 +101,27 @@ def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
     return rewritten is not None and url_key(rewritten, cwd) == held
 
 
-def local_pin(primaries: Iterable[str | Path]) -> tuple[str | None, ...] | None:
-    """(version, commit or None) of the newest release a primary names, read from disk;
-    None if none names one."""
+def local_pin(primaries: Iterable[str | Path]) -> str | None:
+    """The newest release a primary names, read from disk; None if none names one."""
     pins = [launcher.read_pin(primary) for primary in primaries]
-    pins = [
-        (version, commit) for version, commit in pins if launcher.RELEASE.fullmatch(version or "")
-    ]
-    return max(pins, key=lambda found: launcher.release_order(found[0])) if pins else None
+    pins = [version for version in pins if version and launcher.RELEASE.fullmatch(version)]
+    return max(pins, key=launcher.release_order) if pins else None
 
 
-def resolved_pin(
-    found: tuple[str | None, ...] | None, releases: launcher.Releases | None = None
-) -> tuple[str | None, ...]:
-    """(version, commit) of a local_pin: its commit resolved where missing,
-    the newest release for None."""
-    if found is not None and found[1]:
-        return found
+def resolved_pin(found: str | None, releases: launcher.Releases | None = None) -> str:
+    """The pin of a new workspace: a local_pin the remote holds, else the newest release."""
     releases = releases or launcher.Releases()
     if found is None:
         return releases.newest()
-    assert found[0] is not None
-    return found[0], releases.resolve(found[0])
+    releases.resolve(found)
+    return found
 
 
-def pin(
-    primaries: Iterable[str | Path], releases: launcher.Releases | None = None
-) -> tuple[str | None, ...]:
+def pin(primaries: Iterable[str | Path], releases: launcher.Releases | None = None) -> str:
     return resolved_pin(local_pin(primaries), releases)
 
 
-def write_config(
-    root: str | Path, repos: dict[str, dict[str, str]], version: str | None, commit: str | None
-) -> bool:
+def write_config(root: str | Path, repos: dict[str, dict[str, str]], version: str | None) -> bool:
     """Writes the workspace's epicycle.json at root: repos, name -> its remotes, remote name -> URL,
     and the pin.
     A config in place is kept; returns whether it wrote one."""
@@ -142,8 +130,6 @@ def write_config(
         "repos": {name: {"remotes": remotes} for name, remotes in repos.items()},
         "version": version,
     }
-    if commit:
-        data["commit"] = commit
     with harness.alone_where_possible(root):
         if path.exists():
             return False
@@ -289,13 +275,13 @@ def place_versions(
     if workspace.version == layout.MAIN:
         return []
     primaries = [layout.path(workspace, repo) for repo in workspace.repos]
-    pins = [(workspace.version, workspace.commit)]
+    pins = [workspace.version]
     pins += [launcher.read_pin(primary) for primary in primaries if (primary / ".git").exists()]
     failed = []
-    for version, commit in dict.fromkeys(pins):
+    for version in dict.fromkeys(pins):
         if launcher.release_key(version):
             try:
-                launcher.workspace_release(workspace, version, commit, releases)
+                launcher.workspace_release(workspace, version, releases)
             except (launcher.Failure, OSError) as error:
                 failed.append(f"cannot fetch {version}: {error}")
     return failed
@@ -304,7 +290,7 @@ def place_versions(
 def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
     """(whether the primary checkout of repo pins a newer release than the workspace,
     both pins with the update that joins them); None unless they are two releases."""
-    pinned = launcher.read_pin(layout.path(workspace, repo))[0]
+    pinned = launcher.read_pin(layout.path(workspace, repo))
     repos, own = launcher.release_key(pinned), launcher.release_key(workspace.version)
     if repos is None or own is None or repos == own:
         return None
@@ -324,7 +310,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
     Returns the workspace."""
     workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
-        launcher.workspace_release(workspace, workspace.version, workspace.commit, releases)
+        launcher.workspace_release(workspace, workspace.version, releases)
     primaries = {
         repo: layout.path(workspace, repo)
         for repo in workspace.repos
@@ -349,12 +335,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
 
 def finish(root: Path, releases: launcher.Releases | None) -> int:
     workspace = lay_out(root, releases)
-    pinned = (
-        f"{workspace.version} ({launcher.short(workspace.commit)})"
-        if workspace.commit
-        else workspace.version
-    )
-    print(f"epc: the workspace {root} runs {pinned}")
+    print(f"epc: the workspace {root} runs {workspace.version}")
     return 0
 
 
@@ -439,7 +420,7 @@ def init(
     if (root / CONFIG).exists():
         raise Failure(f"{root / CONFIG} exists and holds no repos; move it aside, then init")
     root.mkdir(parents=True, exist_ok=True)
-    if not write_config(root, {}, *pin([], releases)):
+    if not write_config(root, {}, pin([], releases)):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
@@ -508,7 +489,7 @@ def clone(
     except BaseException:
         shutil.rmtree(root if made else root / layout.PRIMARY, ignore_errors=True)
         raise
-    if not write_config(root, added, *pinned):
+    if not write_config(root, added, pinned):
         found = (
             f"{name}={shlex.quote(remotes[config.UPSTREAM if fork else 'origin'])}"
             for name, remotes in added.items()
@@ -688,16 +669,12 @@ def install(
         return write_harness(root)
     releases = releases or launcher.Releases()
     given = version
-    if version:
-        commit = releases.resolve(version)
-    elif before and not update:
-        version, commit = before, workspace.commit or releases.resolve(before)
-    else:
-        version, commit = releases.newest()
-    tree = launcher.workspace_release(workspace, version, commit, releases)
+    if not version:
+        version = before if before and not update else releases.newest()
+    tree = launcher.workspace_release(workspace, version, releases)
     with notes.shown(releases, before, version if update else None):
-        if (before, workspace.commit) == (version, commit):
-            print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
+        if before == version:
+            print(f"epc: the workspace runs {version}")
         else:
             with harness.alone(root):
                 text, data = config.read(root)
@@ -705,10 +682,10 @@ def install(
                     command = "update" if update else "install"
                     refuse_moved("the workspace", before, data.get("version"), version, command)
                 # Until the pin is written, another command may delete the folder: place it again.
-                tree = launcher.workspace_release(workspace, version, commit, releases)
-                layout.write_whole(root / CONFIG, config.pinned_text(text, data, version, commit))
+                tree = launcher.workspace_release(workspace, version, releases)
+                layout.write_whole(root / CONFIG, config.pinned_text(text, data, version))
             print(
-                f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
+                f"epc: the workspace moved from {before or 'no pin'} to {version}; "
                 "each repo keeps its own pin"
             )
         if launcher.same_kit(tree, harness.KIT):

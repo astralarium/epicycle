@@ -90,7 +90,7 @@ class KitCheckoutTest(unittest.TestCase):
 class SelfConsumptionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.kit = workspace(self.dir / "ws", "kit", ("main", None))
+        self.kit = workspace(self.dir / "ws", "kit", "main")
         copy_kit(self.kit)
         hooks.write_shims(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
@@ -213,14 +213,13 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("needs the build tools in this Python", result.stdout)
         self.assertIn("build, setuptools>=77, setuptools-scm>=8", result.stdout)
 
-    def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self) -> None:
+    def test_epc_doctor_refuses_a_pinned_version_in_the_kits_config(self) -> None:
         config = json.loads((self.kit / "epicycle.json").read_text())
-        config.update(version="v0.1.0", commit="0" * 40)
+        config.update(version="v0.1.0")
         (self.kit / "epicycle.json").write_text(json.dumps(config))
         result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
-        for key in ("version", "commit"):
-            self.assertIn(f"{key} stays unset in the kit", result.stderr)
+        self.assertIn("version stays unset in the kit", result.stderr)
 
     def test_epc_install_and_update_refuse_in_the_kit_and_change_nothing(self) -> None:
         for args in (("install", "v0.1.0"), ("update",)):
@@ -354,9 +353,7 @@ class SelfConsumptionTest(unittest.TestCase):
     def consumer(self, verify: bool = True) -> Path:
         git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
         self.serve("v0.1.0")
-        consumer = workspace(
-            self.dir / "consumer-ws", "consumer", ("v0.1.0", git("rev-parse", "HEAD", cwd=self.kit))
-        )
+        consumer = workspace(self.dir / "consumer-ws", "consumer", "v0.1.0")
         shutil.copytree(FIXTURES / "core-block" / "titled", consumer, dirs_exist_ok=True)
         if verify:
             skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
@@ -366,7 +363,7 @@ class SelfConsumptionTest(unittest.TestCase):
             )
             (consumer / ".claude" / "skills").mkdir(parents=True)
             os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
-        config = {"version": "", "commit": "", "check": "true"}
+        config = {"version": "", "check": "true"}
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(consumer, "chore: start")
         self.assert_ok(self.epc("install", "v0.1.0", cwd=consumer))
@@ -559,7 +556,7 @@ class SelfConsumptionTest(unittest.TestCase):
             )
             stale = self.epc("doctor", cwd=consumer)
             self.assertEqual(stale.returncode, 1)
-            self.assertIn("block verify differs from kit commit", stale.stderr)
+            self.assertIn("block verify differs from kit v0.1.0", stale.stderr)
 
         with self.subTest("a skill without the block is named"):
             skill.write_text("# Verify\n\n## Ladder\n")
@@ -604,7 +601,7 @@ class SelfConsumptionTest(unittest.TestCase):
         stale = self.epc("doctor", cwd=consumer)
         self.assertEqual(stale.returncode, 1)
         self.assertIn(
-            ".claude/skills/verify/SKILL.md:3: block verify differs from kit commit", stale.stderr
+            ".claude/skills/verify/SKILL.md:3: block verify differs from kit v0.1.0", stale.stderr
         )
 
 

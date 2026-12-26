@@ -88,7 +88,6 @@ class RepoAddCase(unittest.TestCase):
                     if config is not None
                     else {
                         "version": "v0.9.0",
-                        "commit": COMMITS["v0.9.0"],
                         "check": "true",
                         "checkout": {"setup": SETUP},
                     }
@@ -151,7 +150,6 @@ class RepoAddTest(RepoAddCase):
                         "lib": {"remotes": {"origin": str(lib_remote)}},
                     },
                     "version": "v0.9.0",
-                    "commit": COMMITS["v0.9.0"],
                 },
             )
         with self.subTest("a second add changes no file"):
@@ -302,9 +300,7 @@ class RepoAddTest(RepoAddCase):
     def test_epc_repo_add_to_an_empty_workspace_clones_the_repo_into_main(self) -> None:
         ws = self.outside / "empty"
         ws.mkdir()
-        (ws / "epicycle.json").write_text(
-            json.dumps({"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
-        )
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {}, "version": "v0.9.0"}))
         remote = self.remote("lib")
         self.epc("repo", "add", remote, cwd=ws)
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
@@ -405,7 +401,7 @@ class RepoAddTest(RepoAddCase):
         self,
     ) -> None:
         app = os.path.relpath(self.remote("app"), self.outside)
-        theirs = {"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]}
+        theirs = {"repos": {}, "version": "v0.9.0"}
         for name, *args in (("one", "init", "one"), ("two", "clone", app, "--dir", "two")):
             ws = self.outside / name
             with self.subTest(args[0]):
