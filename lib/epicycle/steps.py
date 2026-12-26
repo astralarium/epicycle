@@ -9,14 +9,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import TextIO
 
+from . import body
 from . import config
 from . import epic
+from . import fields
 from . import items
 from . import launcher
 from . import layout
 from . import orchestrator
 from . import provider
 from . import sync
+from . import tasks
 from . import tracking
 from . import worktree
 from .feature import BaseUnread
@@ -33,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 
-SYNC, BROKEN, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN = range(1, 9)
+SYNC, BROKEN, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
 READY = "open"
 Unread = worktree.Unread
 
@@ -41,23 +44,25 @@ Unread = worktree.Unread
 class Step:
     """One due step.
 
-    number     its place in the order, 1 to 8
-    item       the item, branch or repo it names
+    number     its place in the order, 1 to 9
+    item       the item, branch, repo or task it names
     held       what holds
     args       the arguments of its epc command, none where no one command is its fix
     judgement  whether the orchestrator takes it
+    wakes      whether it ends an autopilot's run, where it appears past the first pass
     """
 
     def __init__(
-        self, number: int, item: str, held: str, args: list[str], judgement: bool = False
+        self,
+        number: int,
+        item: str,
+        held: str,
+        args: list[str],
+        judgement: bool = False,
+        wakes: bool = True,
     ) -> None:
-        self.number, self.item, self.held, self.args, self.judgement = (
-            number,
-            item,
-            held,
-            args,
-            judgement,
-        )
+        self.number, self.item, self.held, self.args = number, item, held, args
+        self.judgement, self.wakes = judgement, wakes
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
@@ -610,6 +615,62 @@ def merges(
     return out
 
 
+def busy(feature: Feature) -> bool:
+    """Whether the workspace holds a task worktree of the feature whose task is not blocked.
+    A feature another orchestrator owns counts none."""
+    if not feature.owned and (feature.issue or feature.pull):
+        return False
+    held = {place.task for place in feature.tasks} - {worktree.MERGE_TASK}
+    if feature.issue:
+        lines = tracking.task_lines(body.lines_of(feature.issue.body)[0], feature.repo)
+        held -= {worktree.task_folder(task) for task, (_, line) in lines.items() if line.blocked}
+    return bool(held)
+
+
+def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layout.Task | None:
+    """The first task that can start, by the order of the epics' sub-issues,
+    then of the tasks in the issue.
+    It is Planned, its waits are finished, and its feature is no other orchestrator's,
+    has no ready PR and has no unchecked item on its issue or open PR."""
+    # (repo, issue number) -> what read_wait reads of it, from what is read already
+    read = {}
+    listed = [
+        issue
+        for key, issues in reading.cache.items()
+        if key[0] == "issues"
+        for found in issues.listed.values()
+        for issue in found
+    ]
+    for held in epics:
+        for issue in (*held.subs, *listed):
+            repo = worktree.origin_repo(ws, issue.repo)
+            branch = epic.feature_head(held.session, issue)
+            if repo is not None and branch is not None:
+                read[repo, issue.number] = held.session, issue, branch
+    for held in epics:
+        for sub in held.subs:
+            repo = worktree.origin_repo(ws, sub.repo)
+            if sub.state != "open" or repo is None or (repo, sub.number) not in read:
+                continue
+            pulls = held.lists.found[sub.key]
+            if (
+                any(pull.state == READY for pull in pulls)
+                or any(body.pending(item.body) for item in (sub, *pulls))
+                or tracking.other_owner(held.session, sub.body) is not None
+            ):
+                continue
+            for task, (_, line) in tracking.task_lines(body.lines_of(sub.body)[0], repo).items():
+                if task.number != sub.number or line.rank != fields.PLANNED or line.blocked:
+                    continue
+                try:
+                    if not tasks.judge_waits(ws, task, sub, read)[1]:
+                        return task
+                except tasks.WaitError as error:
+                    if error.unread:
+                        raise Unread(f"{error.why}; run `epc next` again", error.error) from None
+    return None
+
+
 def due(
     ws: layout.Workspace,
     unpassed: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
@@ -726,6 +787,10 @@ def plan(
             steps += found
     if any(step.number == DRAFT for step in steps):
         steps = [step for step in steps if step.number != CLEAN]
+    task = startable(ws, reading, epics)
+    if task is not None:
+        idle = not any(map(busy, features))
+        steps.append(Step(START, str(task), "can start", [], True, idle))
     return sorted(steps, key=lambda step: step.number)
 
 

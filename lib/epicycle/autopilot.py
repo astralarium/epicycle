@@ -83,6 +83,7 @@ class Autopilot:
 
     printed   line -> its item or branch, for each line printed and its item still in the plan
     told      the lines of steps' output printed in this run
+    offered   line of a task that can start -> whether the first pass printed it
     tried     command -> what held when it last ran, for each command still in the plan
     carry     the lines a step printed, held until the plan after it drops those that plan runs
     failed    the last step and its `failed` line, held until the plan after it says
@@ -96,6 +97,7 @@ class Autopilot:
     ended     whether signals are ignored, as the run prints its last lines
     first     whether the first pass runs: its lines end nothing
     noted     whether the run ends once its pass settles
+    woken     as noted, for a task that can start, which holds no clean merge back
     polled    whether the poll before the next merge ran
     """
 
@@ -104,7 +106,9 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
+        self.offered: dict[str, bool] = {}
         self.unpassed, self.falls = [], []
+        self.woken = False
         self.failed: tuple[steps.Step, str] | None = None
         self.since: str | None = None
         self.ended = False
@@ -135,6 +139,14 @@ class Autopilot:
         self.say(line)
         self.printed[line] = item
         self.noted = self.noted or not self.first
+
+    def offer(self, step: steps.Step) -> None:
+        """Prints the line of a task that can start, once; it holds no clean merge back."""
+        line = step.line()
+        if line not in self.offered:
+            self.say(line)
+            self.offered[line] = self.first
+        self.woken = self.woken or (step.wakes and not self.offered[line])
 
     def report(self, lines: Sequence[str]) -> None:
         """Prints the watch's lines; they end the run."""
@@ -216,7 +228,9 @@ class Autopilot:
                 self.failed = None
         self.hand_over()
         for step in found:
-            if step.judgement:
+            if step.number == steps.START:
+                self.offer(step)
+            elif step.judgement:
                 self.notice(step.item, step.line())
 
     def hand_over(self) -> None:
@@ -342,7 +356,7 @@ class Autopilot:
         self.report(lines)
         self.settle()
         self.first = False
-        while not self.noted:
+        while not (self.noted or self.woken):
             self.waiter.pause(self.wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
