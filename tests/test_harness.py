@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import install  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
@@ -424,9 +426,9 @@ class HarnessTest(unittest.TestCase):
         git("revert", "--no-edit", "HEAD", cwd=main)
         workspace = config.load_workspace(ws)
         with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
-            self.assertEqual(
-                harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
-            )
+            stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
+        # The settings gain the returned file's exclude; AGENTS.md stays as it is.
+        self.assertEqual([line for line in stale if "claudeMdExcludes" not in line], [])
 
     def test_the_workspaces_agents_md_imports_no_core_block_beside_a_repo_whose_agents_md_holds_it(
         self,
@@ -531,6 +533,10 @@ class HarnessTest(unittest.TestCase):
         settings["hooks"]["PreToolUse"].append(
             {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]}
         )
+        settings["hooks"]["SessionStart"].append(
+            {"matcher": "compact", "hooks": [{"type": "command", "command": "my-reminder"}]}
+        )
+        settings["claudeMdExcludes"].insert(0, "/elsewhere/CLAUDE.md")
         settings["model"] = "my-model"
         (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
         mine = ws / ".claude/skills/mine"
@@ -750,12 +756,19 @@ class HarnessTest(unittest.TestCase):
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
             self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
-    def test_epc_doctor_names_a_removed_ask_entry_which_epc_install_puts_back(self) -> None:
+    def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_install_repairs(
+        self,
+    ) -> None:
         ws = self.workspace()
         path = ws / harness.CLAUDE_SETTINGS
         settings = json.loads(path.read_text())
         entry = "Edit(/**/epicycle.json)"
         settings["permissions"]["ask"].remove(entry)
+        excludes = settings["claudeMdExcludes"]
+        stale = f"{ws}/main/gone/CLAUDE.md"
+        # The kit writes neither form.
+        mine = [f"{ws}/main/*/CLAUDE.md", f"{ws}/main/app/AGENTS.md"]
+        settings["claudeMdExcludes"] = [stale, *mine, *excludes]
         path.write_text(json.dumps(settings))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(
@@ -763,10 +776,15 @@ class HarnessTest(unittest.TestCase):
             "run `epc install` at the workspace root",
             doctor.stderr,
         )
+        self.assertIn(f"claudeMdExcludes entry {stale}; ", doctor.stderr)
+        for path_kept in mine:
+            self.assertNotIn(f"{path_kept}; ", doctor.stderr)
         self.epc("install", cwd=ws)
-        self.assertIn(entry, json.loads(path.read_text())["permissions"]["ask"])
+        settings = json.loads(path.read_text())
+        self.assertIn(entry, settings["permissions"]["ask"])
+        self.assertEqual(settings["claudeMdExcludes"], [*mine, *excludes])
 
-    def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(
+    def test_the_harness_writes_the_gh_shim_and_the_session_start_hooks_and_instruction_excludes(
         self,
     ) -> None:
         ws = self.workspace()
@@ -775,17 +793,21 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(os.access(shim, os.X_OK))
         settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
         hooks = [
-            hook["command"]
+            (entry.get("matcher"), hook["command"])
             for entry in settings["hooks"]["SessionStart"]
             for hook in entry["hooks"]
         ]
-        self.assertEqual(hooks, [harness.ENV_HOOK])
+        self.assertEqual(hooks, [(None, harness.ENV_HOOK), ("compact", harness.COMPACT_HOOK)])
+        self.assertEqual(
+            settings["claudeMdExcludes"],
+            harness.instruction_excludes(layout.read_workspace(ws))[0],
+        )
         exports = self.dir / "session.env"
         for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
             with self.subTest(app=bool(app)):
                 exports.write_text("")
                 env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)
-                run("sh", "-c", hooks[0], cwd=ws, env=env)
+                run("sh", "-c", hooks[0][1], cwd=ws, env=env)
                 read = run(
                     "sh",
                     "-c",
@@ -800,6 +822,16 @@ class HarnessTest(unittest.TestCase):
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(".claude/shims/gh lacks its executable mode", doctor.stdout + doctor.stderr)
+
+    def test_epc_agent_compacted_prints_one_short_line_outside_a_workspace_and_writes_nothing(
+        self,
+    ) -> None:
+        state = snapshot(self.outside)
+        lines = self.epc("agent", "compacted", cwd=self.outside).stdout.splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertLessEqual(len(lines[0].split()), 30)
+        self.assertIn("`epc next`", lines[0])
+        self.assertEqual(snapshot(self.outside), state)
 
     def test_epc_install_downloads_while_another_command_holds_the_workspace_then_waits_to_pin(
         self,
@@ -934,6 +966,85 @@ def agent_parts(text: str) -> tuple[str, str, str]:
     _, front, body = text.split("---\n", 2)
     fields = dict(line.split(": ", 1) for line in front.splitlines())
     return fields["name"], fields["description"], body.strip("\n") + "\n"
+
+
+def matches(pattern: str, path: str) -> bool:
+    """Whether the glob pattern names path: `*` stays within a folder name, `\\x` is literal."""
+    tokens = re.findall(r"\\.|.", pattern)
+    regex = "".join(
+        "[^/]*" if token == "*" else re.escape(token.removeprefix("\\")) for token in tokens
+    )
+    return re.fullmatch(regex, path) is not None
+
+
+class InstructionExcludesTest(unittest.TestCase):
+    def test_the_excludes_name_each_second_copy_of_an_imported_repos_instructions(self) -> None:
+        # A root holding a glob's characters.
+        root = Path(tempfile.mkdtemp(dir=TMP, prefix="ws (1) [a]*."))
+        primaries = {
+            "app": {"AGENTS.md": "# app\n", "CLAUDE.md": "@AGENTS.md\n"},
+            "lone": {"AGENTS.md": "# lone\n"},
+            "old": {"CLAUDE.md": "# old\n"},
+            "own": {"AGENTS.md": "# own\n", "CLAUDE.md": "@AGENTS.md\nMore.\n"},
+        }
+        for repo, files in primaries.items():
+            (root / "main" / repo).mkdir(parents=True)
+            for name, text in files.items():
+                (root / "main" / repo / name).write_text(text)
+        (root / "main/linked").mkdir()
+        (root / "main/linked/AGENTS.md").write_text("# linked\n")
+        (root / "main/linked/CLAUDE.md").symlink_to("AGENTS.md")
+        workspace = layout.Workspace(root, dict.fromkeys([*primaries, "linked", "absent"], {}))
+        excludes, _ = harness.instruction_excludes(workspace)
+        cases = {
+            "main/app/CLAUDE.md": True,
+            ".tasks/feat/topic/app-7.2/app/CLAUDE.md": True,
+            ".tasks/fix/later-branch/app-7.2/app/CLAUDE.md": True,
+            ".tasks/feat/topic/lone-7.2/app/CLAUDE.md": True,  # a peer beside another repo's task
+            ".tasks/feat/topic/lone-7.2/lone/AGENTS.md": True,
+            ".tasks/feat/topic/old-7.2/old/CLAUDE.md": True,
+            # A link to AGENTS.md is a copy, but in the primary it leads to the import.
+            ".tasks/feat/topic/linked-7.2/linked/CLAUDE.md": True,
+            "main/linked/CLAUDE.md": False,
+            # The workspace's AGENTS.md imports these.
+            "main/app/AGENTS.md": False,
+            "main/lone/AGENTS.md": False,
+            "main/old/CLAUDE.md": False,
+            # A CLAUDE.md with text of its own is no copy.
+            "main/own/CLAUDE.md": False,
+            ".tasks/feat/topic/own-7.2/own/CLAUDE.md": False,
+            "feat/topic/app/CLAUDE.md": False,
+            ".tasks/feat/topic/app-7.2/app/AGENTS.md": False,
+            "CLAUDE.md": False,
+            "AGENTS.md": False,
+            "main/app/packages/x/CLAUDE.md": False,
+            "main/app/app/CLAUDE.md": False,
+            "main/app/packages/app/CLAUDE.md": False,
+            ".tasks/feat/topic/app-7.2/app/app/CLAUDE.md": False,
+            ".tasks/feat/topic/app-7.2/app/packages/app/CLAUDE.md": False,
+            "main/other/CLAUDE.md": False,
+            "main/absent/CLAUDE.md": False,
+        }
+        for rel, excluded in cases.items():
+            with self.subTest(rel):
+                path = f"{root.as_posix()}/{rel}"
+                self.assertEqual(any(matches(p, path) for p in excludes), excluded)
+
+    def test_no_exclude_is_wanted_where_a_link_keeps_the_imports_out_of_the_workspaces_files(
+        self,
+    ) -> None:
+        for name, target, wanted in (
+            ("AGENTS.md", "mine.md", False),
+            ("CLAUDE.md", "mine.md", False),
+            ("CLAUDE.md", "AGENTS.md", True),
+        ):
+            with self.subTest(f"{name} -> {target}"):
+                root = Path(tempfile.mkdtemp(dir=TMP))
+                (root / "main/app").mkdir(parents=True)
+                (root / "main/app/AGENTS.md").write_text("# app\n")
+                (root / name).symlink_to(target)
+                excludes, _ = harness.instruction_excludes(layout.Workspace(root, {"app": {}}))
+                self.assertEqual(bool(excludes), wanted)
 
 
 class CodexAgentTest(unittest.TestCase):
