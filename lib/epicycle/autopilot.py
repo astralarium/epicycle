@@ -246,8 +246,10 @@ class Autopilot:
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
         A clean merge waits while a printed line stands,
-        that of a failed default branch or of a task that can start aside."""
-        aside = {step.item for step in found if step.kind in (steps.BROKEN, steps.START)}
+        that of a failed default branch, of an epic's order or of a task that can start aside."""
+        aside = {
+            step.item for step in found if step.kind in (steps.BROKEN, steps.ORDER, steps.START)
+        }
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue
