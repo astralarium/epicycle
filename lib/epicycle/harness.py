@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from typing import TypeVar
 
     T = TypeVar("T")
+    Excludes = tuple[list[str], re.Pattern[str]]  # (wanted, kit) of instruction_excludes
 
 KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
@@ -70,6 +71,12 @@ CODEX_TABLE = "sandbox_workspace_write"
 CODEX_ROOTS = "writable_roots"
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
+# The SessionStart hook of the matcher compact: its output joins the compacted session's context.
+COMPACT_HOOK = "epc agent compacted"
+COMPACTED = (
+    "The session was compacted. A skill's text above may be an old copy: "
+    "load it again before you use it. If you orchestrate, then run `epc next`."
+)
 GH_SHIM = ".claude/shims/gh"
 # The gh shim loads epicycle.agent from the kit tree's lib, {lib}, relative to the workspace root.
 GH_SHIM_TEXT = """#!/usr/bin/env python3
@@ -135,13 +142,61 @@ def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
 
+def compacted() -> int:
+    print(COMPACTED)
+    return 0
+
+
+def one_file(folder: Path) -> bool:
+    """Whether a link makes folder's CLAUDE.md and AGENTS.md one file."""
+    return (folder / CLAUDE_MD).resolve() == (folder / AGENTS_MD).resolve()
+
+
+def own_text(claude: Path) -> bool:
+    """Whether the file claude holds more than an import of AGENTS.md."""
+    return bool(check.AGENTS_IMPORT.sub("", claude.read_text(errors="replace")).strip())
+
+
+def instruction_excludes(workspace: layout.Workspace) -> Excludes:
+    """(wanted, kit): the globs that drop second copies, and the form of any the kit writes."""
+    root = re.sub(r"([*?\[\]{}()])", r"\\\1", Path(workspace.root).as_posix())
+    homes = (layout.PRIMARY, f"{layout.TASKS}/*/*/*")
+    wanted = []
+    top = Path(workspace.root)
+    # The harness writes no import through a link, so an exclude could hide the only copy.
+    unimported = (
+        (top / AGENTS_MD).is_symlink() or (top / CLAUDE_MD).is_symlink() and not one_file(top)
+    )
+    for repo in () if unimported else workspace.repos:
+        primary = layout.path(workspace, repo)
+        claude, agents = primary / CLAUDE_MD, primary / AGENTS_MD
+        copy = claude if claude.is_file() else agents
+        linked = one_file(primary)
+        own = copy == claude and agents.is_file() and not linked and own_text(claude)
+        if copy.is_file() and not own:
+            # No exclude of the primary's file that is the import, by name or by a link.
+            imported = linked or copy == guide(primary)
+            wanted += [f"{root}/{home}/{repo}/{copy.name}" for home in homes[imported:]]
+    main, tasks = map(re.escape, homes)
+    forms = f"(?:(?:{main}|{tasks})/{layout.REPO_PATTERN}/{CLAUDE_MD}|{tasks}/{layout.REPO_PATTERN}/{AGENTS_MD})"
+    return wanted, re.compile(f"{re.escape(root)}/{forms}")
+
+
+def exclude_changes(data: dict[str, Any], excludes: Excludes) -> tuple[list[str], list[str]]:
+    """(missing, stale) entries of the claudeMdExcludes of the settings data."""
+    wanted, kit = excludes
+    held = data.get("claudeMdExcludes")
+    held = held if isinstance(held, list) else []
+    stale = [p for p in held if isinstance(p, str) and p not in wanted and kit.fullmatch(p)]
+    return [p for p in wanted if p not in held], stale
+
+
 def guide(primary: Path) -> Path:
     """The file of the checkout primary with the repo's guidelines: its AGENTS.md, present or not,
     unless only a CLAUDE.md that does more than import it is there."""
     agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
-    if not agents.exists() and claude.is_file():
-        if check.AGENTS_IMPORT.sub("", claude.read_text(errors="replace")).strip():
-            return claude
+    if not agents.exists() and claude.is_file() and own_text(claude):
+        return claude
     return agents
 
 
@@ -208,12 +263,12 @@ def is_kit_codex_agent(path: Path) -> bool:
         return f.readline().startswith(CODEX_MARK.encode())
 
 
-def has_hook(settings: object, command: str) -> bool:
+def has_hook(settings: object, event: str, command: str, matcher: str | None = None) -> bool:
+    """matcher None takes the hook under any matcher."""
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    entries = hooks.get(event) if isinstance(hooks, dict) else None
     for entry in entries if isinstance(entries, list) else []:
-        # Bash matcher only: the guard reads Bash payloads.
-        if not isinstance(entry, dict) or entry.get("matcher") != "Bash":
+        if not isinstance(entry, dict) or matcher not in (None, entry.get("matcher")):
             continue
         commands = entry.get("hooks")
         for hook in commands if isinstance(commands, list) else []:
@@ -226,15 +281,8 @@ def has_hook(settings: object, command: str) -> bool:
     return False
 
 
-def has_env_hook(settings: object) -> bool:
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    entries = hooks.get("SessionStart") if isinstance(hooks, dict) else None
-    return any(
-        isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == ENV_HOOK
-        for entry in (entries if isinstance(entries, list) else [])
-        if isinstance(entry, dict)
-        for hook in (entry.get("hooks") if isinstance(entry.get("hooks"), list) else [])
-    )
+# (command, matcher) of Claude's SessionStart hooks.
+SESSION_HOOKS = ((ENV_HOOK, None), (COMPACT_HOOK, "compact"))
 
 
 def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) -> T:
@@ -245,36 +293,49 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
     return value
 
 
-def with_guard(data: dict[str, Any], rel: str, claude: bool) -> dict[str, Any]:
-    """data, an agent settings object, with the guard hook beside its other hooks;
-    Claude's settings also get the SessionStart hook and the ask entries."""
+def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dict[str, Any]:
+    """data, an agent settings object, with the guard hook beside its other hooks.
+    excludes is None but for Claude's settings, which also get the SessionStart hooks,
+    the ask entries and these claudeMdExcludes, and lose the kit's stale ones."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
-    if not has_hook(data, GUARD):
+    # Bash matcher only: the guard reads Bash payloads.
+    if not has_hook(data, "PreToolUse", GUARD, "Bash"):
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
-    if claude and not has_env_hook(data):
-        member(hooks, "SessionStart", list, f"{rel}: hooks", []).append(
-            {"hooks": [{"type": "command", "command": ENV_HOOK}]}
-        )
-    if claude:
-        allowed = member(data, "permissions", dict, rel, {})
-        present = member(allowed, "ask", list, f"{rel}: permissions", [])
-        present += [entry for entry in ASK if entry not in present]
+    if excludes is None:
+        return data
+    for command, matcher in SESSION_HOOKS:
+        if not has_hook(data, "SessionStart", command, matcher):
+            entry: dict[str, Any] = {} if matcher is None else {"matcher": matcher}
+            entry["hooks"] = [{"type": "command", "command": command}]
+            member(hooks, "SessionStart", list, f"{rel}: hooks", []).append(entry)
+    allowed = member(data, "permissions", dict, rel, {})
+    present = member(allowed, "ask", list, f"{rel}: permissions", [])
+    present += [entry for entry in ASK if entry not in present]
+    missing, stale = exclude_changes(data, excludes)
+    if missing or stale:
+        excluded = member(data, "claudeMdExcludes", list, rel, [])
+        excluded[:] = [p for p in excluded if p not in stale] + missing
     return data
 
 
-def settings_gaps(data: dict[str, Any], claude: bool) -> list[str]:
-    """Each way the agent settings data differ from with_guard's: a missing guard hook;
-    for Claude's settings, a missing SessionStart hook and each missing ask entry."""
-    gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
-    if claude and not has_env_hook(data):
-        gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
-    if claude:
-        allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
-        present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
-        gaps += [
-            f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present
-        ]
+def settings_gaps(data: dict[str, Any], excludes: Excludes | None) -> list[str]:
+    """Each thing with_guard would add to the agent settings data or remove from them."""
+    guarded = has_hook(data, "PreToolUse", GUARD, "Bash")
+    gaps = [] if guarded else ["lacks the guard hook `epc guard` of the Bash matcher"]
+    if excludes is None:
+        return gaps
+    gaps += [
+        f"lacks the SessionStart hook `{command}`"
+        for command, matcher in SESSION_HOOKS
+        if not has_hook(data, "SessionStart", command, matcher)
+    ]
+    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
+    present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
+    gaps += [f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present]
+    missing, stale = exclude_changes(data, excludes)
+    gaps += [f"lacks the claudeMdExcludes entry {p}" for p in missing]
+    gaps += [f"holds the stale claudeMdExcludes entry {p}" for p in stale]
     return gaps
 
 
@@ -618,7 +679,7 @@ class Harness:
         path = self.root / CLAUDE_MD
         if not path.exists() and not path.is_symlink():
             return self.write_file(path, f"@{AGENTS_MD}\n")
-        if path.resolve() == (self.root / AGENTS_MD).resolve() or not self.writable(path):
+        if one_file(self.root) or not self.writable(path):
             return
         lines = check.read_lines(self.root, CLAUDE_MD)
         if any(check.AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
@@ -646,9 +707,10 @@ class Harness:
             if self.folder(str(Path(rel).parent)) is None or not self.writable(path):
                 continue
             text, data = read_json(path, rel)
-            data = with_guard(data, rel, claude)
+            excludes = instruction_excludes(self.workspace) if claude else None
+            data = with_guard(data, rel, excludes)
             if self.dry and text:
-                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), claude)]
+                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), excludes)]
             elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
 

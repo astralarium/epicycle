@@ -115,6 +115,10 @@ With an `account` the workspace uses no app.
 Where a repo's default branch holds `epicycle.json`,
 only branches without the file still use the check and checkout commands of its entry:
 `epc doctor` names them, and `epc doctor --fix` removes them.
+In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
+from loading a second copy of an imported repo's instructions from a checkout,
+and a `SessionStart` hook of `compact` runs `epc agent compacted`.
+The harness removes its own stale excludes and keeps every other entry of the settings.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
 then each repo's `AGENTS.md`, else its `CLAUDE.md`.
