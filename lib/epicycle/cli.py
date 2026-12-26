@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     import epicycle.doctor
     import epicycle.epic
     import epicycle.feature
+    import epicycle.harness
     import epicycle.install
     import epicycle.items
     import epicycle.listing
@@ -376,6 +377,8 @@ the harness's built-in table with the workspace's models overrides.
 An entry is a name the harness takes at launch, an alias for Claude Code.
 Codex loads the table once its harness runs `epc agent env`.
 A models field that breaks its schema warns on stderr and leaves the built-in table."""
+AGENT_COMPACTED = """Print the reminder for a compacted session,
+which the workspace's Claude settings run after each compaction."""
 CHECK = """Run check.feature, or with --pr check.pr, of the checkout holding the current directory,
 from its root, in the machine's check turn: of its own epicycle.json,
 else of the workspace's entry for its repo.
@@ -1250,6 +1253,14 @@ def parser() -> Root:
         "Print the agent session's environment",
         AGENT_ENV,
         run=lambda a: epicycle.agent.env(Path.cwd()),
+        writes=False,
+    )
+    add_command(
+        actions,
+        "compacted",
+        "Remind a compacted session",
+        AGENT_COMPACTED,
+        run=lambda a: epicycle.harness.compacted(),
         writes=False,
     )
     command = add_command(
