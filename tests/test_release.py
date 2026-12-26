@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import contextlib
 import os
 import re
 import shutil
@@ -21,6 +21,7 @@ from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import commit_message  # noqa: E402
+from epicycle import release  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -259,37 +260,48 @@ class ReleaseTest(unittest.TestCase):
         result = self.assert_refused("lacks v0.1.0", ["v0.1.0"])
         self.assertIn("release a main that holds the previous release", result.stderr)
 
-    def test_notes_prints_each_release_up_to_heads_own_newest_first_with_its_tags_message(
-        self,
-    ) -> None:
+    def test_notes_holds_each_release_newest_first_with_its_tags_message(self) -> None:
         self.tag("v0.9.0")
         self.commit("feat!: a break\n\nBREAKING CHANGE: rename a field")
         self.released("v0.10.0")
-        self.commit("feat!: another\n\nBREAKING CHANGE: drop a key")
-        self.commit("feat!: and more\n\nBREAKING CHANGE: move a file")
-        self.released("v0.11.0")
-        expected = [
-            {"version": "v0.11.0", "notes": "- drop a key\n- move a file"},
-            {"version": "v0.10.0", "notes": "- rename a field"},
-            {"version": "v0.9.0", "notes": "Release v0.9.0"},
-        ]
-        for checked_out, releases in (("v0.11.0", expected), ("v0.10.0", expected[1:])):
-            with self.subTest(checked_out=checked_out):
-                git("switch", "-q", "--detach", checked_out, cwd=self.repo)
-                result = self.release("--notes")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout), releases)
+        with contextlib.chdir(self.repo):
+            self.assertEqual(
+                release.notes(),
+                [
+                    {"version": "v0.10.0", "notes": "- rename a field"},
+                    {"version": "v0.9.0", "notes": "Release v0.9.0"},
+                ],
+            )
 
-    def test_notes_refuses_a_head_without_a_release_tag(self) -> None:
-        self.tag("v0.1.0")
-        head = self.commit("fix: unreleased")
-        result = self.release("--notes")
-        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
-        self.assertIn(head[:12], result.stderr)
+    def test_the_summary_shows_the_tags_message_as_it_stands_and_both_versions(self) -> None:
+        for text in ("- plain", "- rename `a`", "- a\n```\n@user <b> ::error::\n````\n# b"):
+            with self.subTest(text=text):
+                page = release.summary("v0.2.0", "v0.2.0rc7", text, "owner/kit", "123")
+                self.assertIn("v0.2.0rc7", page)
+                self.assertIn("gh run download 123 --repo owner/kit --name trial\n", page)
+                fence, shown = page.rstrip("\n").rpartition("\n")[2], f"text\n{text}\n"
+                self.assertTrue(page.endswith(f"\n{fence}{shown}{fence}\n"), page)
+                self.assertEqual(set(fence), {"`"})
+                self.assertNotIn(fence, text)
 
     def test_the_release_refuses_a_head_already_released(self) -> None:
         self.released("v0.1.0")
         self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
+
+    def test_a_tag_other_than_the_builds_is_refused_and_not_made(self) -> None:
+        for built in ("v0.2.0", ""):
+            with self.subTest(built=built):
+                result = self.release("--built", built)
+                self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+                self.assertIn("v0.1.0", result.stderr)
+                self.assertEqual(self.tags(), [])
+        self.released("v0.1.0", "--built", "v0.1.0")
+        with self.subTest("a re-run after the push goes on"):
+            self.released("v0.1.0", "--built", "v0.1.0")
+
+    def test_a_lightweight_release_tag_is_refused(self) -> None:
+        git("tag", "v0.1.0", cwd=self.repo)
+        self.assert_refused("v0.1.0", ["v0.1.0"])
 
 
 def section(text: str, key: str, indent: int = 0) -> str | None:
@@ -319,30 +331,68 @@ class ReleaseWorkflowTest(unittest.TestCase):
         direct = [name.strip() for name in match.group(1).split(",")] if match else []
         return set(direct).union(*(self.needs(name) for name in direct))
 
-    def test_the_release_workflow_checks_main_before_it_tags(self) -> None:
+    def test_the_release_workflow_checks_builds_tags_then_publishes_only_the_releases_wheel(
+        self,
+    ) -> None:
         on = section(self.text, "on")
         assert on is not None
         self.assertEqual(keys(on, 2), ["workflow_dispatch"])
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
+        self.assertEqual(self.needs("build"), {"main", "check"})
+        self.assertEqual(self.needs("tag"), {"main", "check", "build"})
+        self.assertEqual(self.needs("publish"), {"main", "check", "build", "tag"})
+        for job in ("build", "tag"):
+            steps = section(self.jobs[job], "steps", 4)
+            assert steps is not None
+            checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
+            assert checkout is not None
+            self.assertRegex(
+                checkout.group(1),
+                r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$",
+            )
+        artifacts = re.compile(r"^          name: (\S+)\n          path: (\S+)$", re.M)
         self.assertEqual(
-            [
-                name
-                for name, job in self.jobs.items()
-                if re.search(r"-m epicycle\.release\b(?! --notes)", job)
-            ],
-            ["tag"],
+            artifacts.findall(self.jobs["build"]), [("dist", "dist/"), ("trial", "trial/")]
         )
-        self.assertIn("check", self.needs("tag"))
-        steps = section(self.jobs["tag"], "steps", 4)
-        assert steps is not None
-        checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
-        assert checkout is not None
+        self.assertEqual(artifacts.findall(self.jobs["publish"]), [("dist", "dist/")])
+
+    def test_only_the_tag_job_reads_the_key_and_only_the_publish_job_takes_an_identity_token(
+        self,
+    ) -> None:
+        for found, job in (("secrets.", "tag"), ("id-token:", "publish")):
+            with self.subTest(found):
+                self.assertEqual([name for name in self.jobs if found in self.jobs[name]], [job])
+        for job in ("tag", "publish"):
+            self.assertNotRegex(self.jobs[job], r"pip install|--build|--try")
+
+    def test_the_tag_job_ends_before_its_push_where_its_tag_differs_from_the_builds(self) -> None:
         self.assertRegex(
-            checkout.group(1),
-            r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$",
+            self.jobs["tag"], r"(?m)^          BUILT: \$\{\{ needs\.build\.outputs\.tag \}\}$"
         )
-        self.assertIn("tag", self.needs("publish"))
+        step = re.search(
+            r"^      - id: tag\n.*?^        run: \|\n((?:          [^\n]*\n)+)",
+            self.jobs["tag"],
+            re.M | re.S,
+        )
+        assert step is not None
+        self.assertIn("git push", self.jobs["tag"][step.end() :])
+        repo = Path(tempfile.mkdtemp(dir=TMP))
+        run("git", "init", "-q", "-b", "main", repo, cwd=TMP)
+        git("commit", "-q", "--allow-empty", "-m", "feat: start", cwd=repo)
+        (repo / "lib").symlink_to(ROOT / "lib")
+        output = repo / "output"
+        for built, status, said in (
+            ("v0.2.0", 1, ""),
+            ("", 1, ""),
+            ("v0.1.0", 0, "tag=v0.1.0\n"),
+        ):
+            with self.subTest(built=built):
+                output.write_text("")
+                env = dict(ENV, BUILT=built, MAJOR="false", GITHUB_OUTPUT=str(output))
+                script = "".join(line[10:] + "\n" for line in step.group(1).splitlines())
+                result = run("bash", "-ec", script, cwd=repo, env=env, check=False)
+                self.assertEqual((result.returncode, output.read_text()), (status, said))
 
     def test_the_release_workflow_fails_a_run_off_main(self) -> None:
         guard = re.search(
@@ -376,8 +426,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
         assert major is not None
         self.assertRegex(major, r"(?m)^        type: boolean$")
         self.assertRegex(major, r"(?m)^        default: false$")
-        self.assertRegex(self.jobs["tag"], r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")
-        self.assertRegex(self.jobs["tag"], r"args=\(--major\)")
+        for job in ("build", "tag"):
+            self.assertRegex(self.jobs[job], r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")
+            self.assertRegex(self.jobs[job], r"args\+=\(--major\)")
 
 
 if __name__ == "__main__":

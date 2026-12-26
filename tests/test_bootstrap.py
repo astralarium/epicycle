@@ -37,6 +37,7 @@ from test_epicycle import tree
 from test_layout import off_layout_worktrees
 
 from epicycle import launcher  # noqa: E402
+from epicycle import release  # noqa: E402
 
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
@@ -764,6 +765,17 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.run_epc("guard", cwd=ws).returncode, 2)
 
 
+class ReleaseOrderTest(unittest.TestCase):
+    def test_a_trial_of_a_release_comes_after_the_releases_before_it_and_ahead_of_its_own(
+        self,
+    ) -> None:
+        ordered = ["v0.1.9", "v0.2.0rc7", "v0.2.0rc10", "v0.2.0", "v0.2.1rc1", "v0.2.1", "v0.10.0"]
+        self.assertEqual(sorted(reversed(ordered), key=launcher.release_order), ordered)
+        for version in ("v0.2", "0.2.0", "v0.2.0rc", "v0.2.0rc0", "v0.2.0rc07", "v0.2.0-rc7", None):
+            with self.subTest(version=version):
+                self.assertIsNone(launcher.release_key(version))
+
+
 class ReleaseBytecodeTest(unittest.TestCase):
     """A temporary directory per test, served the Python fixture kit's release v1.0.0,
     with PYTHONPYCACHEPREFIX unset."""
@@ -933,6 +945,7 @@ class PackageTest(unittest.TestCase):
     """The package built once, as the release workflow builds it."""
 
     VERSION = "1.2.3"
+    TRIAL = "1.2.3rc7"
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -950,21 +963,31 @@ class PackageTest(unittest.TestCase):
         copy_tracked_files(cls.source)
         git("add", "-A", cwd=cls.source)
         git("commit", "-qm", "feat: package", cwd=cls.source)
-        git("tag", "-a", cls.tag, "-m", f"Release {cls.tag}", cwd=cls.source)
-        # The workflow's build steps: releases.json, then the package.
-        cls.builds = [
-            step
-            for step in re.findall(r"^      - run: (.+)$", WORKFLOW.read_text(), re.M)
-            if "--notes" in step or "-m build" in step
-        ]
-        for step in cls.builds:
-            command = step.replace("python ", f"{shlex.quote(sys.executable)} ")
-            run("bash", "-ec", command, cwd=cls.source)
-        cls.dists = cls.source / "dist"
-        cls.wheel = cls.dists / f"epicycle-{cls.VERSION}-py3-none-any.whl"
+        git("tag", "-a", "v1.2.2", "-m", "Release v1.2.2", cwd=cls.source)
+        git("commit", "-q", "--allow-empty", "-m", "fix: change", cwd=cls.source)
+        built = cls.release("--build", "7")
+        if built.stdout != f"{cls.tag}\n":
+            raise AssertionError(built.stdout + built.stderr)
+        cls.wheel = cls.source / "dist" / f"epicycle-{cls.VERSION}-py3-none-any.whl"
+        cls.trial = cls.source / "trial" / f"epicycle-{cls.TRIAL}-py3-none-any.whl"
         cls.venvs = 0
 
-    def venv(self, *requirements: str) -> Path:
+    @classmethod
+    def release(cls, *args: object) -> subprocess.CompletedProcess[str]:
+        return run(
+            *(sys.executable, "-B", "-m", "epicycle.release", *args),
+            cwd=cls.source,
+            env=dict(
+                ENV,
+                PYTHONPATH="lib",
+                GITHUB_STEP_SUMMARY=str(cls.dir / "summary"),
+                GITHUB_REPOSITORY="owner/kit",
+                GITHUB_RUN_ID="123",
+            ),
+            check=False,
+        )
+
+    def venv(self, wheel: Path) -> Path:
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
@@ -976,9 +999,7 @@ class PackageTest(unittest.TestCase):
             "-q",
             "--disable-pip-version-check",
             "--no-index",
-            "--find-links",
-            self.dists,
-            *requirements,
+            wheel,
             cwd=self.dir,
         )
         return path
@@ -1001,18 +1022,29 @@ class PackageTest(unittest.TestCase):
                 for entry in git("ls-files", "-s", "--", *KIT_ENTRIES, cwd=self.source).splitlines()
             )
         }
-        with zipfile.ZipFile(self.wheel) as wheel:
-            held = {
-                info.filename.removeprefix("epicycle_kit/"): bool(info.external_attr >> 16 & 0o111)
-                for info in wheel.infolist()
-                if not info.filename.startswith(f"epicycle-{self.VERSION}.dist-info/")
-            }
-            releases = json.loads(wheel.read("epicycle_kit/releases.json"))
-        self.assertEqual(held, {**tracked, "releases.json": False})
-        self.assertEqual(releases, [{"version": self.tag, "notes": f"Release {self.tag}"}])
+        for path, version in ((self.wheel, self.VERSION), (self.trial, self.TRIAL)):
+            with self.subTest(version=version):
+                self.assertEqual(list(path.parent.iterdir()), [path])
+                with zipfile.ZipFile(path) as wheel:
+                    held = {
+                        info.filename.removeprefix("epicycle_kit/"): bool(
+                            info.external_attr >> 16 & 0o111
+                        )
+                        for info in wheel.infolist()
+                        if not info.filename.startswith(f"epicycle-{version}.dist-info/")
+                    }
+                    releases = json.loads(wheel.read("epicycle_kit/releases.json"))
+                self.assertEqual(held, {**tracked, "releases.json": False})
+                self.assertEqual(
+                    releases,
+                    [
+                        {"version": f"v{version}", "notes": "No breaking changes."},
+                        {"version": "v1.2.2", "notes": "Release v1.2.2"},
+                    ],
+                )
 
     def test_epc_runs_from_an_installed_wheel(self) -> None:
-        venv = self.venv("epicycle")
+        venv = self.venv(self.wheel)
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
@@ -1074,25 +1106,63 @@ class PackageTest(unittest.TestCase):
         )
         self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
 
-    def test_an_installed_release_makes_a_workspace_that_pins_it_and_runs_its_commands_and_hooks_offline(
+    def test_an_installed_trial_makes_a_workspace_that_pins_it_offline_and_epc_update_moves_it_to_the_release(
         self,
     ) -> None:
-        epc = self.venv("epicycle") / "bin" / "epc"
+        epc = self.venv(self.trial) / "bin" / "epc"
         env = served(self.dir / "absent.json", self.dir / "cache")
         env["PATH"] = os.pathsep.join((str(epc.parent), env["PATH"]))
-        source = checkout(self.dir / "remote" / "app", pin=self.tag)
+        source = checkout(self.dir / "remote" / "app", pin=f"v{self.TRIAL}")
         run(epc, "clone", source, "--dir", "made", cwd=self.dir, env=env)
         ws = self.dir / "made"
-        self.assertEqual(json.loads((ws / "epicycle.json").read_text())["version"], self.tag)
+
+        def pinned() -> str:
+            return json.loads((ws / "epicycle.json").read_text())["version"]
+
+        self.assertEqual(pinned(), f"v{self.TRIAL}")
         run(epc, "worktree", "add", "feat/x", cwd=ws, env=env)
         commit = ("git", "commit", "-q", "--allow-empty", "-m")
         app = ws / "feat/x" / "app"
         self.assertNotEqual(run(*commit, "no type", cwd=app, env=env, check=False).returncode, 0)
         run(*commit, "feat: a change", cwd=app, env=env)
+        page = self.dir / "index.json"
+        entry = {**index_entry(self.wheel), "url": self.wheel.as_uri()}
+        page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [entry]}))
+        env["EPICYCLE_INDEX"] = page.as_uri()
+        updated = run(epc, "update", cwd=ws, env=env)
+        self.assertEqual(pinned(), self.tag)
+        self.assertIn(f"{self.tag}:", updated.stdout)
+        self.assertIn(self.tag, run(epc, "--version", cwd=ws, env=env).stdout)
 
-    def test_the_release_builds_one_file_the_wheel_at_the_version_of_its_tag(self) -> None:
-        self.assertEqual(len(self.builds), 2, self.builds)
-        self.assertEqual(list(self.dists.iterdir()), [self.wheel])
+    def test_the_build_writes_the_versions_and_the_notes_to_the_runs_page(self) -> None:
+        self.assertEqual(
+            (self.dir / "summary").read_text(),
+            release.summary(self.tag, f"v{self.TRIAL}", "No breaking changes.", "owner/kit", "123"),
+        )
+
+    def test_the_builds_trial_fails_a_wheel_without_releases_json_and_one_that_checks_no_commit(
+        self,
+    ) -> None:
+        result = self.release("--try", self.wheel)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        damaged = self.dir / self.wheel.name
+        unchecked = b"\n\ndef run(hook: str = '') -> int:\n    return 0\n"
+        for name, added, said in (
+            ("releases.json", None, "is no release"),
+            ("lib/epicycle/check.py", unchecked, "check.commit"),
+        ):
+            with self.subTest(name):
+                with zipfile.ZipFile(self.wheel) as wheel, zipfile.ZipFile(damaged, "w") as packed:
+                    for info in wheel.infolist():
+                        content = wheel.read(info)
+                        if info.filename == f"epicycle_kit/{name}":
+                            if added is None:
+                                continue
+                            content += added
+                        packed.writestr(info, content)
+                result = self.release("--try", damaged)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(said, result.stderr)
 
     def test_the_release_workflow_tags_from_the_release_environment_and_publishes_from_pypi(
         self,
@@ -1108,7 +1178,6 @@ class PackageTest(unittest.TestCase):
             {"tag": ["release"], "publish": ["pypi"]},
         )
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
-        self.assertEqual(re.findall(r"--outdir (\S+)", workflow), ["dist"])
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
 
 

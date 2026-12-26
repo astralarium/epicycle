@@ -451,23 +451,63 @@ Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Act
 gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-It runs `./check --full` on `main` through the check workflow,
-waits for the approval the environment `release` asks,
-tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
-and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version,
-one file, `epicycle-<version>-py3-none-any.whl`, and no source archive.
-The wheel holds `releases.json`, every release up to its own with the message of its tag,
-which `python3 -m epicycle.release --notes` prints ahead of the build and git ignores.
-It publishes the wheel through PyPI trusted publishing, from the GitHub environment `pypi`.
+Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
+
+1. `check` runs `./check --full` on `main` through the check workflow.
+2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
+   the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
+   and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
+   It installs the release's wheel, makes a workspace with it, without an index,
+   and commits there against a failing check.
+   The run's page then shows both versions and the message of the tag.
+3. `tag` waits for your approval, which the environment `release` asks.
+   It then makes the tag again, refuses where it differs from the build's,
+   and pushes it with `RELEASE_KEY`.
+4. `publish` sends the wheel in `dist`, and no source archive,
+   through PyPI trusted publishing, from the environment `pypi`.
+
+Each wheel holds `releases.json`, every release up to its own with the message of its tag;
+the build writes it, and git ignores it.
 The commits since the previous tag pick the bump;
 the tag message holds their `BREAKING CHANGE:` footers,
 and the title of a breaking commit without a readable one.
 A footer opening with `none` is left out.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
-A run failing after its tag is pushed resumes with "Re-run failed jobs".
-A new run refuses while `main`'s head carries that tag; once `main` moves,
-it releases the next version, and the failed version stays unpublished.
+
+### Try the wheel
+
+While the run waits for your approval, install its trial wheel in an environment of its own.
+In a new shell, with the run's ID from its page:
+
+```sh
+mkdir ~/epc-trial && cd ~/epc-trial
+gh run download <run id> --repo astralarium/epicycle --name trial
+python3 -m venv venv
+venv/bin/pip install ./epicycle-*.whl
+export PATH="$PWD/venv/bin:$PATH"
+epc --version                       # epc <version>rc<run number>
+epc clone <url> --dir workspace     # a repo to try it on
+```
+
+Start the trial's agent sessions from this shell too: only there does `epc` run the trial.
+Your installed `epc` stays as it is.
+
+Then approve or reject the run on its page, and delete `~/epc-trial`.
+GitHub fails a run that waits 30 days, and a waiting run holds back the next one.
+
+### When a job fails
+
+- `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
+- `tag`, where its tag differs from the build's: start another run.
+- `tag` for another reason, or `publish`: choose "Re-run failed jobs",
+  which sends the same wheel, up to 30 days after the run started.
+  A re-run of `tag` asks for your approval again.
+
+Once the tag is pushed, "Re-run all jobs" and a new run refuse while `main`'s head carries it.
+Once `main` moves, a new run releases the next version, and the failed version stays unpublished.
+
+### After a release
 
 Yank a broken release on PyPI, with a reason, and never delete it:
 a pin of a yanked release still installs, and `epc update` passes over it.

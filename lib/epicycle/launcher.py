@@ -74,7 +74,8 @@ LOCK_UNKNOWN = (
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+# vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
+RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
 
 INSTALLER = environment.INSTALLER.name
 REPIN = (
@@ -98,8 +99,12 @@ def short(commit: str) -> str:
 
 
 def release_key(version: object) -> tuple[int, ...] | None:
+    """The key that orders releases, a trial ahead of its release; None for no release."""
     match = RELEASE.fullmatch(version) if isinstance(version, str) else None
-    return tuple(int(part) for part in match.groups()) if match else None
+    if not match:
+        return None
+    *numbers, trial = match.groups()
+    return (*map(int, numbers), *((0, int(trial)) if trial else (1,)))
 
 
 def release_order(version: object) -> tuple[int, ...]:

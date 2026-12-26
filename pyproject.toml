@@ -26,8 +26,7 @@ package-dir = { "epicycle_kit" = "." }
 packages = ["epicycle_kit"]
 include-package-data = false
 
-# The kit's folders, and releases.json, which `python3 -m epicycle.release --notes` prints
-# ahead of a release's build.
+# The kit's folders, and releases.json, which `python3 -m epicycle.release --build` writes.
 [tool.setuptools.package-data]
 epicycle_kit = [
     "DEVELOPMENT.md",
