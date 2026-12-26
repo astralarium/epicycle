@@ -332,7 +332,7 @@ def taken_locally(ws: layout.Workspace, repo: str, branch: str, based: tracking.
 
 def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: tracking.Based) -> str:
     """The refusal of a branch origin holds, its ways on by its PRs and feature issue.
-    An origin without a provider and an unanswered host leave their state out."""
+    An origin without a provider and PRs the host leaves unread leave their state out."""
     primary = layout.path(ws, repo)
     if refusal := default_taken(primary, repo, branch):
         return refusal
@@ -340,7 +340,7 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
     take = f"run `{command}`"
     plain = f"{branch} exists on origin; name another branch, or at the user's word {take}"
     host, own = tracking.served(ws, repo)
-    if host is None or repo in based.unread:
+    if host is None:
         return plain
     try:
         pulls = branch_pulls(ws, repo, branch)
@@ -1252,12 +1252,11 @@ def squash_task(
     task: layout.Task,
     message: str,
     feature: str,
-    opening: tracking.Opening | None = None,
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
     Refuses a feature another orchestrator owns (check_owner).
-    Opens the feature's PR where it has none, a patch's without the issue, with opening as its body.
+    Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
     and leaves the feature branch unchanged,
@@ -1268,13 +1267,7 @@ def squash_task(
     primary = layout.path(ws, repo)
     checkout = layout.path(ws, repo, feature, task)
     branch = task_branch(feature, task)
-    rerun = tracking.finish_command(
-        task,
-        feature,
-        tracking.MESSAGE,
-        tracking.SECTIONS if opening else None,
-        opening.given if opening else None,
-    )
+    rerun = tracking.finish_command(task, feature, tracking.MESSAGE)
     paragraphs = [message, f"Task: {task.name}"]
     errors = (
         commit_message.check("\n\n".join(paragraphs))
@@ -1342,7 +1335,6 @@ def squash_task(
         task,
         commit,
         tracking.summary(message),
-        opening,
         not remote and has_origin(primary),
         author,
     )
@@ -1372,7 +1364,7 @@ def finish_steps(
     branch = task_branch(feature, task)
     check_stayed(primary, checkout, branch, went(checkout, rerun))
     # The finish ahead removes the task folder after its turn.
-    if task_commit(ws, repo, feature, task, rerun):
+    if task_commit(ws, repo, feature, task):
         raise Failure(went(checkout, rerun))
     check_held(primary, checkout, feature, branch)
     take_back(primary, checkout, feature, branch, rerun)
@@ -1496,12 +1488,7 @@ def check_private(
 
 
 def finish_squashed(
-    ws: layout.Workspace,
-    repo: str,
-    task: layout.Task,
-    feature: str,
-    commit: str,
-    opening: tracking.Opening | None = None,
+    ws: layout.Workspace, repo: str, task: layout.Task, feature: str, commit: str
 ) -> int:
     """Finishes task of ws's repo, on feature as commit already, committing nothing again."""
     primary = layout.path(ws, repo)
@@ -1509,13 +1496,7 @@ def finish_squashed(
     title = tracking.summary(
         git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
     )
-    rerun = tracking.finish_command(
-        task,
-        feature,
-        None,
-        tracking.SECTIONS if opening else None,
-        opening.given if opening else None,
-    )
+    rerun = tracking.finish_command(task, feature)
     writer, opened = writer_of(ws, repo, rerun), []
     if has_origin(primary) and not writer.waiting:
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
@@ -1523,7 +1504,7 @@ def finish_squashed(
             opened = check_at_work(ws, repo, feature, task, opened, rerun)
     writer.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun)
     pushing = unpushed(primary, feature)
-    return after_squash(ws, repo, feature, task, commit, title, opening, pushing, writer)
+    return after_squash(ws, repo, feature, task, commit, title, pushing, writer)
 
 
 def after_squash(
@@ -1533,20 +1514,13 @@ def after_squash(
     task: layout.Task,
     commit: str,
     title: str,
-    opening: tracking.Opening | None,
     pushing: bool,
     writer: Writer,
 ) -> int:
     """Finishes a task commit as writer does.
     A waiting writer skips the push and the host steps.
     Returns the exit status; a failure raises, naming the epc task finish that redoes it."""
-    rerun = tracking.finish_command(
-        task,
-        feature,
-        None,
-        tracking.SECTIONS if opening else None,
-        opening.given if opening else None,
-    )
+    rerun = tracking.finish_command(task, feature)
     if writer.waiting:
         held = (
             f"{feature} stays unpushed, and its task's line and PR wait"
@@ -1565,7 +1539,7 @@ def after_squash(
     else:
         failed = []
     if not failed:
-        tracking.finish(ws, repo, feature, task, commit, title, opening, rerun)
+        tracking.finish(ws, repo, feature, task, commit, title, rerun)
     # A finish killed during its removal may leave the task's branch alone, or an empty folder.
     folder = layout.path(ws, repo, feature, task).parent
     remove_empty(folder, ws.root)
@@ -1638,7 +1612,7 @@ def check_at_work(
     the push would make its deleted branch again.
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
     A new branch may reuse a merged one's name: a merged PR is the feature's
-    where it was open then, belongs to the issue of task or, for a patch, has the branch's head.
+    where it was open then or belongs to the issue of task.
     task: None for a merge, which knows only the first.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
@@ -1649,19 +1623,14 @@ def check_at_work(
         found = session.head_pulls(own, feature)
         pulls = [pull for pull in found if session.trusted(own, pull.author)]
         merged = [pull for pull in pulls if pull.state == "merged"]
-        issue = session.details(own, task.number) if merged and task and not task.patch else None
+        issue = session.details(own, task.number) if merged and task else None
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
-    head = git("rev-parse", f"refs/heads/{feature}", cwd=layout.path(ws, repo))
     for pull in [] if now else merged:
-        if (
-            pull.number in opened
-            or (issue and membership.belongs(session, pull, issue))
-            or (task and task.patch and pull.sha == head)
-        ):
+        if pull.number in opened or (issue and membership.belongs(session, pull, issue)):
             raise Failure(f"{pull.reference}, the PR of {feature}, merged; {NEW_BRANCH}")
     if opened and not now:
         raise Failure(

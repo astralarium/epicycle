@@ -524,14 +524,6 @@ def repo_of(ws: layout.Workspace, own: str) -> str:
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
-def patch_refusal(task: str, branch: str | None) -> str:
-    finish = tracking.finish_command(task, branch, tracking.MESSAGE)
-    return (
-        f"{task} is a patch's task, whose review needs no record; once `{finish}` opens its PR, run "
-        "`epc review record <pr>` for that PR"
-    )
-
-
 def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
     else the feature review on the feature's PR, else the merged PR's refusal."""
@@ -574,19 +566,15 @@ def finished(review: Review) -> bool:
 def task_review(
     ws: layout.Workspace,
     task: layout.Task,
-    branch: str | None,
     ranged: bool,
     again: str | None = None,
 ) -> Review:
     """The Review of task, read from its feature issue.
     ranged adds its open line and task branch.
     again: the command a failed read tells the user to run again."""
-    if task.patch:
-        raise Failure(patch_refusal(task, branch))
     session, issue, titled = tracking.feature_issue(
         ws, task.repo, task.number, command=None, rerun=again or f"epc review record {task}"
     )
-    tasks.titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     review = Review(
         session,
@@ -877,18 +865,12 @@ def item_flags(ws: layout.Workspace, item: str, cwd: str | Path) -> str:
 def located(
     ws: layout.Workspace,
     item: str,
-    branch: str | None,
     cwd: str | Path,
     ranged: bool,
     again: str | None = None,
 ) -> Review:
     if isinstance(item, layout.Task):
-        return task_review(ws, item, branch, ranged, again)
-    if branch is not None:
-        raise Failure(
-            f"<branch> names only a patch's task; run "
-            f"`epc review record {item} {item_flags(ws, item, cwd)}`"
-        )
+        return task_review(ws, item, ranged, again)
     return item_review(ws, item, cwd, "record", ranged)
 
 
@@ -919,7 +901,6 @@ def record(
     item: str,
     outputs: Sequence[tuple[str, str | Path]] = (),
     files: Sequence[str | Path] = (),
-    branch: str | None = None,
     round_number: int | None = None,
     cwd: str | Path | None = None,
     out: TextIO = sys.stdout,
@@ -949,7 +930,6 @@ def record(
             "review",
             "record",
             item,
-            *([branch] if branch else []),
             *(["--round", str(round_number)] if round_number is not None else []),
             *[arg for commit in commits for arg in ("--commit", commit)],
             *[arg for size, path in outputs for arg in (f"--{size}", str(path))],
@@ -963,7 +943,7 @@ def record(
         else [finding for size, path in outputs for finding in findings(size, path)]
     )
     try:
-        review = located(ws, item, branch, cwd, ranged=ruled is None, again=again)
+        review = located(ws, item, cwd, ranged=ruled is None, again=again)
         if ruled is None:
             review.spans = ending(review, commits)
         with lock.alone("item", review.holder.reference):
@@ -1254,9 +1234,8 @@ def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     ws = worktree.load(cwd)
     if layout.TYPED_TASK.fullmatch(item):
         item = worktree.task_named(ws, item, cwd)
-        named = f"{item} <branch>" if item.patch else item
         raise Failure(
-            f"{item} is a task; its review prints in its view: run `epc task view {named}`"
+            f"{item} is a task; its review prints in its view: run `epc task view {item}`"
         )
     try:
         review = item_review(ws, item, cwd, "view")
@@ -1340,10 +1319,8 @@ def finished_task(
     or commit makes another change than that round read and no ruling on the round is in CHANGING;
     the reason names the fix.
     None where it passes."""
-    if task.patch:
-        return f"{task}, a patch's task commit past the feature review"
     try:
-        review = task_review(ws, task, None, ranged=False)
+        review = task_review(ws, task, ranged=False)
     except WorkspaceRefusal as error:
         # The text of Unread names a rerun of epc review record.
         reason = error.reason if isinstance(error, tracking.Unread) else error
@@ -1469,7 +1446,7 @@ def breaking_commits(
     session: provider.Session, ws: layout.Workspace, pull: provider.Details, primary: Path
 ) -> list[str]:
     """Each breaking commit of pull's head whose Task: trailer names a task of pull's feature issue,
-    or a patch's task where pull has none, as its short hash and header.
+    as its short hash and header.
     The head's commits past its base are those tracking.task_commits reads."""
     if not pull.sha or not has_commit(primary, pull.sha):
         return []
@@ -1485,17 +1462,13 @@ def breaking_commits(
         header = lines[0] if lines else ""
         if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
             found.append((tasks_named, f"{short(commit)} `{header}`"))
-    if not found:
+    feature = tracking.pull_feature(session, pull) if found else None
+    if feature is None:
         return []
-    feature = tracking.pull_feature(session, pull)
-    own = feature.number if feature else 0
-    lines = body.lines_of(feature.body)[0] if feature else []
-    # A patch's commit that a feature issue gained is named by its task line.
-    done = {held.status for _, held in tracking.named_lines(lines).values()}
     return [
         line
         for tasks_named, line in found
-        if line[:12] in done or any(task.number == own for task in tasks_named)
+        if any(task.number == feature.number for task in tasks_named)
     ]
 
 

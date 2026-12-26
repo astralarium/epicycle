@@ -4,7 +4,7 @@ description: Implements one planned task in its files and in any test its messag
 ---
 
 Implement the task your brief gives: its goal, files, acceptance tests, check and binding decisions.
-Read them with `epc task view <task>`; a patch without an issue has them in its brief.
+Read them with `epc task view <task>`.
 Read the spec sections if `AGENTS.md` names a spec,
 and the acceptance entries if it names accepted designs.
 Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.

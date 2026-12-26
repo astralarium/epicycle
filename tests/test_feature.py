@@ -31,7 +31,6 @@ from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
 from epicycle import tracking  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -482,7 +481,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         side = f"git switch -q -c side HEAD~; {late}; git switch -q -; git merge -q --no-edit side"
         for name, task, moves in (
             ("a commit", "app#1.1", late),
-            ("a commit of a patch", "app#0.1", late),
             ("an amended commit", "app#1.1", f"{add}{commit} --amend --no-edit"),
             ("a merge", "app#1.1", side),
             ("an undo", "app#1.1", f"git rm -q work.txt; {commit} -m late"),
@@ -504,8 +502,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 *starts, show, merge, last = self.commands(stderr, branch="feat/y", k="2")
                 for command in starts:
                     self.epc(*shlex.split(command)[1:], cwd=ws)
-                patch = task == "app#0.1"
-                new = ws / ".tasks" / ("feat/y/app-0.1" if patch else "feat/x/app-1.2") / "app"
+                new = ws / ".tasks/feat/x/app-1.2/app"
                 shown = run("sh", "-c", show, cwd=new, env=self.env).stdout
                 self.assertIn(
                     "work.txt" if name in ("an undo", "a conflict") else "late.txt", shown
@@ -630,15 +627,14 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn(f"git merge {late[:12]}", self.finish("app#1.1", "feat/x", ok=False).stderr)
         self.assertEqual(self.head("task/feat/x/app-1.1", checkout), late)
 
-    def test_a_late_undo_on_a_patchs_branch_stays_through_epc_worktree_remove(self) -> None:
-        ws, checkout = self.stopped_at_teardown("app#0.1")
+    def test_a_late_undo_on_a_task_branch_stays_through_epc_worktree_remove(self) -> None:
+        ws, checkout = self.stopped_at_teardown()
         (checkout / "work.txt").unlink()
         late = self.late(checkout)
         git("checkout", "-q", "--detach", "feat/x", cwd=checkout)
-        for args in (("app#0.1", "feat/x"), ("app#0.1",)):
-            stderr = self.refused(*args, cwd=ws, action="remove")
-            self.assertIn(f"git merge {late[:12]}", stderr)
-        self.assertEqual(self.head("task/feat/x/app-0.1", checkout), late)
+        stderr = self.refused("app#1.1", cwd=ws, action="remove")
+        self.assertIn(f"git merge {late[:12]}", stderr)
+        self.assertEqual(self.head("task/feat/x/app-1.1", checkout), late)
 
     def test_epc_sync_keeps_a_late_undo_on_the_task_branch_of_a_merged_feature(self) -> None:
         ws, checkout = self.stopped_at_teardown()
@@ -2256,14 +2252,13 @@ class SquashTest(WorktreeTestCase):
         return self.started(name, verb="take" if on_origin else "start")
 
     def started(self, name: str, *args: str, verb: str = "start") -> Path:
-        """The feature worktree of a branch without a feature issue, which only a host
-        epc cannot read lets start."""
-        served = self.env
-        self.env = dict(served, EPICYCLE_GITHUB_API="http://127.0.0.1:1")
-        try:
-            self.epc("feature", verb, name, *args, cwd=self.ws)
-        finally:
-            self.env = served
+        """The feature worktree of a branch without a feature issue: a start's issue is dropped
+        from the host."""
+        held = set(self.host.issues.get("example/app", {}))
+        self.epc("feature", verb, name, "--title", "a feature", *args, cwd=self.ws)
+        for number in set(self.host.issues.get("example/app", {})) - held:
+            del self.host.issues["example/app"][number]
+            del self.host.answers[f"/repos/example/app/issues/{number}"]
         return self.ws / name / "app"
 
     def squash(self, number: int, clone: Path, fork: bool = False) -> str:
@@ -2580,27 +2575,21 @@ class SquashTest(WorktreeTestCase):
         self.assertIn("core.useReplaceRefs", self.merge("feat/x", ok=False).stderr)
         self.assertEqual(self.head("HEAD", child), head)
 
-    def test_a_patch_stacked_on_a_squash_merged_patch_finishes_its_own_work(self) -> None:
+    def test_a_feature_stacked_on_a_squash_merged_feature_finishes_its_own_work(self) -> None:
         parent = self.taken("fix/p")
         (parent / "p.txt").write_text("parent\n")
         git("add", "-A", cwd=parent)
-        git(
-            "commit",
-            "-qm",
-            "fix: parent\n\nTask: #0.1",
-            cwd=parent,
-        )
+        git("commit", "-qm", "fix: parent\n\nTask: #11.1", cwd=parent)
         git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
-        self.started("fix/c", "--base", "fix/p")
-        self.epc("task", "start", "app#0.1", "fix/c", cwd=self.ws)
-        task = self.ws / ".tasks" / "fix/c" / "app-0.1" / "app"
+        self.one_task_issue("fix/c")
+        self.epc("feature", "start", "fix/c", "--base", "fix/p", cwd=self.ws)
+        self.epc("task", "start", "app#12.1", cwd=self.ws)
+        task = self.ws / ".tasks" / "fix/c" / "app-12.1" / "app"
         self.commit(task, "c.txt")
         self.squash(7, parent)
         git("branch", "-qD", "fix/p", cwd=self.bare)
         self.epc("sync", cwd=self.ws, check=False)
-        sections = self.dir / "sections.md"
-        sections.write_text("## Delivers\n\n- the child's work\n")
-        args = ["app#0.1", "fix/c", "-m", "fix: child", "--file", sections]
+        args = ["app#12.1", "-m", "fix: child"]
         run = self.epc("task", "finish", *args, cwd=self.ws, check=False)
         self.assertNotIn("already", run.stdout)
         self.assertEqual(
@@ -2664,39 +2653,14 @@ class SquashTest(WorktreeTestCase):
             # A tip of its own, so that one call reads both pages.
             self.assertEqual(numbers("two", "2025-01-01T00:00:00Z"), set(range(1, 102)))
 
-    def landed_parent(self, message: str, child_message: str = "fix: child") -> Path:
-        """fix/p's commit of message, the child fix/c's of child_message on it, fix/p squash-merged
-        as PR 7 and fix/c holding main through epc. Returns fix/c's worktree."""
-        parent = self.taken("fix/p")
-        (parent / "p.txt").write_text("parent\n")
-        git("add", "-A", cwd=parent)
-        git("commit", "-qm", message, cwd=parent)
-        git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
-        self.started("fix/c", "--base", "fix/p")
-        child = self.ws / "fix/c" / "app"
-        (child / "c.txt").write_text("child\n")
-        git("add", "-A", cwd=child)
-        git("commit", "-qm", child_message, cwd=child)
-        git("push", "-q", "-u", "origin", "fix/c", cwd=child)
-        self.squash(7, parent)
-        self.merge("fix/c", "main")
-        return child
-
-    def test_a_patch_on_a_squash_merged_breaking_patch_is_ready_without_the_mark(self) -> None:
-        clone = self.scratch()
-        self.write(clone, "epicycle.json", "{}\n")
-        self.pushed(clone)
-        git("pull", "-q", "origin", "main", cwd=self.main)
-        child = self.landed_parent(
-            "fix!: parent\n\nBREAKING CHANGE: gone.\n\nTask: #0.1", "fix: child\n\nTask: #0.1"
+    def one_task_issue(self, branch: str) -> None:
+        self.host.issue(
+            "example/app",
+            12,
+            "alice",
+            title=f"`{branch}`: a feature",
+            body="## Tasks\n\n- [ ] `#12.1` One: Planned",
         )
-        head = self.head("HEAD", child)
-        self.host.pull("example/app", 8, "alice", head="fix/c", sha=head, title="fix: child")
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            session = self.host_session()
-            pull = session.pull("example/app", 8)
-            ws = config.load_workspace(self.ws)
-            self.assertEqual(review.message_gates(session, ws, pull, self.main, "8"), [])
 
     def test_a_draft_and_a_ready_sibling_clean_past_their_squashed_parent_raise_no_conflict(
         self,
@@ -2769,27 +2733,6 @@ class SquashTest(WorktreeTestCase):
         self.assertEqual(
             git("for-each-ref", "--format=%(refname)", "refs/epicycle", cwd=self.main), held
         )
-
-    def test_a_finish_refuses_while_only_the_merged_prs_go_unread(self) -> None:
-        self.landed_parent("fix: parent\n\nTask: #0.1")
-        git("branch", "-qD", "fix/p", cwd=self.bare)
-        self.epc("sync", cwd=self.ws, check=False)
-        self.epc("task", "start", "app#0.1", "fix/c", cwd=self.ws)
-        task = self.ws / ".tasks" / "fix/c" / "app-0.1" / "app"
-        self.commit(task, "d.txt")
-        self.host.deny(
-            "/repos/example/app/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100",
-            503,
-            "unavailable",
-        )
-        sections = self.dir / "sections.md"
-        sections.write_text("## Delivers\n\n- the child's work\n")
-        args = ["app#0.1", "fix/c", "-m", "fix: child", "--file", sections]
-        run = self.epc("task", "finish", *args, cwd=self.ws, check=False)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("the merged PRs of app went unread", run.stderr)
-        self.assertIn("again", run.stderr)
-        self.assertTrue(task.is_dir())
 
     def test_a_merge_killed_after_its_replacements_are_written_finishes_when_run_again(
         self,

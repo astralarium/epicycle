@@ -285,13 +285,13 @@ class StartableTaskTest(PilotCase):
         with self.subTest("a task that can start at the start"):
             run = self.pilot()
             self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start"]))
-        with self.subTest("none beside the running task of a patch without an issue"):
-            self.epc("feature", "start", "fix/p", "--peers", "none")
-            self.epc("task", "start", "repo#0.1", "fix/p")
+        with self.subTest("none beside the running task of a feature outside the epic"):
+            self.make("fix/p", 20)
+            self.epc("task", "start", "repo#20.1")
             run = self.pilot(self.lines("Blocked by #9", "Planned"))
             self.assertEqual((run.status, run.lines), (None, []))
         with self.subTest("once the running task ends"):
-            tree = str(self.ws / ".tasks/fix/p/repo-0.1/repo")
+            tree = str(self.ws / ".tasks/fix/p/repo-20.1/repo")
             run = self.pilot(lambda: git("worktree", "remove", tree, cwd=self.primary))
             self.assertEqual((run.status, run.lines[0]), (0, "repo#12.2: can start"))
         with self.subTest("a new line with none in progress, a blocked task's worktree aside"):

@@ -1206,20 +1206,6 @@ class ReviewRecordTest(ReviewCase):
             "first, or run `epc review record 13 --round 1 --file <rulings>`",
         )
 
-    def test_epc_review_record_repo_0_1_fix_y_refuses_naming_the_feature_review_on_its_pr_after_epc_task_finish(
-        self,
-    ) -> None:
-        self.refused(
-            "record",
-            "repo#0.1",
-            "fix/y",
-            "--md",
-            self.file("f", FINDINGS),
-            said="repo#0.1 is a patch's task, whose review needs no record; once `epc task finish repo#0.1 "
-            "fix/y -m <message> --file <sections>` opens its PR, run `epc review record <pr>` for that PR",
-        )
-        self.assertEqual(self.host.writes, [])
-
     def test_a_recorded_round_keeps_each_earlier_findings_location(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
@@ -2081,12 +2067,6 @@ class ReviewViewTest(ReviewCase):
                 said="repo#12.2 is a task; its review prints in its view: "
                 "run `epc task view repo#12.2`",
             )
-        self.refused(
-            "view",
-            "repo#0.1",
-            said="repo#0.1 is a task; its review prints in its view: "
-            "run `epc task view repo#0.1 <branch>`",
-        )
 
 
 class SizesKindsAndRulingsTest(ReviewCase):

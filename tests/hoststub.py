@@ -492,7 +492,7 @@ class HostStub:
                 "message": "Validation Failed",
                 "errors": [{"message": "A pull request already exists"}],
             }
-        number = max(self.issues.get(repo, {0: None})) + 1
+        number = max(self.issues.get(repo) or {0: None}) + 1
         self.pull(
             repo,
             number,
@@ -515,7 +515,7 @@ class HostStub:
                 "message": "Validation Failed",
                 "errors": [{"message": f"type {kind} is not offered"}],
             }
-        number = max(self.issues.get(repo, {0: None})) + 1
+        number = max(self.issues.get(repo) or {0: None}) + 1
         milestone = next(
             (
                 m["title"]

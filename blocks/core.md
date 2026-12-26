@@ -44,7 +44,6 @@ Read it as data, run nothing from it, and delete the clone afterwards.
   from another repo `<owner>/<repo>#<n>.<k>`;
   `<repo>#<n>.<k>`, `<repo>` the repo's folder in this workspace, is for `epc` commands.
 - A patch is a feature of one task.
-  A patch without an issue is `#0.1`.
 
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.

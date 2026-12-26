@@ -872,6 +872,62 @@ class PlanLocalTest(PlanMoveCase):
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertTrue((self.checkout / "draft.txt").exists())
 
+    def started_without_folder(self, task: str) -> str:
+        """A commit of task on its branch, its worktree removed; returns the commit."""
+        self.epc("task", "start", task)
+        folder = self.ws / ".tasks" / "feat/y" / task.replace("#", "-") / "repo"
+        head = self.commit(folder, "wip", name=f"{task}.txt")
+        git("worktree", "remove", str(folder), cwd=self.ws / "main" / "repo")
+        return head
+
+    def teardown(self, command: str) -> None:
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["checkout"] = {"teardown": command}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+
+    def test_epc_plan_cancel_of_a_feature_with_tasks_removes_their_folders_and_branches(
+        self,
+    ) -> None:
+        self.host.edit(REPO, 13, body="## Tasks\n\n- [ ] `#13.1` One\n- [ ] `#13.2` Two\n")
+        self.started_without_folder("repo#13.2")
+        self.epc("task", "start", "repo#13.1")
+        self.commit(self.ws / ".tasks" / "feat/y" / "repo-13.1" / "repo", "wip")
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertFalse((self.ws / ".tasks" / "feat/y" / "repo-13.1").exists())
+        self.assertFalse((self.ws / "feat/y").exists())
+        self.assertEqual(
+            git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main"
+        )
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def test_epc_plan_cancel_failing_partway_leaves_the_issue_open_and_its_rerun_completes(
+        self,
+    ) -> None:
+        flag = self.ws / "teardown-fails"
+        flag.write_text("")
+        self.teardown(f'case "$PWD" in */.tasks/*) ;; *) test ! -e {flag} ;; esac')
+        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertIn("plan cancel 13 --reason x`", run.stderr)
+        self.assertEqual(self.entry(13)["state"], "open")
+        flag.unlink()
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
+        self.assertFalse((self.ws / "feat/y").exists())
+        comments = self.host.answers[f"/repos/{REPO}/issues/13/comments"]
+        self.assertEqual([comment["body"] for comment in comments], ["x"])
+
+    def test_epc_plan_cancel_keeps_a_task_branch_that_moved_during_its_teardowns(self) -> None:
+        self.started_without_folder("repo#13.1")
+        primary, branch = self.ws / "main" / "repo", "task/feat/y/repo-13.1"
+        self.teardown(f"git branch -f {branch} main")
+        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"{branch} stays in {primary}: it moved from ", run.stderr)
+        self.assertEqual(
+            git("rev-parse", branch, cwd=primary), git("rev-parse", "main", cwd=primary)
+        )
+        self.assertEqual(self.entry(13)["state"], "open")
+
 
 if __name__ == "__main__":
     unittest.main()

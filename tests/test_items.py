@@ -40,7 +40,6 @@ from epicycle import body  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
-from epicycle import layout  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
@@ -1693,7 +1692,6 @@ class DecideTest(WriteCase):
                 "a",
                 "A",
                 "owner/repo#8 is a PR; epc issue decide takes an issue; run "
-                "`epc plan add <epic> --pr owner/repo#8`, then "
                 f"`epc issue decide <issue> a --file {path}`",
             ),
             (f"{REPO}#7", "a", " \n", "is empty; write the Decision's text into"),
@@ -2359,7 +2357,7 @@ class ReadyTest(WriteCase):
                 body=f"- Closes #{number}\n\n{NEEDS}Nothing.",
             )
             run = self.ready(f"{REPO}#{pull}")
-            shown = run.stdout.replace(f"#{pull}", "#<n>").replace(f"--pr {pull}", "--pr <n>")
+            shown = run.stdout.replace(f"#{pull}", "#<n>")
             runs.append((run.returncode, shown, run.stderr))
         self.assertEqual(runs[1], runs[0])
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
@@ -2983,19 +2981,6 @@ class ReadyRecordsTest(ReviewCase):
             self.assertIn(part, refused)
         self.assertNotIn(parent, refused)
 
-    def test_epc_pr_ready_asks_the_mark_for_a_breaking_patch_commit_a_task_line_of_the_feature_names(
-        self,
-    ) -> None:
-        self.own_check()
-        self.titled("feat: child")
-        patch = self.breaking("#0.1")
-        issue = self.host.issues[REPO][12]["body"]
-        line = f"- [x] `#12.9` Adopted: {patch}"
-        self.host.edit(REPO, 12, body=issue.replace("## Tasks\n\n", f"## Tasks\n\n{line}\n"))
-        self.round()
-        self.checked()
-        self.assertIn(f"{patch} `feat!: change of #0.1`", self.ready_refused())
-
     def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
         self,
     ) -> None:
@@ -3341,7 +3326,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pull(
             REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n"
         )
-        self.start_patch("feat/y", "--base", "feat/x")
+        self.start_unissued("feat/y", "--base", "feat/x")
         child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
         read = self.head("feat/y")
@@ -3452,49 +3437,6 @@ class ReadyRecordsTest(ReviewCase):
         self.assertIn(
             "stays as it is: no feature review round: run `epc review record", self.ready_refused()
         )
-
-    def patch_pull(self, message: str) -> int:
-        """A checked and reviewed patch's PR on fix/y, its task commit's message as given."""
-        self.task("1", branch="fix/y", number=0)
-        sections = self.file("sections", "## Delivers\n\nA fix.\n")
-        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", message, "--file", sections)
-        number = max(self.host.pulls[REPO])
-        self.assertEqual(self.host.pulls[REPO][number]["head"]["ref"], "fix/y")
-        self.assertEqual(
-            self.epc(
-                "review", "record", "repo#0.1", "fix/y", "--md", self.file("task", CLEAN), ok=False
-            ).returncode,
-            1,
-        )
-        read = self.head("fix/y")
-        self.epc(
-            "review", "record", str(number), "--commit", read, "--md", self.file("feature", CLEAN)
-        )
-        self.epc("feature", "check", "fix/y")
-        head = self.head("fix/y")
-        self.host.pulls[REPO][number]["head"]["sha"] = head
-        self.host.commit(REPO, head, T1)
-        return number
-
-    def test_epc_pr_ready_marks_a_patchs_pr_ready_whose_feature_review_on_its_pr_holds_no_defect(
-        self,
-    ) -> None:
-        number = self.patch_pull("fix: y")
-        run = self.epc("pr", "ready", str(number), env={"PATH": self.path})
-        self.assertIn(f"owner/repo#{number} ready\n", run.stdout)
-        self.assertFalse(self.host.pulls[REPO][number]["draft"])
-
-    def test_epc_pr_ready_refuses_a_patchs_title_without_the_mark_of_its_breaking_commit(
-        self,
-    ) -> None:
-        (self.primary / "epicycle.json").write_text("{}\n")
-        git("add", "epicycle.json", cwd=self.primary)
-        git("commit", "-qm", "chore: adopt", cwd=self.primary)
-        git("push", "-q", "origin", "main", cwd=self.primary)
-        number = self.patch_pull("fix!: y\n\nBREAKING CHANGE: y goes.")
-        self.titled("fix: y", number=number)
-        refused = self.epc("pr", "ready", str(number), ok=False, env={"PATH": self.path}).stderr
-        self.assertIn("--title 'fix!: y'`", refused)
 
     def test_epc_pr_ready_refuses_an_unchecked_item_and_a_failed_check(self) -> None:
         self.round()
@@ -3880,7 +3822,6 @@ GIVEN = (
     ("task add feat/x --title x --file acme.md", "--file acme.md"),
     ("task edit repo#7.1 --title Acme", "--title"),
     ("task edit repo#7.1 --file acme.md", "--file acme.md"),
-    ("task finish repo#0.1 fix/y -m x --file acme.md", "--file acme.md"),
     ("task cancel repo#7.1 --reason Acme", "--reason"),
     ("pr needs 8 Acme --ask name", "<text>"),
     ("pr needs 8 text --ask Acme", "--ask"),
@@ -4012,12 +3953,6 @@ class GateTest(unittest.TestCase):
         self.assertEqual(review.defects_left([{"findings": [suggestion, suggestion]}]), [])
         self.assertEqual(
             review.defects_left([{"findings": [suggestion, {"kind": "defect"}]}]), [(2, None)]
-        )
-
-    def test_a_patchs_task_commit_past_the_feature_review_is_named_as_one(self) -> None:
-        self.assertEqual(
-            review.finished_task(mock.Mock(), mock.Mock(), layout.Task("repo#0.1"), Path(), "", ""),
-            "repo#0.1, a patch's task commit past the feature review",
         )
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(

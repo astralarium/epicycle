@@ -550,9 +550,8 @@ def decide(
     def on_pr(pull: provider.Details) -> str:
         holder = decision_holder(session, pull)
         rest = shlex.join([name, "--file", str(path)])
-        if holder is pull:
-            return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <issue> {rest}`"
-        return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
+        issue = "<issue>" if holder is pull else fix_item(holder, cwd)
+        return f"run `epc issue decide {issue} {rest}`"
 
     try:
         session = provider.session_of(host, cwd)

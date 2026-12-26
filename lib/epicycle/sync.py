@@ -829,11 +829,8 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
                 f"{items.plural(ahead, 'commit')} ahead of {feature}",
                 "uncommitted changes" if changed else "no uncommitted changes",
             ]
-            view = ["epc", "task", "view", task]
-            # A patch's task id repeats across branches.
-            if task.patch:
-                view.append(feature)
-            print(f"{task} in progress: {', '.join(state)}; run `{shlex.join(view)}`")
+            view = shlex.join(["epc", "task", "view", task])
+            print(f"{task} in progress: {', '.join(state)}; run `{view}`")
     return failed
 
 

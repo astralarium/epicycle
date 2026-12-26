@@ -153,7 +153,6 @@ Where the repo's own epicycle.json names that check, a head holding the files of
 from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
-A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
 TASK_ADD = """Add a Planned task after the --after task, else last.
@@ -170,8 +169,7 @@ A Planned task waits until each task its section's `- **Waits for**:` names is f
 and its feature branch holds each one's work, where a branch of its stack holds it.
 With the agents' app, start refuses a feature whose Owner line names another orchestrator,
 one whose issue holds no Owner line
-and a task In progress whose task branch the workspace lacks.
-A patch's `<repo>#0.1` takes its <branch>."""
+and a task In progress whose task branch the workspace lacks."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
 as one checked commit with `Task: #<n>.<k>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
@@ -185,19 +183,12 @@ or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
 In an agent session (EPICYCLE_AGENT) without the app,
-finish commits locally, leaves the push and host steps for a rerun, and exits 1.
-A patch's `<repo>#0.1` takes its <branch>.
-The first finish opens the PR with --file's sections, as pr body writes them,
-and --epic's Epic line."""
+finish commits locally, leaves the push and host steps for a rerun, and exits 1."""
 TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
-`Cancelled: <reason>`, and drop its section.
-A patch's `<repo>#0.1` takes its <branch>.
-Cancelling a patch drops it and comments the reason on its PR, closed unmerged."""
+`Cancelled: <reason>`, and drop its section."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
 range since its last review round, rulings and Decisions of its feature and epic.
-For a finished task, print its commit.
-For a patch, print its PR and the Decisions of the epic the PR names.
-A patch's `<repo>#0.1` takes its <branch>."""
+For a finished task, print its commit."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble.
 With the agents' app, the name this workspace takes in an Owner line comes first,
@@ -330,7 +321,7 @@ as the epic's last sub-issue or ahead of --before.
 A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
-Takes an <epic> or --backlog, and files or --pr.
+Takes an <epic> or --backlog, and files.
 The issue's number fills its task ids #N.<k> and the Base of a later file naming its branch
 in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
@@ -339,9 +330,6 @@ a branch is `<type>/<slug>`.
 Where another orchestrator leads the epic, or none does, add names the lead
 and leaves the epic's lists as they are.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
---pr opens the feature issue of a patch's open PR,
-its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
-the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
 its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
@@ -909,7 +897,7 @@ def parser() -> Root:
         "names",
         nargs="+",
         metavar="<branch>|<task>",
-        help="feature branches, or a task and, for a patch's task, its branch",
+        help="feature branches, or a task",
     )
     add_command(
         actions,
@@ -921,7 +909,6 @@ def parser() -> Root:
     )
     actions = add_group(top, "task", "Tasks of a feature issue")
     task_help = "the task, `<repo>#<n>.<k>`"
-    branch_help = "the patch's branch, for a task `<repo>#0.1`"
     command = add_command(
         actions,
         "add",
@@ -981,33 +968,34 @@ def parser() -> Root:
         "finish",
         "Commit a task to the feature",
         TASK_FINISH,
-        run=lambda a: epicycle.tasks.finish(a.task, a.message, a.branch, a.file, a.epic),
+        run=lambda a: epicycle.tasks.finish(a.task, a.message, a.branch),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument(
+        "branch",
+        nargs="?",
+        metavar="<branch>",
+        help="the feature branch, for an issue that goes unread",
+    )
     command.argument("-m", "--message", metavar="<message>", help="the commit's message")
-    command.file("--file", metavar="<sections>", help="a file with the sections of a patch's PR")
-    command.argument("--epic", metavar="<epic>", help="the epic named by a patch's Epic line")
     command = add_command(
         actions,
         "cancel",
         "Cancel a task",
         TASK_CANCEL,
-        run=lambda a: epicycle.tasks.cancel(a.task, a.reason, a.branch),
+        run=lambda a: epicycle.tasks.cancel(a.task, a.reason),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.text("--reason", required=True, metavar="<text>", help="why the task is cancelled")
     command = add_command(
         actions,
         "view",
         "View a task's context",
         TASK_VIEW,
-        run=lambda a: epicycle.tasks.view(a.task, a.branch),
+        run=lambda a: epicycle.tasks.view(a.task),
         writes=False,
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     add_command(
         top,
         "next",
@@ -1161,14 +1149,11 @@ def parser() -> Root:
         "Record a review round",
         REVIEW_RECORD,
         run=lambda a: epicycle.review.record(
-            a.item, a.outputs, a.files, a.branch, a.round, commits=a.commits
+            a.item, a.outputs, a.files, a.round, commits=a.commits
         ),
     )
     command.argument(
         "item", metavar="<pr>|<epic>|<task>", help="the PR, epic or feature issue, or a task"
-    )
-    command.argument(
-        "branch", nargs="?", metavar="<branch>", help="the patch's branch, for a task `<repo>#0.1`"
     )
     for size in ("xl", "lg", "md"):
         command.file(
@@ -1211,15 +1196,12 @@ def parser() -> Root:
         "add",
         "Post a plan's feature issues",
         PLAN_ADD,
-        run=lambda a: epicycle.plan.main(
-            a.epic, a.before, a.files, a.backlog, a.pr, out=sys.stdout
-        ),
+        run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
     command.file("epic", nargs="?", metavar="<epic>", help="the epic the features join")
     command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
     command.argument("--before", metavar="<issue>", help="the feature the new ones precede")
     command.argument("--backlog", action="store_true", help="post to the backlog")
-    command.argument("--pr", metavar="<pr>", help="a patch's open PR")
     command = add_command(
         actions,
         "move",

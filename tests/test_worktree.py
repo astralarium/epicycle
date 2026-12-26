@@ -336,7 +336,7 @@ class StoppedRunTest(WorktreeTestCase):
     """A run killed ahead of a git command that writes, or of a setup command."""
 
     ADD = ("feature", "start", "feat/x", "--repo", "app")
-    START = ("task", "start", "app#0.1", "feat/x")
+    START = ("task", "start", "app#1.1", "feat/x")
     MERGE = ("feature", "merge", "feat/x", "--repo", "app")
     WRITES = ("worktree add", "worktree unlock", "worktree remove", "switch", "merge")
 
@@ -349,7 +349,7 @@ class StoppedRunTest(WorktreeTestCase):
             self.log.unlink()
         if command == self.MERGE:
             self.push_commit("app")
-        task = {self.START: "app-0.1", self.MERGE: "merge"}.get(command)
+        task = {self.START: "app-1.1", self.MERGE: "merge"}.get(command)
         return ws, ws / ".tasks" / "feat/x" / task if task else ws / "feat/x"
 
     def stop(
@@ -529,10 +529,10 @@ exec "$real" "$@"
         self.assert_done(self.ADD, ws, folder)
 
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
-        cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
+        remove = ("worktree", "remove", "app#1.1")
         abort = ("feature", "merge", "--abort", "feat/x")
         for command, at, drop in (
-            (self.START, "setup lib", cancel),
+            (self.START, "setup lib", remove),
             (self.MERGE, "setup lib", abort),
             (self.MERGE, "worktree unlock {}/lib", abort),
             (self.MERGE, "worktree remove {}/lib", abort),
@@ -1013,11 +1013,11 @@ class FeatureStartTest(WorktreeTestCase):
     def test_epc_feature_start_with_a_host_that_does_not_answer_refuses_without_the_prs_state(
         self,
     ) -> None:
-        self.github()
+        host = self.github()
         self.push_commit("app", "feat/x")
-        self.env["EPICYCLE_GITHUB_API"] = "http://127.0.0.1:9"
+        host.deny("/repos/example/app/pulls", 500)
         stderr = self.refused("feat/x", cwd=self.ws)
-        self.assertIn("`epc feature take feat/x`", stderr)
+        self.assertIn("`epc feature take feat/x --title <title>`", stderr)
         self.assertNotIn("https://", stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
@@ -1642,11 +1642,11 @@ class FeatureStartItemTest(WorktreeTestCase):
 
     def test_epc_feature_start_run_again_writes_the_base_line_a_stopped_run_left_out(self) -> None:
         ws = self.hosted("app")
-        served = self.env
-        self.env = dict(served, EPICYCLE_GITHUB_API="http://127.0.0.1:1")
         for branch, base in (("feat/w", "main"), ("feat/x", "feat/w")):
-            self.epc("feature", "start", branch, "--base", base, cwd=ws)
-        self.env = served
+            self.epc("feature", "start", branch, "--base", base, "--title", "a feature", cwd=ws)
+        for number in list(self.host.issues["example/app"]):
+            del self.host.issues["example/app"][number]
+            del self.host.answers[f"/repos/example/app/issues/{number}"]
         self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", body="Text")
         self.epc("feature", "start", "feat/x", "--base", "feat/w", cwd=ws)
         body = self.host.answers["/repos/example/app/issues/12"]["body"]
@@ -2294,7 +2294,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         with self.subTest("a call mixing tasks and branches, naming the two forms"):
             said = (
                 "epc worktree remove: a call names feature branches or one task: run `epc worktree remove <branch>...`, or "
-                "`epc worktree remove <task>`, a patch's <repo>#0.1 followed by its branch\n"
+                "`epc worktree remove <task>`\n"
             )
             for args in (("app#1.1", "feat/x"), ("feat/x", "app#1.1"), ("app#1.1", "app#1.2")):
                 with self.subTest(args=args):
@@ -2360,26 +2360,6 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn("holds no repo web; it holds app", said)
         self.assertTrue((task / ".git").is_file())
         self.assertTrue(feature.is_dir())
-
-    def test_epc_worktree_remove_app_0_1_fix_y_removes_the_task_folder_of_fix_y_alone(self) -> None:
-        ws = self.workspace("app")
-        for branch in ("fix/y", "fix/z"):
-            self.epc("feature", "start", branch, cwd=ws)
-            self.epc("task", "start", "app#0.1", branch, cwd=ws)
-        self.epc("worktree", "remove", "app#0.1", "fix/y", cwd=ws)
-        self.assertFalse((ws / ".tasks" / "fix/y").exists())
-        self.assertTrue((ws / ".tasks" / "fix/z" / "app-0.1" / "app" / ".git").exists())
-        self.assertEqual(self.branches(ws), ["fix/y", "fix/z", "main", "task/fix/z/app-0.1"])
-
-    def test_epc_worktree_remove_app_0_1_without_a_task_folder_names_nothing_to_remove(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        self.epc("feature", "start", "fix/y", cwd=ws)
-        self.assertEqual(
-            self.refused("app#0.1", cwd=ws, action="remove"),
-            "epc worktree remove: no task folder holds app#0.1; nothing to remove\n",
-        )
 
     def test_epc_worktree_remove_of_a_task_whose_feature_branch_is_gone_names_its_folders_feature(
         self,
@@ -2718,10 +2698,20 @@ class WorktreeSubmoduleTest(WorktreeTestCase):
 
     def test_epc_task_cancel_keeps_a_submodules_commit_and_drops_its_uncommitted_file(self) -> None:
         self.prepared()
-        checkout = self.started("app-0.1")
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        host.permission("example/app", "alice", "write")
+        body = "## Tasks\n\n- [ ] `#1.1` One: Planned"
+        host.issue("example/app", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+        checkout = self.started("app-1.1")
         self.branch_alone(checkout / "vendor")
         (checkout / "vendor" / "mine.txt").write_text("mine\n")
-        cancel = ("task", "cancel", "app#0.1", "feat/x", "--reason", "dropped")
+        cancel = ("task", "cancel", "app#1.1", "--reason", "dropped")
         result = self.epc(*cancel, cwd=self.ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("vendor", result.stderr)
@@ -2761,7 +2751,7 @@ class WorktreeRemoveClosedPullTest(HostCase):
     def setUp(self) -> None:
         super().setUp()
         self.workspace("repo")
-        self.start_patch("feat/x")
+        self.start_unissued("feat/x")
         self.checkout = self.ws / "feat/x" / "repo"
         self.head = self.commit(self.checkout, "feat: x")
 
@@ -4481,8 +4471,8 @@ class TaskNameTest(unittest.TestCase):
     def test_a_bare_name_takes_the_repo_of_the_checkout_holding_the_current_directory(
         self,
     ) -> None:
-        task = worktree.task_named(self.workspace, "0.1", self.ws / "main" / "app")
-        self.assertEqual((task, task.patch), ("app#0.1", True))
+        task = worktree.task_named(self.workspace, "1.1", self.ws / "main" / "app")
+        self.assertEqual(task, "app#1.1")
 
     def test_a_name_without_one_repo_of_the_workspace_is_refused_naming_the_repos(self) -> None:
         for typed, said in (

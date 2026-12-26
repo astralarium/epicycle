@@ -128,21 +128,11 @@ A clean base merge ran no `check.feature`:
 
 ### A patch
 
-Review a patch once, as the table says, and settle it before its finish.
-After the finish, record its review, rulings and fix review on the PR, in order,
+A patch starts with `epc feature start <branch> --title <title>`, and takes one review:
+its task's, as the table says, settled before its finish.
+After the finish, record that review, its rulings and fix review on the PR, in order,
 each naming the finished commit.
-For the rest, a patch with an issue is delivered as a feature.
-
-A patch without an issue is the task `<repo>#0.1`, and its commands also take its branch.
-Its brief carries its goal and acceptance tests,
-and a fix brief names the reviewer's file.
-The first finish also writes the PR, with sections in the order of `templates/pr.md.tmpl`:
-`epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`,
-without the last option for a patch outside an epic.
-It documents its lasting Decisions itself.
 Then follow steps 2, 6 and 7 of Finish a feature.
-A second task needs an issue first: `epc plan add <epic> --pr <pr>`,
-or `epc plan add --backlog --pr <pr>` for a patch outside an epic.
 
 ## Settle findings
 
