@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import base64
 import builtins
-import contextlib
-import io
 import json
 import os
 import re
@@ -35,6 +33,7 @@ from test_epicycle import release_epc
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import HOOKLESS  # noqa: E402
 from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
@@ -48,7 +47,6 @@ from test_tracking import git as host_git  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
 from epicycle import config  # noqa: E402
-from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -217,7 +215,7 @@ class WorktreeTestCase(unittest.TestCase):
     def commit(self, checkout: Path, name: str = "work.txt") -> None:
         (checkout / name).write_text(f"{name}\n")
         git("add", "-A", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", cwd=checkout)
+        git(*HOOKLESS, "commit", "-qm", f"feat: add {name}", cwd=checkout)
 
     def feature(self, branch: str = "feat/x", *args: str) -> tuple[Path, Path]:
         ws = self.ws if self.ws.exists() else self.workspace("app")
@@ -248,7 +246,7 @@ class WorktreeTestCase(unittest.TestCase):
         return git("branch", "--format=%(refname:short)", cwd=ws / "main" / "app").splitlines()
 
     def publish(self, checkout: Path, branch: str = "feat/x") -> None:
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", branch, cwd=checkout)
+        git(*HOOKLESS, "push", "-q", "origin", branch, cwd=checkout)
 
     def scratch(self, name: str = "app") -> Path:
         clone = Path(tempfile.mkdtemp(dir=self.dir)) / name
@@ -271,7 +269,7 @@ n=$(cat "{count}" 2>/dev/null || echo 0)
 [ "$n" -ge {times} ] && exit 0
 echo $((n + 1)) >"{count}"
 cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branch} && echo "$n" >"moved-$n.txt" &&
-  git add -A && git -c core.hooksPath=/dev/null commit -qm "feat: move $n" && git push -q origin {branch}
+  git add -A && git commit -qm "feat: move $n" && git push -q origin {branch}
 """)
         script.chmod(0o755)
         return str(script)
@@ -279,7 +277,7 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
     def checking(self, checkout: Path, check: object) -> None:
         data = json.loads((checkout / "epicycle.json").read_text())
         (checkout / "epicycle.json").write_text(json.dumps(dict(data, check=check)))
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: set the check", cwd=checkout)
+        git(*HOOKLESS, "commit", "-qam", "feat: set the check", cwd=checkout)
 
     def private_terms(self, ws: Path, *terms: str) -> None:
         (ws / ".epicycle").mkdir(exist_ok=True)
@@ -291,8 +289,6 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
         (feature / "ok.txt").write_text("ok\n")
         git("add", "ok.txt", cwd=feature)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-q",
             "--amend",
@@ -623,7 +619,7 @@ done; exit 1"""
         ws, feature, checkout = self.task()
         for at, text in ((feature, "# app\n\nfeature\n"), (checkout, "task\n\n# app\n")):
             (at / "README.md").write_text(text)
-            git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: edit", cwd=at)
+            git("commit", "-qam", "feat: edit", cwd=at)
         self.finish_killed("commit -q -m", ws, checkout)
         self.assertEqual((feature / "README.md").read_text(), "task\n\n# app\n\nfeature\n")
 
@@ -668,7 +664,7 @@ done; exit 1"""
         said = self.refused(*self.FINISH[2:], cwd=ws, command="task", action="finish")
         self.assertIn(f"`git merge {late[:12]}`", said)
         self.assertEqual(self.head(branch, primary), late)
-        git("-c", "core.hooksPath=/dev/null", "merge", "-q", late[:12], cwd=other)
+        git("merge", "-q", late[:12], cwd=other)
         self.epc(*self.FINISH, cwd=ws)
         self.assertNotIn(branch, self.branches(ws))
         self.assertTrue((other / "late.txt").exists())
@@ -1097,7 +1093,7 @@ class WorktreeAddTest(WorktreeTestCase):
         feature = ws / "feat/x" / "app"
         (feature / "work.txt").write_text("work\n")
         git("add", "-A", cwd=feature)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: work", cwd=feature)
+        git("commit", "-qm", "feat: work", cwd=feature)
         out = self.epc("task", "start", "app#5.1", "feat/x", cwd=feature).stdout
         task = ws / ".tasks" / "feat/x" / "app-5.1" / "app"
         self.assertIn(f"epc: added {task} on the new branch task/feat/x/app-5.1", out)
@@ -1223,144 +1219,6 @@ class WorktreeAddTest(WorktreeTestCase):
         for branch in ("feat/x", "feat/y"):
             self.assertEqual(git("branch", "--show-current", cwd=ws / branch / "app"), branch)
 
-    def test_a_core_hookspath_the_setup_sets_is_unset_whether_the_setup_passes_or_fails(
-        self,
-    ) -> None:
-        setup = (
-            'git config core.hooksPath .husky/_ && test "$(basename "$(dirname "$PWD")")" = main'
-        )
-        cloned = self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
-        main = self.ws / "main" / "app"
-        self.assertIn(".husky/_", cloned.stdout)
-        self.assertEqual(self.branch_config("core.hooksPath", main), "")
-        self.refused("feat/x", cwd=self.ws)
-        self.assertEqual(self.branch_config("core.hooksPath", main), "")
-
-    def test_a_failing_setup_keeps_its_own_error_where_core_hookspath_cannot_be_unset(
-        self,
-    ) -> None:
-        setup = (
-            'test "$(basename "$(dirname "$PWD")")" = main || { git config core.hooksPath .husky/_; '
-            ': >"$(git rev-parse --git-common-dir)/config.lock"; exit 3; }'
-        )
-        self.epc("clone", self.remote("app", setup=setup), "--dir", "ws", cwd=self.outside)
-        error = self.refused("feat/x", cwd=self.ws)
-        self.assertIn("checkout.setup exited 3", error)
-        self.assertIn("--unset-all core.hooksPath", error)
-
-    def test_a_setup_in_a_repo_without_epicycle_json_keeps_the_core_hookspath_it_sets(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
-        data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["plain"].update(checkout={"setup": "git config core.hooksPath .husky/_"})
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
-        self.assertEqual(self.branch_config("core.hooksPath", ws / "main" / "plain"), ".husky/_")
-
-    def test_a_branch_without_epicycle_json_leaves_the_repos_shims_on(self) -> None:
-        ws = self.workspace("app")
-        clone = self.scratch()
-        git("switch", "-qc", "feat/old", cwd=clone)
-        git("rm", "-q", "epicycle.json", cwd=clone)
-        git("commit", "-qm", "chore: drop the file", cwd=clone)
-        git("push", "-q", "origin", "feat/old", cwd=clone)
-        data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"].update(checkout={"setup": "git config core.hooksPath .husky/_"})
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        self.epc("worktree", "add", "feat/old", "--take", cwd=ws)
-        self.assertEqual(self.branch_config("core.hooksPath", ws / "main" / "app"), "")
-
-    def test_a_worktree_holding_epicycle_json_turns_the_shims_on_before_its_setup_until_none_does(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
-        shim = ws / "main" / "plain" / ".git" / "hooks" / "commit-msg"
-        self.assertFalse(shim.exists())
-        clone = self.scratch("plain")
-        git("switch", "-qc", "chore/epicycle", cwd=clone)
-        pinned = json.loads((ws / "main" / "app" / "epicycle.json").read_text())
-        pinned["checkout"] = {"setup": f"test -f {shlex.quote(str(shim))}"}
-        (clone / "epicycle.json").write_text(json.dumps(pinned))
-        git("add", "epicycle.json", cwd=clone)
-        git("commit", "-qm", "chore: adopt", cwd=clone)
-        git("push", "-q", "origin", "chore/epicycle", cwd=clone)
-        self.epc("worktree", "add", "chore/epicycle", "--take", "--repo", "plain", cwd=ws)
-        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
-
-        # The branch lands and the default branch drops the file: one sync removes both.
-        git("rm", "-q", "epicycle.json", cwd=clone)
-        git("commit", "-qm", "chore: drop the file", cwd=clone)
-        git("push", "-q", "origin", "HEAD:main", cwd=clone)
-        self.epc("sync", cwd=ws)
-        self.assertFalse((ws / "chore/epicycle" / "plain").exists())
-        self.assertFalse(shim.exists())
-
-    def adopted_elsewhere(self, branch: str) -> Path:
-        """Pushes an epicycle.json to origin's branch of plain, which held none;
-        returns the shim commit-msg of plain."""
-        clone = self.scratch("plain")
-        git("switch", "-q", branch, cwd=clone)
-        shutil.copy(self.ws / "main" / "app" / "epicycle.json", clone)
-        git("add", "epicycle.json", cwd=clone)
-        git("commit", "-qm", "chore: adopt", cwd=clone)
-        git("push", "-q", "origin", branch, cwd=clone)
-        shim = self.ws / "main" / "plain" / ".git" / "hooks" / "commit-msg"
-        self.assertFalse(shim.exists())
-        return shim
-
-    def plain_feature(self) -> None:
-        """A workspace whose repo plain, without epicycle.json, has the feature feat/x."""
-        ws = self.workspace("app")
-        self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
-        self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
-
-    def test_epc_worktree_add_take_turns_the_shims_on_where_the_branch_gained_epicycle_json(
-        self,
-    ) -> None:
-        self.plain_feature()
-        self.publish(self.ws / "feat/x" / "plain")
-        shim = self.adopted_elsewhere("feat/x")
-        self.epc("worktree", "add", "feat/x", "--take", "--repo", "plain", cwd=self.ws)
-        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
-
-    def test_epc_worktree_merge_turns_the_shims_on_where_the_base_gained_epicycle_json(
-        self,
-    ) -> None:
-        self.plain_feature()
-        shim = self.adopted_elsewhere("main")
-        self.epc("worktree", "merge", "feat/x", "--repo", "plain", cwd=self.ws)
-        self.assertTrue((self.ws / "feat/x" / "plain" / "epicycle.json").is_file())
-        self.assertTrue(hooks.is_shim(shim, "commit-msg"))
-
-    def test_matching_the_shims_waits_for_a_command_that_makes_the_repo_use_the_kit(self) -> None:
-        self.plain_feature()
-        primary = self.ws / "main" / "plain"
-        match = (
-            f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r})\n"
-            "from epicycle import config, workspace\n"
-            "sys.exit('; '.join(workspace.match_shims(config.load_workspace(sys.argv[1]))) or None)"
-        )
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            with harness.alone(self.ws):
-                with contextlib.redirect_stdout(io.StringIO()):
-                    hooks.write_shims(primary)
-                matching = subprocess.Popen(
-                    [sys.executable, "-B", "-c", match, self.ws],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                assert matching.stderr is not None
-                # Ends at the line naming the wait, or at the end of a run that waits for nothing.
-                matching.stderr.readline()
-                shutil.copy(self.ws / "main" / "app" / "epicycle.json", primary)
-            err = matching.communicate()[1]
-        self.assertEqual(matching.returncode, 0, err)
-        self.assertTrue(hooks.is_shim(primary / ".git" / "hooks" / "commit-msg", "commit-msg"))
-
     def test_a_failing_setup_leaves_the_worktree_in_place_and_exits_non_zero(self) -> None:
         self.epc(
             "clone",
@@ -1395,8 +1253,6 @@ class WorktreeAddTest(WorktreeTestCase):
         lib = ws / "main" / "lib"
         git("branch", "feat/x", cwd=lib)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -1502,8 +1358,6 @@ class WorktreeAddTest(WorktreeTestCase):
         git("fetch", "-q", "origin", cwd=primary)
         git("branch", "feat/w", "origin/feat/w", cwd=primary)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -1514,8 +1368,6 @@ class WorktreeAddTest(WorktreeTestCase):
         (ws / "feat/w" / "app" / "local.txt").write_text("local\n")
         git("add", "-A", cwd=ws / "feat/w" / "app")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             "feat: local",
@@ -1573,8 +1425,7 @@ class WorktreeAddTest(WorktreeTestCase):
         ws, feature = self.feature()
         (feature / "epicycle.json").write_text("{")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
+            *HOOKLESS,
             "commit",
             "-qam",
             "feat: break the config",
@@ -1598,7 +1449,7 @@ class WorktreeAddTest(WorktreeTestCase):
         ws, feature, checkout = self.plain_task()
         (checkout / "epicycle.json").write_text(json.dumps({"check": "true"}))
         git("add", "epicycle.json", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: take epicycle", cwd=checkout)
+        git("commit", "-qm", "feat: take epicycle", cwd=checkout)
         self.epc("task", "finish", "plain#1.1", "feat/x", "-m", "feat: take epicycle", cwd=ws)
         result = self.epc("task", "start", "plain#1.2", "feat/x", cwd=ws)
         self.assertEqual(result.stderr, "")
@@ -1985,8 +1836,6 @@ class WorktreeAddItemTest(WorktreeTestCase):
         )
         git("push", "-q", "origin", f"{taken}:refs/heads/feat/x", cwd=primary)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-q",
             "--allow-empty",
@@ -2198,7 +2047,7 @@ class PeerTest(WorktreeTestCase):
         self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
         self.assertEqual(self.peer_lock(ws / "feat/x" / "lib"), "epicycle peer")
 
-    def test_epc_repo_add_writes_the_shims_of_every_new_repo_when_a_setup_fails(self) -> None:
+    def test_epc_repo_add_writes_the_kits_hooks_of_every_new_repo_when_a_setup_fails(self) -> None:
         ws = self.workspace("app")
         result = self.epc(
             "repo",
@@ -2214,7 +2063,7 @@ class PeerTest(WorktreeTestCase):
                 self.assertIn(
                     f"checkout.setup exited {code} in {ws / 'main' / repo}", result.stderr
                 )
-                self.assertTrue((ws / "main" / repo / ".git" / "hooks" / "pre-commit").is_file())
+                self.assertEqual(hooks.problems(ws / "main" / repo), [])
                 self.assertIn(f"@main/{repo}/AGENTS.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_worktree_remove_unlocks_and_removes_a_feature_folders_peers_after_their_teardown(
@@ -2253,7 +2102,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
     ) -> None:
         ws, feature = self.feature()
         self.commit(feature)
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=feature)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=feature)
         out = self.epc("worktree", "remove", "feat/x", cwd=ws).stdout
         self.assertIn(f"epc: removed {feature} and its branch feat/x", out)
         self.assertEqual(self.log.read_text().splitlines(), [f"teardown {feature}"])
@@ -2269,7 +2118,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         ws, feature, task = self.task()
         git("switch", "-q", "--detach", "feat/x", cwd=task)
         git("merge", "-q", "--squash", "task/feat/x/app-1.1", cwd=task)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: land task 1", cwd=task)
+        git("commit", "-qm", "feat: land task 1", cwd=task)
         git("merge", "-q", "--ff-only", self.head("HEAD", task), cwd=feature)
         self.epc("worktree", "remove", "app#1.1", cwd=feature)
         self.assertEqual(self.log.read_text().splitlines(), [f"teardown {task}"])
@@ -2287,8 +2136,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_a_commit_made_during_the_teardown_keeps_the_worktree_and_its_branch(self) -> None:
-        hookless = "git -c core.hooksPath=/dev/null"
-        late = f"echo late >late.txt; git add late.txt; {hookless} commit -qm 'feat: late'"
+        late = "echo late >late.txt; git add late.txt; git commit -qm 'feat: late'"
         for command in (
             ("sync",),
             ("worktree", "remove", "feat/x"),
@@ -2626,8 +2474,6 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.commit(feature)
         primary = ws / "main" / "app"
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "merge",
             "-q",
             "--no-ff",
@@ -2646,7 +2492,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
     ) -> None:
         ws, feature = self.feature()
         self.commit(feature)
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=feature)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=feature)
         primary = ws / "main" / "app"
         git("remote", "set-url", "origin", str(self.dir / "missing.git"), cwd=primary)
         out = self.epc("worktree", "remove", "feat/x", cwd=ws).stdout
@@ -2675,7 +2521,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
     def test_epc_worktree_remove_of_several_branches_removes_none_when_one_is_refused(self) -> None:
         ws, feature = self.feature()
         self.commit(feature)
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=feature)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=feature)
         self.epc("worktree", "add", "feat/y", cwd=ws)
         other = ws / "feat/y" / "app"
         (other / "scratch.txt").write_text("uncommitted\n")
@@ -2850,7 +2696,7 @@ class WorktreeSubmoduleTest(WorktreeTestCase):
         with self.subTest("a move the task made and left uncommitted"):
             (named, _) = re.findall("`(git -C [^`]*)`", self.finish(first, ok=False))
             run(*shlex.split(named), cwd=self.dir)
-            git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: move it", cwd=first)
+            git("commit", "-qm", "feat: move it", cwd=first)
         self.finish(first)
         self.assertEqual(git("rev-parse", "HEAD:vendor", cwd=feature), pin)
         for folder in (feature, second):
@@ -3215,7 +3061,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             "".join("\n" if n == blank else f"line {n}\n" for n in range(1, 11))
         )
         git("add", "-A", cwd=feature)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add lines", cwd=feature)
+        git("commit", "-qm", "feat: add lines", cwd=feature)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         return ws, feature, ws / ".tasks" / "feat/x" / "app-1.1" / "app"
 
@@ -3224,8 +3070,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         lines[line - 1] = text
         (checkout / "lines.txt").write_text("\n".join(lines) + "\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qa",
             *(["--amend"] if amend else []),
@@ -3547,8 +3391,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         (clone / "other.txt").write_text("other\n")
         git("add", "-A", cwd=clone)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             "feat: land elsewhere",
@@ -3617,7 +3459,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
     def test_work_made_after_the_tasks_commit_reaches_a_new_task_by_the_commands_named(
         self,
     ) -> None:
-        commit = "git -c core.hooksPath=/dev/null commit -q"
+        commit = "git commit -q"
         add = "echo late >late.txt; git add late.txt; "
         late = f"{add}{commit} -m late"
         side = f"git switch -q -c side HEAD~; {late}; git switch -q -; git merge -q --no-edit side"
@@ -3655,8 +3497,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 self.assertEqual(merged.returncode, int(name == "a conflict"), merged.stderr)
                 if name == "a conflict":
                     (new / "work.txt").write_text("resolved\n")
-                    hookless = ("-c", "core.hooksPath=/dev/null")
-                    git(*hookless, "commit", "-qam", "chore: take the late work", cwd=new)
+                    git("commit", "-qam", "chore: take the late work", cwd=new)
                 elif name != "an undo":
                     self.assertTrue((new / "late.txt").exists())
                 self.epc(*shlex.split(last)[1:], cwd=ws)
@@ -3666,10 +3507,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
 
     def test_a_commit_made_during_the_removal_goes_only_once_another_branch_holds_it(self) -> None:
         ws, feature, checkout = self.task()
-        hookless = "git -c core.hooksPath=/dev/null"
-        self.env["KIT_TEST_TEARDOWN"] = (
-            f"echo late >late.txt; git add late.txt; {hookless} commit -qm late"
-        )
+        self.env["KIT_TEST_TEARDOWN"] = "echo late >late.txt; git add late.txt; git commit -qm late"
         first = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         del self.env["KIT_TEST_TEARDOWN"]
         late = self.head("HEAD", checkout)
@@ -3682,7 +3520,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         # The task branch takes the feature and the commit.
         git("switch", "-q", "task/feat/x/app-1.1", cwd=checkout)
         for command in (("merge", "-q", "feat/x"), ("cherry-pick", late)):
-            git("-c", "core.hooksPath=/dev/null", *command, cwd=checkout)
+            git(*command, cwd=checkout)
         start, _, merge, last = self.commands(self.finish(*rerun[2:], ok=False).stderr, k="2")
         self.epc(*shlex.split(start)[1:], cwd=ws)
         run("sh", "-c", merge, cwd=ws / ".tasks/feat/x/app-1.2/app", env=self.env)
@@ -3737,7 +3575,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
 
     def late(self, checkout: Path) -> str:
         git("add", "-A", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fix: late", cwd=checkout)
+        git("commit", "-qm", "fix: late", cwd=checkout)
         return self.head("HEAD", checkout)
 
     def test_late_work_that_only_moves_or_indents_a_line_is_named_without_a_record(self) -> None:
@@ -3804,7 +3642,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
                 # The feature gains a file that the task's branch lacks.
                 self.commit(feature, "other.txt")
-                undo = f"git rm -q {undone}; git -c core.hooksPath=/dev/null commit -qm undo"
+                undo = f"git rm -q {undone}; git commit -qm undo"
                 self.env["KIT_TEST_TEARDOWN"] = undo
                 self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
                 del self.env["KIT_TEST_TEARDOWN"]
@@ -3838,7 +3676,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         (checkout / "code.py").write_text("x = 1   \n")
         (checkout / "local.log").write_text("task\n")
         git("add", "-f", "code.py", "local.log", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add code", cwd=checkout)
+        git(*HOOKLESS, "commit", "-qm", "feat: add code", cwd=checkout)
         (feature / "local.log").write_text("mine\n")
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         (feature / "local.log").unlink()
@@ -3851,7 +3689,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         (checkout / "local.log").write_text("task\n")
         git("add", "-f", "local.log", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add it", cwd=checkout)
+        git("commit", "-qm", "feat: add it", cwd=checkout)
         (feature / "local.log").write_text("mine\n")
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("local.log", stderr)
@@ -3871,7 +3709,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         git("remote", "remove", "origin", cwd=ws / "main" / "app")
         (checkout / "local.log").write_text("task\n")
         git("add", "-f", "local.log", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add it", cwd=checkout)
+        git("commit", "-qm", "feat: add it", cwd=checkout)
         (feature / "local.log").write_text("mine\n")
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
@@ -3937,7 +3775,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         )
         (feature / "lines.txt").write_text("".join(f"line {n}\n" for n in range(1, 11)))
         git("add", "-A", cwd=feature)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add lines", cwd=feature)
+        git("commit", "-qm", "feat: add lines", cwd=feature)
         self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
         self.edit(checkout, 5, "task")
@@ -3972,8 +3810,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         (checkout / name).write_bytes(data)
         git("add", "-A", cwd=checkout)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-q",
             *(["--amend"] if amend else []),
@@ -4060,9 +3896,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         data = json.loads((checkout / "epicycle.json").read_text())
         del data["check"]
         (checkout / "epicycle.json").write_text(json.dumps(data))
-        git(
-            "-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: drop the check", cwd=checkout
-        )
+        git("commit", "-qam", "feat: drop the check", cwd=checkout)
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertIn(
@@ -4140,7 +3974,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.lines_task()
         self.commit(checkout)
         self.commit(feature, "g.txt")
-        git("-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-edit", "feat/x", cwd=checkout)
+        git("merge", "-q", "--no-edit", "feat/x", cwd=checkout)
         self.commit(checkout, "w2.txt")
         self.edit(feature, 3, "rewritten", amend=True)
         head = self.head("HEAD", feature)
@@ -4205,8 +4039,6 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.commit(checkout, "README.md")
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -4223,7 +4055,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         self.publish(feature)
         head = self.head("HEAD", feature)
-        commit = "git -c core.hooksPath=/dev/null commit -qm 'feat: mine'"
+        commit = "git commit -qm 'feat: mine'"
         several = (
             "echo edited >>README.md; echo new >new.txt; "
             f"echo mine >mine.txt; git add mine.txt; {commit} mine.txt"
@@ -4265,7 +4097,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         (feature / "notes.log").write_text("the feature's\n")
         git("add", "-f", "notes.log", cwd=feature)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: notes", cwd=feature)
+        git("commit", "-qm", "feat: notes", cwd=feature)
         (checkout / "notes.log").write_text("mine\n")
         head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
         args = ("app#1.1", "feat/x", "-m", "feat: land the work")
@@ -4285,7 +4117,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         refused = self.finish(*args, ok=False).stderr
         self.assertIn("lines.txt", refused)
         self.assertEqual((checkout / "lines.txt").read_text().splitlines()[-1], "mine")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: mine", cwd=checkout)
+        git("commit", "-qam", "feat: mine", cwd=checkout)
         mine = self.head("HEAD", checkout)
         stderr = self.finish(*args, ok=False).stderr
         commands = re.findall(r"`(git -C [^`]+)`", stderr)
@@ -4313,7 +4145,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.checking(checkout, "echo mine >out.txt; exit 1")
         git("rm", "-q", "out.txt", cwd=feature)
         (feature / ".gitignore").write_text("*.log\nout.txt\n")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: ignore it", cwd=feature)
+        git("commit", "-qam", "feat: ignore it", cwd=feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("out.txt", stderr)
         command = re.findall(r"`(git -C [^`]+)`", stderr)[0]
@@ -4328,20 +4160,19 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self,
     ) -> None:
         local = ("-c", "protocol.file.allow=always")
-        quiet = ("-c", "core.hooksPath=/dev/null")
         library = self.dir / "library"
         run("git", "init", "-q", "-b", "main", library, cwd=self.dir)
         self.commit(library, "a.txt")
         old = self.head("HEAD", library)
         ws, feature = self.feature()
         git(*local, "submodule", "--quiet", "add", str(library), "sub", cwd=feature)
-        git(*quiet, "commit", "-qm", "feat: add the submodule", cwd=feature)
+        git("commit", "-qm", "feat: add the submodule", cwd=feature)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
         git(*local, "submodule", "--quiet", "update", "--init", cwd=checkout)
         self.commit(checkout)
         self.commit(feature / "sub", "b.txt")
-        git(*quiet, "commit", "-qam", "feat: move the submodule", cwd=feature)
+        git("commit", "-qam", "feat: move the submodule", cwd=feature)
         new = self.head("HEAD", feature / "sub")
         args = ("app#1.1", "feat/x", "-m", "feat: land the work")
         with self.subTest("a gitlink staged during the check"):
@@ -4374,7 +4205,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         hooks_at = Path(git("rev-parse", "--git-path", "hooks", cwd=ws / "main" / "app"))
         hooks_at = ws / "main" / "app" / hooks_at
         once = f'mkdir "{self.dir / "once"}" 2>/dev/null || exit 0\n'
-        commit = "git -c core.hooksPath=/dev/null commit -qm 'feat: mine'"
+        commit = "git commit -qm 'feat: mine'"
         for name, script in (
             ("post-checkout", "echo loose >loose.txt\n"),
             ("post-commit", f"{once}echo loose >loose.txt; git add loose.txt; {commit}\n"),
@@ -4438,7 +4269,7 @@ exit 1
         checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
         for at, line in ((checkout, "task"), (feature, "feature")):
             (at / "log.md").write_text(f"log.md\n{line}\n")
-            git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "docs: log", cwd=at)
+            git("commit", "-qam", "docs: log", cwd=at)
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(
             (feature / "log.md").read_text().splitlines(), ["log.md", "feature", "task"]
@@ -4478,8 +4309,6 @@ class MergeTest(WorktreeTestCase):
             feature = self.ws / "feat/x" / name
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -4564,7 +4393,7 @@ class MergeTest(WorktreeTestCase):
         data["check"] = "echo edited >>README.md"
         (checkout / "epicycle.json").write_text(json.dumps(data))
         git("add", "README.md", "epicycle.json", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
         self.assertIn("README.md", self.merge("--continue", "feat/x", ok=False).stderr)
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(
@@ -4579,7 +4408,7 @@ class MergeTest(WorktreeTestCase):
         self.private_terms(self.ws, "acme")
         (checkout / "README.md").write_text("acme\n")
         git("add", "README.md", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn("README.md:1 in ", stderr)
         self.assertIn("'acme'", stderr)
@@ -4619,7 +4448,7 @@ class MergeTest(WorktreeTestCase):
     ) -> None:
         ws, feature = self.feature()
         (feature / "README.md").write_text("feature\n")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: readme", cwd=feature)
+        git("commit", "-qam", "feat: readme", cwd=feature)
         self.commit(feature, "acme.txt")
         self.push_commit("app", path="README.md")
         checkout = ws / ".tasks" / "feat/x" / "merge" / "app"
@@ -4627,7 +4456,7 @@ class MergeTest(WorktreeTestCase):
         def resolve() -> None:
             (checkout / "README.md").write_text("both\n")
             git("add", "README.md", cwd=checkout)
-            git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+            git("commit", "-q", "--no-edit", cwd=checkout)
 
         self.merge("feat/x", ok=False)
         resolve()
@@ -4652,7 +4481,7 @@ class MergeTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         git("remote", "remove", "origin", cwd=primary)
         (feature / "README.md").write_text("feature\n")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: readme", cwd=feature)
+        git("commit", "-qam", "feat: readme", cwd=feature)
         (primary / "README.md").write_text("main\n")
         git("add", "-A", cwd=primary)
         self.commit(primary, "acme.txt")
@@ -4664,8 +4493,6 @@ class MergeTest(WorktreeTestCase):
         ws, feature = self.feature()
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -4718,8 +4545,6 @@ class MergeTest(WorktreeTestCase):
         ws, feature = self.feature("feat/x", "--repo", "app")
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -4890,8 +4715,6 @@ class MergeTest(WorktreeTestCase):
         ws, feature = self.feature()
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -5068,8 +4891,6 @@ class MergeTest(WorktreeTestCase):
         ws, feature = self.feature("feat/x", "--base", "feat/parent")
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -5077,14 +4898,12 @@ class MergeTest(WorktreeTestCase):
         )
         head = self.head("HEAD", feature)
         (parent / "README.md").write_text("parent\n")
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: parent readme", cwd=parent)
+        git("commit", "-qam", "feat: parent readme", cwd=parent)
         git("push", "-q", "-u", "origin", "feat/parent", cwd=parent)
         tip = self.head("HEAD", parent)
         self.merge("feat/x", ok=False)
-        git(
-            "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "feat/parent:main", cwd=parent
-        )
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", ":feat/parent", cwd=parent)
+        git(*HOOKLESS, "push", "-q", "origin", "feat/parent:main", cwd=parent)
+        git(*HOOKLESS, "push", "-q", "origin", ":feat/parent", cwd=parent)
         self.epc("sync", cwd=ws)
         self.assertNotIn("feat/parent", self.branches(ws))
         self.commit_merge(ws / ".tasks" / "feat/x" / "merge" / "app")
@@ -5103,8 +4922,7 @@ class MergeTest(WorktreeTestCase):
             git("worktree", "remove", "--force", str(parent), cwd=primary)
             git("branch", "-q", "-D", "feat/parent", cwd=primary)
             git(
-                "-c",
-                "core.hooksPath=/dev/null",
+                *HOOKLESS,
                 "push",
                 "-q",
                 "origin",
@@ -5151,8 +4969,6 @@ class MergeTest(WorktreeTestCase):
         feature = self.ws / "feat/x" / "plain"
         (feature / "README.md").write_text("feature\n")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "feat: change the readme",
@@ -5164,7 +4980,7 @@ class MergeTest(WorktreeTestCase):
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "plain"
         (checkout / "README.md").write_text("both\n")
         git("add", "README.md", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-edit", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
         result = self.merge("--continue", "feat/x", ok=False)
         self.assertIn("RANCHECK", result.stdout)
         self.assertIn(
@@ -5344,7 +5160,7 @@ class MergeTest(WorktreeTestCase):
         clone = self.scratch()
         (clone / "work.txt").write_text("main side\n")
         git("add", "-A", cwd=clone)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: change the work", cwd=clone)
+        git("commit", "-qm", "feat: change the work", cwd=clone)
         git("push", "-q", "origin", "main", cwd=clone)
         self.assertIn("conflicts in work.txt", self.merge("feat/x", ok=False).stderr)
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "app"
@@ -5403,7 +5219,7 @@ class SquashTest(WorktreeTestCase):
     def write(self, checkout: Path, name: str, text: str) -> str:
         (checkout / name).write_text(text)
         git("add", "-A", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: write {name}", cwd=checkout)
+        git("commit", "-qm", f"feat: write {name}", cwd=checkout)
         return self.head("HEAD", checkout)
 
     def line(self, checkout: Path, old: str, new: str) -> str:
@@ -5433,9 +5249,7 @@ class SquashTest(WorktreeTestCase):
         lander = self.scratch()
         git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=lander)
         git("merge", "-q", "--squash", "FETCH_HEAD", cwd=lander)
-        git(
-            "-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: land (#{number})", cwd=lander
-        )
+        git("commit", "-qm", f"feat: land (#{number})", cwd=lander)
         git("push", "-q", "origin", "main", cwd=lander)
         squash = self.head("HEAD", lander)
         self.merged_pull(number, name, head, squash, head_repo="bob/app" if fork else None)
@@ -5510,7 +5324,7 @@ class SquashTest(WorktreeTestCase):
     def revert(self, commit: str, name: str = "main") -> Path:
         """Reverts commit of main on the branch name, new but for main. Returns the clone."""
         clone = self.scratch() if name == "main" else self.branch(name)
-        git("-c", "core.hooksPath=/dev/null", "revert", "--no-edit", commit, cwd=clone)
+        git("revert", "--no-edit", commit, cwd=clone)
         self.pushed(clone)
         return clone
 
@@ -5747,8 +5561,6 @@ class SquashTest(WorktreeTestCase):
         (parent / "p.txt").write_text("parent\n")
         git("add", "-A", cwd=parent)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             "fix: parent\n\nTask: #0.1",
@@ -5784,8 +5596,6 @@ class SquashTest(WorktreeTestCase):
         parent = self.branch("feat/parent")
         self.line(parent, "one", "parent")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-q",
             "--amend",
@@ -5836,13 +5646,13 @@ class SquashTest(WorktreeTestCase):
         parent = self.taken("fix/p")
         (parent / "p.txt").write_text("parent\n")
         git("add", "-A", cwd=parent)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message, cwd=parent)
+        git("commit", "-qm", message, cwd=parent)
         git("push", "-q", "-u", "origin", "fix/p", cwd=parent)
         self.epc("worktree", "add", "fix/c", "--base", "fix/p", cwd=self.ws)
         child = self.ws / "fix/c" / "app"
         (child / "c.txt").write_text("child\n")
         git("add", "-A", cwd=child)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", child_message, cwd=child)
+        git("commit", "-qm", child_message, cwd=child)
         git("push", "-q", "-u", "origin", "fix/c", cwd=child)
         self.squash(7, parent)
         self.merge("fix/c", "main")
@@ -6044,8 +5854,8 @@ class WorktreeCheckTest(WorktreeTestCase):
         primary = self.ws / "main" / "plain"
         (primary / "epicycle.json").write_text(json.dumps({"check": "true"}))
         git("add", "epicycle.json", cwd=primary)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: adopt", cwd=primary)
-        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=primary)
+        git("commit", "-qm", "chore: adopt", cwd=primary)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=primary)
         run = self.epc("worktree", "check", "feat/x", cwd=self.ws)
         self.assertIn("run `epc worktree merge feat/x`", run.stderr)
         self.epc("worktree", "merge", "feat/x", cwd=self.ws)
@@ -6068,7 +5878,7 @@ class WorktreeCheckTest(WorktreeTestCase):
             "an edit": "echo edited >>work.txt",
             "a new file": "echo new >new.txt",
             "a staged edit": "echo edited >>work.txt && git add work.txt",
-            "a commit": "git -c core.hooksPath=/dev/null commit -q --allow-empty -m 'feat: more'",
+            "a commit": "git commit -q --allow-empty -m 'feat: more'",
         }
         feature, primary = self.checked()
         head, data = self.head("HEAD", feature), json.loads((self.ws / "epicycle.json").read_text())
@@ -6089,8 +5899,7 @@ class WorktreeCheckTest(WorktreeTestCase):
         (feature / "epicycle.json").write_text("[")
         git("add", "epicycle.json", cwd=feature)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
+            *HOOKLESS,
             "commit",
             "-qm",
             "chore: break the config",
@@ -6114,8 +5923,7 @@ class WorktreeCheckTest(WorktreeTestCase):
         ):
             checkout = ws / "feat/x" / name
             (checkout / "epicycle.json").write_text(text)
-            hookless = ("-c", "core.hooksPath=/dev/null")
-            git(*hookless, "commit", "-qam", "chore: edit the config", cwd=checkout)
+            git(*HOOKLESS, "commit", "-qam", "chore: edit the config", cwd=checkout)
         stderr = self.refused("feat/x", "--repo", "app,lib", cwd=ws, action="check")
         self.assertIn(str(ws / "feat/x" / "lib"), stderr)
         self.assertFalse(ran.exists())
@@ -6172,8 +5980,6 @@ class WorktreeListTest(WorktreeTestCase):
         (checkout / name).write_text(f"{name}\n")
         git("add", "-A", cwd=checkout)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             f"feat: add {name}",
@@ -6226,8 +6032,6 @@ class WorktreeListTest(WorktreeTestCase):
         # The later commit date puts the merged-in commit first in a walk of every parent.
         run(
             "git",
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qm",
             "feat: add other.txt",
@@ -6239,8 +6043,6 @@ class WorktreeListTest(WorktreeTestCase):
         other = git("rev-parse", "HEAD", cwd=feature)
         git("checkout", "-q", "feat/x", cwd=feature)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "merge",
             "-q",
             "--no-ff",
@@ -6464,8 +6266,6 @@ class WorktreeListTest(WorktreeTestCase):
             ("feat/other", ws / "feat/y" / "app"),
         ):
             git(
-                "-c",
-                "core.hooksPath=/dev/null",
                 "worktree",
                 "add",
                 "-q",
@@ -6507,8 +6307,6 @@ class WorktreeListTest(WorktreeTestCase):
         (feature / "signed.txt").write_text("signed\n")
         git("add", "-A", cwd=feature)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qS",
             "-m",
@@ -6524,8 +6322,6 @@ class WorktreeListTest(WorktreeTestCase):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -6578,8 +6374,6 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertIn("\nfeat/y\n  .tasks/feat/y/app-1.2/app", out)
 
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -6590,8 +6384,6 @@ class WorktreeListTest(WorktreeTestCase):
         )
         git("branch", "feat/z", cwd=primary)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -6657,8 +6449,6 @@ class WorktreeListTest(WorktreeTestCase):
         for task in ("1.10", "1.9", "5.10", "5.9"):
             self.epc("task", "start", f"app#{task}", "feat/x", cwd=ws)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -6765,8 +6555,6 @@ class SyncTest(WorktreeTestCase):
 
     def push(self, checkout: Path, branch: str) -> None:
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "push",
             "-q",
             "-u",
@@ -6903,19 +6691,23 @@ class SyncTest(WorktreeTestCase):
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        remote = self.remote("lib")
+        remote = self.remote(
+            "lib", setup=f"{SETUP}; git config --get-regexp '^hook' >>'{self.log}'"
+        )
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["lib"] = {"remotes": {"origin": str(remote)}}
         (ws / "epicycle.json").write_text(json.dumps(data))
         self.log.unlink()
+        git("config", "hook.epc-pre-push.command", "true", cwd=ws / "main" / "app")
         out = self.sync().stdout
+        self.assertEqual(hooks.problems(ws / "main" / "app"), [])
         primary = ws / "main" / "lib"
         self.assertIn(f"epc: cloned {remote} into {primary}", out)
         self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
-        self.assertIn(f"setup {primary}", self.log.read_text().splitlines())
-        self.assertEqual(
-            (primary / ".git" / "hooks" / "pre-commit").read_text(), hooks.shim("pre-commit")
-        )
+        logged = self.log.read_text().splitlines()
+        self.assertEqual(logged[0], f"setup {primary}")
+        self.assertEqual(logged[2], "hook.epc-pre-commit.event pre-commit")
+        self.assertEqual(hooks.problems(primary), [])
         peer = ws / "feat/x" / "lib"
         self.assertEqual(self.head("HEAD", peer), self.head("origin/main", primary))
         self.assertTrue((ws / ".claude").is_dir())
@@ -7253,8 +7045,7 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         (feature / "epicycle.json").write_text("{")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
+            *HOOKLESS,
             "commit",
             "-qam",
             "feat: break the config",
@@ -7299,8 +7090,7 @@ class SyncTest(WorktreeTestCase):
         self.merged_feature()
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
+            *HOOKLESS,
             "push",
             "-q",
             self.dir / "app.git",
@@ -7389,8 +7179,6 @@ class SyncTest(WorktreeTestCase):
         self.commit(ws / "feat/y" / "app", "child.txt")
         self.push(ws / "feat/y" / "app", "feat/y")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "merge",
             "-q",
             "--no-ff",
@@ -7412,8 +7200,6 @@ class SyncTest(WorktreeTestCase):
         places = {"feat/o": ws / "odd" / "place" / "app", "feat/p": self.outside / "elsewhere"}
         for branch, place in places.items():
             git(
-                "-c",
-                "core.hooksPath=/dev/null",
                 "worktree",
                 "add",
                 "-q",
@@ -7473,8 +7259,6 @@ class SyncTest(WorktreeTestCase):
         self.commit(ws / "feat/x" / "app")
         primary = ws / "main" / "app"
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "merge",
             "-q",
             "--no-ff",
@@ -7622,7 +7406,7 @@ class SyncTest(WorktreeTestCase):
         self,
     ) -> None:
         ws = self.workspace("app", "lib")
-        add = ("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach")
+        add = ("worktree", "add", "-q", "--detach")
         for case, folder in (("inside", ws / "scratch"), ("outside", self.outside / "scratch")):
             with self.subTest(case=case):
                 # The record's name differs from its folder's.
@@ -7712,8 +7496,6 @@ class SyncTest(WorktreeTestCase):
     def test_epc_doctor_names_no_moved_workspace_for_a_linked_worktree_outside_it(self) -> None:
         ws = self.workspace("app")
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",

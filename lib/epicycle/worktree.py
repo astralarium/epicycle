@@ -817,8 +817,6 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
             print(f"epc: {'put the peer' if taken else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:
-            if found := workspace.match_shims(ws, [plan.repo]):
-                raise Failure("; ".join(found))
             commands = workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
             failed.append(
@@ -930,8 +928,7 @@ def add(
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-    failed = workspace.match_shims(ws, [repo for repo, _, _ in forwards])
-    failed += add_all(ws, plans + peer_plans)
+    failed = add_all(ws, plans + peer_plans)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -2948,7 +2945,7 @@ def follow_origin(
     rerun: str,
 ) -> None:
     """Fetches origin and fast-forwards feature in its feature worktree at feature_at
-    where origin's feature is ahead, and matches the repo's shims;
+    where origin's feature is ahead;
     refuses a feature diverged from origin's.
     A branch origin lacks stays.
     rerun: the command to run again once origin answers."""
@@ -2961,8 +2958,6 @@ def follow_origin(
     remote = behind_origin(ws, repo, primary, feature, feature_at)
     if remote is not None:
         move_to(primary, feature, feature_at, remote)
-        if failed := workspace.match_shims(ws, [repo]):
-            raise Failure("; ".join(failed))
 
 
 def behind_origin(
@@ -4261,8 +4256,7 @@ def commit_merge(
 def after_merge(
     ws: layout.Workspace, repo: str, feature: str, merged: dict[str, Any] | None, writer: Writer
 ) -> int:
-    """Pushes feature where its steps left that, removes the merge's task folder
-    and matches the repo's shims to the files feature now holds.
+    """Pushes feature where its steps left that, and removes the merge's task folder.
     merged: commit_merge's value; None for nothing left."""
     if merged is None:
         return 0
@@ -4271,7 +4265,6 @@ def after_merge(
         remove_folders(ws, [feature], continue_command(feature), MERGE_TASK, echo=True)
     except Failure as error:
         failed.append(str(error))
-    failed += workspace.match_shims(ws, [repo])
     if failed:
         raise Failure("; ".join(failed))
     return 0

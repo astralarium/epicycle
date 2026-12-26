@@ -1,7 +1,7 @@
 # epicycle
 
 Shared agent workflow: skills, subagents, convention blocks,
-git hooks, the commit-message checker and the agent git guard.
+git hooks and the agent git guard.
 Releases are tags `vMAJOR.MINOR.PATCH` of `main`, which projects pin.
 A project's workspace holds the pinned release in `.epicycle/<version>/`.
 
@@ -210,7 +210,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
 ## Commits
 
 - Scopes: `epicycle` (the `epc` command), `guard`, `hooks`,
-  `commit-msg`, `blocks`, `skills`, `agents`, `release`.
+  `blocks`, `skills`, `agents`, `release`.
   Omit for kit-wide changes.
 - `!` marks a change after which a consumer edits something,
   such as a config field, a block's name or a hook's contract.

@@ -255,15 +255,9 @@ class RepoAddTest(RepoAddCase):
             self.assertIn(f"epc: added lib, docs to {ws / 'epicycle.json'}", out)
             self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
             self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
-        for name, shims in (("lib", True), ("docs", False)):
-            hooks_dir = ws / "main" / name / ".git" / "hooks"
-            for hook in hooks.NAMES:
-                with self.subTest("shims where the repo holds epicycle.json", repo=name, hook=hook):
-                    if shims:
-                        self.assertEqual((hooks_dir / hook).read_text(), hooks.shim(hook))
-                        self.assertTrue(os.access(hooks_dir / hook, os.X_OK))
-                    else:
-                        self.assertFalse((hooks_dir / hook).exists())
+        for name in ("lib", "docs"):
+            with self.subTest("the kit's hooks are in its git config", repo=name):
+                self.assertEqual(hooks.problems(ws / "main" / name), [])
 
     def test_epc_repo_add_refuses_a_repo_without_a_commit(self) -> None:
         ws = self.workspace("app")

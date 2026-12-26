@@ -7,7 +7,6 @@ Environment: epc -h lists each variable.
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -56,7 +55,6 @@ if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
 
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import environment  # noqa: E402
-from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 
@@ -64,38 +62,24 @@ CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
 
 
-def checkout_root() -> Path:
-    root = layout.checkout_root(Path.cwd())
-    if root is None:
-        raise Failure("run `epc` inside the project's git checkout")
-    return root
-
-
 def hook(arguments: list[str]) -> int:
-    if not arguments or arguments[0] not in kit_hooks.NAMES:
-        raise Failure(f"takes a hook name: {', '.join(kit_hooks.NAMES)}")
+    """Runs the hook that git's config names; the launcher has refused outside a workspace.
+    A hook this kit lacks passes, since another release may have written the entry,
+    and so does each hook in a checkout without epicycle.json."""
+    if not arguments:
+        raise Failure("takes a hook's name")
     name, args = arguments[0], arguments[1:]
-    if layout.find_workspace(Path.cwd()) is None:
-        from epicycle import launcher
+    if name not in ("pre-commit", "pre-push"):
+        return 0
+    if not (kit_config.checkout_root() / CONFIG).is_file():
+        return 0
+    if name == "pre-commit":
+        from epicycle import check
 
-        if launcher.hook_place(Path.cwd()) is None:
-            raise Failure(launcher.OUTSIDE)
-    root = checkout_root()
-    if not (root / CONFIG).is_file():
-        return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
-    script = KIT / "hooks" / name
-    try:
-        with open(script, "rb") as file:
-            first = file.readline()
-        if not (first.startswith(b"#!") and b"python" in first):
-            os.execv(str(script), [str(script), *args])
-    except OSError as error:
-        raise Failure(f"cannot run {script}: {error.strerror}")
-    import runpy
+        return check.run()
+    from epicycle import hooks
 
-    sys.argv = [str(script), *args]
-    runpy.run_path(str(script), run_name="__main__")  # the hook exits with its status
-    return 0
+    return hooks.pre_push(args, sys.stdin.read())
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed

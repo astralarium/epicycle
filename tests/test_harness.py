@@ -31,7 +31,6 @@ from test_tracking import overtaken
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
-from epicycle import hooks  # noqa: E402
 from epicycle import install  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -188,8 +187,6 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace()
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -199,8 +196,6 @@ class HarnessTest(unittest.TestCase):
             cwd=ws / "main" / "app",
         )
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",
@@ -423,10 +418,10 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         main = ws / "main" / "app"
         git("rm", "-q", "AGENTS.md", cwd=main)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: drop AGENTS.md", cwd=main)
+        git("commit", "-qm", "chore: drop AGENTS.md", cwd=main)
         self.epc("install", cwd=ws)
         self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
-        git("-c", "core.hooksPath=/dev/null", "revert", "--no-edit", "HEAD", cwd=main)
+        git("revert", "--no-edit", "HEAD", cwd=main)
         workspace = config.load_workspace(ws)
         with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
             self.assertEqual(
@@ -500,10 +495,9 @@ class HarnessTest(unittest.TestCase):
         source = self.dir / "lib-source"
         (source / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
         git("add", "epicycle.json", cwd=source)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: take epicycle", cwd=source)
+        git("commit", "-qm", "chore: take epicycle", cwd=source)
         git("push", "-q", self.dir / "lib.git", "main", cwd=source)
         self.epc("sync", cwd=ws)
-        self.assertTrue(hooks.is_shim(ws / "main/lib/.git/hooks/pre-commit", "pre-commit"))
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
@@ -514,8 +508,6 @@ class HarnessTest(unittest.TestCase):
         source = self.dir / "app-source"
         (source / "AGENTS.md").write_text(HOLDS_CORE)
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "commit",
             "-qam",
             "docs: take the core block",

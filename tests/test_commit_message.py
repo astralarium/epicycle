@@ -1,37 +1,18 @@
-"""bin/check-commit-message and the commit-msg hook."""
+"""The rules of a commit message (lib/epicycle/commit_message.py)."""
 
 from __future__ import annotations
 
-import atexit
-import json
-import os
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-CHECKER = ROOT / "bin" / "check-commit-message"
-HOOK = ROOT / "hooks" / "commit-msg"
-
-# The cache folder ENV names, empty at first: git and epc take their turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {
-    k: v
-    for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX"
-    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
-    and k != "CLAUDE_PROJECT_DIR"
-}
-ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=CACHE)
-
-CONFIG = {"version": "", "commit": "", "check": "true"}
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import commit_message  # noqa: E402
 
 # The footers of a `!` commit's closing paragraph,
-# as commit-msg and lib/epicycle/release.py read them:
+# as commit_message.check and lib/epicycle/release.py read them:
 # (case, closing paragraph, footer texts, the refusal or None).
 NEEDS_FOOTER = "`!` needs a `BREAKING CHANGE:` footer"
 HOLDS_TRAILER = (
@@ -82,56 +63,15 @@ def bang_message(paragraph: str) -> str:
 
 
 class CommitMessageTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-commit-msg.")).resolve()
-        self.addCleanup(shutil.rmtree, self.dir)
-        subprocess.run(["git", "init", "-q", str(self.dir)], env=ENV, check=True)
-        (self.dir / "epicycle.json").write_text(json.dumps(CONFIG))
-
-    def checker(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [str(CHECKER), *args], cwd=self.dir, env=ENV, capture_output=True, text=True
-        )
-
-    def check(self, message: str) -> subprocess.CompletedProcess[str]:
-        (self.dir / "message").write_text(message)
-        return self.checker(str(self.dir / "message"))
-
     def assert_accepts(self, *messages: str) -> None:
         for message in messages:
-            result = self.check(message)
-            self.assertEqual(result.returncode, 0, f"{message!r}: {result.stderr}")
+            self.assertEqual(commit_message.check(message), [], repr(message))
 
-    def assert_refuses(self, message: str, reason: str) -> None:
-        result = self.check(message)
-        self.assertEqual(result.returncode, 1, f"{message!r} passed")
-        self.assertIn(f"commit message: {reason}", result.stderr)
-
-    def test_commit_msg_passes_a_scope_the_project_never_listed_and_refuses_a_scope_with_a_space(
-        self,
-    ) -> None:
-        (self.dir / "message").write_text("feat(never-listed): add a thing\n")
-        passed = subprocess.run(
-            [str(HOOK), str(self.dir / "message")],
-            cwd=self.dir,
-            env=ENV,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(passed.returncode, 0, passed.stderr)
-        (self.dir / "message").write_text("feat(my pkg): add a thing\n")
-        refused = subprocess.run(
-            [str(HOOK), str(self.dir / "message")],
-            cwd=self.dir,
-            env=ENV,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn(
-            "commit message: scope `my pkg` is not a scope: a scope holds letters, digits",
-            refused.stderr,
-        )
+    def assert_refuses(self, message: str, *reasons: str) -> None:
+        found = commit_message.check(message)
+        self.assertEqual(len(found), len(reasons), found)
+        for line, reason in zip(found, reasons):
+            self.assertIn(reason, line)
 
     def test_accepts_any_scope_several_scopes_and_none(self) -> None:
         self.assert_accepts(
@@ -154,14 +94,12 @@ class CommitMessageTest(unittest.TestCase):
         self.assert_refuses("feat(app,): add a thing\n", "scope `` is not a scope")
 
     def test_names_a_bad_scope_beside_the_headers_other_errors(self) -> None:
-        result = self.check("feat(ok,a b): Upper.\n")
-        self.assertEqual(result.returncode, 1)
-        for reason in (
+        self.assert_refuses(
+            "feat(ok,a b): Upper.\n",
             "scope `a b` is not a scope",
             "summary starts with an uppercase letter",
             "summary ends with a period",
-        ):
-            self.assertIn(f"commit message: {reason}", result.stderr)
+        )
 
     def test_refuses_an_unknown_type(self) -> None:
         self.assert_refuses("feature(app): add a thing\n", "type `feature` is not one of")
@@ -204,7 +142,6 @@ class CommitMessageTest(unittest.TestCase):
         appended = subprocess.run(
             ["git", "interpret-trailers", "--trailer", "Task: 4"],
             input=message,
-            env=ENV,
             capture_output=True,
             text=True,
             check=True,
@@ -221,31 +158,8 @@ class CommitMessageTest(unittest.TestCase):
     def test_refuses_a_header_outside_the_format(self) -> None:
         self.assert_refuses("add a thing\n", "header must be `type(scope): summary`")
 
-    def test_accepts_git_generated_headers(self) -> None:
-        self.assert_accepts(
-            "Merge branch 'feature/x' into epic/01-data\n",
-            'Revert "feat(app): add a thing"\n',
-            "fixup! feat(app): add a thing\n",
-            "squash! feat(app): add a thing\n",
-            "amend! feat(app): add a thing\n",
-        )
-
-    def test_reads_the_message_above_the_scissors_without_comment_lines(self) -> None:
-        self.assert_accepts(
-            "feat(app): add a thing\n# Please enter the commit message\n\n"
-            "# ------------------------ >8 ------------------------\nDiff Text.\n"
-        )
-
-    def test_refuses_a_message_that_is_not_utf_8(self) -> None:
-        (self.dir / "message").write_bytes(b"feat(app): add a \xff thing\n")
-        result = self.checker(str(self.dir / "message"))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("commit message: message is not valid UTF-8", result.stderr)
-
-    def test_refuses_an_option_with_the_usage(self) -> None:
-        result = self.checker("--scopes")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("usage: check-commit-message <message file>", result.stderr)
+    def test_accepts_the_header_of_a_revert(self) -> None:
+        self.assert_accepts('Revert "feat(app): add a thing"\n')
 
 
 if __name__ == "__main__":

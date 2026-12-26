@@ -187,9 +187,6 @@ class CloneCase(unittest.TestCase):
     def config(self, ws: Path) -> dict[str, Any]:
         return json.loads((ws / "epicycle.json").read_text())
 
-    def hooks_dir(self, checkout: Path) -> Path:
-        return checkout / git("rev-parse", "--git-common-dir", cwd=checkout) / "hooks"
-
 
 class CloneTest(CloneCase):
     def test_epc_clone_with_a_git_below_the_floor_on_path_refuses_and_names_the_floor(self) -> None:
@@ -235,11 +232,8 @@ class CloneTest(CloneCase):
             )
         with self.subTest("the repo's setup ran in the checkout"):
             self.assertEqual(self.log.read_text(), f"setup {main}\n")
-        hooks_dir = self.hooks_dir(main)
-        for name in hooks.NAMES:
-            with self.subTest("the shims are written", hook=name):
-                self.assertEqual((hooks_dir / name).read_text(), hooks.shim(name))
-                self.assertTrue(os.access(hooks_dir / name, os.X_OK))
+        with self.subTest("the kit's hooks are in its git config"):
+            self.assertEqual(hooks.problems(main), [])
         with self.subTest("a second clone changes no file"):
             before = snapshot(ws)
             self.clone(remote)
@@ -256,15 +250,10 @@ class CloneTest(CloneCase):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
 
-    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_running_release_without_shims(
+    def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_running_release(
         self,
     ) -> None:
-        template = self.dir / "template"
-        (template / "hooks").mkdir(parents=True)
-        (template / "config").write_text("[core]\n\thooksPath = .githooks\n")
-        own = "#!/bin/sh\necho own\n"
-        (template / "hooks" / "pre-commit").write_text(own)
-        self.clone(self.remote(), "--dir", "ws", env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
+        self.clone(self.remote(), "--dir", "ws")
         ws = self.outside / "ws"
         with self.subTest("the workspace is pinned at the running release"):
             self.assertEqual(
@@ -274,12 +263,22 @@ class CloneTest(CloneCase):
             self.assertEqual(
                 (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
             )
-        with self.subTest("the checkout keeps its own hooks"):
-            main = ws / "main" / "app"
-            self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
-            hooks_dir = main / ".git" / "hooks"
-            self.assertEqual(sorted(p.name for p in hooks_dir.iterdir()), ["pre-commit"])
-            self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
+        with self.subTest("the kit's hooks are in its git config"):
+            self.assertEqual(hooks.problems(ws / "main" / "app"), [])
+
+    def test_epc_clone_writes_the_kits_hooks_beside_the_repos_own_and_leaves_those(self) -> None:
+        template = self.dir / "template"
+        (template / "hooks").mkdir(parents=True)
+        (template / "config").write_text("[core]\n\thooksPath = .githooks\n")
+        own = "#!/bin/sh\necho own\n"
+        (template / "hooks" / "pre-commit").write_text(own)
+        self.clone(self.pinned(), env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
+        main = self.outside / "app" / "main" / "app"
+        self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
+        hooks_dir = main / ".git" / "hooks"
+        self.assertEqual([p.name for p in hooks_dir.iterdir()], ["pre-commit"])
+        self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
+        self.assertEqual(hooks.problems(main), [])
 
     def gh_resolved(self, checkout: Path) -> list[str]:
         return run(

@@ -47,7 +47,7 @@ STUB = FIXTURES / "bootstrap" / "epc"
 BYTECODE_KIT = FIXTURES / "bytecode-kit"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 # The top-level entries of the kit that the package holds.
-KIT_ENTRIES = ("bin", "lib", "hooks", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
+KIT_ENTRIES = ("bin", "lib", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -287,9 +287,7 @@ class BootstrapTest(unittest.TestCase):
                 app = ws / "main" / "app"
                 self.assertEqual(self.epc("doctor", cwd=app), "v0.9.0 doctor\n")
                 self.offline()
-                self.assertEqual(
-                    self.epc("hook", "commit-msg", cwd=app), "v0.9.0 hook commit-msg\n"
-                )
+                self.assertEqual(self.epc("hook", "pre-push", cwd=app), "v0.9.0 hook pre-push\n")
                 self.assertEqual(self.versions(ws), ["v0.9.0"])
                 shutil.rmtree(ws)
 
@@ -576,10 +574,7 @@ class BootstrapTest(unittest.TestCase):
     ) -> None:
         project = checkout(self.dir / "project", pin="v0.9.0")
         self.offline()
-        self.assertEqual(
-            self.refused("hook", "pre-commit", cwd=project / "src"),
-            "epc: runs inside a workspace; run `epc setup`\n",
-        )
+        self.assertIn("run `epc setup`", self.refused("hook", "pre-commit", cwd=project / "src"))
 
     def test_epc_hook_in_a_linked_worktree_outside_the_workspace_runs_the_version_it_pins_else_the_workspaces(
         self,
@@ -636,10 +631,7 @@ class BootstrapTest(unittest.TestCase):
         self.offline()
         for folder in (copied, linked, records, forged, inline):
             with self.subTest(folder.name):
-                self.assertEqual(
-                    self.refused("hook", "pre-commit", cwd=folder),
-                    "epc: runs inside a workspace; run `epc setup`\n",
-                )
+                self.assertIn("run `epc setup`", self.refused("hook", "pre-commit", cwd=folder))
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -1135,7 +1127,15 @@ class PackageTest(unittest.TestCase):
         run(epc, "worktree", "add", "feat/x", cwd=ws, env=env)
         commit = ("git", "commit", "-q", "--allow-empty", "-m")
         app = ws / "feat/x" / "app"
-        self.assertNotEqual(run(*commit, "no type", cwd=app, env=env, check=False).returncode, 0)
+        config = app / "epicycle.json"
+        passing = config.read_text()
+        config.write_text(
+            json.dumps({**json.loads(passing), "check": {"commit": "false", "feature": "true"}})
+        )
+        self.assertNotEqual(
+            run(*commit, "feat: a change", cwd=app, env=env, check=False).returncode, 0
+        )
+        config.write_text(passing)
         run(*commit, "feat: a change", cwd=app, env=env)
         page = self.dir / "index.json"
         entry = {**index_entry(self.wheel), "url": self.wheel.as_uri()}

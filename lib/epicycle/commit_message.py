@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import re
-import sys
-from pathlib import Path
 
 TYPES = (
     "feat",
@@ -20,7 +18,6 @@ TYPES = (
     "revert",
 )
 MAX_HEADER = 72
-SCISSORS = "# ------------------------ >8 ------------------------"
 SCOPE = r"[A-Za-z0-9._@/-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_`, `-`, `@` and `/`"
 HEADER = re.compile(
@@ -31,16 +28,12 @@ HEADER = re.compile(
 LOOSE_HEADER = re.compile(
     r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)"
 )
-GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
 NEEDS_FOOTER = (
     "`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
     "its text on that line or the next"
 )
-PREFIX = "commit message"
-
-USAGE = "usage: check-commit-message <message file>"
 
 
 def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:
@@ -75,12 +68,8 @@ def marks_breaking(header: str) -> bool:
     return bool(match and match["breaking"])
 
 
-def message_lines(message: str, committed: bool = False) -> list[str]:
-    """A message not yet committed loses its scissors part and comment lines,
-    as git's editor cleanup does."""
-    if not committed:
-        message = message.split(SCISSORS, 1)[0]
-    lines = [line for line in message.splitlines() if committed or not line.startswith("#")]
+def message_lines(message: str) -> list[str]:
+    lines = message.splitlines()
     while lines and not lines[-1].strip():
         lines.pop()
     return lines
@@ -91,7 +80,7 @@ def check(message: str) -> list[str]:
     if not lines or not lines[0].strip():
         return ["empty message"]
     header = lines[0]
-    if GIT_GENERATED.match(header):
+    if header.startswith('Revert "'):  # the header that git and the host give a revert
         return []
     match = LOOSE_HEADER.fullmatch(header)
     if not match:
@@ -114,18 +103,3 @@ def check(message: str) -> list[str]:
         errors.append("second line must be blank")
     errors += breaking_change(lines)[1]
     return errors
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) != 1 or argv[0].startswith("-"):
-        print(USAGE, file=sys.stderr)
-        return 2
-    try:
-        errors = check(Path(argv[0]).read_bytes().decode("utf-8"))
-    except UnicodeDecodeError:
-        errors = ["message is not valid UTF-8"]
-    except OSError as error:
-        errors = [str(error)]
-    for error in errors:
-        print(f"{PREFIX}: {error}", file=sys.stderr)
-    return 1 if errors else 0

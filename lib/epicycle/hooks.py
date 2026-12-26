@@ -1,36 +1,28 @@
-"""The repo's hook shims, and the rules of the push and Git LFS hooks."""
+"""The kit's hooks: their entries in a clone's git config, and the rules of the push."""
 
 from __future__ import annotations
 
-import os
 import re
-import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from . import config
 from . import layout
 from . import privacy
+from .git import Failure
 from .git import default_branch
+from .git import git
 from .git import read_git
+from .git import run_git
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
-# Hooks Git LFS installs; the shims replace them and pass through to git-lfs.
-LFS_HOOKS = ("pre-push", "post-checkout", "post-commit", "post-merge")
 INSTALL = "pipx install epicycle"
-SHIM = """#!/bin/sh
-# Written by epc: runs the {name} hook of the kit version the checkout pins.
-command -v epc >/dev/null 2>&1 || {{ echo "{name}: epc is missing from PATH; install it: {install}" >&2; exit 1; }}
-exec epc hook {name} "$@"
-"""
-
+EVENTS = ("pre-commit", "pre-push")
 ZERO = re.compile(r"0+")
 
 
@@ -38,21 +30,6 @@ def is_ancestor(old: str, new: str) -> bool:
     return (
         subprocess.run(
             ["git", "merge-base", "--is-ancestor", old, new],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).returncode
-        == 0
-    )
-
-
-LFS_ATTRIBUTE = r"^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)"
-
-
-def lfs_on(root: str | Path) -> bool:
-    return (
-        subprocess.run(
-            ["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
-            cwd=root,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode
@@ -94,22 +71,9 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
     return out
 
 
-def load(hook: str) -> Path:
-    try:
-        root = config.checkout_root()
-        config.load(root)
-        return root
-    except config.ConfigError as error:
-        raise config.ConfigError(f"{hook}: {error}")
-
-
 def pre_push(args: list[str], refs: str) -> int:
-    hook = "pre-push"
-    try:
-        root = load(hook)
-    except config.ConfigError as error:
-        print(error, file=sys.stderr)
-        return 1
+    """Reads no field of the checkout's epicycle.json, so a broken one leaves the push judged."""
+    root = config.checkout_root()
     remote = args[0] if args else "the remote"
     url = args[1] if len(args) > 1 else None
     refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
@@ -122,218 +86,101 @@ def pre_push(args: list[str], refs: str) -> int:
             "then push again; the user's override is `git push --no-verify`",
         )
     for reason in refusals:
-        print(f"{hook}: {reason}", file=sys.stderr)
-    if refusals:
-        return 1
-    if not lfs_on(root):
-        return 0
-    if not shutil.which("git-lfs"):
-        print(
-            f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
-            file=sys.stderr,
-        )
-        return 1
-    if refs and not refs.endswith("\n"):
-        refs += "\n"
-    return subprocess.run(["git", "lfs", "pre-push", *args], input=refs, text=True).returncode
+        print(f"pre-push: {reason}", file=sys.stderr)
+    return 1 if refusals else 0
 
 
-def lfs_pass_through(hook: str, args: list[str]) -> int:
-    """Reads no config field, so an unknown field in epicycle.json still passes through."""
-    try:
-        root = config.checkout_root()
-    except config.ConfigError as error:
-        print(f"{hook}: {error}", file=sys.stderr)
-        return 1
-    if not lfs_on(root) or not shutil.which("git-lfs"):
-        return 0
-    return subprocess.run(["git", "lfs", hook, *args]).returncode
+def section(event: str) -> str:
+    return f"hook.epc-{event}"
 
 
-def shim(name: str) -> str:
-    """The text is a frozen interface: every kit version writes and checks the same bytes."""
-    return SHIM.format(name=name, install=INSTALL)
-
-
-def is_lfs_hook(name: str, text: str) -> bool:
-    lines = [
-        line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")
+def entry(event: str) -> list[tuple[str, str]]:
+    """The (key, value) lines of event's section.
+    The command comes first: git refuses a commit on an event without a command."""
+    return [
+        (f"{section(event)}.command", f"[ ! -f {layout.CONFIG} ] || epc hook {event}"),
+        (f"{section(event)}.event", event),
     ]
-    return (
-        name in LFS_HOOKS
-        and bool(lines)
-        and lines[-1] == f'git lfs {name} "$@"'
-        and all(line.startswith("command -v git-lfs ") for line in lines[:-1])
-    )
 
 
-def hooks_dir(root: str | Path) -> Path:
-    common = read_git("rev-parse", "--git-common-dir", cwd=root)
-    if not common:
-        raise config.ConfigError(f"{root} is no git checkout")
-    return (Path(root) / common).resolve() / "hooks"
+class Setting(NamedTuple):
+    # The config file that holds it; None for git's command line and GIT_CONFIG variables.
+    file: Path | None
+    key: str
+    # None for a key without a value, which git reads as true.
+    value: str | None
 
 
-def read_text(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+def own_config(root: str | Path) -> Path:
+    return (Path(root) / git("rev-parse", "--git-common-dir", cwd=root) / "config").resolve()
 
 
-def is_shim(path: Path, name: str) -> bool:
-    return read_text(path) == shim(name) and os.access(path, os.X_OK)
-
-
-def own_hook(root: str | Path) -> Path | None:
-    folder = hooks_dir(root)
-    for name in NAMES:
-        path = folder / name
-        text = read_text(path) if path.is_file() else None
-        if (
-            (path.exists() or path.is_symlink())
-            and text != shim(name)
-            and not is_lfs_hook(name, text or "")
-        ):
-            return path
-    return None
-
-
-def turned_aside(root: str | Path, *scope: str) -> str | None:
-    """The core.hooksPath git reads in root, of any scope unless one is given,
-    where it turns the shims aside.
-    Only an absolute path to the hooks folder leaves them on:
-    a relative one names another folder in a linked worktree."""
-    held = read_git("config", *scope, "--get", "core.hooksPath", cwd=root)
-    if held is None or Path(held).is_absolute() and Path(held).resolve() == hooks_dir(root):
-        return None
-    return held
-
-
-def change_hooks_path(root: str | Path, args: tuple[str, ...], *scope: str) -> bool:
-    """Runs git config --local with args.
-    Returns False where it failed and no value of scope turns the shims aside any longer;
-    raises ConfigError naming the command where one still does."""
-    if read_git("config", "--local", *args, cwd=root) is not None:
-        return True
-    if turned_aside(root, *scope) is None:
-        return False
-    command = shlex.join(["git", "-C", str(root), "config", "--local", *args])
-    raise config.ConfigError(
-        f"core.hooksPath still turns the shims aside in {root}; run `{command}`"
-    )
-
-
-def hooks_path_source(root: str | Path) -> tuple[str, str]:
-    """The scope and origin of the core.hooksPath git reads in root;
-    both empty where another run has just unset it."""
-    found = read_git(
-        "config", "--show-scope", "--show-origin", "-z", "--get", "core.hooksPath", cwd=root
-    )
-    scope, origin = (found or "\0").split("\0")[:2]
-    return scope, origin
-
-
-def take_hooks_path(root: str | Path) -> None:
-    """Unsets the repo's own core.hooksPath where it turns the shims aside.
-    Where a user's or system's value then does, overrides that value
-    by setting the repo's own to the hooks folder.
-    Prints each change."""
-    held = turned_aside(root, "--local")
-    if held is not None and change_hooks_path(root, ("--unset-all", "core.hooksPath"), "--local"):
-        print(f"unset core.hooksPath, which held {held}", flush=True)
-    held = turned_aside(root)
-    if held is None or hooks_path_source(root)[0] not in ("global", "system"):
-        return
-    folder = str(hooks_dir(root))
-    if change_hooks_path(root, ("core.hooksPath", folder)):
-        print(f"set core.hooksPath to {folder}, overriding {held}", flush=True)
-
-
-def keep_shims(root: str | Path) -> None:
-    """take_hooks_path after a command of the repo's run in root,
-    which can set core.hooksPath, as husky's prepare script does.
-    A repo that does not use the kit keeps its value."""
-    if layout.uses_kit(root):
-        take_hooks_path(root)
-
-
-def write_shims(root: str | Path) -> None:
-    """Takes core.hooksPath as take_hooks_path does, and replaces Git LFS's own hook files.
-    A hook file of other content stops the call before any change."""
-    own = own_hook(root)
-    if own:
-        raise config.ConfigError(
-            f"{own} is a hook of the repo's own; move it aside, then write the shims again"
-        )
-    folder = hooks_dir(root)
-    take_hooks_path(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    umask = os.umask(0)
-    os.umask(umask)
-    for name in NAMES:
-        path = folder / name
-        if is_shim(path, name):
-            continue
-        fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(shim(name))
-            os.chmod(tmp, 0o777 & ~umask)
-            os.replace(tmp, path)
-        except BaseException:
-            os.unlink(tmp)
-            raise
-
-
-def remove_shims(root: str | Path) -> None:
-    """Undoes write_shims: unsets a core.hooksPath naming the hooks folder and removes each shim.
-    A repo without shims keeps its value, and a hook file of other content stays."""
-    folder = hooks_dir(root)
-    shims = [folder / name for name in NAMES if read_text(folder / name) == shim(name)]
-    if not shims:
-        return
-    unset = ("config", "--local", "--unset-all", "core.hooksPath")
-    held = read_git("config", "--local", "--get", "core.hooksPath", cwd=root)
-    if held == str(folder) and read_git(*unset, cwd=root) is None:
-        command = shlex.join(["git", "-C", str(root), *unset])
-        raise config.ConfigError(f"core.hooksPath still names {folder}; run `{command}`")
-    for path in shims:
-        path.unlink(missing_ok=True)
-    print(f"epc: removed the hook shims of {root}", flush=True)
-    if lfs_on(root):
-        command = shlex.join(["git", "-C", str(root), "lfs", "install", "--local"])
-        print(f"epc: the shims ran Git LFS's hooks; run `{command}`", flush=True)
-
-
-def shim_problems(root: str | Path) -> list[str]:
-    try:
-        folder = hooks_dir(root)
-    except config.ConfigError as error:
-        return [str(error)]
-    fix = "run `epc sync`"
+def settings(root: str | Path) -> list[Setting]:
+    """What git reads in root, of every scope, that acts on the kit's hooks."""
+    names = "|".join(EVENTS)
+    pattern = rf"^hook\.(epc-({names})\..*|({names})\.enabled)$"
+    run = run_git(["config", "--show-origin", "-z", "--get-regexp", pattern], root)
+    if run.returncode not in (0, 1):
+        raise Failure(f"cannot read the git config of {root}: {run.stderr.strip()}")
+    fields = run.stdout.split("\0")
     out = []
-    for name in NAMES:
-        path = folder / name
-        if not (path.exists() or path.is_symlink()):
-            out.append(f"the shim {path} is missing; {fix}")
-        elif not is_shim(path, name):
-            out.append(f"the shim {path} differs from this kit version's; {fix}")
-    held = turned_aside(root)
-    if held is not None:
-        out.append(f"core.hooksPath is {held}, which turns the shims aside; {hooks_path_fix(root)}")
+    for origin, line in zip(fields[::2], fields[1::2]):
+        key, separator, value = line.partition("\n")
+        kind, _, path = origin.partition(":")
+        file = (Path(root) / path).resolve() if kind == "file" else None
+        out.append(Setting(file, key, value if separator else None))
     return out
 
 
-def hooks_path_fix(root: str | Path) -> str:
-    """What ends the effect of the core.hooksPath git reads in root."""
-    scope, origin = hooks_path_source(root)
-    command = ["git", "-C", str(root), "config"]
-    if scope == "worktree":
-        return f"run `{shlex.join([*command, '--worktree', '--unset-all', 'core.hooksPath'])}`"
-    if scope == "command":
-        return "unset the GIT_CONFIG variables that set it"
-    path = (Path(root) / origin.removeprefix("file:")).resolve()
-    if scope == "local" and path != hooks_dir(root).parent / "config":
-        return f"remove it from {path}"
-    return "run `epc sync`"
+def held_entry(found: list[Setting], file: Path, event: str) -> list[tuple[str, str | None]]:
+    prefix = f"{section(event)}."
+    return [(s.key, s.value) for s in found if s.file == file and s.key.startswith(prefix)]
+
+
+def write_entries(root: str | Path) -> None:
+    """Puts the kit's hooks in the config of the clone at root, which its worktrees share.
+    A section that differs is written again whole; an equal one stays as it is."""
+    found, file = settings(root), own_config(root)
+    for event in EVENTS:
+        held = held_entry(found, file, event)
+        if held == entry(event):
+            continue
+        if held:
+            git("config", "--local", "--remove-section", section(event), cwd=root)
+        for key, value in entry(event):
+            git("config", "--local", key, value, cwd=root)
+
+
+def problems(root: str | Path) -> list[str]:
+    """What keeps the kit's hooks from running as written in the clone whose primary is root.
+    Any other setting of theirs outside the clone's own config counts,
+    since git joins all scopes."""
+    try:
+        found, file = settings(root), own_config(root)
+        joined = found[:]
+        # git reads a worktree's own config only under this extension.
+        extended = ("config", "--type=bool", "extensions.worktreeConfig")
+        if read_git(*extended, cwd=root) == "true":
+            for worktree in filter(Path.is_dir, layout.linked_worktrees(root)):
+                joined += settings(worktree)
+    except Failure as error:
+        return [str(error)]
+    out = []
+    for event in EVENTS:
+        held = held_entry(found, file, event)
+        if held != entry(event):
+            state = "differs from the kit's" if held else "is missing"
+            out.append(f"the git config section {section(event)} {state}; run `epc sync`")
+    kits = [line for event in EVENTS for line in entry(event)]
+    for setting in joined:
+        if setting.key.startswith("hook.epc-"):
+            if setting.file == file or (setting.key, setting.value) in kits:
+                continue
+        elif setting.value is None or setting.value.lower() not in ("false", "no", "off", "0", ""):
+            continue
+        out.append(
+            f"{setting.file} sets {setting.key}, which overrides the kit's hook; remove it there"
+            if setting.file
+            else f"a GIT_CONFIG variable sets {setting.key}, which overrides the kit's hook; unset it"
+        )
+    return list(dict.fromkeys(out))

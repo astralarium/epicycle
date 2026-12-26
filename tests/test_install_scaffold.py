@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
@@ -20,10 +19,7 @@ from test_epicycle import serve
 from test_epicycle import served
 from test_epicycle import tree
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks  # noqa: E402
-
-KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
+KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 
 
@@ -92,9 +88,6 @@ class InstallScaffoldTest(unittest.TestCase):
         self.assertIn("epc: created epicycle.json\n", result.stdout)
         self.assertIn("epc: created AGENTS.md holding the core block\n", result.stdout)
         self.assertIn("epc: created CLAUDE.md importing AGENTS.md\n", result.stdout)
-        shims = self.ws / "main" / "plain" / ".git" / "hooks"
-        for name in hooks.NAMES:
-            self.assertEqual((shims / name).read_text(), hooks.shim(name))
         git("add", "-A", cwd=checkout)
         git("commit", "-qm", "chore: take epicycle", cwd=checkout)
         self.epc("task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)

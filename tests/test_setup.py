@@ -269,7 +269,7 @@ class WorkspaceTest(SetupTest):
 
     def add(self, name: str, url: str | None = None, **repo: object) -> None:
         """Lists a cloned repo lacking epicycle.json; GitHub serves it unless repo is missing."""
-        self.clone(self.source(name), self.ws / "main" / name)
+        hooks.write_entries(self.clone(self.source(name), self.ws / "main" / name))
         self.list(name, url)
         if url is None and not repo.pop("missing", False):
             self.host.repo(f"alice/{name}", **repo)  # ty: ignore[invalid-argument-type]
@@ -522,15 +522,7 @@ class AdoptionTest(SetupTest):
 
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
 
-    def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up_without_the_kits_hooks(
-        self,
-    ) -> None:
-        personal = self.dir / "gitconfig"
-        personal.write_text(
-            f"[include]\n\tpath = {self.env.get('GIT_CONFIG_GLOBAL', os.devnull)}\n"
-            "[core]\n\thooksPath = /elsewhere\n"
-        )
-        self.env["GIT_CONFIG_GLOBAL"] = str(personal)
+    def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up(self) -> None:
         self.command("convert", "--worktrees")
         self.on_github()
         self.adopt()
@@ -543,11 +535,6 @@ class AdoptionTest(SetupTest):
         self.assertFalse((self.ws / FEATURE / "app").exists())
         main = self.ws / "main" / "app"
         self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")
-        self.assertTrue(hooks.is_shim(main / ".git/hooks/commit-msg", "commit-msg"))
-        self.command("sync")
-        self.assertFalse((main / ".git/hooks/commit-msg").exists())
-        held = run("git", "config", "core.hooksPath", cwd=main, env=self.env).stdout
-        self.assertEqual(held.strip(), "/elsewhere")
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
 
 

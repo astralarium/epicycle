@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from hoststub import HOOKLESS
 from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
 
@@ -43,7 +44,7 @@ TMP: Path
 KIT: Path
 INDEX: Path
 
-# The epc the fixture repos' hook shims reach: this checkout's.
+# The epc the fixture repos' git hooks reach: this checkout's.
 KIT_BIN = ROOT / "tests" / "bin"
 
 
@@ -181,16 +182,16 @@ def contents(*folders: Path) -> Iterator[tuple[Path, bytes]]:
 
 
 def commit(path: str | Path, message: str) -> None:
-    """Commits everything in path, the repo's hooks aside."""
+    """Commits everything in path, the kit's hooks aside."""
     git("add", "-A", cwd=path)
-    git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message, cwd=path)
+    git(*HOOKLESS, "commit", "-qm", message, cwd=path)
 
 
 def update_worktree(path: Path) -> Path:
     """A worktree of the primary checkout path, on the branch chore/update."""
     worktree = path.parent.parent / "chore/update" / path.name
     add = ("worktree", "add", "-q", "-b", "chore/update", worktree)
-    git("-c", "core.hooksPath=/dev/null", *add, cwd=path)
+    git(*add, cwd=path)
     return worktree
 
 
@@ -285,6 +286,7 @@ def workspace(folder: Path, name: str, pin: str | None = None) -> Path:
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
     main = folder / "main" / name
     run("git", "init", "-q", "-b", "main", main, cwd=folder)
+    hooks.write_entries(main)
     return main
 
 
@@ -425,7 +427,7 @@ class KitTest(unittest.TestCase):
 
 
 class EpicycleTest(KitTest):
-    def test_epc_install_writes_the_pin_fills_the_blocks_from_the_versions_folder_and_writes_the_shims(
+    def test_epc_install_writes_the_pin_and_fills_the_blocks_from_the_versions_folder(
         self,
     ) -> None:
         path = self.consumer("consumer-two", pin="v0.9.0", install=False)
@@ -441,41 +443,32 @@ class EpicycleTest(KitTest):
         self.assertEqual(without_blocks(agents), before)
         self.assertEqual(self.pin(path), "v0.9.0")
         self.assertEqual(self.versions(path), ["v0.9.0"])
-        for name in hooks.NAMES:
-            self.assertEqual((path / ".git" / "hooks" / name).read_text(), hooks.shim(name))
         self.assertEqual((path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md\n?? CLAUDE.md")
 
     def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self) -> None:
         path = self.consumer()
-        # The hooks run this checkout's epc, whose blocks/ lacks the fixture kit's blocks.
-        (path / "AGENTS.md").write_text("# Consumer\n")
-        commit(path, "chore: drop the blocks")
+        self.edit_config(path, check={"commit": "test -f passes"})
         env = isolated_env(dict(os.environ, PATH=restricted_path(self.dir / "path")))
         (path / "work.txt").write_text("work\n")
         git("add", "work.txt", cwd=path)
-        refused = run(
-            "git", "commit", "-qm", "an unconventional message", cwd=path, env=env, check=False
-        )
+        refused = run("git", "commit", "-qm", "feat: add work", cwd=path, env=env, check=False)
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("commit message: header must be `type(scope): summary`", refused.stderr)
+        self.assertIn("pre-commit: the check `test -f passes` failed", refused.stderr)
+        (path / "passes").touch()
         run("git", "commit", "-qm", "feat: add work", cwd=path, env=env)
-        self.assertEqual(git("log", "-1", "--format=%s", cwd=path), "feat: add work")
 
-    def test_epc_install_unsets_core_hooks_path_prints_the_value_it_held_and_changes_agents_md_claude_md_and_epicycle_json_alone(
-        self,
-    ) -> None:
+    def test_epc_install_changes_agents_md_claude_md_and_epicycle_json_alone(self) -> None:
         path = self.consumer(install=False)
-        git("config", "core.hooksPath", ".githooks", cwd=path)
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("unset core.hooksPath, which held .githooks", result.stdout)
+        before = (path / ".git" / "config").read_text()
+        self.epc(path, "install", "v0.9.0")
         self.assertEqual(
             run(
                 "git", "status", "--porcelain", "--untracked-files=all", cwd=path
             ).stdout.splitlines(),
             [" M AGENTS.md", " M CLAUDE.md", " M epicycle.json"],
         )
-        self.assertEqual(run("git", "config", "core.hooksPath", cwd=path, check=False).stdout, "")
+        self.assertEqual((path / ".git" / "config").read_text(), before)
 
     def test_epc_install_in_a_repo_without_a_check_warns_and_installs(self) -> None:
         path = self.consumer(install=False)
@@ -631,21 +624,6 @@ class EpicycleTest(KitTest):
                     f"epc {command}: {word}runs inside a workspace; run `epc setup`\n",
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
-        self.assertEqual(
-            sorted(
-                p.name
-                for p in (path / ".git" / "hooks").iterdir()
-                if not p.name.endswith(".sample")
-            ),
-            [],
-        )
-
-    def test_epc_install_refuses_a_repo_hook_of_its_own_and_writes_nothing(self) -> None:
-        path = self.consumer(install=False)
-        (path / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
-        result = self.epc(path, "install", "v0.9.0", ok=False)
-        self.assertIn("pre-commit is a hook of the repo's own; move it aside", result.stderr)
-        self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
     def test_epc_install_refuses_a_version_that_is_no_release(self) -> None:
         path = self.consumer(install=False)
@@ -673,7 +651,7 @@ class EpicycleTest(KitTest):
         path = self.consumer(install=False)
         self.epc(path, "install", "v0.9.0")
         folder = path.parent.parent / ".epicycle" / "v0.9.0"
-        for rel in ("blocks/block-one.md", "skills/skill-two/notes.md", "hooks/pre-commit"):
+        for rel in ("blocks/block-one.md", "skills/skill-two/notes.md"):
             self.assertEqual((folder / rel).read_bytes(), (FIXTURES / "kit" / rel).read_bytes())
         self.assertEqual(tree(self.dir / "cache" / "kit" / "v0.9.0"), tree(folder))
 
@@ -719,7 +697,6 @@ class EpicycleTest(KitTest):
         result = self.epc(path, "install", "v0.9.0", ok=False)
         self.assertIn("CLAUDE.md: kit v0.9.0 has no block block-nine", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=path), "M CLAUDE.md")
-        self.assertFalse((path / ".git" / "hooks" / "pre-commit").exists())
 
     def test_epc_doctor_names_a_stale_block_and_an_invalid_config(self) -> None:
         path = self.consumer()
@@ -847,8 +824,6 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         feature = path.parent.parent / "feat/kit" / path.name
         git(
-            "-c",
-            "core.hooksPath=/dev/null",
             "worktree",
             "add",
             "-q",

@@ -1,4 +1,4 @@
-"""epc install and update: a checkout's blocks, pin and shims, or the workspace's pin."""
+"""epc install and update: a checkout's blocks and pin, or the workspace's pin."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from . import check as kit_check
 from . import config as kit_config
 from . import environment
 from . import harness
-from . import hooks as kit_hooks
 from . import launcher
 from . import layout
 from . import notes
@@ -287,7 +286,7 @@ def lay_out(
     version: str | None,
     texts: dict[str, str],
 ) -> int:
-    """Fills the checkout's blocks from texts, pins it and writes the repo's shims;
+    """Fills the checkout's blocks from texts and pins it;
     a version of None, the kit's working tree a workspace pinned to main runs, writes no pin."""
     # A pin field missing here is one this run writes.
     problems = config_problems(config, pinned=False)
@@ -323,7 +322,6 @@ def lay_out(
             if (root / CLAUDE_MD).exists()
             else f"created {CLAUDE_MD} importing {AGENTS_MD}"
         )
-    kit_hooks.write_shims(root)
     for path, lines in edits.items():
         layout.write_whole(path, "".join(lines))
     before = config.get("version")

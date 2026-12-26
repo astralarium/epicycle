@@ -96,15 +96,13 @@ class StartupTest(unittest.TestCase):
         self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, LAUNCHER, *NETWORK))
 
     def test_epc_hook_imports_neither_the_workspace_commands_nor_a_network_module(self) -> None:
-        for where in (self.primary, self.dir / "outside"):
-            with self.subTest(where=where.name):
-                where.mkdir(exist_ok=True)
-                result, modules = imported(EPC, "hook", "pre-commit", cwd=where)
-                self.assertEqual(
-                    result.returncode, 0 if where == self.primary else 1, result.stderr
-                )
-                self.assertIn("epicycle.hooks", modules)
-                self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, *NETWORK))
+        (self.primary / "epicycle.json").write_text(json.dumps({"check": {"commit": "true"}}))
+        for name, module in (("pre-commit", "epicycle.check"), ("pre-push", "epicycle.hooks")):
+            with self.subTest(name):
+                result, modules = imported(EPC, "hook", name, cwd=self.primary, stdin="")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(module, modules)
+                self.assertNoneImported(modules, ({*WORKSPACE_COMMANDS, CLI, *NETWORK} - {module}))
 
     def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self) -> None:
         kit = checkout(self.dir / "kit", kit="v0.9.0")
@@ -160,7 +158,7 @@ class StartupTest(unittest.TestCase):
                 None,
                 False,
             ),
-            ("commit-msg", self.primary, ("hook", "commit-msg", "message"), None, False),
+            ("pre-push", self.primary, ("hook", "pre-push", "origin"), None, False),
             ("doctor", self.primary, ("doctor",), None, False),
             ("guard", self.primary, ("guard",), payload, False),
         ):

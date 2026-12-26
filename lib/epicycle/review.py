@@ -1476,7 +1476,7 @@ def breaking_commits(
     found = []
     for commit, tasks_named in named.items():
         message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
-        lines = commit_message.message_lines(message, committed=True)
+        lines = commit_message.message_lines(message)
         header = lines[0] if lines else ""
         if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
             found.append((tasks_named, f"{short(commit)} `{header}`"))

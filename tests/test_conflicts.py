@@ -33,7 +33,7 @@ class ConflictsTest(unittest.TestCase):
 
     def commit(self, message: str) -> str:
         git("add", "-A", cwd=self.repo)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message, cwd=self.repo)
+        git("commit", "-qm", message, cwd=self.repo)
         return git("rev-parse", "HEAD", cwd=self.repo)
 
     def branch(self, name: str, start: str = "main") -> None:

@@ -300,7 +300,7 @@ class HostCase(unittest.TestCase):
     def commit(self, checkout: Path, message: str, name: str = "work.txt") -> str:
         (checkout / name).write_text(f"{message}\n")
         git("add", "-A", cwd=checkout)
-        git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", message, cwd=checkout)
+        git("commit", "-q", "-m", message, cwd=checkout)
         return git("rev-parse", "HEAD", cwd=checkout)
 
     def task(

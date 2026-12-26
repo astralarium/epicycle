@@ -20,7 +20,6 @@ from . import config
 from . import hooks
 from . import layout
 from . import lock
-from . import workspace
 from .check import check_env
 from .git import Failure
 
@@ -301,11 +300,7 @@ def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
     A failing check raises CheckFailed.
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
     argv = ["sh", "-c", CHECK_SHELL, "sh", command]
-    status, line, seen = workspace.run_keeping_shims(
-        checkout,
-        lambda: run_passing(argv, checkout, check_env(kind, checkout)),
-        lambda ran: ran[0] == 0,
-    )
+    status, line, seen = run_passing(argv, checkout, check_env(kind, checkout))
     if status == lock.REFUSED:
         raise refused(f"the check `{command}`", line, seen)
     if status != 0:

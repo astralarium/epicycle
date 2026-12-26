@@ -1,10 +1,11 @@
-"""The kit's git hooks in consumer checkouts."""
+"""The kit's hooks: their entries in a clone's git config, and what they refuse."""
 
 from __future__ import annotations
 
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,13 +16,19 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable
 from typing import NamedTuple
 from typing import Optional
+from unittest import mock
+
+from hoststub import HOOKLESS
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config as kit_config  # noqa: E402
+from epicycle import hooks as kit_hooks  # noqa: E402
+from epicycle import workspace  # noqa: E402
+
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-KIT_PATHS = ("hooks", "bin", "lib", "blocks")
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -52,11 +59,14 @@ CHECK = (
     'while [ -n "${KIT_TEST_CHECK_WAIT:-}" ] && [ ! -e "$KIT_TEST_CHECK_WAIT" ] && [ $i -lt 400 ]; '
     'do sleep 0.05; i=$((i + 1)); done; test -z "${KIT_TEST_CHECK_FAIL:-}"'
 )
-STUB_LFS = """#!/bin/sh
-# Stub git-lfs: logs its arguments, and pre-push's stdin, to $KIT_TEST_LFS_LOG.
-log=${KIT_TEST_LFS_LOG:-/dev/null}
-echo "git-lfs $*" >>"$log"
-if [ "$1" = pre-push ]; then cat >>"$log"; fi
+# Runs the installed epc, whose own kit is this checkout.
+EPC = f"""#!/bin/sh
+PYTHONPATH="{ROOT / "lib"}" exec "{sys.executable}" -B -P -c \\
+    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
+"""
+# A release's bin/epc, which logs its version and arguments and passes.
+RELEASE = """#!/bin/sh
+echo "{version} $*" >>"$KIT_TEST_LOG"
 """
 
 
@@ -92,84 +102,58 @@ def git(
     return run("git", *args, cwd=cwd, env=env or ENV, check=check)
 
 
-def take_kit(checkout: Path, data: Mapping[str, object]) -> None:
-    for path in KIT_PATHS:
-        shutil.copytree(
-            ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    (checkout / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-    git("config", "core.hooksPath", ".epicycle/hooks", cwd=checkout)
+def app(base: Path, data: Mapping[str, object] | None, branch: str = "main", *init: str) -> Path:
+    """The primary checkout app of a workspace at base/ws, holding the kit's hooks and one commit;
+    None for data leaves epicycle.json out."""
+    ws = base / "ws"
+    checkout = ws / "main" / "app"
+    checkout.mkdir(parents=True)
+    (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
+    git("init", "-q", "-b", branch, *init, checkout, cwd=ws)
+    if data is not None:
+        (checkout / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        git("add", "-A", cwd=checkout)
+    git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=checkout)
+    kit_hooks.write_entries(checkout)
+    return checkout
 
 
-def consumer(
-    checkout: Path, data: Mapping[str, object], env: Mapping[str, str], branch: str = "main"
-) -> None:
-    """The commit skips the hooks."""
-    git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
-    take_kit(checkout, data)
-    git("add", "-A", cwd=checkout)
-    git("commit", "-q", "--no-verify", "-m", "chore: take epicycle", cwd=checkout, env=env)
-
-
-# setUpModule's folder and stubs.
+# setUpModule's folder.
 TMP: Path
-STUBS: Path
 
 
 def setUpModule() -> None:
-    global TMP, STUBS
+    global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-hooks.")).resolve()
-    STUBS = TMP / "stubs"
-    STUBS.mkdir()
-    (STUBS / "git-lfs").write_text(STUB_LFS)
-    (STUBS / "git-lfs").chmod(0o755)
+    (TMP / "bin").mkdir()
+    (TMP / "bin" / "epc").write_text(EPC)
+    (TMP / "bin" / "epc").chmod(0o755)
+    ENV["PATH"] = f"{TMP / 'bin'}{os.pathsep}{ENV.get('PATH', os.defpath)}"
 
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-INSTALLED_LFS = shutil.which("git-lfs", path=ENV.get("PATH")) is not None
-
-
-def case_env(base: Path, stub_lfs: bool = True, **extra: str) -> dict[str, str]:
-    path = f"{STUBS}{os.pathsep}{ENV.get('PATH', '')}" if stub_lfs else ENV.get("PATH", "")
-    return dict(ENV, PATH=path, KIT_TEST_LFS_LOG=str(base / "lfs.log"), **extra)
-
-
-def lfs_log(base: Path) -> str:
-    path = base / "lfs.log"
-    return path.read_text() if path.exists() else ""
-
-
-class Write(NamedTuple):
-    path: str
-    text: str
-
-
 class HookCase(NamedTuple):
     """The sentence's first word names the hook it exercises."""
 
     sentence: str
-    # Steps from a checkout on main holding the kit commit: git arguments or a Write.
-    state: Sequence[list[str] | Write]
+    # Steps from a checkout on main holding the kit commit: git arguments.
+    state: Sequence[list[str]]
     args: list[str]
     # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
     # The bare remote's default branch.
     remote_head: str = "main"
-    # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
-    stub_lfs: bool = True
     # Variables for the command.
     env: tuple[tuple[str, str], ...] = ()
-    # Whether the case directory (lfs.log, remote.git/, work/) shows the command's effect.
-    verify: Optional[Callable[[Path], bool]] = None
 
 
 COMMIT = ["commit", "-q", "--allow-empty", "-m", "chore: x"]
 BASE = [["commit", "-q", "--allow-empty", "-m", "chore: base"]]
 # BASE with main on the remote, pushed past the hooks.
-MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
+MAIN_PUSHED = [*BASE, [*HOOKLESS, "push", "-q", "origin", "main"]]
 MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
 FEATURE = [
     *MAIN_PUSHED,
@@ -179,7 +163,6 @@ FEATURE = [
 PUSHED = [*FEATURE, ["push", "-q", "-u", "origin", "epic/01-data"]]
 REWRITTEN = [*PUSHED, ["commit", "-q", "--amend", "--allow-empty", "-m", "feat: y2"]]
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
-MESSAGE = "commit message"
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
 CHECK_FAILS = (("KIT_TEST_CHECK_FAIL", "1"),)
 DEFAULT_MAIN = "pre-push: refusing an update of main on origin"
@@ -194,7 +177,7 @@ TRUNK_AHEAD = [
 MASTER_AHEAD = [
     ["switch", "-q", "-c", "master"],
     *BASE,
-    ["push", "-q", "--no-verify", "origin", "master"],
+    [*HOOKLESS, "push", "-q", "origin", "master"],
     COMMIT,
 ]
 # main on the remote; feat/x with a commit, and its task branch checked out with one more.
@@ -207,73 +190,14 @@ ON_TASK = [
     ["commit", "-q", "--allow-empty", "-m", "feat: task"],
 ]
 TASK_REFUSAL = f"pre-push: refusing refs/heads/{TASK_BRANCH} on origin"
-LFS_ATTRIBUTES = "*.bin filter=lfs diff=lfs merge=lfs -text\n"
-# FEATURE with a tracked .gitattributes setting filter=lfs in a subfolder.
-NESTED_LFS = [
-    *FEATURE,
-    Write("assets/.gitattributes", LFS_ATTRIBUTES),
-    ["add", "assets/.gitattributes"],
-    ["commit", "-q", "--no-verify", "-m", "feat: track assets with Git LFS"],
-]
-# FEATURE with an untracked .gitattributes setting filter=lfs.
-UNTRACKED_LFS = [*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES)]
-# FEATURE with a tracked .gitattributes naming filter=lfs only in a comment.
-COMMENTED_LFS = [
-    *FEATURE,
-    Write(".gitattributes", "# filter=lfs is off here\n  # *.bin filter=lfs\n*.txt text\n"),
-    ["add", ".gitattributes"],
-    ["commit", "-q", "--no-verify", "-m", "chore: describe attributes"],
-]
-
-
-def lfs_got_the_pushed_branch(base: Path) -> bool:
-    log = lfs_log(base)
-    return f"git-lfs pre-push origin {base / 'remote.git'}" in log and any(
-        line.startswith("refs/heads/epic/01-data ") for line in log.splitlines()
-    )
-
-
-def has_lfs_object(base: Path) -> bool:
-    return any(path.is_file() for path in (base / "remote.git" / "lfs" / "objects").rglob("*"))
-
-
-def lfs_untouched_by_push(base: Path) -> bool:
-    return "pre-push" not in lfs_log(base)
-
-
-NO_LFS = HookCase(
-    "pre-push runs no git-lfs in a repo without a tracked .gitattributes setting filter=lfs",
-    FEATURE,
-    FEATURE_PUSH,
-    None,
-    verify=lfs_untouched_by_push,
-)
 HOOK_CASES = [
     HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, None),
     HookCase(
         "pre-commit refuses a commit whose check fails",
-        [*ON_FEATURE, Write("code.txt", "a\n"), ["add", "code.txt"]],
-        ["commit", "-q", "-m", "feat: add code"],
+        ON_FEATURE,
+        COMMIT,
         "pre-commit",
         env=CHECK_FAILS,
-    ),
-    HookCase(
-        "commit-msg takes a scope the config never lists",
-        ON_FEATURE,
-        ["commit", "-q", "--allow-empty", "-m", "feat(app): add a thing"],
-        None,
-    ),
-    HookCase(
-        "commit-msg refuses a scope with a space",
-        ON_FEATURE,
-        ["commit", "-q", "--allow-empty", "-m", "fix(my tool): mend a tool"],
-        MESSAGE,
-    ),
-    HookCase(
-        "commit-msg refuses a message outside the commit format",
-        ON_FEATURE,
-        ["commit", "-q", "--allow-empty", "-m", "x"],
-        MESSAGE,
     ),
     HookCase(
         "pre-push refuses an update of the remote's default branch named by its remote HEAD",
@@ -365,60 +289,6 @@ HOOK_CASES = [
         ["push", "-q", "origin", ":epic/01-data"],
         "pre-push",
     ),
-    NO_LFS,
-    NO_LFS._replace(
-        sentence="pre-push runs no git-lfs for an untracked .gitattributes setting filter=lfs",
-        state=UNTRACKED_LFS,
-    ),
-    NO_LFS._replace(
-        sentence="pre-push runs no git-lfs in a repo whose tracked .gitattributes names filter=lfs only in "
-        "a comment",
-        state=COMMENTED_LFS,
-    ),
-    HookCase(
-        "pre-push hands the pushed refs to git-lfs where a subfolder's tracked .gitattributes sets filter=lfs",
-        NESTED_LFS,
-        FEATURE_PUSH,
-        None,
-        verify=lfs_got_the_pushed_branch,
-    ),
-]
-
-# FEATURE with a committed Git LFS file.
-LFS = [
-    *FEATURE,
-    ["config", "filter.lfs.clean", "git-lfs clean -- %f"],
-    ["config", "filter.lfs.smudge", "git-lfs smudge -- %f"],
-    ["config", "filter.lfs.process", "git-lfs filter-process"],
-    ["config", "filter.lfs.required", "true"],
-    Write(".gitattributes", LFS_ATTRIBUTES),
-    Write("data.bin", "data\n"),
-    ["add", ".gitattributes", "data.bin"],
-    ["commit", "-q", "--no-verify", "-m", "feat: add data"],
-]
-LFS_UPLOAD_CASES = [
-    HookCase(
-        "pre-push uploads the Git LFS objects of a pushed branch",
-        LFS,
-        FEATURE_PUSH,
-        None,
-        stub_lfs=False,
-        verify=has_lfs_object,
-    ),
-]
-# The upload cases where git-lfs is missing: the stub receives the pushed refs.
-STUB_LFS_UPLOAD_CASES = [
-    case._replace(
-        state=[
-            *FEATURE,
-            Write(".gitattributes", LFS_ATTRIBUTES),
-            ["add", ".gitattributes"],
-            ["commit", "-q", "--no-verify", "-m", "feat: track data with Git LFS"],
-        ],
-        stub_lfs=True,
-        verify=lfs_got_the_pushed_branch,
-    )
-    for case in LFS_UPLOAD_CASES
 ]
 
 
@@ -438,23 +308,17 @@ def hook_outcome(base: Path, case: HookCase, linked: bool) -> str | None:
     commits, its check held open until the case's command ends.
     """
     base.mkdir()
-    env = case_env(base, stub_lfs=case.stub_lfs)
-    work, data = base / "work", config()
+    env = ENV
     git("init", "-q", "--bare", "-b", case.remote_head, "remote.git", cwd=base)
     try:
+        work = app(base, config(), branch="park" if linked else "main")
         if linked:
-            consumer(base / "primary", data, env, branch="park")
-            git("worktree", "add", "-q", "-b", "main", "../work", cwd=base / "primary", env=env)
-            git("worktree", "add", "-q", "-b", "other", "../other", cwd=base / "primary", env=env)
-        else:
-            consumer(work, data, env)
+            primary, work = work, base / "work"
+            git("worktree", "add", "-q", "-b", "main", work, cwd=primary)
+            git("worktree", "add", "-q", "-b", "other", base / "other", cwd=primary)
         git("remote", "add", "origin", base / "remote.git", cwd=work)
         for step in case.state:
-            if isinstance(step, Write):
-                (work / step.path).parent.mkdir(parents=True, exist_ok=True)
-                (work / step.path).write_text(step.text)
-            else:
-                git(*step, cwd=work, env=env)
+            git(*step, cwd=work, env=env)
     except AssertionError as error:
         return f"FAIL {case.sentence}: state: {error}"
 
@@ -488,8 +352,6 @@ def hook_outcome(base: Path, case: HookCase, linked: bool) -> str | None:
             f"FAIL {case.sentence}: expected a {case.refusal} refusal, exit {result.returncode}: "
             f"{command}\n     {stderr}"
         )
-    elif case.verify is not None and not case.verify(base):
-        failure = f"FAIL {case.sentence}: {command} left no trace\n     {stderr}"
 
     if other is not None:
         (base / "go").touch()
@@ -530,44 +392,8 @@ class HookCaseTest(unittest.TestCase):
         self.assertEqual(len(cases), len(sentences))
         self.outcomes(cases, linked=True)
 
-    @unittest.skipUnless(INSTALLED_LFS, "git-lfs is missing; the stub upload cases run instead")
-    def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_sets_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(
-        self,
-    ) -> None:
-        self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=False)
-        self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=True)
-
-    @unittest.skipIf(
-        INSTALLED_LFS, "git-lfs is installed; the upload cases reach the remote instead"
-    )
-    def test_pre_push_hands_the_pushed_refs_to_git_lfs_from_a_main_checkout_and_a_linked_worktree(
-        self,
-    ) -> None:
-        self.outcomes(STUB_LFS_UPLOAD_CASES, linked=False)
-        self.outcomes(STUB_LFS_UPLOAD_CASES, linked=True)
-
-
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config as kit_config  # noqa: E402
-from epicycle import hooks as kit_hooks  # noqa: E402
-
 
 class PushRefusalTest(unittest.TestCase):
-    def test_a_push_from_a_checkout_whose_config_is_broken_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as root:
-            subprocess.run(["git", "init", "-q", root], check=True, env=ENV)
-            (Path(root) / "epicycle.json").write_text("{")
-            pushed = subprocess.run(
-                [sys.executable, str(ROOT / "hooks" / "pre-push"), "origin", "url"],
-                cwd=root,
-                env=ENV,
-                input="",
-                capture_output=True,
-                text=True,
-            )
-        self.assertEqual(pushed.returncode, 1, pushed.stderr)
-        self.assertIn("epicycle.json", pushed.stderr)
-
     def test_a_push_is_refused_naming_the_ref_and_the_way_on(self) -> None:
         new, none = "1" * 40, "0" * 40
         for refs, refusal in (
@@ -659,78 +485,155 @@ def restricted_path(directory: Path) -> str:
 class HookTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.env = case_env(self.dir)
+
+    def remote(self, checkout: Path) -> Path:
+        remote = self.dir / "remote.git"
+        git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
+        git("remote", "add", "origin", remote, cwd=checkout)
+        return remote
 
     def commit(
-        self, work: Path, message: str, ok: bool = True, env: Mapping[str, str] | None = None
+        self, cwd: Path, ok: bool = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = git("commit", "-q", "-m", message, cwd=work, env=env or self.env, check=False)
+        result = git(*COMMIT, cwd=cwd, env=env, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def check_log(self, work: Path) -> list[str]:
-        path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "check.log"
-        return path.read_text().split() if path.exists() else []
-
-    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_while_it_fails(
+    def test_a_failing_check_refuses_the_commit_in_each_checkout_beside_the_repos_own_hook(
         self,
     ) -> None:
-        work = self.dir / "work"
-        work.mkdir()
-        consumer(work, config(), self.env)
-        (work / "app").mkdir()
-        (work / "app" / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work / "app")
-        result = git(
-            "commit", "-q", "-m", "feat: add code", cwd=work / "app", env=self.env, check=False
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.check_log(work), [str(work.resolve())])
-        (work / "app" / "more.txt").write_text("more\n")
-        git("add", "app/more.txt", cwd=work)
-        refused = self.commit(
-            work, "feat: add more", ok=False, env=dict(self.env, KIT_TEST_CHECK_FAIL="1")
-        )
-        self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
-        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
+        primary, linked = app(self.dir, config()), self.dir / "ws" / "feat/x" / "app"
+        git("worktree", "add", "-q", "-b", "feat/x", linked, cwd=primary)
+        own = self.dir / "own" / "pre-commit"
+        own.parent.mkdir()
+        own.write_text(f"#!/bin/sh\necho own >>'{self.dir}/own.log'\n")
+        own.chmod(0o755)
+        git("config", "core.hooksPath", own.parent, cwd=primary)
+        (primary / "docs").mkdir()
+        failing = dict(ENV, KIT_TEST_CHECK_FAIL="1")
+        for cwd, checkout in ((primary, primary), (primary / "docs", primary), (linked, linked)):
+            with self.subTest(cwd=cwd):
+                log = Path(git("rev-parse", "--absolute-git-dir", cwd=cwd).stdout.strip())
+                refused = self.commit(cwd, ok=False, env=failing)
+                self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
+                self.commit(cwd)
+                self.assertEqual((log / "check.log").read_text().split(), [str(checkout)] * 2)
+                (log / "check.log").unlink()
+                self.assertEqual((self.dir / "own.log").read_text(), "own\nown\n")
+                (self.dir / "own.log").unlink()
+
+    def test_only_a_checkout_that_holds_epicycle_json_needs_epc(self) -> None:
+        primary, linked = app(self.dir, None), self.dir / "ws" / "feat/x" / "app"
+        git("worktree", "add", "-q", "-b", "feat/x", linked, cwd=primary)
+        (linked / "epicycle.json").write_text(json.dumps(config()))
+        env = dict(ENV, PATH=restricted_path(self.dir / "tools"))
+        self.assertEqual(self.commit(primary, env=env).stderr, "")
+        self.assertIn("epc", self.commit(linked, ok=False, env=env).stderr)
+
+    def test_a_linked_worktree_outside_the_workspace_runs_the_hooks_in_each_ref_format(
+        self,
+    ) -> None:
+        for form in ("files", "reftable"):
+            with self.subTest(form):
+                self.setUp()
+                primary = app(self.dir, config(), "main", f"--ref-format={form}")
+                outside = self.dir / "outside"
+                self.remote(primary)
+                git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
+                git("worktree", "add", "-q", "-b", "fix/b", outside, cwd=primary)
+                self.commit(outside, ok=False, env=dict(ENV, KIT_TEST_CHECK_FAIL="1"))
+                self.commit(outside)
+                pushed = git("push", "-q", "origin", "HEAD:main", cwd=outside, check=False)
+                self.assertNotEqual(pushed.returncode, 0)
+                self.assertIn(DEFAULT_MAIN, pushed.stderr)
+
+    def test_two_checkouts_of_a_clone_each_run_the_hooks_of_the_release_they_pin(self) -> None:
+        primary, linked = app(self.dir, config(version="v1.0.0")), self.dir / "ws/feat/x/app"
+        for version in ("v1.0.0", "v2.0.0"):
+            epc = self.dir / "ws" / ".epicycle" / version / "bin" / "epc"
+            epc.parent.mkdir(parents=True)
+            epc.write_text(RELEASE.format(version=version))
+            epc.chmod(0o755)
+        self.remote(primary)
+        git("worktree", "add", "-q", "-b", "feat/x", linked, cwd=primary)
+        (linked / "epicycle.json").write_text(json.dumps(config(version="v2.0.0")))
+        log = self.dir / "log"
+        env = dict(ENV, KIT_TEST_LOG=str(log))
+        for checkout, version in ((primary, "v1.0.0"), (linked, "v2.0.0")):
+            with self.subTest(version):
+                self.commit(checkout, env=env)
+                git("push", "-q", "origin", "HEAD", cwd=checkout, env=env)
+                self.assertEqual(
+                    log.read_text().splitlines(),
+                    [
+                        f"{version} hook pre-commit",
+                        f"{version} hook pre-push origin {self.dir / 'remote.git'}",
+                    ],
+                )
+                log.unlink()
+
+    def test_epc_hook_passes_a_name_that_the_kit_lacks(self) -> None:
+        checkout = app(self.dir, config())
+        run("epc", "hook", "post-merge", "0", cwd=checkout, env=ENV)
+
+    def test_epc_hook_passes_in_a_checkout_without_epicycle_json(self) -> None:
+        checkout = app(self.dir, None)
+        self.remote(checkout)
+        run("epc", "hook", "pre-commit", cwd=checkout, env=ENV)
+        head = git("rev-parse", "HEAD", cwd=checkout).stdout.strip()
+        update = f"refs/heads/main {head} refs/heads/task/x {'0' * 40}\n"
+        push = ("epc", "hook", "pre-push", "origin", self.dir / "remote.git")
+        run(*push, cwd=checkout, env=ENV, input=update)
+
+    def test_a_push_from_a_checkout_whose_config_is_broken_is_judged(self) -> None:
+        checkout = app(self.dir, config())
+        self.remote(checkout)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=checkout)
+        (checkout / "epicycle.json").write_text("{")
+        git(*HOOKLESS, *COMMIT, cwd=checkout)
+        refused = git("push", "-q", "origin", "main", cwd=checkout, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(DEFAULT_MAIN, refused.stderr)
+        git("push", "-q", "origin", "main:feat/x", cwd=checkout)
+
+    def test_a_clone_outside_a_workspace_commits_once_the_commands_named_have_run(self) -> None:
+        checkout = app(self.dir, config()).rename(self.dir / "moved")
+        refused = self.commit(checkout, ok=False)
+        found = re.findall("`([^`]+)`", refused.stderr)
+        self.assertEqual(found[0], "epc setup")
+        for command in found[1:]:
+            run("sh", "-c", command, cwd=checkout, env=ENV)
+        self.commit(checkout)
+        self.assertNotIn("hook", (checkout / ".git" / "config").read_text())
 
     def test_a_commits_check_reads_the_kits_kind_and_base_over_its_callers(self) -> None:
         read = 'echo "$EPICYCLE_CHECK_KIND ${EPICYCLE_CHECK_BASE-unset}" >"$(git rev-parse --git-dir)/read"'
-        with tempfile.TemporaryDirectory() as tmp:
-            checkout = Path(tmp) / "work"
-            env = case_env(Path(tmp), EPICYCLE_CHECK_KIND="pr", EPICYCLE_CHECK_BASE="inherited")
-            consumer(checkout, config(check={"commit": read}), env)
-            git(*COMMIT, cwd=checkout, env=env)
-            self.assertEqual((checkout / ".git" / "read").read_text(), "commit unset\n")
+        checkout = app(self.dir, config(check={"commit": read}))
+        self.commit(
+            checkout, env=dict(ENV, EPICYCLE_CHECK_KIND="pr", EPICYCLE_CHECK_BASE="inherited")
+        )
+        self.assertEqual((checkout / ".git" / "read").read_text(), "commit unset\n")
 
     def test_a_commit_in_a_checkout_holding_check_feature_alone_runs_no_check(self) -> None:
-        work = self.dir / "work"
-        work.mkdir()
-        consumer(work, config(check={"feature": "false"}), self.env)
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        result = self.commit(work, "feat: add code")
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
+        checkout = app(self.dir, config(check={"feature": "false"}))
+        self.assertEqual(self.commit(checkout).stderr, "")
 
     def test_pre_commit_hands_check_commit_the_commits_index_in_place_of_the_hooks_git_variables(
         self,
     ) -> None:
-        primary = self.dir / "primary"
-        primary.mkdir()
         check = (
             'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env; '
             "case $EPICYCLE_CHECK_INDEX in /*) "
             'GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only >listed;; esac'
         )
-        consumer(primary, config(check={"commit": check}), self.env, branch="park")
-        git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.env)
+        primary = app(self.dir, config(check={"commit": check}), branch="park")
+        git("worktree", "add", "-q", "-b", "feature", self.dir / "work", cwd=primary)
 
         for checkout in (primary, self.dir / "work"):
 
             def committed(*args: str) -> list[str]:
                 (checkout / "listed").unlink(missing_ok=True)
-                git("commit", "-q", "-m", "feat: x", *args, cwd=checkout, env=self.env)
+                git("commit", "-q", "-m", "feat: x", *args, cwd=checkout)
                 return (checkout / "listed").read_text().split()
 
             def change(text: str, *staged: str) -> None:
@@ -748,81 +651,26 @@ class HookTest(unittest.TestCase):
                 change("three\n", "b.txt")
                 self.assertEqual(committed("a.txt"), ["a.txt"])
 
-    def lfs_consumer(self, lfs: bool) -> Path:
-        work = self.dir / "work"
-        work.mkdir()
-        git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
-        consumer(work, config(), self.env)
-        git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
-        git("switch", "-q", "-c", "feature", cwd=work)
-        if lfs:
-            (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
-            git("add", ".gitattributes", cwd=work)
-        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: y", cwd=work)
-        return work
-
-    def test_the_hooks_leave_no_bytecode_in_the_kit_copy(self) -> None:
-        # Bytecode on and written in place, as a consumer's interpreter may have it.
-        self.env = {k: v for k, v in self.env.items() if k != "PYTHONPYCACHEPREFIX"}
-        work = self.lfs_consumer(lfs=True)
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        self.commit(work, "feat: add code")
-        git("push", "-q", "origin", "feature", cwd=work, env=self.env)
-        self.assertIn("git-lfs pre-push", lfs_log(self.dir))
-        self.assertEqual(
-            [str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], []
-        )
-
-    def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_setting_filter_lfs(
-        self,
-    ) -> None:
-        work = self.lfs_consumer(lfs=False)
-        env = dict(self.env, PATH=restricted_path(self.dir / "path"))
-        self.assertIsNone(shutil.which("git-lfs", path=env["PATH"]))
-        git("push", "-q", "origin", "feature", cwd=work, env=env)
-        self.assertEqual(
-            git("rev-parse", "feature", cwd=self.dir / "remote.git").stdout,
-            git("rev-parse", "feature", cwd=work).stdout,
-        )
-
-    def test_pre_push_refuses_a_push_where_a_tracked_gitattributes_sets_filter_lfs_and_git_lfs_is_missing(
-        self,
-    ) -> None:
-        work = self.lfs_consumer(lfs=True)
-        env = dict(self.env, PATH=restricted_path(self.dir / "path"))
-        result = git("push", "-q", "origin", "feature", cwd=work, env=env, check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("pre-push: git-lfs is missing", result.stderr)
-
     def test_pre_push_refuses_a_private_term_in_what_origin_lacks_from_a_worktree_outside_the_workspace(
         self,
     ) -> None:
-        ws = self.dir / "ws"
-        work, outside = ws / "main" / "app", self.dir / "outside"
-        work.mkdir(parents=True)
-        (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
+        work, outside = app(self.dir, config()), self.dir / "outside"
+        ws, remote = self.dir / "ws", self.remote(work)
+        git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=work)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=work)
         (ws / ".epicycle").mkdir()
-        remote = self.dir / "remote.git"
-        git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
-        consumer(work, config(), self.env)
-        git("remote", "add", "origin", remote, cwd=work)
-        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: for Acme", cwd=work)
-        git("push", "-q", "--no-verify", "origin", "main", cwd=work)
         (ws / ".epicycle" / "private-terms").write_text("acme\n")
-        git("worktree", "add", "-q", "-b", "feat/x", outside, cwd=work, env=self.env)
+        git("worktree", "add", "-q", "-b", "feat/x", outside, cwd=work)
 
         def push() -> subprocess.CompletedProcess[str]:
-            return git("push", "-q", "origin", "feat/x", cwd=outside, env=self.env, check=False)
+            return git("push", "-q", "origin", "feat/x", cwd=outside, check=False)
 
         def held() -> str:
             return git("for-each-ref", "--format=%(refname) %(objectname)", cwd=remote).stdout
 
         passed = push()
         self.assertEqual(passed.returncode, 0, passed.stderr)
-        git(
-            "commit", "-q", "--allow-empty", "-m", "feat: add AcmePortal", cwd=outside, env=self.env
-        )
+        git("commit", "-q", "--allow-empty", "-m", "feat: add AcmePortal", cwd=outside)
         before = held()
         refused = push()
         self.assertEqual(refused.returncode, 1, refused.stderr)
@@ -830,111 +678,133 @@ class HookTest(unittest.TestCase):
         self.assertIn("'acme'", refused.stderr)
         self.assertEqual(held(), before)
         self.assertIn("rewrite that commit of your branch", refused.stderr)
-        git(
-            "commit", "-q", "--amend", "--allow-empty", "-m", "feat: add", cwd=outside, env=self.env
-        )
+        git("commit", "-q", "--amend", "--allow-empty", "-m", "feat: add", cwd=outside)
         passed = push()
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
-    def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_an_unknown_field(
+
+class EntryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.checkout = app(self.dir, None)
+        self.config = self.checkout / ".git" / "config"
+        self.personal = self.dir / "gitconfig"
+        self.personal.touch()
+        patched = mock.patch.dict(
+            os.environ, dict(ENV, GIT_CONFIG_GLOBAL=str(self.personal)), clear=True
+        )
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_missing_or_changed_entry_is_named_and_written_again_and_an_equal_one_kept(
         self,
     ) -> None:
-        work = self.dir / "work"
-        work.mkdir()
-        consumer(work, config(), self.env)
-        (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
-        git("add", ".gitattributes", cwd=work)
-        git(
-            "commit",
-            "-q",
-            "--no-verify",
-            "-m",
-            "chore: track data with Git LFS",
-            cwd=work,
-            env=self.env,
-        )
-        git("switch", "-q", "-c", "unknown", cwd=work, env=self.env)
-        (work / "epicycle.json").write_text(json.dumps(config(extra=True), indent=2) + "\n")
-        git(
-            "commit",
-            "-q",
-            "--no-verify",
-            "-am",
-            "chore: hold an unknown field",
-            cwd=work,
-            env=self.env,
-        )
-        (self.dir / "lfs.log").unlink(missing_ok=True)
-        result = git("switch", "-q", "main", cwd=work, env=self.env, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = git("switch", "-q", "unknown", cwd=work, env=self.env, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("post-checkout", result.stderr)
-        self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 2)
-
-    def test_each_hook_does_its_work_run_directly_and_in_the_process_of_epc_hook(self) -> None:
-        work = self.dir / "ws" / "main" / "app"
-        work.mkdir(parents=True)
-        (self.dir / "ws" / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
-        consumer(work, config(), self.env)
-        (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
-        git("add", ".gitattributes", cwd=work)
-        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=work)
-        (self.dir / "message").write_text("x\n")
-        stubs = self.dir / "python"
-        stubs.mkdir()
-        (stubs / "python3").write_text(
-            f'#!/bin/sh\necho "$*" >>"$KIT_TEST_PYTHON_LOG"\nexec "{sys.executable}" "$@"\n'
-        )
-        (stubs / "python3").chmod(0o755)
-        started = self.dir / "python.log"
-        env = dict(
-            self.env,
-            PATH=f"{stubs}{os.pathsep}{self.env['PATH']}",
-            KIT_TEST_PYTHON_LOG=str(started),
-            KIT_TEST_CHECK_FAIL="1",
-        )
-        epc: list[object] = [sys.executable, "-B", ROOT / "bin" / "epc", "hook"]
-        refs = f"refs/heads/main {'1' * 40} refs/heads/main {'0' * 40}\n"
-
-        def hook(through_epc: bool, name: str, *args: object) -> subprocess.CompletedProcess[str]:
-            command = [*epc, name] if through_epc else [ROOT / "hooks" / name]
-            return run(*command, *args, cwd=work, env=env, check=False, input=refs)
-
-        for through_epc in (True, False):
-            with self.subTest(through_epc=through_epc):
-                started.unlink(missing_ok=True)
-                (self.dir / "lfs.log").unlink(missing_ok=True)
-                for name, args, refusal in (
-                    ("pre-commit", [], "pre-commit: the check"),
-                    ("commit-msg", [self.dir / "message"], f"{MESSAGE}: header"),
-                    (
-                        "pre-push",
-                        ["origin"],
-                        "pre-push: refusing an update of main on origin",
-                    ),
-                ):
-                    refused = hook(through_epc, name, *args)
-                    self.assertEqual(refused.returncode, 1, refused.stderr)
-                    self.assertIn(refusal, refused.stderr)
-                for name, args in (
-                    ("post-checkout", ["from a", "to", "1"]),
-                    ("post-commit", []),
-                    ("post-merge", ["0"]),
-                ):
-                    passed = hook(through_epc, name, *args)
-                    self.assertEqual(passed.returncode, 0, passed.stderr)
+        whole = self.config.read_bytes()
+        section = "hook.epc-pre-commit"
+        for name, changes in (
+            ("missing", [["--remove-section", section]]),
+            ("another command", [[f"{section}.command", "true"]]),
+            ("another event", [[f"{section}.event", "pre-push"]]),
+            ("a second event", [["--add", f"{section}.event", ""]]),
+            ("switched off", [[f"{section}.enabled", "false"]]),
+            ("no command", [["--unset", f"{section}.command"]]),
+        ):
+            with self.subTest(name):
+                for change in changes:
+                    git("config", *change, cwd=self.checkout)
+                (named,) = kit_hooks.problems(self.checkout)
+                self.assertIn(section, named)
+                self.assertIn("run `epc sync`", named)
+                kit_hooks.write_entries(self.checkout)
+                self.assertEqual(kit_hooks.problems(self.checkout), [])
                 self.assertEqual(
-                    lfs_log(self.dir),
-                    "git-lfs post-checkout from a to 1\ngit-lfs post-commit\ngit-lfs post-merge 0\n",
+                    sorted(self.config.read_bytes().splitlines()), sorted(whole.splitlines())
                 )
-                if through_epc:
-                    self.assertFalse(started.exists(), "a hook started a second interpreter")
+        before = self.config.read_bytes(), self.config.stat().st_mtime_ns
+        kit_hooks.write_entries(self.checkout)
+        self.assertEqual((self.config.read_bytes(), self.config.stat().st_mtime_ns), before)
 
-        git("rm", "-q", "--cached", ".gitattributes", cwd=work)
-        (self.dir / "lfs.log").unlink()
-        passed = hook(True, "post-checkout", "1")
-        self.assertEqual((passed.returncode, lfs_log(self.dir)), (0, ""), passed.stderr)
+    def test_a_setting_outside_the_clones_config_is_named_with_the_file_that_holds_it(self) -> None:
+        included, worktree = self.dir / "included", self.checkout / ".git" / "config.worktree"
+        git("config", "include.path", included, cwd=self.checkout)
+        git("config", "extensions.worktreeConfig", "true", cwd=self.checkout)
+        off, reset = "hook.epc-pre-commit.enabled", "hook.epc-pre-push.event"
+        for file, key, value in (
+            (self.personal, off, "false"),
+            (included, reset, ""),
+            (worktree, off, "false"),
+            (self.personal, "hook.pre-push.enabled", "no"),
+        ):
+            with self.subTest(file=file.name, key=key):
+                git("config", "--file", file, key, value, cwd=self.dir)
+                kit_hooks.write_entries(self.checkout)
+                (named,) = kit_hooks.problems(self.checkout)
+                self.assertIn(f"{file} sets {key}", named)
+                self.assertNotIn("epc sync", named)
+                file.write_text("")
+        with self.subTest("a variable"):
+            found = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": off, "GIT_CONFIG_VALUE_0": "no"}
+            with mock.patch.dict(os.environ, found):
+                (named,) = kit_hooks.problems(self.checkout)
+            self.assertIn(f"GIT_CONFIG variable sets {off}", named)
+
+    def test_a_setting_that_changes_nothing_is_not_named(self) -> None:
+        for event in kit_hooks.EVENTS:
+            for key, value in kit_hooks.entry(event):
+                git("config", "--file", self.personal, key, value, cwd=self.dir)
+        with self.personal.open("a") as personal:
+            personal.write('[hook "pre-commit"]\n\tenabled\n')
+        self.assertEqual(kit_hooks.problems(self.checkout), [])
+
+    def test_a_setting_of_a_linked_worktree_is_named_with_the_file_that_holds_it(self) -> None:
+        linked, gone = self.dir / "linked", self.dir / "gone"
+        for worktree in (linked, gone):
+            git("worktree", "add", "-q", "-b", worktree.name, worktree, cwd=self.checkout)
+        shutil.rmtree(gone)
+        off = "hook.epc-pre-commit.enabled"
+        git("config", "extensions.worktreeConfig", "true", cwd=self.checkout)
+        git("config", "--worktree", off, "false", cwd=linked)
+        (named,) = kit_hooks.problems(self.checkout)
+        file = self.checkout / ".git" / "worktrees" / "linked" / "config.worktree"
+        self.assertIn(f"{file} sets {off}", named)
+        git("config", "extensions.worktreeConfig", "false", cwd=self.checkout)
+        self.assertEqual(kit_hooks.problems(self.checkout), [])
+
+    def test_the_entries_of_a_config_that_is_a_symbolic_link_are_read_as_the_clones_own(
+        self,
+    ) -> None:
+        self.config.rename(self.config.with_name("shared"))
+        self.config.symlink_to("shared")
+        kit_hooks.write_entries(self.checkout)
+        self.assertEqual(kit_hooks.problems(self.checkout), [])
+        self.assertTrue(self.config.is_symlink())
+
+    def test_a_clone_whose_config_is_locked_is_named_with_the_fix_and_the_next_gets_its_entries(
+        self,
+    ) -> None:
+        ws = self.dir / "ws"
+        repos = {
+            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
+            for name in ("app", "lib")
+        }
+        (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+        free = ws / "main" / "lib"
+        git("init", "-q", free, cwd=ws)
+        git("config", "--remove-section", "hook.epc-pre-push", cwd=self.checkout)
+        self.config.with_name("config.lock").touch()
+        (failed,) = workspace.write_hooks(kit_config.load_workspace(ws))
+        self.assertIn(str(self.checkout), failed)
+        self.assertIn("run `epc sync`", failed)
+        self.assertEqual(kit_hooks.problems(free), [])
+
+    def test_an_entry_switched_off_in_any_scope_skips_the_hook(self) -> None:
+        """What HOOKLESS and the problems of an override rest on."""
+        (self.checkout / "epicycle.json").write_text(json.dumps(config(check={"commit": "false"})))
+        env = dict(ENV, GIT_CONFIG_GLOBAL=str(self.personal), GIT_AUTHOR_NAME="test")
+        self.assertNotEqual(git(*COMMIT, cwd=self.checkout, env=env, check=False).returncode, 0)
+        git(*HOOKLESS, *COMMIT, cwd=self.checkout, env=env)
+        git("config", "--file", self.personal, "hook.epc-pre-commit.enabled", "false", cwd=self.dir)
+        git(*COMMIT, cwd=self.checkout, env=env)
 
 
 if __name__ == "__main__":
