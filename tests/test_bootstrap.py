@@ -731,6 +731,48 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(pin, f"{ws} pins v0.9.0")
         self.assertEqual(self.epc("--version", cwd=self.outside), f"{installed}\n")
 
+    def assert_newer_refused(self, *args: object, cwd: Path) -> None:
+        """The installed v0.9.0 refuses v0.10.0 in one line and changes no file."""
+        before = tree(cwd)
+        self.assertRegex(
+            self.refused(*args, cwd=cwd),
+            r"\Aepc: [^\n]*v0\.10\.0[^\n]*v0\.9\.0[^\n]*`pipx upgrade epicycle`\n\Z",
+        )
+        self.assertEqual(tree(cwd), before)
+        self.assertEqual(self.names(self.dir / "cache" / "kit"), ["v0.9.0"])
+
+    def test_a_release_newer_than_the_installed_one_is_refused_before_anything_changes(
+        self,
+    ) -> None:
+        self.installed("v0.9.0")
+        self.env["EPICYCLE_INSTALLED"] = (
+            "v9.9.9"  # an outer epc's, which the installed one replaces
+        )
+        ws = workspace(self.dir / "ws", "v0.10.0")
+        self.assert_newer_refused("doctor", cwd=ws)
+        self.assert_newer_refused("--kit", "0.10.0", "doctor", cwd=self.outside)
+        with self.subTest("a version folder in place"):
+            install(ws / ".epicycle" / "v0.10.0", "v0.10.0")
+            self.assert_newer_refused("doctor", cwd=ws)
+        with self.subTest("the guard judges by the pinned release"):
+            self.assertEqual(self.epc("guard", cwd=ws), "v0.10.0 guard\n")
+
+    def test_a_hook_of_a_checkout_that_pins_a_newer_release_is_refused_and_the_workspaces_commands_run(
+        self,
+    ) -> None:
+        self.installed("v0.9.0")
+        ws = workspace(self.dir / "ws", "v0.9.0", pin="v0.10.0")
+        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
+        self.assert_newer_refused("hook", "pre-commit", cwd=ws / "main" / "app")
+
+    def test_an_epc_installed_from_a_checkout_runs_a_release_of_any_version(self) -> None:
+        self.env["EPICYCLE_INSTALLED"] = (
+            "v0.1.0"  # an outer epc's, which the installed one replaces
+        )
+        ws = workspace(self.dir / "ws", "v0.10.0")
+        self.assertEqual(self.epc("doctor", cwd=ws), "v0.10.0 doctor\n")
+        self.assertEqual(self.epc("--kit", "0.10.0", "doctor", cwd=ws), "v0.10.0 doctor\n")
+
     def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
         for where in (ws / ".tasks" / "feat/data" / "1.1" / "app" / "src", self.outside):
@@ -909,39 +951,152 @@ class ReleaseBytecodeTest(unittest.TestCase):
 
 
 class UpgradeTest(unittest.TestCase):
-    def test_after_an_upgrade_a_workspace_keeps_its_release_and_its_sync_places_the_new_one_a_repo_pins(
+    """The installed package holds this checkout's kit, as a release that each test names."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
+        self.package = self.dir / "package"
+        self.env = dict(
+            served(self.dir / "absent.json", self.dir / "cache"),
+            PYTHONPATH=str(self.package / "lib"),
+        )
+        self.ws = self.dir / "ws"
+
+    def installed(self, version: str) -> None:
+        shutil.rmtree(self.package, ignore_errors=True)
+        for name in KIT_ENTRIES:
+            source = ROOT / name
+            if source.is_dir():
+                copy_tree(source, self.package / name)
+        (self.package / "releases.json").write_text(json.dumps([{"version": version, "notes": ""}]))
+
+    def epc(self, *args: object, cwd: Path) -> None:
+        run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=self.env)
+
+    def assert_newer_refused(self, *args: object, cwd: Path) -> str:
+        """The installed v0.11.0 refuses v0.12.0; returns the output."""
+        result = run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stderr, r"v0\.12\.0\b.*v0\.11\.0.*`pipx upgrade epicycle`")
+        return result.stdout + result.stderr
+
+    def pinned(self) -> str | None:
+        return launcher.read_pin(self.ws)
+
+    def test_epc_sync_reports_a_repo_that_pins_a_newer_release_and_places_it_after_an_upgrade(
         self,
     ) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        package = folder / "package"
-        env = dict(
-            served(folder / "absent.json", folder / "cache"), PYTHONPATH=str(package / "lib")
-        )
-
-        def installed(version: str) -> None:
-            shutil.rmtree(package, ignore_errors=True)
-            for name in KIT_ENTRIES:
-                source = ROOT / name
-                if source.is_dir():
-                    copy_tree(source, package / name)
-            (package / "releases.json").write_text(json.dumps([{"version": version, "notes": ""}]))
-
-        def epc(*args: str, cwd: Path) -> None:
-            run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=env)
-
-        source = checkout(folder / "app", pin="v0.11.0")
-        installed("v0.11.0")
-        epc("clone", str(source), "--dir", "ws", cwd=folder)
-        ws = folder / "ws"
-        before = tree(ws / ".epicycle" / "v0.11.0")
-        installed("v0.12.0")
+        source = checkout(self.dir / "app", pin="v0.11.0")
+        self.installed("v0.11.0")
+        self.epc("clone", source, "--dir", "ws", cwd=self.dir)
+        versions = self.ws / ".epicycle"
+        before = tree(versions / "v0.11.0")
         config = source / "epicycle.json"
         config.write_text(json.dumps({"version": "v0.12.0", "check": "true"}))
         git("commit", "-qam", "chore: update epicycle", cwd=source)
-        epc("sync", cwd=ws)
-        self.assertEqual(json.loads((ws / "epicycle.json").read_text())["version"], "v0.11.0")
-        self.assertEqual(tree(ws / ".epicycle" / "v0.11.0"), before)
-        self.assertEqual(tree(ws / ".epicycle" / "v0.12.0"), tree(package))
+        settings = self.ws / ".claude" / "settings.json"
+        written = settings.read_bytes()
+        settings.unlink()
+        said = self.assert_newer_refused("sync", cwd=self.ws)
+        lines = [line for line in said.splitlines() if "v0.12.0" in line]
+        self.assertEqual(len(lines), 1, said)
+        self.assertIn("main/app", lines[0])
+        self.assertNotIn("epc update", said)
+        self.assertEqual(launcher.read_pin(self.ws / "main" / "app"), "v0.12.0")
+        self.assertEqual(settings.read_bytes(), written)
+        self.assertFalse((versions / "v0.12.0").exists())
+        self.installed("v0.12.0")
+        self.epc("sync", cwd=self.ws)
+        self.assertEqual(self.pinned(), "v0.11.0")
+        self.assertEqual(tree(versions / "v0.11.0"), before)
+        self.assertEqual(tree(versions / "v0.12.0"), tree(self.package))
+
+    def test_epc_doctor_reports_a_repo_that_pins_a_newer_release_and_runs_none_of_it(self) -> None:
+        self.installed("v0.11.0")
+        self.epc("clone", checkout(self.dir / "app", pin="v0.11.0"), "--dir", "ws", cwd=self.dir)
+        config = self.ws / "main" / "app" / "epicycle.json"
+        config.write_text(json.dumps({"version": "v0.12.0", "check": "true"}))
+        newer = install(self.ws / ".epicycle" / "v0.12.0", "v0.12.0").parent / "bin" / "epc"
+        ran = self.dir / "ran"
+        newer.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(ran))}\n")
+        said = self.assert_newer_refused("doctor", cwd=self.ws)
+        self.assertRegex(said, r"main/app: v0\.12\.0 ")
+        self.assertNotIn("epc update", said)
+        self.assertFalse(ran.exists())
+
+    def test_epc_repo_add_of_a_repo_that_pins_a_newer_release_is_refused_and_changes_no_file(
+        self,
+    ) -> None:
+        self.installed("v0.11.0")
+        self.epc("clone", checkout(self.dir / "app", pin="v0.11.0"), "--dir", "ws", cwd=self.dir)
+        before = tree(self.ws)
+        source = checkout(self.dir / "lib", pin="v0.12.0")
+        self.assert_newer_refused("repo", "add", source, cwd=self.ws)
+        self.assertEqual(tree(self.ws), before)
+        self.assertFalse((self.ws / "main" / "lib").exists())
+
+    def test_epc_convert_of_a_checkout_that_pins_a_newer_release_is_refused_and_moves_nothing(
+        self,
+    ) -> None:
+        self.installed("v0.11.0")
+        self.epc("clone", checkout(self.dir / "app", pin="v0.11.0"), "--dir", "ws", cwd=self.dir)
+        lib = checkout(self.dir / "lib", pin="v0.12.0")
+        git("remote", "add", "origin", "https://example.invalid/lib.git", cwd=lib)
+        for fields in ({}, {"unknown": 1}):
+            with self.subTest(fields=fields):
+                (lib / "epicycle.json").write_text(
+                    json.dumps({"version": "v0.12.0", "check": "true", **fields})
+                )
+                before = tree(self.ws), tree(lib)
+                said = self.assert_newer_refused("convert", lib, "--dir", self.ws, cwd=self.dir)
+                self.assertNotIn("epc update", said)
+                self.assertEqual((tree(self.ws), tree(lib)), before)
+
+    def test_epc_sync_of_a_missing_checkout_whose_newer_release_reads_its_config_names_the_upgrade(
+        self,
+    ) -> None:
+        source = checkout(self.dir / "app", pin="v0.11.0")
+        self.installed("v0.11.0")
+        self.epc("clone", source, "--dir", "ws", cwd=self.dir)
+        (source / "epicycle.json").write_text(json.dumps({"version": "v0.12.0", "unknown": 1}))
+        git("commit", "-qam", "chore: update epicycle", cwd=source)
+        shutil.rmtree(self.ws / "main" / "app")
+        self.assertNotIn("epc update", self.assert_newer_refused("sync", cwd=self.ws))
+
+    def test_epc_clone_of_a_repo_that_pins_a_newer_release_is_refused_and_leaves_no_folder(
+        self,
+    ) -> None:
+        source = checkout(self.dir / "app", pin="v0.12.0")
+        self.installed("v0.11.0")
+        self.assert_newer_refused("clone", source, "--dir", "ws", cwd=self.dir)
+        self.assertFalse(self.ws.exists())
+
+    def test_epc_clone_by_an_older_release_hands_over_to_a_release_up_to_the_installed_one(
+        self,
+    ) -> None:
+        source = checkout(self.dir / "app", pin="v0.12.0")
+        for version in ("v0.11.0", "v0.12.0", "v0.13.0"):
+            self.installed(version)
+            self.epc("-h", cwd=self.dir)  # keeps the release in the cache
+        self.epc("--kit", "v0.11.0", "clone", source, "--dir", "ws", cwd=self.dir)
+        self.assertEqual(self.pinned(), "v0.12.0")
+
+    def test_epc_update_to_a_newer_release_keeps_the_pin_until_an_upgrade_of_the_package(
+        self,
+    ) -> None:
+        self.installed("v0.11.0")
+        self.epc("init", "ws", cwd=self.dir)
+        page = self.dir / "index.json"
+        wheel = {"filename": "epicycle-0.12.0-py3-none-any.whl", "url": "absent", "hashes": {}}
+        page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [wheel]}))
+        self.env["EPICYCLE_INDEX"] = page.as_uri()
+        for args in (("update",), ("update", "v0.12.0")):
+            with self.subTest(args=args):
+                self.assert_newer_refused(*args, cwd=self.ws)
+                self.assertEqual(self.pinned(), "v0.11.0")
+        self.installed("v0.12.0")
+        self.epc("update", cwd=self.ws)
+        self.assertEqual(self.pinned(), "v0.12.0")
 
 
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
@@ -995,8 +1150,12 @@ class PackageTest(unittest.TestCase):
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
+        self.pip_install(path, wheel)
+        return path
+
+    def pip_install(self, venv: Path, wheel: Path) -> None:
         run(
-            path / "bin" / "python",
+            venv / "bin" / "python",
             "-m",
             "pip",
             "install",
@@ -1006,7 +1165,6 @@ class PackageTest(unittest.TestCase):
             wheel,
             cwd=self.dir,
         )
-        return path
 
     def installed(self, venv: Path, name: str) -> str:
         return run(
@@ -1110,10 +1268,11 @@ class PackageTest(unittest.TestCase):
         )
         self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
 
-    def test_an_installed_trial_makes_a_workspace_that_pins_it_offline_and_epc_update_moves_it_to_the_release(
+    def test_an_installed_trial_makes_a_workspace_that_pins_it_offline_and_moves_it_to_the_release_once_upgraded(
         self,
     ) -> None:
-        epc = self.venv(self.trial) / "bin" / "epc"
+        venv = self.venv(self.trial)
+        epc = venv / "bin" / "epc"
         env = served(self.dir / "absent.json", self.dir / "cache")
         env["PATH"] = os.pathsep.join((str(epc.parent), env["PATH"]))
         source = checkout(self.dir / "remote" / "app", pin=f"v{self.TRIAL}")
@@ -1141,6 +1300,7 @@ class PackageTest(unittest.TestCase):
         entry = {**index_entry(self.wheel), "url": self.wheel.as_uri()}
         page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [entry]}))
         env["EPICYCLE_INDEX"] = page.as_uri()
+        self.pip_install(venv, self.wheel)
         updated = run(epc, "update", cwd=ws, env=env)
         self.assertEqual(pinned(), self.tag)
         self.assertIn(f"{self.tag}:", updated.stdout)

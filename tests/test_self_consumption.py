@@ -134,6 +134,21 @@ class SelfConsumptionTest(unittest.TestCase):
                 self.assert_ok(result)
                 self.assertEqual(result.stdout, "epc doctor: ok: the kit's working tree\n")
 
+    def test_a_workspace_pinned_to_main_takes_a_repo_that_pins_a_newer_release_than_the_installed(
+        self,
+    ) -> None:
+        ws = self.kit.parent.parent
+        self.env["EPICYCLE_INSTALLED"] = "v0.10.0"
+        for name, command in (("added", ("repo", "add")), ("converted", ("convert", "--dir", ws))):
+            with self.subTest(name):
+                source = self.dir / name
+                run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
+                (source / "epicycle.json").write_text('{"version": "v0.11.0", "check": "true"}')
+                commit(source, "chore: start")
+                git("remote", "add", "origin", f"https://example.invalid/{name}.git", cwd=source)
+                self.assert_ok(self.epc(*command, source, cwd=ws if name == "added" else self.dir))
+                self.assertIn(name, json.loads((ws / "epicycle.json").read_text())["repos"])
+
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
         core = self.kit / "blocks" / "core.md"
         core.write_text(changed(core.read_text()))

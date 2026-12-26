@@ -152,7 +152,8 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
-# The variables of the person's login and of an agent session; a test sets those it needs.
+# The variables of the person's login, of an agent session and of the installed epc;
+# a test sets those it needs.
 OUTSIDE = (
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -162,6 +163,7 @@ OUTSIDE = (
     "EPICYCLE_USER",
     "EPICYCLE_APP",
     "EPICYCLE_APP_KEY",
+    "EPICYCLE_INSTALLED",
     "CLAUDECODE",
     "CODEX_SESSION_ID",
     "CODEX_THREAD_ID",
