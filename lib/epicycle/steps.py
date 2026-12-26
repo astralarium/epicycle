@@ -30,13 +30,15 @@ from .git import has_commit
 from .git import is_ancestor
 from .git import merge_tree
 from .git import uncommitted_lines
+from .plan import short
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Container
     from collections.abc import Generator
 
 
-SYNC, BROKEN, REFRESH, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
+SYNC, BROKEN, REFRESH, ORDER, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 11)
 READY = "open"
 Unread = worktree.Unread
 
@@ -44,7 +46,7 @@ Unread = worktree.Unread
 class Step:
     """One due step.
 
-    kind              which of the steps it is, 1 to 9 in the order they are due
+    kind              which of the steps it is, 1 to 10 in the order they are due
     item              the item, branch, repo or task it names
     reason            why it is due
     args              the arguments of its epc command, none where no one command is its fix
@@ -528,6 +530,55 @@ def broken(
     return out
 
 
+def misplaced(
+    subs: list[provider.Details], folder: Callable[[str], str | None]
+) -> tuple[provider.Details, provider.Details] | None:
+    """Finds where an epic's order contradicts its tasks' waits.
+    Returns (feature, the one it waits for, which stands after it), the first by the order of subs;
+    None without one. Features that wait for each other, in a circle of any length, count none.
+    subs: the epic's features in order. folder: the workspace's repo of an owner/repo."""
+    owners = {}  # unfinished task -> (its feature's place in subs, the feature's lines)
+    for at, sub in enumerate(subs):
+        repo = folder(sub.repo)
+        if sub.state == "open" and repo is not None:
+            lines = body.lines_of(sub.body)[0]
+            for task, (_, line) in tracking.task_lines(lines, repo).items():
+                if task.number == sub.number and line.rank not in (fields.DONE, fields.CANCELLED):
+                    owners[task] = at, lines
+    after = [set() for _ in subs]  # place -> the places of the features it waits for
+    for task, (at, lines) in owners.items():
+        for named in tasks.waits_for(lines, task):
+            entry = fields.WAIT.fullmatch(named)
+            if entry:
+                repo = task.repo if entry["own"] is None else folder(entry["own"])
+                waited = layout.Task(repo or "", entry["name"])
+                if waited in owners:
+                    after[at].add(owners[waited][0])
+    reach = [set(found) for found in after]  # the same, through any number of features
+    for through in range(len(subs)):
+        for found in reach:
+            if through in found:
+                found |= reach[through]
+    for at, waited_for in enumerate(after):
+        for later in sorted(waited_for):
+            if later > at and at not in reach[later]:
+                return subs[at], subs[later]
+    return None
+
+
+def reorders(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
+    """A step for each epic this orchestrator leads whose order contradicts a wait."""
+    out = []
+    for held in epics:
+        features = [sub for sub in held.subs if epic.feature_head(held.session, sub) is not None]
+        found = misplaced(features, lambda own: worktree.origin_repo(ws, own))
+        if found is not None and epic.unled(held.session, held.issue) is None:
+            first, second = (short(sub.repo, sub.number, held.issue.repo) for sub in found)
+            why = f"{first} waits for {second}, which stands after it; reorder them with `epc plan move`"
+            out.append(Step(ORDER, held.issue.reference, why, [], True))
+    return out
+
+
 def waits(ws: layout.Workspace, feature: Feature) -> list[Step]:
     """The step of a draft PR whose waiting line asks for the mark, judged on what holds now;
     none while it holds another open PR.
@@ -763,6 +814,7 @@ def plan(
         )
     steps += broken(ws, reading, unpassed_branches)
     steps += refreshes(ws, epics, quiet_times)
+    steps += reorders(ws, epics)
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
     named = set()
     for feature in owned:

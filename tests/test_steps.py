@@ -1019,6 +1019,86 @@ class StartableTaskTest(StepsCase):
             self.assertIn("repo#12.1: can start", run.stdout.splitlines())
 
 
+class MisplacedTest(unittest.TestCase):
+    def test_a_feature_is_misplaced_only_ahead_of_an_open_one_it_waits_for(self) -> None:
+        def feature(
+            number: int,
+            waits: str = "",
+            status: str = "Planned",
+            state: str = "open",
+            repo: str = "repo",
+        ) -> provider.Details:
+            line = f"- [ ] `#{number}.1` T: {status}"
+            if status == "Cancelled":
+                line = f"- ~~`#{number}.1` T~~: {status}"
+            body = f"## Tasks\n\n{line}\n\n## `#{number}.1` T\n\n- **Waits for**: {waits}"
+            return provider.Details(
+                f"owner/{repo}", number, "issue", state, "alice", "", body, (), "", "", "", False
+            )
+
+        def found(*subs: provider.Details) -> tuple[int, int] | None:
+            pair = steps.misplaced(list(subs), lambda own: own.split("/")[1])
+            return pair and (pair[0].number, pair[1].number)
+
+        cases = {
+            "a later one": ((feature(1, "#2.1"), feature(2)), (1, 2)),
+            "a later one of another repo": (
+                (feature(1, "owner/lib#2.1"), feature(2, repo="lib")),
+                (1, 2),
+            ),
+            "a cancelled task": ((feature(1, "#2.1"), feature(2, status="Cancelled")), None),
+            "three that wait in a circle": (
+                (feature(1, "#2.1"), feature(2, "#3.1"), feature(3, "#1.1")),
+                None,
+            ),
+            "an earlier one": ((feature(2), feature(1, "#2.1")), None),
+            "a closed one": ((feature(1, "#2.1"), feature(2, state="closed")), None),
+            "one outside the epic": ((feature(1, "#2.1"),), None),
+            "a finished task": (
+                (feature(1, "#2.1"), feature(2, status="a1b2c3d4e5f6")),
+                None,
+            ),
+            "a finished waiter": (
+                (feature(1, "#2.1", status="a1b2c3d4e5f6"), feature(2)),
+                None,
+            ),
+            "two that wait for each other": ((feature(1, "#2.1"), feature(2, "#1.1")), None),
+        }
+        for name, (subs, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(found(*subs), want)
+
+
+class OrderStepTest(StepsCase):
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def test_epc_next_names_a_led_epics_order_against_a_wait_until_a_plan_move_ends_it(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        for number, waits, author in (
+            (10, "#14.1", "mallory"),
+            (12, "#14.1", "alice"),
+            (14, "", "alice"),
+        ):
+            self.host.feature("owner/repo", number, f"feat/n{number}", author=author, owner=NAME)
+            section = f"\n\n## `#{number}.1` T\n\n- **Waits for**: {waits}" if waits else ""
+            text = f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#{number}.1` T: Planned{section}"
+            self.host.edit("owner/repo", number, body=text)
+        self.host.milestone("owner/repo", 1, "01 Kit", "Epic: owner/repo#33")
+        self.host.epic("owner/repo", 33, *(("owner/repo", number) for number in (10, 12, 14)))
+        text = self.host.answers["/repos/owner/repo/issues/33"]["body"]
+        line = "owner/repo#33: #12 waits for #14, which stands after it; reorder them with `epc plan move`"
+        self.host.edit("owner/repo", 33, body=f"- Owner: `agents[bot]/00000000`\n\n{text}")
+        self.assertNotIn(line, self.next())
+        self.host.edit("owner/repo", 33, body=f"- Owner: `{NAME}`\n\n{text}")
+        self.assertIn(line, self.next())
+        self.epc("plan", "move", "14", "--epic", "33", "--before", "12", env=self.host.app_env())
+        self.assertNotIn(line, self.next())
+
+
 class RefusalTest(StepsCase):
     def test_epc_next_outside_a_workspace_refuses_in_one_line(self) -> None:
         outside = tempfile.mkdtemp()

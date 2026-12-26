@@ -313,6 +313,20 @@ class StartableTaskTest(PilotCase):
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
 
+    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epics_order(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.host.feature(REPO, 14, "feat/y", owner=NAME)
+        section = "\n\n## `#12.1` T\n\n- **Waits for**: #14.1"
+        for number, held in ((12, section), (14, "")):
+            text = f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#{number}.1` T: Planned{held}"
+            self.host.edit(REPO, number, body=text)
+        self.epic_led((REPO, 12), (REPO, 14))
+        self.epc("epic", "refresh", f"{REPO}#33")
+
+        run = self.pilot(self.advance)
+        self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
+        self.assertIn("reorder them with `epc plan move`", "\n".join(run.lines))
+
 
 class ExitTest(PilotCase):
     def test_epc_autopilot_exits_0_after_a_change_on_the_host_printing_the_watchs_line_then_since_and_the_time(

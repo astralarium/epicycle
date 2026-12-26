@@ -205,7 +205,8 @@ and each open issue another orchestrator owns last, with its owner and the date 
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
-epc epic refresh, epc pr draft, the waiting PR's epc pr ready, view or draft,
+epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
+epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
 It writes nothing.
