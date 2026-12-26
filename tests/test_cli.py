@@ -140,7 +140,7 @@ class HelpTest(unittest.TestCase):
 # What the arguments of the writing commands take besides text for the host, by metavar.
 NO_TEXT = set(
     "<issue> <pr> <epic> <task> <branch> <issue>|<branch> <issue>|<pr> <pr>|<epic>|<task> "
-    "<branch>|<task> <base> <ref> <sha> <version> <time> <n> <comment-id> <owner>/<repo> "
+    "<branch>|<task> <base> <ref> <sha> <version> <time> <n> <comment-id> <login> <owner>/<repo> "
     "<dir> <path> [<name>=]<path> [<name>=]<url> <name>,…|none".split()
 )
 # Names of a repo, a remote, an app and an item listed already, and the message of a commit,
