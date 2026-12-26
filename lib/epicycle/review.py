@@ -1622,7 +1622,7 @@ def ready_gates(session: provider.Session, pull: provider.Details, cwd: str | Pa
             if at
             else [
                 f"git -C {shlex.quote(str(primary))} fetch origin {named}:{named}",
-                f"epc worktree add {named} --repo {repo}",
+                *worktree.add_steps(ws, repo, pull.head, f"epc worktree add {named} --repo {repo}"),
             ]
         )
         held.append(

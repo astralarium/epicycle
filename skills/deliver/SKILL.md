@@ -70,6 +70,9 @@ Wait only when everything left needs the user.
 - Start a feature: `epc worktree add <issue>`, then run the first step `epc next` prints,
   and repeat until it prints no command.
 - Start a patch: `epc worktree add <branch>`.
+- If `epc worktree add` refuses a name in use, take another name at once and say so.
+  For a feature with an issue, put that name in the issue's title first.
+  Run `--take` or remove a branch only with the user's word.
 - Before the first task, the repo's check passes on the base,
   and the preconditions `AGENTS.md` names hold.
 - If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs.

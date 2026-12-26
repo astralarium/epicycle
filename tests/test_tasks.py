@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from hoststub import ID
 from hoststub import NAME
 from hoststub import orchestrator
+from test_epicycle import epc_branch
 from test_review import FINDINGS
 from test_tracking import ENV
 from test_tracking import REPO
@@ -1425,7 +1426,7 @@ class PatchFeatureTest(TaskStartCase):
     def test_epc_task_finish_quotes_a_branch_shaped_like_a_placeholder_so_the_fix_it_prints_runs(
         self,
     ) -> None:
-        git("branch", "<b>", "main", cwd=self.ws / "main" / "repo")
+        epc_branch(self.ws / "main" / "repo", "<b>", "main")
         self.epc("worktree", "add", "<b>")
         self.epc("task", "start", "repo#0.1", "<b>")
         self.commit(self.checkout("repo#0.1", "<b>"), "wip")

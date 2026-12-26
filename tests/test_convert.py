@@ -243,7 +243,13 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(app)
         out = self.convert(cwd=app).stdout
         main = app / "main" / "app"
-        self.assertIn(f"`git -C {main} switch main`, then `epc worktree add topic`\n", out)
+        start = git("rev-parse", "main", cwd=main)
+        self.assertIn(
+            f"`git -C {main} switch main`, then "
+            f"`git -C {main} config branch.topic.epicycleStart {start}`, then "
+            "`epc worktree add topic`\n",
+            out,
+        )
         self.assertEqual(without(snapshot(main), ".git/index"), without(before, ".git/index"))
         self.assertEqual(git("status", "--porcelain", "--ignored", cwd=main), status)
         self.assertEqual(git("stash", "list", "--format=%s", cwd=main), "On main: kept")

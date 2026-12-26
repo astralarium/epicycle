@@ -326,6 +326,8 @@ def lacks_check(repo: str, kind: str) -> str:
 
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
+# Branch config key of a feature: its start commit; add resumes a local branch that holds one.
+START_KEY = "epicycleStart"
 
 
 def warn_no_check(prefix: str, repo: str, root: str | Path) -> None:

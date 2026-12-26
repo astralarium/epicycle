@@ -117,6 +117,13 @@ def git(*args: object, cwd: str | Path) -> str:
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
+def epc_branch(primary: str | Path, branch: str, at: str = "HEAD") -> None:
+    """A local branch at the commit at that holds a start commit, as add leaves one."""
+    git("branch", "-q", branch, at, cwd=primary)
+    start = git("rev-parse", f"refs/heads/{branch}", cwd=primary)
+    git("config", f"branch.{branch}.epicycleStart", start, cwd=primary)
+
+
 def git_reporting(folder: Path, env: Mapping[str, str], version: str = "2.38.1") -> dict[str, str]:
     """env with a git first on PATH, in folder, that reports version and hands every other
     command to the git env finds.

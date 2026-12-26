@@ -44,6 +44,7 @@ from . import provider
 from . import tracking
 from . import workspace
 from .config import BASE_KEY
+from .config import START_KEY
 from .git import Failure
 from .git import branch_config
 from .git import default_base
@@ -74,9 +75,6 @@ from .turn import run_check
 from .turn import run_passing
 
 BASE_COMMIT_KEY = "epicycleBaseCommit"
-# Branch config key of a feature: the commit a new branch was created at;
-# unset for a branch taken as it is.
-START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
 PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
@@ -440,15 +438,19 @@ def feature_plan(
     repo: str,
     branch: str,
     base: str | None,
-    based: tracking.Based | None = None,
+    based: tracking.Based,
     take: bool = False,
 ) -> Plan:
     """Fetches origin.
-    An existing local branch is taken as it is.
+    A local branch resumes where its config holds a start commit, as add writes it.
+    take takes another where origin's branch holds its commits, and records its start commit.
+    Else add refuses it (taken_locally), but in its feature worktree or the primary checkout,
+    where existing judges it.
     Its config takes the base on the feature issue's Base line,
     else base where the config holds none.
     A different held base is refused.
-    A branch only origin holds takes take, or an Owner line naming this workspace's orchestrator:
+    A branch only origin holds takes take, or an Owner line naming this workspace's orchestrator,
+    else it is refused (taken_on_origin):
     it starts at origin's branch and tracks it.
     Its config takes the base a new branch would, and the merge base with it as its start commit.
     A branch sharing no commit with that base is refused.
@@ -460,14 +462,18 @@ def feature_plan(
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
-    issue_base = based.bases.get(repo) if based else None
-    if base is not None and based:
+    issue_base = based.bases.get(repo)
+    if base is not None:
         refusal = based.refusal(repo, base_of(primary, repo, base)[0])
         if refusal:
             raise Failure(refusal)
     local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
     if has_ref(primary, local):
         check_moved(ws, repo, branch)
+        unstarted = branch_config(primary, branch, START_KEY) is None
+        adopted = unstarted and take and origin_holds(primary, branch)
+        if unstarted and not adopted and checked_out(primary, branch) is None:
+            raise Failure(taken_locally(ws, repo, branch, based.rerun))
         plan = existing(ws, repo, branch, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
@@ -476,6 +482,10 @@ def feature_plan(
             if held is not None and held != found:
                 raise Failure(f"{branch} of {repo} holds the base {held}; a branch keeps its base")
             plan.config[BASE_KEY] = found
+        if adopted:
+            held = plan.config.get(BASE_KEY) or branch_config(primary, branch, BASE_KEY)
+            ref = (base_of(primary, repo, held) if held else default_base(primary, repo))[1]
+            plan.config[START_KEY] = workspace.start_commit(primary, local, ref)
         return plan
     if base is not None:
         found = base_of(primary, repo, base)
@@ -484,11 +494,8 @@ def feature_plan(
     else:
         found = default_base(primary, repo)
     if has_ref(primary, remote):
-        if not take and not (based and repo in based.mine):
-            raise Failure(
-                f"{branch} exists on origin; leave the branch, or at the user's word run "
-                f"`{take_command(ws, repo, branch)}`"
-            )
+        if not take and repo not in based.mine:
+            raise Failure(taken_on_origin(ws, repo, branch, based))
         run = subprocess.run(
             ["git", "merge-base", remote, found[1]],
             cwd=primary,
@@ -535,6 +542,115 @@ def feature_plan(
         config={BASE_KEY: found[0], START_KEY: start},
         source=source,
     )
+
+
+def origin_holds(primary: Path, branch: str) -> bool:
+    """Whether origin's branch holds every commit of the local one."""
+    local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
+    return has_ref(primary, remote) and is_ancestor(primary, local, remote)
+
+
+def default_taken(primary: Path, repo: str, branch: str) -> str | None:
+    """The refusal of origin's default branch, which is never named for a take or a removal."""
+    if branch != default_branch("origin", cwd=primary):
+        return None
+    return f"{branch} is the default branch of {repo}; name another branch"
+
+
+def taken_locally(ws: layout.Workspace, repo: str, branch: str, rerun: str) -> str:
+    """The refusal of a local branch add did not start, checked out nowhere."""
+    primary = layout.path(ws, repo)
+    if refusal := default_taken(primary, repo, branch):
+        return refusal
+    held = f"{branch} of {repo} is a local branch epc did not start"
+    if origin_holds(primary, branch):
+        return (
+            f"{held}, its commits all on origin; name another branch, or at the user's word run "
+            f"`{take_command(ws, repo, branch)}`"
+        )
+    own = git(
+        *("rev-list", "--count", f"refs/heads/{branch}"),
+        *("--not", f"--exclude={branch}", "--branches", "--remotes"),
+        cwd=primary,
+    )
+    delete = f"git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}"
+    return (
+        f"{held}, {own} of its commits on no other branch or remote; name another branch, or at "
+        f"the user's word run `{delete}`, then `{rerun}`"
+    )
+
+
+def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: tracking.Based) -> str:
+    """The refusal of a branch origin holds, its ways on by its PRs and feature issue.
+    An origin without a provider and an unanswered host leave their state out."""
+    primary = layout.path(ws, repo)
+    if refusal := default_taken(primary, repo, branch):
+        return refusal
+    take = f"run `{take_command(ws, repo, branch)}`"
+    plain = f"{branch} exists on origin; name another branch, or at the user's word {take}"
+    host, own = tracking.served(ws, repo)
+    if host is None or repo in based.unread:
+        return plain
+    try:
+        pulls = branch_pulls(ws, repo, branch)
+    except provider.HostError:
+        return plain
+    tip, short, date = git(
+        "log", "-1", "--format=%H%x00%h%x00%as", f"refs/remotes/origin/{branch}", cwd=primary
+    ).split("\0")
+    remove = f"delete the branch at {host.branch_page(own, branch)}, then run `{based.rerun}` again"
+    opened = next((pull for pull in pulls if pull.state in ("open", "draft")), None)
+    if opened is None and repo in based.found:
+        opened = based.found[repo][1]
+    merged = next((pull for pull in pulls if pull.state == "merged" and pull.sha == tip), None)
+    closed = [pull for pull in pulls if pull.state == "closed"]
+    if opened is not None:
+        state, ways = f"{opened.reference} open", take
+    elif merged is not None:
+        state, ways = f"{merged.reference} merged", remove
+    elif closed:
+        newest = max(closed, key=lambda pull: (pull.created, pull.number))
+        state, ways = f"{newest.reference} closed unmerged", f"{take}, or {remove}"
+    else:
+        state, ways = f"no PR for its last commit {short} of {date}", f"{take}, or {remove}"
+    return f"{branch} exists on origin, {state}; name another branch, or at the user's word {ways}"
+
+
+def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.Details]:
+    """The PRs of branch of ws's repo, in a repo listing upstream those into upstream too.
+    Raises provider.HostError."""
+    host, own = tracking.served(ws, repo)
+    assert host is not None
+    session = provider.session_of(host, ws.root)
+    pulls = session.head_pulls(own, branch)
+    listed = config.upstream(ws.repos[repo])
+    upstream = provider.provider(listed)[1] if listed is not None else None
+    if upstream is not None:
+        pulls += session.head_pulls(upstream, branch, fork=own)
+    return pulls
+
+
+def add_steps(ws: layout.Workspace, repo: str, branch: str, add: str) -> list[str]:
+    """The commands that run add, an `epc worktree add` of repo's branch, on a local branch:
+    add alone where it takes the branch,
+    else with --take where origin's branch holds its commits,
+    else after recording the branch's start commit."""
+    primary = layout.path(ws, repo)
+    local = f"refs/heads/{branch}"
+    if (
+        not has_ref(primary, local)
+        or branch_config(primary, branch, START_KEY) is not None
+        or checked_out(primary, branch) is not None
+    ):
+        return [add]
+    if origin_holds(primary, branch):
+        return [f"{add} --take"]
+    start = workspace.start_commit(primary, local, target_branch(primary, repo)[1])
+    return [workspace.start_command(primary, branch, start), add]
+
+
+def run_steps(commands: Sequence[str]) -> str:
+    return ", then ".join(f"`{command}`" for command in commands)
 
 
 def take_command(ws: layout.Workspace, repo: str, branch: str, based: bool = False) -> str:
@@ -974,7 +1090,11 @@ def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, fix: str
     if not (at / ".git").exists():
         check_moved(ws, repo, feature)
     if not (at / ".git").exists() or is_peer(at):
-        raise Failure(f"{feature} of {repo} has no feature worktree at {at}; run `{fix}`")
+        steps = add_steps(ws, repo, feature, fix)
+        word = "" if steps == [fix] else "at the user's word "
+        raise Failure(
+            f"{feature} of {repo} has no feature worktree at {at}; {word}run {run_steps(steps)}"
+        )
     switch = switch_by_user(at, feature)
     if is_detached(at):
         raise Failure(f"the feature worktree {at} is detached; {switch}")

@@ -32,6 +32,7 @@ from hoststub import HostStub  # noqa: E402
 from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
+from test_epicycle import epc_branch  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
@@ -1554,7 +1555,7 @@ class FeaturePullTest(HostCase):
         self.feature_issue()
         self.epc("worktree", "add", "feat/w")
         primary = self.ws / "main" / "repo"
-        git("branch", "-q", "feat/x", "feat/w", cwd=primary)
+        epc_branch(primary, "feat/x", "feat/w")
         git("config", "branch.feat/x.epicycleBase", "feat/w", cwd=primary)
         self.epc("worktree", "add", "feat/x")
         self.assertEqual(git("config", "branch.feat/x.epicycleBase", cwd=primary), "feat/w")
@@ -2859,7 +2860,7 @@ class OwnerLineTest(HostCase):
         self.published()
         self.feature_issue(body=self.OWNED.replace("other[bot]", NAME))
         tip = git("rev-parse", "origin/feat/x", cwd=self.primary)
-        git("branch", "--no-track", "feat/x", "main", cwd=self.primary)
+        epc_branch(self.primary, "feat/x", "main")
         feature = self.ws / "feat/x/repo"
         self.add()
         self.assertEqual(git("rev-parse", "HEAD", cwd=feature), tip)
