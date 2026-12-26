@@ -21,6 +21,9 @@ from . import membership
 from . import provider
 from . import tracking
 from . import worktree
+from .feature import finish_squashed
+from .feature import finishing
+from .feature import squash_task
 from .git import Failure
 from .git import default_base
 from .git import git
@@ -625,7 +628,7 @@ def hold_waits(
     a line that is not finished refuses, naming each with its status;
     an entry naming no task refuses, naming `epc task edit`;
     an unread issue refuses, naming the rerun.
-    Where a wait of repo belongs to another feature, fetches origin as `epc worktree merge` does.
+    Where a wait of repo belongs to another feature, fetches origin as `epc feature merge` does.
     Where a branch of the feature's stack holds that commit and the feature branch lacks it,
     refuses, naming the merges, lower branches of the stack first.
     found: the feature_issue answer of task's issue."""
@@ -698,7 +701,7 @@ def hold_waits(
     chain = [branch, *(name for name, _ in stack[: lowest + 1])]
     named_repo = ["--repo", repo] if len(ws.repos) > 1 else []
     merges = [
-        "`epc worktree merge " + shlex.join([chain[at], chain[at + 1], *named_repo]) + "`"
+        "`epc feature merge " + shlex.join([chain[at], chain[at + 1], *named_repo]) + "`"
         for at in reversed(range(lowest + 1))
     ]
     raise Failure(
@@ -842,7 +845,7 @@ def start(
         if session.app() and tracking.owner_of(issue.body) is None:
             raise Failure(
                 f"{issue.reference} holds no Owner line, so no orchestrator owns {branch}; "
-                f"run `{shlex.join(['epc', 'worktree', 'add', fix])}`"
+                f"run `{shlex.join(['epc', 'feature', 'start', fix])}`"
             )
         if line.rank == fields.PLANNED:
             hold_waits(ws, task, found, rerun)
@@ -851,7 +854,7 @@ def start(
     else:
         assert branch is not None  # a patch's is derived; start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
-    worktree.check_feature_folder(ws, repo, branch, f"epc worktree add {fix}")
+    worktree.check_feature_folder(ws, repo, branch, fix)
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
         try:
@@ -900,7 +903,7 @@ def finish(
     cwd: str | Path | None = None,
 ) -> int:
     """A task whose trailer the branch or origin holds is not committed again
-    (worktree.finish_squashed).
+    (feature.finish_squashed).
     A patch's first task commit opens its PR, writing into it the sections of the file at path
     and the epic epic_name names (opening).
     Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
@@ -969,11 +972,11 @@ def finish(
     )
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
-    with worktree.finishing(ws, repo, branch, task, rerun):
+    with finishing(ws, repo, branch, task, rerun):
         if commit is not None:
-            return worktree.finish_squashed(ws, repo, task, branch, commit, found)
+            return finish_squashed(ws, repo, task, branch, commit, found)
         assert message is not None  # refused above where the task is unfinished
-        return worktree.squash_task(ws, task, message, branch, found)
+        return squash_task(ws, task, message, branch, found)
 
 
 def opening(

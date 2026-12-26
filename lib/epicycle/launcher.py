@@ -60,8 +60,8 @@ A refusal is one line on stderr and exit status 75, the command unrun.
 The lock is lock/check and lock/holder in EPICYCLE_CACHE,
 else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
 Where the checkout names a check.feature,
-epc task finish and epc worktree merge hold a turn from their build to their push;
-epc worktree check and epc check run their check in one.
+epc task finish and epc feature merge hold a turn from their build to their push;
+epc feature check and epc check run their check in one.
 The installed epc serves this command."""
 LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
 

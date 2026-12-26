@@ -7,6 +7,9 @@ import sys
 # An entry checks it ahead of its other imports of epicycle,
 # so this file parses on an older Python.
 PYTHON_FLOOR = (3, 11)
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from types import ModuleType
 
 
 def python_refusal() -> str | None:
@@ -17,3 +20,18 @@ def python_refusal() -> str | None:
         *PYTHON_FLOOR,
         *sys.version_info[:3],
     )
+
+
+# Hidden from ty, which then reports a module that a caller has not declared.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> ModuleType:
+        """The submodule name, imported on first use."""
+        path = f"{__name__}.{name}"
+        try:
+            __import__(path)
+        except ModuleNotFoundError as error:
+            if error.name != path:
+                raise
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+        return sys.modules[path]

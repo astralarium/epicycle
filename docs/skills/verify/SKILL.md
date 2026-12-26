@@ -57,8 +57,8 @@ Run from the checkout root; `epicycle.json` names the first two.
   stage by path, then commit.
   Beside staged paths, it names the tracked files whose changes the commit leaves out.
 - `./check`, `check.feature`,
-  and `check.pr`, which `epc task finish` and `epc worktree merge --continue` run in the check turn,
-  and `epc worktree check` where no such pass holds the head's files:
+  and `check.pr`, which `epc task finish` and `epc feature merge --continue` run in the check turn,
+  and `epc feature check` where no such pass holds the head's files:
   the verification,
   the lint (`tests/lint`)
   and the script tests (`tests/test_*.py`, parallel jobs through `tests/run-tests`).

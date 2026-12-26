@@ -114,7 +114,7 @@ class ReviewCase(HostCase):
             REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12"
         )
         start = self.head("main")
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.commit(self.primary, "chore: main moves", name="main.txt")
         return start
@@ -401,7 +401,7 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.rule("repo#12.2", "1. fixed\n")
         self.second_workspace()
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "kit#12.2")
         checkout = self.ws / ".tasks" / "feat/x" / "kit-12.2" / "kit"
         head = self.commit(checkout, "fix: x")
@@ -637,6 +637,15 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
+    def test_an_epic_review_leaves_out_a_feature_moved_to_another_epic_by_hand(self) -> None:
+        self.squashed(14, 15)
+        self.host.edit(REPO, 15, body="- Closes #14\n- Epic: #33")
+        before, head = self.epic()
+        self.host.sub_issues(REPO, 34, (REPO, 14))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, head),)])
 
     def stacked_on_a_squash(self, held_by_child: bool, child_squashed: bool = False) -> str:
         """feat/p's PR 15, squash-merged into main, and feat/c's PR 17, which holds feat/p's commit:
@@ -1230,13 +1239,13 @@ class ReviewRecordTest(ReviewCase):
         self.host.pull(
             REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12"
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         clone = self.ws / ".remotes" / "repo-clone"
         git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
         self.commit(clone, "chore: main moves", name="main.txt")
         git("push", "-q", "origin", "main", cwd=clone)
-        self.epc("worktree", "merge", "feat/x")
+        self.epc("feature", "merge", "feat/x")
         start, head = self.head("origin/main"), self.head("feat/x")
         self.assertNotEqual(self.head("main"), start)
         self.assertEqual(
@@ -1389,7 +1398,7 @@ class ReviewRecordTest(ReviewCase):
         self.merged(REPO, 12, 13, "feat/x")
         said = (
             "owner/repo#13 is merged, its feature review closed; further work on it is a patch: "
-            "run `epc worktree add <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`"
+            "run `epc feature start <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`"
         )
         for number in ("13", "12"):
             with self.subTest(number=number):
@@ -1477,7 +1486,7 @@ class ReviewRecordTest(ReviewCase):
             "--file",
             self.file("r", "1. fixed\n"),
             said=f"owner/repo#{pull} is merged, its feature review closed; further work on it is a patch: "
-            "run `epc worktree add <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`",
+            "run `epc feature start <type>/<slug>`, then `epc task start repo#0.1 <type>/<slug>`",
         )
 
     def test_epc_review_record_refuses_a_feature_issue_without_an_open_pr_naming_its_first_finish(
@@ -1514,7 +1523,7 @@ class ReviewRecordTest(ReviewCase):
             (
                 1,
                 "epc review record: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
@@ -1621,7 +1630,7 @@ class TaskTakeRecordTest(ReviewCase):
         """Returns the task branch's start."""
         self.host.app(installed=True)
         self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
-        self.epc("worktree", "add", "feat/x", env=self.host.app_env())
+        self.epc("feature", "start", "feat/x", env=self.host.app_env())
         start = self.head("feat/x")
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary)
@@ -1965,6 +1974,7 @@ class ReviewViewTest(ReviewCase):
     ) -> None:
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12))
         start = self.feature_pull(milestone="01 Kit")
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.epc(
@@ -2192,7 +2202,7 @@ class ReadyChecksTest(ReviewCase):
             draft=True,
             body="- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working\n",
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
 
     def round(self, *outputs: tuple[str, str]) -> None:
@@ -2204,7 +2214,7 @@ class ReadyChecksTest(ReviewCase):
         self.epc("review", "record", "12", *args)
 
     def checked(self) -> None:
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
         self.host.commit(REPO, head, "2026-01-01T00:00:00Z")

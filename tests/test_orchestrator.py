@@ -92,7 +92,7 @@ class NameTest(unittest.TestCase):
         with self.assertRaises(items.Failure) as raised:
             orchestrator.claim(BOT, self.ws)
         self.assertIn(str(id_file(self.ws)), str(raised.exception))
-        self.assertIn("`epc worktree add <branch> --take`", str(raised.exception))
+        self.assertIn("`epc feature take <branch>`", str(raised.exception))
 
     def test_a_link_to_nowhere_in_the_ids_place_refuses_naming_the_file(self) -> None:
         id_file(self.ws).parent.mkdir()
@@ -137,14 +137,14 @@ class TwoWorkspacesTest(HostCase):
     def test_the_first_workspace_to_add_a_feature_owns_it_and_the_second_is_refused_making_nothing(
         self,
     ) -> None:
-        self.run_in(self.first, "worktree", "add", "18")
+        self.run_in(self.first, "feature", "start", "18")
         name = f"{BOT}/{id_file(self.first).read_text().strip()}"
         self.assertIn(f"- Owner: `{name}`\n", self.body())
         body = self.body()
-        run = self.run_in(self.second, "worktree", "add", "18", ok=False)
+        run = self.run_in(self.second, "feature", "start", "18", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(f"owned by {name},", run.stderr)
-        self.assertIn("`epc worktree add feat/x --take`", run.stderr)
+        self.assertIn("`epc feature take feat/x`", run.stderr)
         self.assertFalse((self.second / "feat/x").exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=self.second / "main/repo"), "")
         self.assertFalse(id_file(self.second).exists())
@@ -154,12 +154,12 @@ class TwoWorkspacesTest(HostCase):
         self,
     ) -> None:
         self.feature_issue("## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Next: Planned")
-        self.run_in(self.second, "worktree", "add", "feat/x")
+        self.run_in(self.second, "feature", "start", "feat/x")
         self.run_in(self.second, "task", "start", "repo#18.1")
         checkout = self.second / ".tasks/feat/x/repo-18.1/repo"
         self.commit(checkout, "wip")
         self.host.pull(REPO, 40, "alice", head="feat/x", draft=True, body="- Closes #18")
-        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        self.run_in(self.first, "feature", "take", "feat/x")
         name = f"{BOT}/{id_file(self.first).read_text().strip()}"
         self.assertIn(f"- Owner: `{name}`\n", self.body())
         section = self.second / "section.md"
@@ -187,7 +187,7 @@ class TwoWorkspacesTest(HostCase):
     def started(self) -> tuple[Path, str]:
         """The task worktree of repo#18.1 in the second workspace, which owns the feature, holding
         one commit; and that workspace's name."""
-        self.run_in(self.second, "worktree", "add", "feat/x")
+        self.run_in(self.second, "feature", "start", "feat/x")
         self.run_in(self.second, "task", "start", "repo#18.1")
         checkout = self.second / ".tasks/feat/x/repo-18.1/repo"
         self.commit(checkout, "wip")
@@ -197,7 +197,7 @@ class TwoWorkspacesTest(HostCase):
         return f"{BOT}/{id_file(ws).read_text().strip()}"
 
     def take(self) -> str:
-        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        self.run_in(self.first, "feature", "take", "feat/x")
         return self.name(self.first)
 
     def check(self, command: str) -> None:
@@ -215,7 +215,7 @@ class TwoWorkspacesTest(HostCase):
     def test_a_take_the_former_owners_late_write_covers_names_its_rerun_which_leaves_one_owner(
         self,
     ) -> None:
-        self.run_in(self.second, "worktree", "add", "feat/x")
+        self.run_in(self.second, "feature", "start", "feat/x")
         git("push", "-q", "origin", "feat/x", cwd=self.second / "feat/x/repo")
         former, path = self.body(), f"/repos/{REPO}/issues/18"
         taken = []
@@ -230,23 +230,23 @@ class TwoWorkspacesTest(HostCase):
             return 200, self.host.answers[path]
 
         self.host.server.patches[path] = followed
-        take = ("worktree", "add", "feat/x", "--take")
+        take = ("feature", "take", "feat/x")
         run = self.run_in(self.first, *take, ok=False)
-        self.assertIn("run `epc worktree add feat/x --take` again", run.stderr)
+        self.assertIn("run `epc feature take feat/x` again", run.stderr)
         self.assertFalse((self.first / "feat/x").exists())
         self.run_in(self.first, *take)
         self.assertEqual(self.body(), taken[0])
         self.assertIn(f"- Owner: `{self.name(self.first)}`\n", self.body())
 
     def test_epc_task_start_refuses_an_issue_no_orchestrator_owns_naming_the_add(self) -> None:
-        self.run_in(self.first, "worktree", "add", "18")
+        self.run_in(self.first, "feature", "start", "18")
         unowned = self.body().replace(f"- Owner: `{self.name(self.first)}`\n", "")
         self.host.edit(REPO, 18, body=unowned)
         run = self.run_in(self.first, "task", "start", "repo#18.1", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("run `epc worktree add 18`", run.stderr)
+        self.assertIn("run `epc feature start 18`", run.stderr)
         self.assertEqual(self.body(), unowned)
-        self.run_in(self.first, "worktree", "add", "18")
+        self.run_in(self.first, "feature", "start", "18")
         self.run_in(self.first, "task", "start", "repo#18.1")
 
     def test_a_finish_of_a_feature_taken_before_it_began_refuses_ahead_of_its_check(self) -> None:
@@ -271,7 +271,7 @@ class TwoWorkspacesTest(HostCase):
         epc = [sys.executable, "-B", str(ROOT / "bin" / "epc")]
         self.check(
             f"cd {shlex.quote(str(self.first))} && "
-            + shlex.join([*epc, "worktree", "add", "feat/x", "--take"])
+            + shlex.join([*epc, "feature", "take", "feat/x"])
         )
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1)
@@ -351,9 +351,7 @@ class TwoWorkspacesTest(HostCase):
         self.assertIn(line, lagging.splitlines())
         self.assertNotIn("owned by", lagging)
         commands = re.findall(r"`(epc [^`]*)`", line)
-        self.assertEqual(
-            commands, ["epc worktree add feat/x --take", "epc task finish repo#18.1 feat/x"]
-        )
+        self.assertEqual(commands, ["epc feature take feat/x", "epc task finish repo#18.1 feat/x"])
         for command in commands:
             self.run_in(self.first, *shlex.split(command)[1:])
         self.assertIn(f"- [x] `#18.1` First: {commit[:12]}", self.body())
@@ -395,7 +393,7 @@ class TwoWorkspacesTest(HostCase):
         self.workspace("repo", "lib")
         tasks = "## Tasks\n\n- [ ] `#19.1` First: Planned"
         self.feature_issue(tasks, number=19, repo="owner/lib")
-        self.run_in(both, "worktree", "add", "feat/x", "--repo", "repo", "--repo", "lib")
+        self.run_in(both, "feature", "start", "feat/x", "--repo", "repo", "--repo", "lib")
         for task, repo in (("repo#18.1", "repo"), ("lib#19.1", "lib")):
             self.run_in(both, "task", "start", task, "feat/x")
             self.commit(both / ".tasks/feat/x" / task.replace("#", "-") / repo, "wip")
@@ -431,7 +429,7 @@ class TwoWorkspacesTest(HostCase):
     def test_a_take_in_the_workspace_holding_the_folder_rewrites_the_line_and_keeps_the_work(
         self,
     ) -> None:
-        self.run_in(self.first, "worktree", "add", "feat/x")
+        self.run_in(self.first, "feature", "start", "feat/x")
         self.run_in(self.first, "task", "start", "repo#18.1")
         checkout = self.first / ".tasks/feat/x/repo-18.1/repo"
         self.commit(checkout, "wip")
@@ -439,14 +437,14 @@ class TwoWorkspacesTest(HostCase):
         owned = self.body()
         self.host.edit(REPO, 18, body=owned.replace(name, BOT))
         refs = git("for-each-ref", "refs/heads", cwd=self.first / "main/repo")
-        self.run_in(self.first, "worktree", "add", "feat/x", "--take")
+        self.run_in(self.first, "feature", "take", "feat/x")
         self.assertEqual(self.body(), owned)
         self.assertTrue((self.first / "feat/x/repo/.git").exists())
         self.assertTrue(checkout.is_dir())
         self.assertEqual(git("for-each-ref", "refs/heads", cwd=self.first / "main/repo"), refs)
 
     def test_a_refusal_outside_a_workspace_names_the_owners_workspace_and_no_take(self) -> None:
-        self.run_in(self.first, "worktree", "add", "feat/x")
+        self.run_in(self.first, "feature", "start", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18")
         del self.host.writes[:]
         outside = Path(tempfile.mkdtemp(prefix="epicycle-"))
@@ -504,7 +502,7 @@ class SetupTest(HostCase):
             )
             self.assertFalse(id_file(self.ws).exists(), command)
         self.assertTrue((self.ws / ".epicycle").is_dir())
-        self.epc("worktree", "add", "feat/x", env=env)
+        self.epc("feature", "start", "feat/x", env=env)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{8}\n", id_file(self.ws).read_text()))
 
 

@@ -464,7 +464,7 @@ class AdoptionTest(SetupTest):
 
     def adopt(self) -> None:
         """adopt.md's steps through the finish."""
-        self.command("worktree", "add", FEATURE, "--repo", "app")
+        self.command("feature", "start", FEATURE, "--repo", "app")
         self.command("task", "start", "app#0.1", FEATURE)
         self.command("install", cwd=self.task)
         config = json.loads((self.task / "epicycle.json").read_text())

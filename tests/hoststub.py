@@ -802,6 +802,7 @@ sys.exit(answer["status"])
             "author_association": self.associated(repo, author),
         }
         self.issues.setdefault(repo, {})[number] = entry
+        self.link_parent((repo, number))
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
         self.server.posts[comments] = lambda data: self.post_comment(repo, number, data)
@@ -1487,10 +1488,23 @@ sys.exit(answer["status"])
         )
 
     def sub_issues(self, repo: str, number: int, *refs: tuple[str, int]) -> None:
+        held = self.subs.get((repo, number), [])
         self.subs[(repo, number)] = list(refs)
+        for ref in {*held, *refs}:
+            self.link_parent(ref)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]
         ]
+
+    def link_parent(self, ref: tuple[str, int]) -> None:
+        """Keeps the issue's parent_issue_url, absent without a parent, as the sub-issues are."""
+        entry = self.issues.get(ref[0], {}).get(ref[1])
+        if entry is None:
+            return
+        entry.pop("parent_issue_url", None)
+        for (repo, number), subs in self.subs.items():
+            if ref in subs:
+                entry["parent_issue_url"] = f"{self.url}/repos/{repo}/issues/{number}"
 
     def sub_ref(self, data: Json) -> tuple[str, int] | None:
         return next(
@@ -1499,13 +1513,14 @@ sys.exit(answer["status"])
 
     def add_sub(self, repo: str, number: int, data: Json) -> Reply:
         """POST /repos/<repo>/issues/<n>/sub_issues: adds the issue sub_issue_id names last;
-        422 for an unknown id or one already listed."""
+        422 for an unknown id or one that has a parent."""
         ref = self.sub_ref(data)
-        if ref is None or ref in self.subs.get((repo, number), ()):
+        if ref is None or any(ref in subs for subs in self.subs.values()):
             return 422, {"message": "Validation Failed"}
         if (repo, number) not in self.subs:
             self.sub_issues(repo, number)
         self.subs[(repo, number)].append(ref)
+        self.link_parent(ref)
         return 201, self.issues[repo][number]
 
     def move_sub(self, repo: str, number: int, data: Json) -> Reply:
@@ -1527,7 +1542,9 @@ sys.exit(answer["status"])
         ref = self.sub_ref(data)
         if ref not in self.subs.get((repo, number), ()):
             return 404, {"message": "Not Found"}
+        assert ref is not None
         self.subs[(repo, number)].remove(ref)
+        self.link_parent(ref)
         return 200, self.issues[repo][number]
 
     def post_comment(self, repo: str, number: int, data: Json) -> Reply:

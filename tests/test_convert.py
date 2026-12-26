@@ -255,7 +255,7 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(
             f"`git -C {main} switch main`, then "
             f"`git -C {main} config branch.topic.epicycleStart {start}`, then "
-            "`epc worktree add topic`\n",
+            "`epc feature start topic`\n",
             out,
         )
         # git writes the index, and epc its hooks to the config.

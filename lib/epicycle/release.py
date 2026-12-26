@@ -246,7 +246,7 @@ def trial(wheel: Path) -> None:
         pinned = launcher.read_pin(root / "workspace")
         if pinned != version:
             raise Refusal(f"{wheel.name} makes a workspace that pins {pinned}, not {version}")
-        for command in (("repo", "add", str(app)), ("worktree", "add", "feat/trial")):
+        for command in (("repo", "add", str(app)), ("feature", "start", "feat/trial")):
             output("epc", *command, cwd=root / "workspace", env=env)
         feature = root / "workspace" / "feat/trial" / "app"
         commit = ["git", "commit", "-q", "--allow-empty", "-m", "feat: unchecked"]

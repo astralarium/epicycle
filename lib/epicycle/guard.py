@@ -156,14 +156,14 @@ STASH_FIXES = {
     "task": "commit work in progress on its branch",
     OTHERWISE: "commit work in a task worktree: run `epc task start <task>`",
 }
-WORKTREE_FIX = "run `epc worktree add <branch>`"
+START_FIX = "run `epc feature start <branch>`"
 CHECKOUT_FIX = (
     "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
-    "`epc worktree add <branch> --take` to take its feature over, only at the user's word"
+    "`epc feature take <branch>` to take its feature over, only at the user's word"
 )
-BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
-PEER_FIX = "run `epc worktree add <branch> --repo <repo>`"
-BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
+BASE_FIX = "run `epc feature merge <feature> [<base>]`"
+PEER_FIX = "run `epc feature start <branch> --repo <repo>`"
+BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: START_FIX}
 PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
 READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"

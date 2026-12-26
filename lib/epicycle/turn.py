@@ -18,6 +18,7 @@ from typing import IO
 
 from . import config
 from . import hooks
+from . import launcher
 from . import layout
 from . import lock
 from .check import check_env
@@ -227,7 +228,8 @@ class Passing:
 
 
 def load_kit() -> None:
-    """Imports each module of the kit, before a command waits.
+    """Imports each module of the kit, before a command that writes runs
+    and before a read-only command waits.
     The kit's own workspace runs a checkout,
     which `epc sync` can move to another version meanwhile.
     The steps of a check turn load the kit once the turn starts."""
@@ -328,3 +330,39 @@ def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feat
         return
     print(f"epc: running the check `{command}` in {checkout}")
     check_in_turn(command, checkout, kind)
+
+
+def check_checkout(pr: bool) -> int:
+    """epc check: runs check.feature, or check.pr, of the current directory's checkout
+    in the machine's check turn, else says which is lacking."""
+    place = launcher.hook_place(Path.cwd())
+    root = place.root if place else layout.checkout_root(Path.cwd())
+    if root is None:
+        raise Failure("runs inside a git checkout; cd into a checkout")
+    if place is None and layout.stray_workspace(root):
+        raise Failure(launcher.REPAIR)
+    repo = place.repo if place else None
+    if place and repo is None:
+        raise Failure(
+            f"the workspace lists no repo of {root}; move it aside, then run `epc repo add <url>`"
+        )
+    if repo is None and not (root / config.CONFIG).is_file():
+        raise Failure(
+            f"{root} holds no {config.CONFIG}, and no workspace lists this checkout; "
+            "run `epc convert`"
+        )
+    ws = config.load_workspace(place.workspace.root) if place else None
+    try:
+        commands = config.checkout_commands(ws, repo, root) if ws and repo else config.load(root)
+    except config.ConfigError as error:
+        raise Failure(f"cannot read the {config.CONFIG} of {root}: {error}") from None
+    command = commands.check_pr if pr else commands.check_feature
+    if command is None:
+        name = repo or root.name
+        if commands.holds_check:
+            print(f"epc check: {config.lacks_check(name, 'pr' if pr else 'feature')}")
+        else:
+            config.warn_no_check("epc check", name, root)
+        return 0
+    check_in_turn(command, root, "pr" if pr else "feature")
+    return 0

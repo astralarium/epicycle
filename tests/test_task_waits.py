@@ -73,7 +73,7 @@ class TaskWaitsCase(TaskStartCase):
         return self.ws / "main" / "repo"
 
     def worktree(self, branch: str, base: str) -> Path:
-        self.epc("worktree", "add", branch, "--base", base)
+        self.epc("feature", "start", branch, "--base", base)
         return self.ws / branch / "repo"
 
     def short_commit(self, checkout: Path, name: str) -> str:
@@ -166,7 +166,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.workspace("repo", "lib")
         self.feature_issue(body=feature_body("owner/lib#1.1"), number=12)
         self.host.issue(LIB, 1, "alice", **other_issue(1, "- [ ] `#1.1` Other: Planned"))
-        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
         self.refuses(
             "repo#12.3 waits for lib#1.1 (Planned); run `epc task start repo#12.3` once they finish"
         )
@@ -179,7 +179,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.workspace("repo", "lib")
         self.feature_issue(body=feature_body("elsewhere/lib#1.1"), number=12)
         self.host.issue(LIB, 1, "alice", **other_issue(1, f"- [x] `#1.1` Other: {COMMIT}"))
-        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
         self.refuses(
             "the Waits for of repo#12.3 names elsewhere/lib#1.1: the workspace holds no repo whose "
             "origin is elsewhere/lib; run `epc repo add <url>`"
@@ -197,7 +197,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
             f"the Waits for of repo#12.3 names none: no task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}; {FIX}"
         )
 
-    def test_epc_task_start_refuses_a_task_waiting_on_a_task_its_bases_branch_holds_and_its_feature_branch_lacks_naming_epc_worktree_merge(
+    def test_epc_task_start_refuses_a_task_waiting_on_a_task_its_bases_branch_holds_and_its_feature_branch_lacks_naming_epc_feature_merge(
         self,
     ) -> None:
         self.workspace("repo")
@@ -209,12 +209,12 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.edit(REPO, 17, body=f"## Tasks\n\n- [x] `#17.1` Base work: {commit}\n")
         self.refuses(
             "feat/x lacks the work of repo#17.1, which repo#12.3 waits for and feat/w holds; run "
-            "`epc worktree merge feat/x feat/w`"
+            "`epc feature merge feat/x feat/w`"
         )
         git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat/x" / "repo")
         self.starts()
 
-    def test_epc_task_start_refuses_a_task_waiting_on_a_task_a_branch_below_its_base_holds_and_its_feature_branch_lacks_naming_epc_worktree_merge(
+    def test_epc_task_start_refuses_a_task_waiting_on_a_task_a_branch_below_its_base_holds_and_its_feature_branch_lacks_naming_epc_feature_merge(
         self,
     ) -> None:
         self.workspace("repo")
@@ -230,7 +230,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.edit(REPO, 16, body=f"## Tasks\n\n- [x] `#16.1` Lowest work: {commit}\n")
         self.refuses(
             "feat/x lacks the work of repo#16.1, which repo#12.3 waits for and feat/v holds; run "
-            "`epc worktree merge feat/w feat/v`, then `epc worktree merge feat/x feat/w`"
+            "`epc feature merge feat/w feat/v`, then `epc feature merge feat/x feat/w`"
         )
 
     def test_epc_task_start_of_a_task_whose_base_merged_names_the_merge_of_the_repos_base_branch_into_its_feature_branch(
@@ -254,7 +254,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         )
         self.refuses(
             "feat/x lacks the work of repo#17.1, which repo#12.3 waits for and main holds; run "
-            "`epc worktree merge feat/x main`"
+            "`epc feature merge feat/x main`"
         )
 
     def squashed(self, held: bool) -> None:
@@ -275,13 +275,13 @@ class TaskStartWaitsTest(TaskWaitsCase):
             REPO, 15, "alice", head="feat/w", merged=True, body="- Closes #14", merge_commit=squash
         )
 
-    def test_epc_task_start_refuses_a_task_waiting_on_a_task_of_a_feature_merged_by_a_squash_commit_that_the_repos_base_branch_holds_and_its_feature_branch_lacks_naming_epc_worktree_merge(
+    def test_epc_task_start_refuses_a_task_waiting_on_a_task_of_a_feature_merged_by_a_squash_commit_that_the_repos_base_branch_holds_and_its_feature_branch_lacks_naming_epc_feature_merge(
         self,
     ) -> None:
         self.squashed(held=False)
         self.refuses(
             "feat/x lacks the work of repo#14.1, which repo#12.3 waits for and main holds; run "
-            "`epc worktree merge feat/x main`"
+            "`epc feature merge feat/x main`"
         )
 
     def test_epc_task_start_starts_a_task_waiting_on_a_task_of_a_merged_feature_whose_merge_commit_its_feature_branch_holds(

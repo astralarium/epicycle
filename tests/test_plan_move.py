@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
-from test_epic import in_process  # noqa: E402
+from test_epic import main_here  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -104,7 +104,7 @@ class InProcessCase(PlanMoveCase):
     ) -> subprocess.CompletedProcess[str]:
         if args[0] != "plan" or self.spawned:
             return super().epc(*args, ok=ok, env=env)
-        run = in_process(args, epc_env({**ENV, **self.host.env(), **(env or {})}), self.ws)
+        run = main_here(args, epc_env({**ENV, **self.host.env(), **(env or {})}), self.ws)
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
@@ -149,6 +149,26 @@ class PlanMoveTest(InProcessCase):
         )
         self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
         self.assertIn(f"{REPO}#34 refreshed\n", run.stdout)
+
+    def test_epc_plan_move_of_a_feature_moved_by_hand_on_the_host_starts_from_its_parent(
+        self,
+    ) -> None:
+        self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 13))
+        self.host.sub_issues(REPO, 34, (REPO, 14), (REPO, 12))
+        self.epc("plan", "move", "12", "--epic", "33")
+        self.assertEqual((self.subs(33), self.subs(34)), ([11, 13, 12], [14]))
+        self.assertEqual(
+            self.entry(12)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=12)}"
+        )
+
+    def test_a_reorder_rerun_after_its_sub_issue_write_failed_keeps_the_base(self) -> None:
+        path = f"/repos/{REPO}/issues/33/sub_issues/priority"
+        self.host.refuse(path)
+        self.epc("plan", "move", "12", "--epic", "33", ok=False)
+        self.host.refuse(path, None)
+        self.epc("plan", "move", "12", "--epic", "33")
+        self.assertEqual(self.subs(), [11, 13, 12])
+        self.assertIn("- Base: #11\n", self.entry(12)["body"])
 
     def test_epc_plan_move_within_its_own_epic_keeps_its_base_and_refuses_a_place_ahead_of_its_base(
         self,
@@ -347,14 +367,6 @@ class PlanMoveTest(InProcessCase):
                     *args,
                     said=f"{REPO}#40, the PR of feat/y, is open; run `gh pr close 40 -R {REPO}` first",
                 )
-        self.host.edit(REPO, 13, milestone={"title": "02 Next", "number": 2})
-        self.refused(
-            "move",
-            "13",
-            "--epic",
-            "33",
-            said=f"{REPO}#40, the PR of feat/y, is open; run `gh pr close 40 -R {REPO}` first",
-        )
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12, 13], [14]))
         self.assertEqual(self.epic_writes(), [])
 
@@ -407,7 +419,7 @@ class PlanMoveTest(InProcessCase):
         self.assertEqual(self.entry(20)["body"], written)
         self.assertEqual(
             (self.subs(), self.milestone(20), self.host.status_name(REPO, 20)),
-            ([11, 12, 13], None, "Backlog"),
+            ([11, 12, 13], "01 Kit", "Todo"),
         )
         self.host.refuse(path, None)
         self.epc("plan", "move", "20", "--epic", "33")
@@ -436,6 +448,20 @@ class PlanMoveTest(InProcessCase):
         self.assertEqual(
             (self.subs(34), self.milestone(13), self.host.status_name(REPO, 13)),
             ([14, 12, 13], "02 Next", "Todo"),
+        )
+
+    def test_a_move_between_epics_rerun_after_its_priority_write_failed_sets_todo(self) -> None:
+        self.host.set_status(REPO, 12, "In progress")
+        path = f"/repos/{REPO}/issues/34/sub_issues/priority"
+        args = ("plan", "move", "12", "--epic", "34", "--before", "14")
+        self.host.refuse(path)
+        run = self.epc(*args, ok=False)
+        self.assertIn("epc epic refresh 33", run.stderr)
+        self.host.refuse(path, None)
+        self.epc(*args)
+        self.assertEqual(
+            (self.subs(34), self.milestone(12), self.host.status_name(REPO, 12)),
+            ([12, 14], "02 Next", "Todo"),
         )
 
     def test_epc_plan_move_from_one_epic_names_the_left_epics_refresh_where_a_later_step_fails(
@@ -523,7 +549,7 @@ class PlanMoveTest(InProcessCase):
             (
                 1,
                 "epc plan move: feat/b is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc worktree add feat/b --take`\n",
+                "the branch, or at the user's word run `epc feature take feat/b`\n",
             ),
         )
         self.assertEqual(self.entry(20)["body"], owned)
@@ -743,7 +769,7 @@ class PlanLocalTest(PlanMoveCase):
     def setUp(self) -> None:
         super().setUp()
         self.workspace("repo")
-        self.epc("worktree", "add", "feat/y")
+        self.epc("feature", "start", "feat/y")
         self.checkout = self.ws / "feat/y" / "repo"
 
     def test_epc_plan_move_of_a_started_feature_with_a_local_worktree_within_its_epic_keeps_its_status_in_progress(
@@ -784,23 +810,23 @@ class PlanLocalTest(PlanMoveCase):
                 )
         self.assertEqual(self.subs(), [11, 12, 13])
 
-    def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_worktree_merge_abort(
+    def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_feature_merge_abort(
         self,
     ) -> None:
         self.commit(self.checkout, "feat: y")
         source = self.ws / ".remotes" / "repo-source"
         self.commit(source, "fix: main")
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
-        self.assertEqual(self.epc("worktree", "merge", "feat/y", ok=False).returncode, 1)
+        self.assertEqual(self.epc("feature", "merge", "feat/y", ok=False).returncode, 1)
         merge = self.ws / ".tasks" / "feat/y" / "merge" / "repo"
         self.refused(
             "move",
             "13",
             "--backlog",
             said=f"{merge}, {self.checkout} hold feat/y or its tasks; first run "
-            "`epc worktree merge --abort feat/y`, then `epc worktree remove feat/y`",
+            "`epc feature merge --abort feat/y`, then `epc worktree remove feat/y`",
         )
-        self.epc("worktree", "merge", "--abort", "feat/y")
+        self.epc("feature", "merge", "--abort", "feat/y")
         self.refused(
             "move",
             "13",

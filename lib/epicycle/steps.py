@@ -19,6 +19,8 @@ from . import provider
 from . import sync
 from . import tracking
 from . import worktree
+from .feature import BaseUnread
+from .feature import merge_base_of
 from .git import Failure
 from .git import git
 from .git import has_commit
@@ -371,12 +373,12 @@ def moves(
     primary, local = feature.primary, f"refs/heads/{feature.branch}"
     heads = []
     try:
-        name, ref = worktree.merge_base_of(
+        name, ref = merge_base_of(
             ws, feature.repo, primary, feature.branch, None, [feature.pull] if feature.pull else []
         )
         if name not in left:
             heads.append((name, None, ref))
-    except worktree.BaseUnread as error:
+    except BaseUnread as error:
         raise Unread(
             f"the base of {error.feature} went unread: {error.why}; run `epc next` again",
             error.error,
@@ -463,7 +465,7 @@ def merge_args(
 ) -> list[str]:
     named = ["--repo", feature.repo] if len(ws.repos) > 1 else []
     return [
-        "worktree",
+        "feature",
         "merge",
         *(["--clean-only"] if clean else []),
         feature.branch,
@@ -568,7 +570,7 @@ def merges(
                 CONTINUE,
                 feature.branch,
                 "a merge is under way",
-                ["worktree", "merge", "--continue", feature.branch],
+                ["feature", "merge", "--continue", feature.branch],
                 True,
             )
         ]

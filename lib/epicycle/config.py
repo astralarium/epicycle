@@ -312,7 +312,7 @@ def no_check(repo: str, root: str | Path) -> str:
         assert place.folder is not None
         return (
             f"{repo}: the checkout's branch holds no {CONFIG} yet; "
-            f"run `epc worktree merge {shlex.quote(place.folder)}`"
+            f"run `epc feature merge {shlex.quote(place.folder)}`"
         )
     return f"{repo} holds no check; declare check.feature in the workspace's entry for {repo}"
 
@@ -324,7 +324,8 @@ def lacks_check(repo: str, kind: str) -> str:
 
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
-# Branch config key of a feature: its start commit; add resumes a local branch that holds one.
+# Branch config key of a feature: its start commit;
+# epc feature start resumes a local branch that holds one.
 START_KEY = "epicycleStart"
 
 

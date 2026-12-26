@@ -57,7 +57,7 @@ def read_id(root: Path) -> str | None:
 def damaged(path: Path) -> items.Failure:
     return items.Failure(
         f"{path} holds no ID of 8 hex digits; write into it the 8 digits that end the Owner line "
-        "of a feature of this workspace, or delete it and run `epc worktree add <branch> --take` "
+        "of a feature of this workspace, or delete it and run `epc feature take <branch>` "
         "for each such feature"
     )
 

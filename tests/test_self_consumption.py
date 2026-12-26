@@ -417,7 +417,7 @@ class SelfConsumptionTest(unittest.TestCase):
         git("remote", "add", "origin", origin, cwd=consumer)
         git("fetch", "-q", "origin", cwd=consumer)
         ws = consumer.parent.parent
-        self.assert_ok(self.installed_epc(ws, "worktree", "add", "chore/update"))
+        self.assert_ok(self.installed_epc(ws, "feature", "start", "chore/update"))
         self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#0.1", "chore/update"))
         updated = ws / ".tasks" / "chore/update" / "consumer-0.1" / "consumer"
         self.assert_ok(self.installed_epc(updated, "update", "v0.1.0"))
