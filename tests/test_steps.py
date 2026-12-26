@@ -64,7 +64,7 @@ class StepsCase(HostCase):
         Returns (the feature worktree, the head commit)."""
         own = f"owner/{repo}"
         self.host.feature(own, number, branch, owner=owner)
-        self.epc("worktree", "add", branch, "--repo", repo, "--peers", "none")
+        self.epc("feature", "start", branch, "--repo", repo, "--peers", "none")
         checkout = self.ws / branch / repo
         self.commit(checkout, f"feat: {branch}", name=name or branch.replace("/", "-") + ".txt")
         git("push", "-q", "-u", "origin", branch, cwd=checkout)
@@ -92,7 +92,7 @@ class StepsCase(HostCase):
 
     def patch(self, branch: str, pull: int, draft: bool = True, base: str = "main") -> None:
         """An open patch of the epic; a ready one is another session's, with no worktree here."""
-        self.epc("worktree", "add", branch, "--base", base, "--peers", "none")
+        self.epc("feature", "start", branch, "--base", base, "--peers", "none")
         checkout = self.ws / branch / "repo"
         self.commit(checkout, f"fix: {branch}", name=branch.replace("/", "-") + ".txt")
         git("push", "-q", "-u", "origin", branch, cwd=checkout)
@@ -161,7 +161,7 @@ class StepsCase(HostCase):
         return commands
 
     def merges(self) -> list[str]:
-        return [command for command in self.commands() if command.startswith("epc worktree")]
+        return [command for command in self.commands() if command.startswith("epc feature")]
 
     def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
         self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
@@ -203,7 +203,7 @@ class SyncStepTest(StepsCase):
     ) -> None:
         self.make("feat/x", 12)
         self.host.feature("owner/repo", 14, "feat/y")
-        self.epc("worktree", "add", "feat/y", "--base", "feat/x", "--peers", "none")
+        self.epc("feature", "start", "feat/y", "--base", "feat/x", "--peers", "none")
         self.advance("feat/x", fetch=False)
         self.assertEqual(self.commands(), ["epc sync"])
 
@@ -218,7 +218,7 @@ class SyncStepTest(StepsCase):
         self.assertIn("epc sync", self.commands())
         self.assertEqual(self.merges(), [])
         git("fetch", "-q", "origin", cwd=self.primary)
-        self.assertEqual(self.merges(), ["epc worktree merge feat/y feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge feat/y feat/x"])
 
     def test_epc_next_names_epc_sync_where_a_primary_can_fast_forward_to_its_upstream(self) -> None:
         self.advance(forward=False)
@@ -539,7 +539,7 @@ class DraftStepTest(StepsCase):
         self.assertIn("feat-x.txt", lines[0])
         self.pr("feat/x", 12, 13, True, sha)
         lines = self.next()
-        self.assertEqual(self.commands(lines), ["epc worktree merge feat/x"])
+        self.assertEqual(self.commands(lines), ["epc feature merge feat/x"])
         self.assertIn("feat-x.txt", lines[0])
 
     def test_epc_next_names_no_step_for_a_ready_pr_whose_gates_pass_with_no_task_worktree_whose_base_moved_and_merges_cleanly(
@@ -560,7 +560,7 @@ class ReadyConflictTest(StepsCase):
         self.host.review_record("owner/repo", 15, sha)
         refused = self.epc("pr", "ready", "15", ok=False)
         self.assertEqual(refused.returncode, 1)
-        for value in ("owner/repo#13", "feat-x.txt", "`epc worktree merge feat/y feat/x`"):
+        for value in ("owner/repo#13", "feat-x.txt", "`epc feature merge feat/y feat/x`"):
             self.assertIn(value, refused.stderr)
         self.assertTrue(self.host.pulls["owner/repo"][15]["draft"])
         # The PR marked first keeps its mark, and with it the user's approval.
@@ -574,9 +574,9 @@ class ReadyConflictTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         self.host.judge("owner/repo", 15, None)
         lines = [line for line in self.next() if line.startswith("feat/y: ")]
-        self.assertEqual(self.commands(lines), ["epc worktree merge feat/y"])
+        self.assertEqual(self.commands(lines), ["epc feature merge feat/y"])
         refused = self.epc("pr", "ready", "15", ok=False).stderr
-        self.assertIn("`epc worktree merge feat/y`", refused)
+        self.assertIn("`epc feature merge feat/y`", refused)
         self.assertNotIn("owner/repo#13", refused)
 
 
@@ -608,7 +608,7 @@ class DefaultBranchTest(StepsCase):
 
 
 class MergeStepTest(StepsCase):
-    def test_epc_next_names_epc_worktree_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base_whatever_its_place(
+    def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base_whatever_its_place(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -616,7 +616,7 @@ class MergeStepTest(StepsCase):
         self.epic(("repo", 12), ("repo", 14))
         self.advance(name="y.txt")
         lines = [line for line in self.next() if "feat/y" in line]
-        self.assertEqual(self.commands(lines), ["epc worktree merge feat/y"])
+        self.assertEqual(self.commands(lines), ["epc feature merge feat/y"])
         self.assertIn("y.txt", lines[0])
 
     def test_epc_next_names_no_merge_for_a_draft_pr_behind_another_draft_of_its_repo(self) -> None:
@@ -624,7 +624,7 @@ class MergeStepTest(StepsCase):
         self.make("feat/y", 14, pull=15)
         self.epic(("repo", 12), ("repo", 14))
         self.advance()
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_the_clean_merge_of_a_draft_patch_ahead_of_a_features_draft_pr(
         self,
@@ -633,7 +633,7 @@ class MergeStepTest(StepsCase):
         self.patch("fix/p", 20)
         self.epic(("repo", 12))
         self.advance()
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only fix/p"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only fix/p"])
 
     def test_epc_next_names_the_clean_merge_of_a_draft_pr_with_a_draft_patch_on_its_branch(
         self,
@@ -642,7 +642,7 @@ class MergeStepTest(StepsCase):
         self.patch("fix/p", 20, base="feat/x")
         self.epic(("repo", 12))
         self.advance()
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_no_merge_of_a_conflicting_ready_child_into_its_base(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -654,7 +654,7 @@ class MergeStepTest(StepsCase):
     def test_epc_next_names_the_clean_merge_of_an_owned_draft_pr_outside_any_epic(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.advance()
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_a_ready_prs_head_where_it_conflicts_with_a_draft_and_none_that_merges_cleanly(
         self,
@@ -665,7 +665,7 @@ class MergeStepTest(StepsCase):
         # Both ready PRs stand behind the draft in the merge order.
         self.epic(("repo", 14), ("repo", 12), ("repo", 16))
         lines = [line for line in self.next() if line.startswith("feat/y: ")]
-        self.assertEqual(self.commands(lines), ["epc worktree merge feat/y feat/x"])
+        self.assertEqual(self.commands(lines), ["epc feature merge feat/y feat/x"])
         self.assertIn("feat-x.txt", lines[0])
 
     def test_epc_next_names_the_clean_merge_of_a_draft_pr_whose_feature_holds_a_task_worktree_on_its_task_branch(
@@ -674,7 +674,7 @@ class MergeStepTest(StepsCase):
         self.make("feat/x", 12, pull=13)
         self.epc("task", "start", "repo#12.1", "feat/x")
         self.advance()
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_no_clean_merge_for_a_feature_holding_a_detached_task_worktree(
         self,
@@ -696,7 +696,7 @@ class MergeStepTest(StepsCase):
         git("switch", "-q", "--detach", cwd=checkout)
         self.assertEqual(self.merges(), [])
         git("switch", "-q", "feat/x", cwd=checkout)
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
 
 class SquashedParentStepTest(StepsCase):
@@ -733,16 +733,16 @@ class SquashedParentStepTest(StepsCase):
         self.host.stamp("owner/repo", 11, "2999-01-01T00:00:00Z")
         return checkout
 
-    def test_epc_next_names_the_merge_epc_worktree_merge_makes_past_a_squashed_parent(self) -> None:
+    def test_epc_next_names_the_merge_epc_feature_merge_makes_past_a_squashed_parent(self) -> None:
         checkout = self.squashed()
         with self.subTest("GitHub's recorded base, older than the squash, is stale"):
             self.assertIn("epc sync", self.commands())
         with self.subTest("a plain merge would conflict in the line main changed after"):
-            self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/x"])
+            self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
         with self.subTest("the child changed it too"):
             self.commit(checkout, "feat: child", name="lines.txt")
             (line,) = [line for line in self.next() if line.startswith("feat/x: ")]
-            self.assertEqual(self.commands([line]), ["epc worktree merge feat/x"])
+            self.assertEqual(self.commands([line]), ["epc feature merge feat/x"])
             self.assertIn("lines.txt", line)
 
     def test_steps_due_raises_unread_where_a_squashed_parents_head_goes_unfetched(self) -> None:
@@ -780,12 +780,12 @@ class PlanHoldsTest(StepsCase):
         self.make("feat/y", 14, pull=15, name="y.txt")
         self.epic(("repo", 12), ("repo", 14))
         self.advance(name="y.txt")
-        self.assertEqual(self.merges(), ["epc worktree merge feat/y"])
+        self.assertEqual(self.merges(), ["epc feature merge feat/y"])
 
     def test_epc_next_names_one_merge_for_a_stacked_draft_whose_parents_pr_is_ready(self) -> None:
         _, xsha = self.make("feat/x", 12, pull=13, draft=False)
         self.host.feature("owner/repo", 14, "feat/y")
-        self.epc("worktree", "add", "feat/y", "--base", "feat/x", "--peers", "none")
+        self.epc("feature", "start", "feat/y", "--base", "feat/x", "--peers", "none")
         checkout = self.ws / "feat/y" / "repo"
         self.commit(checkout, "feat: y", name="y.txt")
         git("push", "-q", "-u", "origin", "feat/y", cwd=checkout)
@@ -802,14 +802,14 @@ class PlanHoldsTest(StepsCase):
         self.epic(("repo", 12), ("repo", 14))
         new = self.advance("feat/x", name="x2.txt")
         self.pr("feat/x", 12, 13, False, new)
-        self.assertEqual(self.merges(), ["epc worktree merge --clean-only feat/y"])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/y"])
 
     def test_epc_next_names_no_merge_of_the_head_of_a_stacked_drafts_base_where_it_names_epc_pr_draft_of_the_base(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.host.feature("owner/repo", 14, "feat/y")
-        self.epc("worktree", "add", "feat/y", "--base", "feat/x", "--peers", "none")
+        self.epc("feature", "start", "feat/y", "--base", "feat/x", "--peers", "none")
         checkout = self.ws / "feat/y" / "repo"
         self.commit(checkout, "feat: y", name="y.txt")
         git("push", "-q", "-u", "origin", "feat/y", cwd=checkout)
@@ -849,7 +849,7 @@ class StartStepTest(StepsCase):
         self.advance()
         self.assertEqual(
             self.merges(),
-            ["epc worktree merge --clean-only feat/x", "epc worktree merge --clean-only feat/y"],
+            ["epc feature merge --clean-only feat/x", "epc feature merge --clean-only feat/y"],
         )
 
     def test_epc_next_names_no_clean_merge_for_a_feature_without_a_pr_that_holds_a_task_branch(
@@ -866,23 +866,23 @@ class StartStepTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, name="feat-x.txt")
         self.epic(("repo", 12), ("repo", 14))
-        self.assertEqual(self.merges(), ["epc worktree merge feat/y feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge feat/y feat/x"])
         self.epc("task", "start", "repo#14.1", "feat/y")
-        self.assertEqual(self.merges(), ["epc worktree merge feat/y feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge feat/y feat/x"])
 
 
 class UnderWayTest(StepsCase):
     def under_way(self) -> str:
         checkout, sha = self.make("feat/x", 12, pull=13)
         self.advance(name="feat-x.txt")
-        self.epc("worktree", "merge", "feat/x", ok=False)
+        self.epc("feature", "merge", "feat/x", ok=False)
         return sha
 
-    def test_epc_next_names_epc_worktree_merge_continue_and_no_other_merge_for_a_feature_holding_a_merge_under_way(
+    def test_epc_next_names_epc_feature_merge_continue_and_no_other_merge_for_a_feature_holding_a_merge_under_way(
         self,
     ) -> None:
         self.under_way()
-        self.assertEqual(self.merges(), ["epc worktree merge --continue feat/x"])
+        self.assertEqual(self.merges(), ["epc feature merge --continue feat/x"])
 
     def test_epc_next_names_epc_pr_draft_and_no_continue_for_a_ready_pr_whose_feature_holds_a_merge_under_way(
         self,
@@ -949,7 +949,7 @@ class PlanTest(StepsCase):
         with self.subTest("epc sync first, then the refreshes, the drafts and the merges"):
             self.assertEqual(
                 commands,
-                ["epc sync", "epc epic refresh 33", "epc pr draft 13", "epc worktree merge feat/y"],
+                ["epc sync", "epc epic refresh 33", "epc pr draft 13", "epc feature merge feat/y"],
             )
         for command in commands:
             with self.subTest("the command parses", command=command):
@@ -1060,8 +1060,8 @@ class TwoReposTest(StepsCase):
         self.assertEqual(
             self.merges(),
             [
-                "epc worktree merge --clean-only feat/x --repo repo",
-                "epc worktree merge --clean-only feat/y --repo lib",
+                "epc feature merge --clean-only feat/x --repo repo",
+                "epc feature merge --clean-only feat/y --repo lib",
             ],
         )
 

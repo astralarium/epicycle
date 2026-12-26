@@ -200,7 +200,7 @@ class RunTest(PilotCase):
         with self.subTest("each due step, one line each"):
             self.assertEqual(
                 run.ran(),
-                ["epc sync", "epc epic refresh 33", "epc worktree merge --clean-only feat/x"],
+                ["epc sync", "epc epic refresh 33", "epc feature merge --clean-only feat/x"],
             )
             self.assertEqual([line for line in run.lines if not line.startswith("ran `")], [])
             self.assertTrue(self.contains("feat/x", sha))
@@ -218,7 +218,7 @@ class RunTest(PilotCase):
         self.epic(("repo", 12), ("repo", 14))
         base = self.advance()
         run = self.pilot()
-        self.assertEqual(run.ran(), ["epc worktree merge --clean-only feat/y"])
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/y"])
         self.assertTrue(self.contains("feat/y", base))
         self.assertFalse(self.contains("feat/y", ahead))
 
@@ -228,13 +228,13 @@ class RunTest(PilotCase):
         self.make("feat/x", 12)
         base = self.advance()
         run = self.pilot()
-        self.assertEqual(run.ran(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"])
         self.assertTrue(self.contains("feat/x", base))
         self.make("feat/y", 14)
         git("branch", "task/feat/y/repo-14.1", cwd=self.primary)
         moved = self.advance()
         run = self.pilot()
-        self.assertNotIn("epc worktree merge --clean-only feat/y", run.ran())
+        self.assertNotIn("epc feature merge --clean-only feat/y", run.ran())
         self.assertFalse(self.contains("feat/y", moved))
 
     def test_epc_autopilot_runs_no_merge_beside_the_conflict_of_a_draft_pr_behind_another(
@@ -321,7 +321,7 @@ class ExitTest(PilotCase):
 
         threading.Thread(target=edit, daemon=True).start()
         run = self.pilot(epc=epc)
-        self.assertEqual((run.status, run.ran()), (0, ["epc worktree merge --clean-only feat/y"]))
+        self.assertEqual((run.status, run.ran()), (0, ["epc feature merge --clean-only feat/y"]))
         self.assertEqual(
             [line for line in run.lines if line.startswith("owner/repo#15 ")],
             ["owner/repo#15 pr draft: assignees alice"],
@@ -356,7 +356,7 @@ class ExitTest(PilotCase):
             self.host.check_run(REPO, sha, "build", status="in_progress")
 
         run = self.pilot(rerun, failed)
-        self.assertEqual(run.ran(), ["epc worktree merge --clean-only feat/x"])
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"])
         self.assertEqual(run.status, 0, run.err)
         self.assertEqual(len([line for line in run.lines if "build failure" in line]), 2, run.lines)
 
@@ -371,17 +371,17 @@ class ExitTest(PilotCase):
         quiet = self.pilot()
         self.assertEqual(quiet.status, None)
 
-    def test_epc_autopilot_exits_once_the_orchestrators_own_conflicting_epc_worktree_merge_leaves_a_merge_under_way(
+    def test_epc_autopilot_exits_once_the_orchestrators_own_conflicting_epc_feature_merge_leaves_a_merge_under_way(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.advance(name="feat-x.txt")
-        run = self.pilot(lambda: self.epc("worktree", "merge", "feat/x", ok=False))
+        run = self.pilot(lambda: self.epc("feature", "merge", "feat/x", ok=False))
         self.assertEqual(run.status, 0)
         wanted = [line for line in self.next() if line.startswith("feat/x: ")]
         self.assertEqual(len(wanted), 1)
         self.assertIn(wanted[0], run.lines)
-        self.assertIn("epc worktree merge --continue feat/x", wanted[0])
+        self.assertIn("epc feature merge --continue feat/x", wanted[0])
 
     def test_epc_autopilot_prints_the_steps_its_first_pass_leaves_once_and_keeps_running(
         self,
@@ -524,7 +524,7 @@ class LinesTest(PilotCase):
         self.assertTrue(self.contains("feat/x", sha), run.err)
         self.assertEqual(
             run.lines,
-            ["failed `epc worktree merge --clean-only feat/x`: epc: feat/x stays unpushed"],
+            ["failed `epc feature merge --clean-only feat/x`: epc: feat/x stays unpushed"],
         )
 
     def test_epc_autopilot_runs_a_failed_step_due_for_another_reason_again_and_prints_no_failure(
@@ -594,7 +594,7 @@ class StateTest(PilotCase):
             lambda: None, lambda: self.host.deny(f"/repos/{REPO}/pulls", None), polls=2
         )
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
-        self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
+        self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
     def test_epc_autopilot_waits_out_a_limit_its_plan_meets_and_ends_on_a_403_without_one(
         self,
@@ -645,7 +645,7 @@ class StateTest(PilotCase):
         self.host.server.posts["/stub/deny"] = lambda data: (200, self.host.deny(path, 401) or {})
         lines = [
             "owner/repo#33 closed: every feature of it merged",
-            "feat/x: differs; run `epc worktree add feat/x`",
+            "feat/x: differs; run `epc feature start feat/x`",
         ]
         printed = "".join(f"echo '{line}'\n" for line in lines)
         deny = (
@@ -714,7 +714,7 @@ class StateTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         sha = []
         run = self.pilot(lambda: sha.append(self.advance(fetch=False)), polls=2)
-        self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
+        self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
         self.assertTrue(self.contains("feat/x", sha[0]))
 
     def test_a_second_epc_autopilot_in_a_workspace_refuses_in_one_line_naming_epc_watch_and_one_in_another_workspace_runs(
@@ -918,7 +918,7 @@ class WaitingCase(PilotCase):
         Returns (feat/b's worktree, its head)."""
         self.host.feature(REPO, 14, "feat/b", owner=NAME)
         _, first = self.make("feat/a", 12, pull=13, draft=False)
-        self.epc("worktree", "add", "feat/b", "--repo", "repo", "--peers", "none")
+        self.epc("feature", "start", "feat/b", "--repo", "repo", "--peers", "none")
         checkout = self.ws / "feat/b" / "repo"
         if merged:
             self.commit(checkout, "feat: b", name="b.txt")
@@ -974,7 +974,7 @@ class WaitingTest(WaitingCase):
         with self.subTest("no clean move changes the checked head while it waits"):
             self.advance()
             self.epc("sync")
-            self.assertNotIn("epc worktree merge --clean-only feat/b", self.commands(self.next()))
+            self.assertNotIn("epc feature merge --clean-only feat/b", self.commands(self.next()))
         run = self.pilot(self.merge_first)
         with self.subTest("marked ready after the merge"):
             self.assertEqual(run.ran()[-2:], ["epc sync", "epc pr ready 15"], run.err)
@@ -1024,8 +1024,8 @@ class WaitingTest(WaitingCase):
         self.merge_first()
         git("worktree", "remove", str(self.ws / "feat/b" / "repo"), cwd=self.primary)
         refused = self.epc("pr", "ready", "15", ok=False)
-        self.assertRegex(refused.stderr, "`epc worktree add feat/b`.*`epc sync`")
-        self.epc("worktree", "add", "feat/b", "--repo", "repo", "--peers", "none")
+        self.assertRegex(refused.stderr, "`epc feature start feat/b`.*`epc sync`")
+        self.epc("feature", "start", "feat/b", "--repo", "repo", "--peers", "none")
         self.epc("sync")
         self.epc("pr", "ready", "15")
         self.assertFalse(self.draft())
@@ -1148,7 +1148,7 @@ class WaitingTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.advance()
         self.epc("sync")
-        self.assertIn("epc worktree merge --clean-only feat/c", self.commands())
+        self.assertIn("epc feature merge --clean-only feat/c", self.commands())
 
     def test_epc_pr_draft_of_a_waiting_pr_removes_its_waiting_line(self) -> None:
         self.waiting()
@@ -1235,7 +1235,7 @@ class SquashedParentTest(WaitingCase):
         self.epic_led((REPO, 16), (REPO, 12), (REPO, 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
-        self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)
+        self.assertIn("epc feature merge --clean-only feat/b", run.ran(), run.err)
         self.assertIn("epc pr ready 15", run.ran(), run.err)
         self.assertFalse(self.draft())
         self.assertEqual(
@@ -1249,7 +1249,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.squash_first("echo more >more.txt")
         run = self.pilot(self.pushed_b)
-        self.assertIn("epc worktree merge --clean-only feat/b", run.ran(), run.err)
+        self.assertIn("epc feature merge --clean-only feat/b", run.ran(), run.err)
         self.assertNotIn("epc pr ready 15", run.ran(), run.err)
         self.assertTrue(self.draft())
 
@@ -1272,9 +1272,9 @@ class SquashedParentTest(WaitingCase):
         refused = self.epc("pr", "ready", "15", ok=False)
         self.assertEqual(refused.returncode, 1)
         self.assertIn(f"lacks {squash[:12]}", refused.stderr)
-        self.assertIn("`epc worktree merge feat/b`", refused.stderr)
-        self.epc("worktree", "merge", "feat/b")
-        self.epc("worktree", "check", "feat/b")
+        self.assertIn("`epc feature merge feat/b`", refused.stderr)
+        self.epc("feature", "merge", "feat/b")
+        self.epc("feature", "check", "feat/b")
         self.pushed_b()
         self.epc("sync")
         self.epc("pr", "ready", "15")
@@ -1304,8 +1304,8 @@ class SquashedParentTest(WaitingCase):
 
     def marked(self, branch: str, number: int) -> None:
         """Takes main into the branch and marks its PR ready."""
-        self.epc("worktree", "merge", branch, "main")
-        self.epc("worktree", "check", branch)
+        self.epc("feature", "merge", branch, "main")
+        self.epc("feature", "check", branch)
         head = git("rev-parse", branch, cwd=self.primary)
         self.host.commit(REPO, head, BEFORE)
         self.host.push(REPO, number, head, BOT, T0)
@@ -1321,7 +1321,7 @@ class SquashedParentTest(WaitingCase):
                 self.make("feat/c", 16, pull=17)
                 self.on_reused()
                 for number, fix in (
-                    (19, "`epc worktree add <branch>`"),
+                    (19, "`epc feature start <branch>`"),
                     (17, "`gh pr edit 17 -R owner/repo --base main`"),
                 ):
                     refused = self.epc("pr", "ready", str(number), ok=False)
@@ -1338,7 +1338,7 @@ class SquashedParentTest(WaitingCase):
         named = [line for line in lines if line.startswith("feat/a: ")]
         self.assertEqual(len(named), 1, lines)
         self.assertIn("owner/repo#13", named[0])
-        self.assertIn("epc worktree merge --clean-only feat/c", self.commands(lines))
+        self.assertIn("epc feature merge --clean-only feat/c", self.commands(lines))
         run = self.pilot()
         self.assertIsNone(run.status, run.lines)
         self.assertIn(named[0], run.lines)
@@ -1386,7 +1386,7 @@ class SquashedParentTest(WaitingCase):
         self.commit(first, "feat: a more", name="more.txt")
         git("push", "-q", "origin", "feat/a", cwd=first)
         self.host.pulls[REPO][13]["draft"] = True
-        self.epc("worktree", "merge", "feat/b")
+        self.epc("feature", "merge", "feat/b")
         head = git("rev-parse", "feat/a", cwd=self.primary)
         self.host.pulls[REPO][15]["base"]["sha"] = head
         self.host.commit(REPO, head, BEFORE)
@@ -1401,7 +1401,7 @@ class SquashedParentTest(WaitingCase):
             "sha": git("rev-parse", "origin/main", cwd=self.primary),
         }
         refused = self.epc("pr", "ready", "15", ok=False).stderr
-        self.assertIn("run `epc worktree merge feat/b`", refused)
+        self.assertIn("run `epc feature merge feat/b`", refused)
         self.assertNotIn("epc review record", refused)
         self.marked("feat/b", 15)
 
@@ -1430,7 +1430,7 @@ class SquashedParentTest(WaitingCase):
     def test_a_merge_of_main_made_before_a_parents_squash_merge_asks_for_no_review(self) -> None:
         self.waiting()
         self.advance()
-        self.epc("worktree", "merge", "feat/b")
+        self.epc("feature", "merge", "feat/b")
         self.squash_first()
         self.marked("feat/b", 15)
 
@@ -1446,7 +1446,7 @@ class SquashedParentTest(WaitingCase):
                 self.epc("sync")
                 checkout = self.checkout_b()
                 if merge == ["epc"]:
-                    self.epc("worktree", "merge", "feat/b")
+                    self.epc("feature", "merge", "feat/b")
                     (checkout / "extra.txt").write_text("extra\n")
                     git("add", "-A", cwd=checkout)
                     git("commit", "-q", "--amend", "--no-edit", cwd=checkout)

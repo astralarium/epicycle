@@ -556,12 +556,12 @@ def combine(
     for short in taken:
         print(
             f"epc: added the branch {short} to {repo}; "
-            f"run `epc worktree add {shlex.quote(short)}{flag}`"
+            f"run `epc feature start {shlex.quote(short)}{flag}`"
         )
     if covered:
         print(
             f"epc: left out {covered} branches that origin of {repo} holds; "
-            f"for one, run `epc worktree add <branch>{flag} --take`"
+            f"for one, run `epc feature take <branch>{flag}`"
         )
     if diverged:
         print(f"epc: {diverged}")

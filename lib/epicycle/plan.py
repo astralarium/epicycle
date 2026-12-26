@@ -634,7 +634,16 @@ def post(
             branches[(plan.repo, plan.branch)] = issue.number
             steps = todo[issue.reference] = [
                 "its task ids",
-                *([where] if place and issue.key not in found.placed else []),
+                *(
+                    [where]
+                    if place
+                    and (
+                        issue.key not in found.placed
+                        or found.ahead is not None
+                        and found.ahead.key != issue.key
+                    )
+                    else []
+                ),
             ]
             failing = f"{issue.reference}: {steps[0]}"
             session.edit_body(
@@ -644,7 +653,11 @@ def post(
             if steps:
                 failing = f"{issue.reference}: {steps[0]}"
                 assert place is not None  # a step past the first is the place's
-                session.add_sub_issue(*place, issue, found.ahead)
+                if issue.key in found.placed:
+                    assert found.ahead is not None  # else it has its place
+                    session.move_sub_issue(*place, issue, before_id=found.ahead.id)
+                else:
+                    session.add_sub_issue(*place, issue, found.ahead)
                 steps.pop(0)
             if place is None:
                 put_status(session, issue, BACKLOG, rerun, out)
@@ -793,9 +806,9 @@ def patch_owner(
     try:
         return tracking.claim_name(session)
     except provider.HostError as error:
-        add = tracking.add_command(ws, patch.name, pull.head)
-        steps = worktree.add_steps(ws, patch.name, pull.head, add)
-        word = "" if steps == [add] else "at the user's word "
+        args = shlex.join([pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])])
+        steps = worktree.add_steps(ws, patch.name, pull.head, args)
+        word = "" if steps == [f"epc feature start {args}"] else "at the user's word "
         print(
             f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
             f"line; {word}run {worktree.run_steps(steps)} to write the line",
@@ -857,15 +870,6 @@ def patch_plan(patch: Patch) -> Plan:
     )
 
 
-def epic_held(issue: provider.Details) -> tuple[str, int] | None:
-    lines = body.lines_of(issue.body)[0]
-    for index in body.preamble(lines):
-        named = fields.epic_in(lines[index])
-        if named:
-            return membership.reference(named, issue.repo)
-    return None
-
-
 def made_place(
     session: provider.Session,
     patch: Patch,
@@ -874,34 +878,40 @@ def made_place(
     pull_fix: str,
     rerun: list[str],
 ) -> None:
-    """Refuses a rerun whose feature issue sits in another place,
-    or whose Epic line and milestone differ."""
+    """Refuses a rerun whose feature issue has another parent, or a milestone other than place's.
+    An issue without a parent passes: its post may have stopped before the sub-issue write."""
     issue = patch.made
     assert issue is not None
-    held = epic_held(issue)
-    holds = f"{'Epic: ' + named(held) if held else 'no Epic line'} and the milestone {issue.milestone or 'none'}"
-    if issue.milestone:
-        found = next(
-            (item for item in session.milestones(issue.repo) if item.title == issue.milestone), None
-        )
-        epics = [key(ref) for ref in epic.epics_named(found.description)] if found else []
-        agree = held is not None and key(held) in epics
-    else:
-        agree = held is None
-    if not agree:
-        raise items.Failure(
-            f"{issue.reference} holds {holds}, which disagree; restore its Epic line, or clear its "
-            f"milestone, then run `{shlex.join(rerun)}` again"
-        )
+    held = issue.parent
     milestone = (
         milestone_of(session, issue.repo, place, patch.pull.reference).title if place else ""
     )
-    if (held and key(held)) == (place and key(place)) and issue.milestone == milestone:
+    elsewhere = held is not None and (place is None or key(held) != key(place))
+    if not elsewhere and issue.milestone == milestone:
         return
-    where = fix_ref(names, held) if held else "--backlog"
+    again = f"then run `{shlex.join(rerun)}` again"
+    if elsewhere and tracking.epic_of(session, issue) is None:
+        assert held is not None
+        holds = f"is a sub-issue of {named(held)}, which is no epic"
+        fix = f"remove that link on the host, {again}"
+    elif elsewhere:
+        assert held is not None
+        holds = f"is a sub-issue of {named(held)}"
+        fix = f"run `epc plan add {fix_ref(names, held)} --pr {pull_fix}`"
+    elif held is not None:
+        holds = f"holds the milestone {issue.milestone or 'none'}"
+        fix = f"set its milestone to {milestone}, {again}"
+    elif issue.milestone:
+        holds = f"holds the milestone {issue.milestone}"
+        fix = (
+            f"run `epc plan add <epic> --pr {pull_fix}`, <epic> one that milestone names, "
+            f"or clear the milestone, {again}"
+        )
+    else:
+        holds = "holds no milestone"
+        fix = f"run `epc plan add --backlog --pr {pull_fix}`"
     raise items.Failure(
-        f"{issue.reference}, the feature issue made from {patch.pull.reference}, holds {holds}; "
-        f"run `epc plan add {where} --pr {pull_fix}`"
+        f"{issue.reference}, the feature issue made from {patch.pull.reference}, {holds}; {fix}"
     )
 
 
@@ -961,12 +971,13 @@ def moved(
                     f"text; to keep the PR's, run `epc issue decide {item} {shlex.quote(name)} "
                     f"--file <file>`, then `{shlex.join(rerun)}`"
                 )
-        return text
+        lines, newline = body.lines_of(text)
+        epic_ref = place and short(*place, issue.repo)
+        return with_epic("\n".join(lines), epic_ref).replace("\n", newline)
 
     step = f"{issue.reference}: the Decisions of {pull.reference}"
     try:
-        if given or loose:
-            session.edit_body(issue.repo, issue.number, merged)
+        session.edit_body(issue.repo, issue.number, merged)
         step = f"{pull.reference}: its Closes line"
         epic_lines = tracking.epic_line(pull.repo, place)
         wrote = session.edit_body(
@@ -1099,10 +1110,7 @@ def main(
 
 @dataclass
 class Moving:
-    left: list[
-        tuple[str, int]
-    ]  # (owner/repo, number) of each epic left: those the Epic line and the milestone name
-    holders: list[tuple[str, int]]  # those of left whose sub-issues hold the issue
+    left: tuple[str, int] | None  # (owner/repo, number) of the epic left
     milestone: provider.Milestone | None  # the Milestone to join; None in the backlog
     subs: list[provider.Details]  # Details of the epic's sub-issues; empty in the backlog
     ahead: provider.Details | None  # Details of the --before sub-issue; None for last
@@ -1177,8 +1185,8 @@ def dependents_of(
         if (key(ref) == issue.key) if ref else text == branch:
             found.append(other)
     if found:
-        held = epics_held(session, issue)
-        order = [sub.key for sub in session.sub_issues(*held[0])] if held else []
+        held = tracking.epic_of(session, issue)
+        order = [sub.key for sub in session.sub_issues(*held)] if held else []
         found.sort(key=lambda other: order.index(other.key) if other.key in order else len(order))
     return found
 
@@ -1213,15 +1221,6 @@ def check_dependents(
     )
 
 
-def epics_held(session: provider.Session, issue: provider.Details) -> list[tuple[str, int]]:
-    """Returns the Epic line's epic, then the milestone's."""
-    found = {}
-    for ref in (epic_held(issue), tracking.epic_of(session, issue)):
-        if ref is not None:
-            found.setdefault(key(ref), ref)
-    return list(found.values())
-
-
 def moving(
     session: provider.Session,
     issue: provider.Details,
@@ -1231,14 +1230,13 @@ def moving(
     names: dict[str, str | None] | None = None,
 ) -> Moving:
     """dependents: the open features whose Base line names the issue."""
-    held = epics_held(session, issue)
-    within = place is not None and bool(held) and key(held[0]) == key(place)
-    left = [ref for ref in held if place is None or key(ref) != key(place)]
-    holders = [ref for ref in left if issue.key in {sub.key for sub in session.sub_issues(*ref)}]
+    held = tracking.epic_of(session, issue)
+    within = place is not None and held is not None and key(held) == key(place)
+    left = None if within else held
     base = None if within else session.default_branch(issue.repo)
     if place is None:
         check_dependents(session, issue, dependents, names, None)
-        return Moving(left, holders, None, [], None, base, BACKLOG)
+        return Moving(left, None, [], None, base, BACKLOG)
     if key(place) == issue.key:
         raise items.Failure(f"--epic {named(place)} names the feature it moves; name its epic")
     target = epic.epic_issue(session, *place)
@@ -1290,9 +1288,9 @@ def moving(
             f"--epic {fix_ref(names, place)} --before {first_ref}`"
         )
     status = BACKLOG if target.status == BACKLOG else TODO
-    if within and not left and issue.status in KEPT:
+    if within and issue.status in KEPT:
         status = issue.status
-    return Moving(left, holders, milestone, subs, ahead, base, status)
+    return Moving(left, milestone, subs, ahead, base, status)
 
 
 def in_place(
@@ -1342,33 +1340,36 @@ def write_move(
             issue.number,
             lambda text: moved_body(text, place and short(*place, issue.repo), found.base),
         )
-        step = "its sub-issue"
-        for ref in found.holders:
-            session.remove_sub_issue(*ref, issue)
-        if place is not None and not in_place(found.subs, issue, found.ahead):
-            if issue.key in {sub.key for sub in found.subs}:
-                session.remove_sub_issue(*place, issue)
-            session.add_sub_issue(*place, issue, found.ahead)
         step = "its milestone"
         if found.milestone is None and issue.milestone:
             session.clear_milestone(issue.repo, issue.number)
         elif found.milestone is not None and issue.milestone != found.milestone.title:
             session.set_milestone(issue.repo, issue.number, found.milestone.number)
         put_status(session, issue, found.status, rerun, out)
-        for ref in [*found.left, *([place] if place else [])]:
+        step = "its sub-issue"
+        if issue.parent and (place is None or key(issue.parent) != key(place)):
+            session.remove_sub_issue(*issue.parent, issue)
+        if place is not None and not in_place(found.subs, issue, found.ahead):
+            if issue.key not in {sub.key for sub in found.subs}:
+                session.add_sub_issue(*place, issue, found.ahead)
+            elif found.ahead is not None:
+                session.move_sub_issue(*place, issue, before_id=found.ahead.id)
+            else:
+                session.move_sub_issue(*place, issue, after_id=found.subs[-1].id)
+        for ref in filter(None, (found.left, place)):
             step = f"the lists of {named(ref)}"
             refresh_epic(session, ref, epic.served_repos(names), out)
             refreshed.append(ref)
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:
-        later = [
-            f", then `epc epic refresh {fix_ref(names, ref)}`"
-            for ref in found.left
-            if ref not in refreshed
-        ]
+        later = (
+            f", then `epc epic refresh {fix_ref(names, found.left)}`"
+            if found.left and found.left not in refreshed
+            else ""
+        )
         raise items.Failure(
-            f"{issue.reference}: {step} failed: {error}; run `{shlex.join(rerun)}` again{''.join(later)}"
+            f"{issue.reference}: {step} failed: {error}; run `{shlex.join(rerun)}` again{later}"
         ) from None
 
 
@@ -1459,7 +1460,7 @@ def move(
             )
         tracking.check_owner(session, issue)
         found = moving(session, issue, target, ahead, dependents_of(session, issue, branch), names)
-        if found.base is not None or found.left:
+        if found.base is not None:
             check_open_pull(session, issue, branch)
             name = held_repo(names, issue.repo)
             if name:

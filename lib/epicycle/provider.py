@@ -93,6 +93,8 @@ class Details:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
+    # (owner/repo, number) of the issue whose sub-issue it is
+    parent: tuple[str, int] | None = None
 
     @property
     def reference(self) -> str:
@@ -1659,7 +1661,14 @@ class GitHub:
             association=association(issue),
             conflicts=conflict_of(pull),
             updated=issue.get("updated_at") or "",
+            parent=self.parent_issue(issue.get("parent_issue_url")),
         )
+
+    def parent_issue(self, url: str | None) -> tuple[str, int] | None:
+        if not url:
+            return None
+        owner, name, _, number = url.split("/")[-4:]
+        return f"{owner}/{name}", int(number)
 
     def status_name(self, issue: dict[str, Any]) -> str:
         status = issue.get("status")
@@ -3179,11 +3188,15 @@ class Session:
     ) -> None:
         self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
         if before is not None:
-            self.get(
-                self.host.sub_issue_priority_url(repo, number),
-                "PATCH",
-                {"sub_issue_id": sub.id, "before_id": before.id},
-            )
+            self.move_sub_issue(repo, number, sub, before_id=before.id)
+
+    def move_sub_issue(self, repo: str, number: int, sub: Details, **anchor: int) -> None:
+        """Moves sub among the issue's sub-issues, anchor its before_id or after_id."""
+        self.get(
+            self.host.sub_issue_priority_url(repo, number),
+            "PATCH",
+            {"sub_issue_id": sub.id, **anchor},
+        )
 
     def remove_sub_issue(self, repo: str, number: int, sub: Details) -> None:
         self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})

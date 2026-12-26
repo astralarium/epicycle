@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -15,7 +14,6 @@ import time
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -39,6 +37,7 @@ from test_tracking import git  # noqa: E402
 from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
+from epicycle import cli  # noqa: E402
 from epicycle import commit_message  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -1363,30 +1362,24 @@ class BodyCheckTest(WriteCase):
         self.host.server.posts["/graphql"] = failing
 
     def ask_here(self) -> tuple[int, str]:
-        """(bin/epc's exit status, its stderr) of ask, in this process with its wait mocked."""
-        loader = SourceFileLoader("epc_bin", str(ROOT / "bin" / "epc"))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        epc = importlib.util.module_from_spec(spec)
-        loader.exec_module(epc)
+        """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
         env = {
             k: v
             for k, v in os.environ.items()
             if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
-        argv = ["epc", "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
+        argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
         err, held = io.StringIO(), os.getcwd()
         os.chdir(self.scratch)
         try:
             with (
                 mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
-                mock.patch.object(sys, "argv", argv),
                 mock.patch.object(provider.time, "sleep"),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(err),
             ):
-                return epc.main(), err.getvalue()
+                return cli.main(argv), err.getvalue()
         finally:
             os.chdir(held)
 
@@ -1476,7 +1469,7 @@ class BodyCheckTest(WriteCase):
             (
                 1,
                 "epc pr needs: feat/x is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.item_writes(), [])
@@ -1497,7 +1490,7 @@ class BodyCheckTest(WriteCase):
             env={"PATH": self.path, **self.host.app_env()},
         )
         self.assertEqual(run.returncode, 1)
-        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertIn("epc feature take feat/x", run.stderr)
         self.assertEqual(self.item_writes(), [])
 
     def test_epc_pr_needs_assign_on_a_pr_of_a_feature_whose_owner_line_names_another_bot_refuses_writing_nothing(
@@ -1514,7 +1507,7 @@ class BodyCheckTest(WriteCase):
             (
                 1,
                 "epc pr needs: feat/x is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.assignees(), [])
@@ -1546,7 +1539,7 @@ class BodyCheckTest(WriteCase):
             (
                 1,
                 "epc issue needs: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.body(self.FEATURE), taken)
@@ -2182,7 +2175,7 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True, mergeable=False)
         self.host.check_run(REPO, self.sha, "build", time=T1)
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc worktree merge feature`", run.stderr)
+        self.assertIn("conflicts with main: run `epc feature merge feature`", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
 
@@ -2199,7 +2192,7 @@ class ReadyTest(WriteCase):
             pull, mergeable=reads.pop(0) if reads else False
         )
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc worktree merge feature`", run.stderr)
+        self.assertIn("conflicts with main: run `epc feature merge feature`", run.stderr)
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_the_host_has_yet_to_judge(self) -> None:
@@ -2529,7 +2522,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(
             run.stderr,
             "epc pr ready: feat/x is owned by other[bot], its feature issue's Owner line says; "
-            "leave the branch, or at the user's word run `epc worktree add feat/x --take`\n",
+            "leave the branch, or at the user's word run `epc feature take feat/x`\n",
         )
         self.assertTrue(self.draft())
         self.assertEqual(self.assignees(), ["alice"])
@@ -2621,7 +2614,7 @@ class ReplyTest(WriteCase):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body)
         self.host.edit(REPO, 8, body="- Closes #18")
         run = self.reply(str(self.first), "Done.", ok=False, **self.host.app_env())
-        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertIn("epc feature take feat/x", run.stderr)
         self.assertEqual(self.posted(), [])
 
     def test_epc_pr_reply_refuses_an_issue_writing_nothing(self) -> None:
@@ -2822,7 +2815,7 @@ class DraftTest(WriteCase):
         )
         self.ready_pull(head="feat/x", body="- Closes #18")
         run = self.draft_run(ok=False, **self.host.app_env())
-        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertIn("epc feature take feat/x", run.stderr)
         self.assertFalse(self.draft())
         self.assertEqual(
             [
@@ -2857,7 +2850,7 @@ class ReadyRecordsTest(ReviewCase):
             draft=True,
             body=f"- Closes #12\n\n{NEEDS}- Nothing: agents are working\n",
         )
-        self.epc("worktree", "add", "feat/x")
+        self.epc("feature", "start", "feat/x")
         self.feature = self.ws / "feat/x" / "repo"
         self.start = self.head("main")
         self.commit(self.feature, "feat: work", name="feature.txt")
@@ -2872,7 +2865,7 @@ class ReadyRecordsTest(ReviewCase):
 
     def checked(self) -> str:
         """Returns the head the PR moves to."""
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
@@ -3044,7 +3037,7 @@ class ReadyRecordsTest(ReviewCase):
         self.titled("feat: a thing")
         head = self.finish_task(2)
         self.round()
-        out = self.epc("worktree", "check", "feat/x").stdout
+        out = self.epc("feature", "check", "feat/x").stdout
         self.assertIn(head[:12], out)
         self.assertIn("epc check --pr", out)
         self.assertNotIn("running the check", out)
@@ -3055,14 +3048,14 @@ class ReadyRecordsTest(ReviewCase):
     def test_a_skipped_pr_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
         self.own_check()
         self.round()
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
-        self.assertIn("epc check --pr", self.epc("worktree", "check", "feat/x").stdout)
+        self.assertIn("epc check --pr", self.epc("feature", "check", "feat/x").stdout)
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(f"git -C {self.feature} push origin feat/x", self.ready_refused())
 
-    def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_worktree_check(
+    def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_feature_check(
         self,
     ) -> None:
         self.round()
@@ -3071,7 +3064,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertEqual(
             self.ready_refused(),
             f"epc pr ready: owner/repo#13 stays as it is: check.pr passed on "
-            f"{self.start[:12]}, not the head {head[:12]}: run `epc worktree check feat/x`; "
+            f"{self.start[:12]}, not the head {head[:12]}: run `epc feature check feat/x`; "
             "run `epc pr ready 13` again once these clear\n",
         )
 
@@ -3079,7 +3072,7 @@ class ReadyRecordsTest(ReviewCase):
         self,
     ) -> None:
         self.round()
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
 
         def pushed(*commit: str) -> str:
             git("commit", "-q", "--allow-empty", *commit, cwd=self.feature)
@@ -3097,7 +3090,7 @@ class ReadyRecordsTest(ReviewCase):
             stderr = self.ready_refused()
             self.assertIn(f"check.pr passed on {'1' * 12}, not the head", stderr)
         with self.subTest("other files"):
-            self.epc("worktree", "check", "feat/x")
+            self.epc("feature", "check", "feat/x")
             checked = self.head("feat/x")
             (self.feature / "other.txt").write_text("other\n")
             git("add", "other.txt", cwd=self.feature)
@@ -3110,7 +3103,7 @@ class ReadyRecordsTest(ReviewCase):
         self,
     ) -> None:
         self.round()
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
@@ -3120,15 +3113,15 @@ class ReadyRecordsTest(ReviewCase):
             self.ready_refused(),
         )
 
-    def test_epc_pr_ready_names_epc_worktree_check_where_the_prs_head_is_no_ancestor_of_the_checked_local_head(
+    def test_epc_pr_ready_names_epc_feature_check_where_the_prs_head_is_no_ancestor_of_the_checked_local_head(
         self,
     ) -> None:
         self.round()
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         stderr = self.ready_refused()
         self.assertIn(
-            f"stays as it is: check.pr passed on {head[:12]}, not the head {'0' * 12}: run `epc worktree "
+            f"stays as it is: check.pr passed on {head[:12]}, not the head {'0' * 12}: run `epc feature "
             "check feat/x`;",
             stderr,
         )
@@ -3139,7 +3132,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round()
         git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         local = self.head("feat/x")
         clone = self.ws / ".remotes" / "repo-clone"
         git(
@@ -3161,22 +3154,22 @@ class ReadyRecordsTest(ReviewCase):
         self.assertIn(
             f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
             f"run `git -C {self.feature} merge --ff-only origin/feat/x`, then "
-            "`epc worktree check feat/x`;",
+            "`epc feature check feat/x`;",
             stderr,
         )
         self.assertNotIn("check.pr passed", stderr)
         git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         stderr = self.ready_refused()
         self.assertNotIn("check.pr passed", stderr)
         self.assertNotIn("is ahead of", stderr)
 
-    def test_epc_pr_ready_names_the_fetch_and_epc_worktree_add_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(
+    def test_epc_pr_ready_names_the_fetch_and_epc_feature_start_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(
         self,
     ) -> None:
         self.round()
         git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("worktree", "check", "feat/x")
+        self.epc("feature", "check", "feat/x")
         local = self.head("feat/x")
         git("worktree", "remove", str(self.feature), cwd=self.primary)
         clone = self.ws / ".remotes" / "repo-clone"
@@ -3198,7 +3191,7 @@ class ReadyRecordsTest(ReviewCase):
         self.assertIn(
             f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
             f"run `git -C {self.primary} fetch origin feat/x:feat/x`, then `epc "
-            "worktree add feat/x --repo repo`, then `epc worktree check feat/x`;",
+            "feature start feat/x --repo repo`, then `epc feature check feat/x`;",
             self.ready_refused(),
         )
 
@@ -3319,7 +3312,7 @@ class ReadyRecordsTest(ReviewCase):
         self.round()
         self.commit(self.primary, "chore: main moves", name="main.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
-        self.epc("worktree", "merge", "feat/x")
+        self.epc("feature", "merge", "feat/x")
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
@@ -3332,7 +3325,7 @@ class ReadyRecordsTest(ReviewCase):
         git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
         self.commit(clone, "chore: main moves", name="main.txt")
         git("push", "-q", "origin", "main", cwd=clone)
-        self.epc("worktree", "merge", "feat/x")
+        self.epc("feature", "merge", "feat/x")
         self.assertNotEqual(self.head("main"), self.head("origin/main"))
         self.checked()
         self.ready()
@@ -3345,21 +3338,21 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pull(
             REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n"
         )
-        self.epc("worktree", "add", "feat/y", "--base", "feat/x")
+        self.epc("feature", "start", "feat/y", "--base", "feat/x")
         child = self.ws / "feat/y" / "repo"
         self.commit(child, "feat: child", name="child.txt")
         read = self.head("feat/y")
         self.epc("review", "record", "14", "--commit", read, "--md", self.file("child", CLEAN))
         self.commit(self.feature, "feat: more", name="more.txt")
         git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("worktree", "merge", "feat/y")
+        self.epc("feature", "merge", "feat/y")
         clone = self.ws / ".remotes" / "repo-clone"
         git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
         git("merge", "-q", "--no-ff", "-m", "Merge feat/x", "origin/feat/x", cwd=clone)
         git("push", "-q", "origin", "main", cwd=clone)
         git("fetch", "-q", "origin", cwd=self.primary)
         self.host.pulls[REPO][14]["base"]["ref"] = "main"
-        self.epc("worktree", "check", "feat/y")
+        self.epc("feature", "check", "feat/y")
         head = self.head("feat/y")
         self.host.pulls[REPO][14]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
@@ -3371,12 +3364,12 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round()
         self.main_moves()
-        self.assertEqual(self.epc("worktree", "merge", "feat/x", ok=False).returncode, 1)
+        self.assertEqual(self.epc("feature", "merge", "feat/x", ok=False).returncode, 1)
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "repo"
         (checkout / "feature.txt").write_text("both\n")
         git("add", "feature.txt", cwd=checkout)
         git("commit", "-q", "--no-edit", cwd=checkout)
-        self.epc("worktree", "merge", "--continue", "feat/x")
+        self.epc("feature", "merge", "--continue", "feat/x")
         head = self.checked()
         self.assertIn(
             f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
@@ -3474,7 +3467,7 @@ class ReadyRecordsTest(ReviewCase):
         self.epc(
             "review", "record", str(number), "--commit", read, "--md", self.file("feature", CLEAN)
         )
-        self.epc("worktree", "check", "fix/y")
+        self.epc("feature", "check", "fix/y")
         head = self.head("fix/y")
         self.host.pulls[REPO][number]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
@@ -3548,17 +3541,17 @@ class ReadyRecordsTest(ReviewCase):
             self.assertIn("epc task finish repo#12.3", stderr)
             self.assertIn("epc task cancel repo#12.3 --reason <text>", stderr)
 
-    def test_epc_pr_ready_refuses_a_pr_whose_feature_holds_a_merge_under_way_naming_epc_worktree_merge_continue_of_its_branch(
+    def test_epc_pr_ready_refuses_a_pr_whose_feature_holds_a_merge_under_way_naming_epc_feature_merge_continue_of_its_branch(
         self,
     ) -> None:
         self.round()
         self.main_moves()
-        self.epc("worktree", "merge", "feat/x", ok=False)
+        self.epc("feature", "merge", "feat/x", ok=False)
         self.checked()
         stderr = self.ready_refused()
         self.assertIn("a merge of feat/x stands in ", stderr)
-        self.assertIn("`epc worktree merge --continue feat/x`", stderr)
-        self.assertIn("`epc worktree merge --abort feat/x`", stderr)
+        self.assertIn("`epc feature merge --continue feat/x`", stderr)
+        self.assertIn("`epc feature merge --abort feat/x`", stderr)
 
     def test_epc_pr_ready_of_a_pr_whose_feature_the_workspace_lacks_reads_no_task_worktree(
         self,

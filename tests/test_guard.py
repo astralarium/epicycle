@@ -372,7 +372,7 @@ ALLOWED = [
     "git am --resolved",
     "git am -r",
     "git commit --dry-run",
-    # branch names and task-branch pushes: epc worktree add and pre-push hold them
+    # branch names and task-branch pushes: epc feature start and pre-push hold them
     "git branch fix-x",
     "git branch fix-x main",
     "git branch -m fix-x",
@@ -1215,13 +1215,13 @@ class RuleTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_blocked_naming(command, MAIN, "core", "team", "community")
 
-    def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(
+    def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_feature_merge(
         self,
     ) -> None:
         for command in ("git merge main", "git pull origin main"):
-            self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
+            self.assert_blocked_naming(command, FEATURE, "epc feature merge <feature> [<base>]")
 
-    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_worktree_add_branch(
+    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_feature_start_branch(
         self,
     ) -> None:
         for cwd in (MAIN, FEATURE):
@@ -1233,12 +1233,12 @@ class RuleTest(unittest.TestCase):
             ):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
-                    self.assert_blocked_naming(command, cwd, "; run `epc worktree add <branch>`")
+                    self.assert_blocked_naming(command, cwd, "; run `epc feature start <branch>`")
         hint = "for a path, add `--`"
         self.assert_blocked_naming("git checkout notes.md", MAIN, hint)
         self.assertNotIn(hint, judged("git checkout -b fix/x", MAIN).stderr)
 
-    def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(
+    def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_feature_start_branch_repo_repo(
         self,
     ) -> None:
         for peer in (FEATURE_PEER, TASK_PEER):
@@ -1254,7 +1254,7 @@ class RuleTest(unittest.TestCase):
                         command,
                         peer,
                         "changes the checkout's branch in a peer; "
-                        "run `epc worktree add <branch> --repo <repo>`",
+                        "run `epc feature start <branch> --repo <repo>`",
                     )
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self) -> None:
@@ -1450,7 +1450,7 @@ class RuleTest(unittest.TestCase):
             "run `epc task start <task>`",
         )
 
-    def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(
+    def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_feature_merge(
         self,
     ) -> None:
         self.assert_blocked_naming(
@@ -1459,10 +1459,10 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             "git pull",
             FEATURE,
-            "in a feature worktree; run `epc worktree merge <feature> [<base>]`",
+            "in a feature worktree; run `epc feature merge <feature> [<base>]`",
         )
 
-    def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_worktree_add_branch_repo_repo(
+    def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_feature_start_branch_repo_repo(
         self,
     ) -> None:
         for command in ("git pull", "git rebase main", "git merge main"):
@@ -1470,7 +1470,7 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     command,
                     FEATURE_PEER,
-                    "in a peer; run `epc worktree add <branch> --repo <repo>`",
+                    "in a peer; run `epc feature start <branch> --repo <repo>`",
                 )
 
     def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(
@@ -1589,7 +1589,7 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guards_reasons_for_gh_pr_checkout_and_gh_co_name_reading_the_pr_and_taking_the_feature_over_at_the_users_word_with_epc_worktree_add_branch_take(
+    def test_the_guards_reasons_for_gh_pr_checkout_and_gh_co_name_reading_the_pr_and_taking_the_feature_over_at_the_users_word_with_epc_feature_start_branch_take(
         self,
     ) -> None:
         for command in ("gh pr checkout 12", "gh co 12"):
@@ -1598,7 +1598,7 @@ class RuleTest(unittest.TestCase):
                     command,
                     cwd,
                     "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
-                    "`epc worktree add <branch> --take` to take its feature over, only at the user's word",
+                    "`epc feature take <branch>` to take its feature over, only at the user's word",
                 )
 
     def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self) -> None:
