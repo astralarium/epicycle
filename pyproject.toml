@@ -1,6 +1,6 @@
-# The `epicycle` package: the `epc` command (packaging/epicycle_bootstrap.py) and the kit modules
-# it runs on (lib/epicycle: environment.py, launcher.py, layout.py, lock.py), at the version of the release tag it
-# builds from.
+# The `epicycle` package: the kit, laid out as a checkout in its folder `epicycle_kit/`,
+# and the `epc` command, at the version of the release tag it builds from.
+# An installed epc places later releases, so `epicycle_kit/` and `bin/epc` in it keep their names.
 
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=8"]
@@ -19,10 +19,26 @@ requires-python = ">=3.11"
 Source = "https://github.com/astralarium/epicycle"
 
 [project.scripts]
-epc = "epicycle_bootstrap:main"
+epc = "epicycle_kit.lib.epicycle.launcher:main"
 
 [tool.setuptools]
-package-dir = { "" = "packaging", "epicycle" = "lib/epicycle" }
-py-modules = ["epicycle_bootstrap", "epicycle.__init__", "epicycle.environment", "epicycle.launcher", "epicycle.layout", "epicycle.lock"]
+package-dir = { "epicycle_kit" = "." }
+packages = ["epicycle_kit"]
+include-package-data = false
+
+# The kit's folders, and releases.json, which `python3 -m epicycle.release --notes` prints
+# ahead of a release's build.
+[tool.setuptools.package-data]
+epicycle_kit = [
+    "DEVELOPMENT.md",
+    "LICENSE",
+    "releases.json",
+    "agents/*",
+    "bin/*",
+    "blocks/*",
+    "hooks/*",
+    "lib/**/*.py",
+    "skills/**/*",
+]
 
 [tool.setuptools_scm]

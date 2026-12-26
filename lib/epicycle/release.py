@@ -1,15 +1,19 @@
-"""Tags HEAD as the kit's next release vMAJOR.MINOR.PATCH and prints the tag's name.
+"""Cuts the kit's releases: tags HEAD as the next one, or prints the releases.json a build takes.
 
-Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major]   (in a checkout holding the
-history and tags since the previous release)
-  --major   tags the next major whatever the commits (v1.0.0 from 0.x)
+Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major | --notes]
+  (no option)  tags HEAD as the next vMAJOR.MINOR.PATCH and prints the tag's name,
+               in a checkout holding the history and tags since the previous release
+  --major      the same, the next major whatever the commits (v1.0.0 from 0.x)
+  --notes      prints each release up to HEAD's own, newest first, with its tag's message,
+               in a checkout holding every release tag
 
-Environment: git with a tagger identity.
+Environment: git, for a tag with a tagger identity.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -74,8 +78,8 @@ def tag_name(version: tuple[int, ...]) -> str:
     return "v" + ".".join(map(str, version))
 
 
-def previous_release() -> tuple[tuple[int, ...], str | None]:
-    """(version, commit) of the highest release tag, or ((), None)."""
+def release_tags() -> list[tuple[tuple[int, ...], str, str]]:
+    """(version, tag, commit) of each release tag, highest first."""
     releases = []
     refs = git(
         "for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags"
@@ -84,14 +88,19 @@ def previous_release() -> tuple[tuple[int, ...], str | None]:
         name, sha, peeled = (line.split(" ") + [""])[:3]
         match = TAG.fullmatch(name)
         if match:
-            releases.append((tuple(int(part) for part in match.groups()), peeled or sha))
-    return max(releases, default=((), None))
+            releases.append((tuple(int(part) for part in match.groups()), name, peeled or sha))
+    return sorted(releases, reverse=True)
+
+
+def head() -> str:
+    return git("rev-parse", "--verify", "HEAD^{commit}").strip()
 
 
 def release(major: bool) -> str:
     """Annotates the tag with the footers since the previous tag."""
-    target = git("rev-parse", "--verify", "HEAD^{commit}").strip()
-    version, previous = previous_release()
+    target = head()
+    tags = release_tags()
+    version, previous = (tags[0][0], tags[0][2]) if tags else ((), None)
     if previous == target:
         raise Refusal(f"HEAD is still {tag_name(version)} ({target[:12]}); nothing to release")
     if (
@@ -115,18 +124,41 @@ def release(major: bool) -> str:
     return tag
 
 
+def notes() -> list[dict[str, str]]:
+    """releases.json: {"version", "notes"} of each release up to HEAD's own, newest first."""
+    target = head()
+    tags = release_tags()
+    own = next((version for version, _, commit in tags if commit == target), None)
+    if own is None:
+        raise Refusal(f"HEAD ({target[:12]}) has no release tag; check out a release's tag")
+    return [
+        {
+            "version": name,
+            "notes": git("for-each-ref", "--format=%(contents)", f"refs/tags/{name}").rstrip("\n"),
+        }
+        for version, name, _ in tags
+        if version <= own
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m epicycle.release", description="Tags HEAD as the kit's next release."
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--notes",
+        action="store_true",
+        help="print releases.json: each release up to HEAD's own with its notes",
+    )
+    mode.add_argument(
         "--major",
         action="store_true",
         help="tag the next major whatever the commits (v1.0.0 from 0.x)",
     )
     args = parser.parse_args(argv)
     try:
-        print(release(args.major))
+        print(json.dumps(notes(), indent=2) if args.notes else release(args.major))
     except Refusal as error:
         print(f"release: {error}", file=sys.stderr)
         return 1

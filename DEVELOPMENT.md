@@ -88,10 +88,10 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `hooks/` | git hooks |
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
-| `pyproject.toml`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+| `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
 
 A file that commands read sits under `bin/`, `lib/`, `hooks/`, `skills/`, `agents/` or `blocks/`,
-since a launcher writes only the entries it knows.
+since a launcher writes, and the package holds, only the entries it knows.
 
 ## The consumer interface
 
@@ -489,8 +489,11 @@ gh workflow run release            # add -f major=true for the next major (v1.0.
 It runs `./check --full` on `main` through the check workflow,
 waits for the approval the environment `release` asks,
 tags `main` as the next `vMAJOR.MINOR.PATCH`, pushes the tag with `RELEASE_KEY`,
-and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
-and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
+and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version,
+one file, `epicycle-<version>-py3-none-any.whl`, and no source archive.
+The wheel holds `releases.json`, every release up to its own with the message of its tag,
+which `python3 -m epicycle.release --notes` prints ahead of the build and git ignores.
+It publishes the wheel through PyPI trusted publishing, from the GitHub environment `pypi`.
 The commits since the previous tag pick the bump;
 the tag message holds their `BREAKING CHANGE:` footers,
 and the title of a breaking commit without a readable one.

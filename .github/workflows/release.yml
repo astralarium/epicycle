@@ -91,7 +91,8 @@ jobs:
         with:
           python-version: "3.x"
       - run: python -m pip install build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
-      - run: python -m build --no-isolation --outdir dist
+      - run: PYTHONPATH=lib python -B -m epicycle.release --notes > releases.json
+      - run: python -m build --wheel --no-isolation --outdir dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

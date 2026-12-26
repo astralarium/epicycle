@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -258,6 +259,34 @@ class ReleaseTest(unittest.TestCase):
         result = self.assert_refused("lacks v0.1.0", ["v0.1.0"])
         self.assertIn("release a main that holds the previous release", result.stderr)
 
+    def test_notes_prints_each_release_up_to_heads_own_newest_first_with_its_tags_message(
+        self,
+    ) -> None:
+        self.tag("v0.9.0")
+        self.commit("feat!: a break\n\nBREAKING CHANGE: rename a field")
+        self.released("v0.10.0")
+        self.commit("feat!: another\n\nBREAKING CHANGE: drop a key")
+        self.commit("feat!: and more\n\nBREAKING CHANGE: move a file")
+        self.released("v0.11.0")
+        expected = [
+            {"version": "v0.11.0", "notes": "- drop a key\n- move a file"},
+            {"version": "v0.10.0", "notes": "- rename a field"},
+            {"version": "v0.9.0", "notes": "Release v0.9.0"},
+        ]
+        for checked_out, releases in (("v0.11.0", expected), ("v0.10.0", expected[1:])):
+            with self.subTest(checked_out=checked_out):
+                git("switch", "-q", "--detach", checked_out, cwd=self.repo)
+                result = self.release("--notes")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), releases)
+
+    def test_notes_refuses_a_head_without_a_release_tag(self) -> None:
+        self.tag("v0.1.0")
+        head = self.commit("fix: unreleased")
+        result = self.release("--notes")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn(head[:12], result.stderr)
+
     def test_the_release_refuses_a_head_already_released(self) -> None:
         self.released("v0.1.0")
         self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
@@ -297,7 +326,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
         self.assertEqual(
-            [name for name, job in self.jobs.items() if re.search(r"-m epicycle\.release\b", job)],
+            [
+                name
+                for name, job in self.jobs.items()
+                if re.search(r"-m epicycle\.release\b(?! --notes)", job)
+            ],
             ["tag"],
         )
         self.assertIn("check", self.needs("tag"))

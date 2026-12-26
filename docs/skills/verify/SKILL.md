@@ -101,7 +101,7 @@ and `tests/lint <path>...` on the files changed.
 | Change | Check |
 | -- | -- |
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `lib/epicycle/release.py`, `.github/workflows/` | `./check --full` |
 
 A commit runs `./check --changed`, which runs no test:
 run the tests the change touches before it (Quick runs).

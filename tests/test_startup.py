@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 
-from test_bootstrap import BOOTSTRAP
+from test_bootstrap import INSTALLED
 from test_bootstrap import STUB
 from test_bootstrap import checkout
 from test_bootstrap import workspace
@@ -40,6 +40,8 @@ WORKSPACE_COMMANDS = tuple(
 LAUNCHER = "epicycle.launcher"
 CLI = "epicycle.cli"
 LOCK = "epicycle.lock"
+# The kit modules the installed epc loads to serve a guard or a hook.
+SERVING = ("epicycle", LAUNCHER, "epicycle.environment", "epicycle.layout")
 
 
 def import_report(
@@ -121,7 +123,7 @@ class StartupTest(unittest.TestCase):
             ("hook outside a workspace", self.dir, ("hook", "pre-commit"), None),
         ):
             with self.subTest(label):
-                result, modules = imported(BOOTSTRAP, *args, cwd=cwd, stdin=stdin, env=env)
+                result, modules = imported(*INSTALLED, *args, cwd=cwd, stdin=stdin, env=env)
                 self.assertIn(result.returncode, (0, 1), result.stderr)
                 self.assertIn(LAUNCHER, modules)
                 self.assertNoneImported(modules, (*NETWORK, "tarfile"))
@@ -139,7 +141,7 @@ class StartupTest(unittest.TestCase):
                 cwd=kit,
             )
             result, modules = imported(
-                BOOTSTRAP,
+                *INSTALLED,
                 "--kit",
                 "v0.9.0",
                 "doctor",
@@ -152,7 +154,7 @@ class StartupTest(unittest.TestCase):
             self.assertIn("tarfile", modules)
             self.assertNoneImported(modules, NETWORK)
 
-    def test_the_launcher_loads_the_lock_module_for_epc_lock_alone(
+    def test_the_launcher_loads_the_lock_module_for_epc_lock_alone_and_few_modules_for_a_guard_or_hook(
         self,
     ) -> None:
         folder = self.ws / ".epicycle" / "v0.9.0"
@@ -180,10 +182,13 @@ class StartupTest(unittest.TestCase):
             ("guard", self.primary, ("guard",), payload, False),
         ):
             with self.subTest(label):
-                result, modules = imported(BOOTSTRAP, *args, cwd=cwd, stdin=stdin, env=env)
+                result, modules = imported(*INSTALLED, *args, cwd=cwd, stdin=stdin, env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(LAUNCHER, modules)
                 self.assertEqual(LOCK in modules, loads)
+                if args[0] in ("guard", "hook"):
+                    kit = {name for name in modules if name.split(".")[0] == "epicycle"}
+                    self.assertEqual(sorted(kit - set(SERVING)), [])
 
     def test_epc_worktree_list_imports_no_network_module(self) -> None:
         result, modules = imported(EPC, "worktree", "list", cwd=self.ws)
