@@ -19,54 +19,32 @@ from . import config
 from . import layout
 
 LIST = f"{layout.VERSIONS}/private-terms"
-SEPARATORS = r"[-_. ]"
 # Bytes of git's output read at a time.
 CHUNK = 1 << 16
 
 
 class Term(NamedTuple):
     text: str
-    pattern: re.Pattern[str]
+    pattern: re.Pattern[str]  # to search composed text
 
 
-def hump(text: str, at: int) -> bool:
-    """Whether a camel-case word starts at text[at]."""
-    before, start = text[at - 1], text[at]
-    return start.isupper() and (
-        before.islower() or before.isdigit() or before.isupper() and text[at + 1 : at + 2].islower()
-    )
+def composed(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
 
 
-def term(text: str) -> Term | None:
-    """None for a text holding no word."""
-    text = unicodedata.normalize("NFC", text)
-    spaced = "".join(" " + char if at and hump(text, at) else char for at, char in enumerate(text))
-    words = [word for word in re.split(r"[-_.\s]+", spaced) if word]
-    if not words:
-        return None
-    joined = f"{SEPARATORS}?".join(map(re.escape, words))
-    return Term(text, re.compile(joined, re.IGNORECASE))
-
-
-def edge(text: str, at: int) -> bool:
-    """Whether a word may start or end at text[at]."""
-    if at in (0, len(text)) or not (text[at - 1].isalnum() and text[at].isalnum()):
-        return True
-    return hump(text, at)
-
-
-def holds(term: Term, text: str) -> bool:
-    match = term.pattern.search(text)
-    while match:
-        if edge(text, match.start()) and edge(text, match.end()):
-            return True
-        match = term.pattern.search(text, match.start() + 1)
-    return False
+def term(text: str) -> Term:
+    name = composed(text)
+    literal = re.escape(name)
+    # A term's end that is a letter or digit must not run on into another.
+    # The literal leads the pattern, which lets re skip through the text to it.
+    before = rf"(?<![^\W_]{literal})" if name[0].isalnum() else ""
+    after = r"(?![^\W_])" if name[-1].isalnum() else ""
+    return Term(text, re.compile(literal + before + after, re.IGNORECASE))
 
 
 def found(terms: Sequence[Term], text: str) -> list[Term]:
-    text = unicodedata.normalize("NFC", text)
-    return [term for term in terms if holds(term, text)]
+    text = composed(text)
+    return [term for term in terms if term.pattern.search(text)]
 
 
 def listed(root: str | Path) -> list[Term] | None:
@@ -77,7 +55,7 @@ def listed(root: str | Path) -> list[Term] | None:
     except FileNotFoundError:
         return None
     lines = (re.sub(r"(?<!\S)#.*", "", line).strip() for line in text.splitlines())
-    return [held for held in map(term, lines) if held]
+    return [term(line) for line in lines if line]
 
 
 def holding(checkout: str | Path) -> Path | None:
@@ -234,8 +212,7 @@ def scan(
     )
     for commit, path, added in added_files(patch):
         # One pass over the file drops the terms no line of it can hold, which most are.
-        whole = unicodedata.normalize("NFC", decoded(b"\n".join(line for _, line in added)))
-        near = [term for term in held if term.pattern.search(whole)]
+        near = found(held, decoded(b"\n".join(line for _, line in added)))
         if near:
             for at, line in added:
                 keep(near, f"{path}:{at} in {commit}", decoded(line))

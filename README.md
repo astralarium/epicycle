@@ -105,8 +105,8 @@ in a repo's `AGENTS.md` and run `epc install`.
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
-A term matches in any case as whole words: `acme-portal` matches `AcmePortal` and `acme_portal`,
-`acme` leaves `acmes`, and a push that holds a term is refused.
+A line matches exactly what it says, as a whole word, ignoring capitals.
+A push that holds a term is refused.
 
 ## Codex
 

@@ -670,7 +670,7 @@ class HookTest(unittest.TestCase):
 
         passed = push()
         self.assertEqual(passed.returncode, 0, passed.stderr)
-        git("commit", "-q", "--allow-empty", "-m", "feat: add AcmePortal", cwd=outside)
+        git("commit", "-q", "--allow-empty", "-m", "feat: add Acme-portal", cwd=outside)
         before = held()
         refused = push()
         self.assertEqual(refused.returncode, 1, refused.stderr)

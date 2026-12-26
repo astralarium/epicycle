@@ -37,38 +37,50 @@ ENV.update(
     XDG_CACHE_HOME=CACHE,
 )
 
-# (term of the list, texts it matches, texts it leaves)
+# (term of the list, texts it is found in, texts it is not)
 TERMS = [
     (
-        "acme",
-        ["Acme", "ACME!", "acme_client", "my-acme.io", "useAcmeKey", "v2Acme", "ACMEPortal"],
-        [],
+        "eternal-moon",
+        [
+            "Eternal-Moon",
+            "ETERNAL-MOON!",
+            "my-eternal-moon-fork",
+            "eternal-moon/app",
+            "eternal-moon_2",
+        ],
+        [
+            "eternal-moons",
+            "preeternal-moon",
+            "eternal-moon2",
+            "eternal-moon\u00e9",
+            "eternal_moon",
+            "eternal moon",
+            "EternalMoon",
+            "eternal--moon",
+        ],
     ),
-    ("acme", [], ["acmes", "pacme", "acme2", "2acme", "Acmeo"]),
-    (
-        "acme-portal",
-        ["acme-portal", "AcmePortal", "acme_portal", "Acme Portal", "acme.portal", "acmeportal"],
-        ["acme-portals", "acme--portal", "acme/portal", "portal acme"],
-    ),
-    ("AcmePortal", ["acme-portal", "ACME_PORTAL"], ["acme"]),
-    ("@acme", ["to user@acme."], ["@acmes"]),
-    ("c#", ["in c#.", "C# code"], ["abc#"]),
-    ("/home/dev", ["HOME=/home/dev/x", "at /home/dev."], ["/home/devon"]),
+    ("@acme", ["to user@acme."], ["@acmes", "acme"]),
+    ("c#", ["in C#.", "c#x"], ["abc#"]),
+    ("/home/dev", ["HOME=/home/dev/x"], ["/home/devon"]),
+    ("Stra\u00dfe", ["STRA\u1e9eE"], ["STRASSE"]),
+    ("al\u0130", ["AL\u0130", "ali"], ["AL\u0130CE"]),
+    ("xi", ["X\u0130"], ["X\u0130Z"]),
+    ("j", ["J"], ["\u01f0"]),
+    ("Caf\u00e9", ["CAFE\u0301"], ["cafe"]),
 ]
 
 
 class MatcherTest(unittest.TestCase):
-    def test_a_term_matches_whole_words_in_any_case_and_joining(self) -> None:
+    def test_a_term_is_found_as_written_as_a_whole_word_in_any_case(self) -> None:
         for text, matched, left in TERMS:
-            held = privacy.term(text)
-            assert held is not None
+            held = [privacy.term(text)]
             for line in matched + left:
                 with self.subTest(term=text, line=line):
-                    self.assertEqual(privacy.holds(held, line), line in matched)
+                    self.assertEqual(bool(privacy.found(held, line)), line in matched)
 
     def test_the_list_holds_a_term_a_line_with_comments_left_out(self) -> None:
         cases: list[tuple[str, str, list[str]]] = [
-            ("a comment line", "# globex\n  # more\n\n--\n", []),
+            ("a comment line", "# globex\n  # more\n\n", []),
             ("a comment after a term", "acme  # the client\ninitech\t#2\r\n", ["acme", "initech"]),
             ("a term holding #", "c#\nf# # the language\n", ["c#", "f#"]),
             ("a path", "/home/dev\n", ["/home/dev"]),

@@ -3129,7 +3129,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
     ) -> None:
         """Refuses a term in a file, then in the message, following each fix to a finish."""
         self.private_terms(ws, "acme")
-        self.commit(checkout, "AcmeClient.txt")
+        self.commit(checkout, "Acme-client.txt")
         head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
 
         def refused(message: str, place: str) -> None:
@@ -3140,10 +3140,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             self.assertIn(f"epc task finish {name}#1.1", stderr)
             self.assertEqual(self.head("feat/x", ws / "main" / name), head)
 
-        refused("feat: work", "the file name 'AcmeClient.txt' in ")
+        refused("feat: work", "the file name 'Acme-client.txt' in ")
         self.assertEqual(self.head("HEAD", checkout), work)
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
-        (checkout / "AcmeClient.txt").unlink()
+        (checkout / "Acme-client.txt").unlink()
         self.commit(checkout, "client.txt")
         refused("feat: work for Acme", "the message of ")
         result = self.finish(f"{name}#1.1", "feat/x", "-m", "feat: work", ok=not waiting)
