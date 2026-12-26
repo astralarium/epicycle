@@ -498,33 +498,33 @@ class BootstrapTest(unittest.TestCase):
 
     def test_an_index_with_a_user_name_or_password_is_refused_and_not_repeated(self) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        for user in ("alice@", "alice:s3cret@", "alice:s3/cret@"):
+        for user in ("alice@", "alice:secretphrase@", "alice:secret/phrase@"):
             with self.subTest(user):
                 self.env["EPICYCLE_INDEX"] = f"https://{user}example.invalid/simple/epicycle/"
                 said = self.refused("doctor", cwd=ws)
                 self.assertRegex(said, r"\Aepc: EPICYCLE_INDEX [^\n]+\n\Z")
-                for word in ("alice", "s3", "cret@"):
+                for word in ("alice", "secret", "phrase"):
                     self.assertNotIn(word, said)
         for name, target in (
-            ("a port", "http://alice:s3/cret@files.invalid/"),
-            ("another scheme", "other://alice:s3cret@files.invalid/"),
+            ("a port", "http://alice:secret/phrase@files.invalid/"),
+            ("another scheme", "other://alice:secretphrase@files.invalid/"),
         ):
             with self.subTest(redirect=name):
                 url = f"{self.http_index(moved={'/index': target})}/index"
                 self.env["EPICYCLE_INDEX"] = url
                 said = self.refused("doctor", cwd=ws)
                 self.assertRegex(said, rf"\Aepc: cannot read the index {url}: [^\n]+\n\Z")
-                for word in ("alice", "s3", "cret@"):
+                for word in ("alice", "secret", "phrase"):
                     self.assertNotIn(word, said)
         page = self.dir / "index.json"
         data = json.loads(INDEX.read_text())
         for file in data["files"]:
-            file["url"] = "http://alice:s3/cret@files.invalid/x.whl"
+            file["url"] = "http://alice:secret/phrase@files.invalid/x.whl"
         page.write_text(json.dumps(data))
         self.env["EPICYCLE_INDEX"] = page.as_uri()
         said = self.refused("doctor", cwd=ws)
         self.assertIn("cannot fetch v0.9.0", said)
-        for word in ("alice", "s3", "cret@"):
+        for word in ("alice", "secret", "phrase"):
             self.assertNotIn(word, said)
 
     def test_a_pin_of_a_release_nobody_has_is_refused_with_the_command_that_sets_another(
