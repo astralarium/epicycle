@@ -19,6 +19,10 @@ class Variable:
         """The value in the process's environment now; the default where it is unset or empty."""
         return os.environ.get(self.name) or self.default
 
+    def write(self, value: str) -> None:
+        """Sets the value in this process's environment, which its children take."""
+        os.environ[self.name] = value
+
 
 INDEX = Variable(
     "EPICYCLE_INDEX",
@@ -71,6 +75,10 @@ INSTALLER = Variable(
     "EPICYCLE_INSTALLER",
     "set by epc to 1 in the installer's children, which hand off to no other installer",
 )
+INSTALLED = Variable(
+    "EPICYCLE_INSTALLED",
+    "set by the installed epc for the kit it runs: its release, empty where it is a checkout",
+)
 CLAUDECODE = Variable(
     "CLAUDECODE",
     "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
@@ -109,6 +117,7 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     INSTALLER,
+    INSTALLED,
     CLAUDECODE,
     CODEX_SESSION_ID,
     CODEX_THREAD_ID,

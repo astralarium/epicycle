@@ -290,6 +290,9 @@ def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]
         and isinstance(config.get("version"), str)
         and RELEASE.fullmatch(config["version"])
     ):
+        newer = launcher.newer_problem(config["version"])
+        if newer:
+            return [newer]
         folder, problems = placed_folder(workspace, config["version"])
         if folder is None:
             return problems

@@ -90,6 +90,7 @@ HOOK_OUTSIDE = (
     "run `git config --remove-section hook.epc-pre-commit`, "
     "then `git config --remove-section hook.epc-pre-push`"
 )
+UPGRADE = "run `pipx upgrade epicycle`"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -145,6 +146,22 @@ def own_release(kit: Path | None = None) -> str | None:
         return json.loads(((kit or KIT) / RELEASES).read_text(encoding="utf-8"))[0]["version"]
     except FileNotFoundError:
         return None
+
+
+def newer_problem(version: str | None) -> str | None:
+    """The refusal of version as a release newer than the installed epc, else None.
+    The running kit may be older than that epc, so own_release does not tell."""
+    installed = environment.INSTALLED.read()
+    held, asked = release_key(installed), release_key(version)
+    if held and asked and asked > held:
+        return f"{version} is newer than the installed epc, {installed}; {UPGRADE}"
+    return None
+
+
+def refuse_newer(version: str | None) -> None:
+    problem = newer_problem(version)
+    if problem:
+        raise Failure(problem)
 
 
 class Releases:
@@ -389,6 +406,7 @@ def workspace_release(
 ) -> Path:
     if not isinstance(version, str) or not RELEASE.fullmatch(version):
         raise PinFailure(f"{version!r} is not a release version (vMAJOR.MINOR.PATCH)")
+    refuse_newer(version)
     return version_folder(Path(workspace.root) / layout.VERSIONS / version, version, releases)
 
 
@@ -579,8 +597,10 @@ def follow(version: str | None, root: Path | None, fix: str) -> None:
     """Has the release version run the command where the running kit is another:
     raises HandOver, which takes root and fix.
     No release, as `main` or no pin, changes nothing."""
-    if version and release_key(version) and version != own_release():
-        raise HandOver(version, root, fix)
+    if version and release_key(version):
+        refuse_newer(version)
+        if version != own_release():
+            raise HandOver(version, root, fix)
 
 
 def handing_over(run: Callable[[], int]) -> int:
@@ -688,9 +708,11 @@ def main(argv: list[str] | None = None) -> int:
             tree = guard_tree(Path.cwd())
             return 0 if tree is None else run_guard(tree / COMMAND, arguments)
         releases = Releases(own=own_release())
+        environment.INSTALLED.write(releases.own or "")
         if not guarding:
             releases.keep_own()
         if version:
+            refuse_newer(version)
             tree = releases.cached(version)
         else:
             tree = kit_tree(Path.cwd(), arguments[0] if arguments else None, releases)

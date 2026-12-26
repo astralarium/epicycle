@@ -50,7 +50,7 @@ and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
 It makes a workspace and runs the setup command the repo names.
-Where a repo pins another release than your `epc`, that release makes the workspace.
+Where a repo pins an older release than your `epc`, that release makes the workspace.
 
 ## Usage
 
@@ -71,9 +71,10 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-`epc update` in the workspace's folder takes a new release; then ask an agent to update the repos.
-`pipx upgrade epicycle` updates `epc` itself, whose release a new workspace takes;
-each workspace keeps the release it pins.
+To take a new release, run `pipx upgrade epicycle`, then `epc update` in the workspace's folder;
+then ask an agent to update the repos.
+`epc` refuses to run a release newer than itself.
+A new workspace takes the release of `epc`; each workspace keeps the release it pins.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it,
 and `epc repo combine <path>` brings in another clone.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
