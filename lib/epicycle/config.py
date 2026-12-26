@@ -36,7 +36,7 @@ class ConfigError(Exception):
 
 
 # The oldest git the kit runs on; DEVELOPMENT.md, Setup, states why.
-GIT_FLOOR = (2, 39)
+GIT_FLOOR = (2, 54)
 
 
 def git_problem() -> str | None:

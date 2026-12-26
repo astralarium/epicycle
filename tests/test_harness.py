@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -1012,10 +1013,6 @@ class CodexAgentTest(unittest.TestCase):
                     text.startswith(f"# Written by epc from .epicycle/v0.9.0/agents/{agent.name};"),
                     text,
                 )
-                try:
-                    import tomllib  # ty: ignore[import-not-found]
-                except ImportError:  # Python before 3.11
-                    continue
                 name, description, body = agent_parts(agent.read_text())
                 self.assertEqual(
                     tomllib.loads(text),

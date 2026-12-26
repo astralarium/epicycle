@@ -10,11 +10,13 @@ Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
 
-The kit runs on git 2.39 or later and Python 3.9 or later;
+The kit runs on git 2.54 or later and Python 3.11 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
 `./check` needs `openssl` too, and the lint's tools below.
-Git 2.39 is the oldest the kit tests, Debian 12's; `git merge-tree --write-tree` needs 2.38.
-The floor rises only for a git feature the kit needs, with the reason stated here.
+Git 2.54 is the oldest git the kit supports.
+Python 3.11 is the first whose standard library reads TOML.
+Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
+(`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
 commands that change a workspace refuse an older git, and `epc doctor` names one.
 
@@ -55,7 +57,7 @@ a missing tool, or one at another version, fails the check:
 
 | Tool | Pin | Holds |
 | -- | -- | -- |
-| `ruff` | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.9 syntax and other lint rules |
+| `ruff` | 0.17.7 | Python's layout; one sorted name per import, annotations, environment reads, docstring and comment width, 3.11 syntax and other lint rules |
 | `ty` | 1.5.0 | Python's types |
 | `mdformat` | 1.0.0 | Markdown's layout |
 | `mdformat-gfm` | 1.0.0 | mdformat's GitHub tables |
@@ -64,8 +66,7 @@ a missing tool, or one at another version, fails the check:
 | `actionlint-py` | 1.7.12.25 | actionlint 1.7.12: the workflows |
 
 Install them once per machine,
-into a venv outside the checkout and any temporary folder
-(`shellcheck-py` needs Python 3.11 or later), and put that venv's `bin` on `PATH`:
+into a venv outside the checkout and any temporary folder, and put that venv's `bin` on `PATH`:
 
 ```sh
 python3 -m venv <lint venv>
@@ -402,10 +403,10 @@ and the `verify` skill names the changes that run it here.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` and the lint's tests with the pinned tools,
-and `./check --full` runs on Python 3.9, the latest 3.x and Debian 12 with its git 2.39.
+and `./check --full` runs on Python 3.11 and the latest 3.x.
 Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
-The 3.9 job holds what ruff and ty pass:
-a library call newer than 3.9, and a union evaluated at run time.
+The 3.11 job holds what ruff and ty pass,
+such as a library call newer than 3.11.
 
 `tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
 ty reads every Python source either way.

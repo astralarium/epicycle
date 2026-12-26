@@ -96,10 +96,10 @@ class SandboxSettingsTest(KitTest):
             },
         )
 
-    def test_the_harness_adds_the_table_to_a_codex_config_toml_no_line_of_which_names_sandbox_workspace_write_and_keeps_the_files_text(
+    def test_the_harness_adds_the_table_to_a_codex_config_toml_without_it_and_keeps_the_files_text(
         self,
     ) -> None:
-        own = 'model = "own"\n\n[profiles.fast]\nmodel = "fast"'
+        own = '# sandbox_workspace_write\nmodel = "own"\n\n[profiles.fast]\nmodel = "fast"'
         self.codex.write_text(own)
         self.install()
         self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
@@ -119,6 +119,18 @@ class SandboxSettingsTest(KitTest):
                 f'[sandbox_workspace_write]\nwritable_roots = ["/own", "{self.lock}"]\n',
                 False,
             ),
+            (
+                "writable_roots holding the lock folder with a trailing slash",
+                f'[sandbox_workspace_write]\nwritable_roots = ["{self.lock}/"]\n',
+                False,
+            ),
+            ("the key is no table", f'sandbox_workspace_write = "{self.lock}"\n', True),
+            (
+                "the lock folder in a comment only",
+                f'[sandbox_workspace_write]\nwritable_roots = ["/own"]  # "{self.lock}"\n',
+                True,
+            ),
+            ("a config that does not parse", f'[sandbox_workspace_write\n"{self.lock}"\n', True),
         ):
             with self.subTest(shape):
                 self.codex.write_text(text)

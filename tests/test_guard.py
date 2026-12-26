@@ -701,9 +701,9 @@ class VerdictTest(unittest.TestCase):
     def test_epc_guard_cwd_keeps_a_samples_verdicts(self) -> None:
         self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
 
-    def test_epc_guard_judges_a_command_with_a_git_below_2_39_on_path(self) -> None:
+    def test_epc_guard_judges_a_command_with_a_git_below_the_floor_on_path(self) -> None:
         env = git_reporting(TMP / "old-git", ENV)
-        self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.38.1\n")
+        self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.53.0\n")
         self.assertEqual(cwd_form("git rebase main", MAIN, env).returncode, 2)
         self.assertEqual(cwd_form("git rebase main", TASK, env).returncode, 0)
 

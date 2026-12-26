@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 import unittest
 from pathlib import Path
-
-try:
-    import tomllib  # ty: ignore[import-not-found]
-except ImportError:
-    tomllib = None
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
@@ -32,9 +28,6 @@ class AgentsTest(unittest.TestCase):
                 text = harness.codex_agent(
                     f"agents/{path.name}", path.read_text(), f"agents/{path.name}"
                 )
-                if tomllib is None:
-                    self.assertIn("developer_instructions = ", text)
-                    continue
                 agent = tomllib.loads(text)
                 self.assertEqual(agent["name"], path.stem)
                 self.assertEqual(agent["developer_instructions"], body(path).strip("\n") + "\n")

@@ -123,7 +123,7 @@ def epc_branch(primary: str | Path, branch: str, at: str = "HEAD") -> None:
     git("config", f"branch.{branch}.epicycleStart", start, cwd=primary)
 
 
-def git_reporting(folder: Path, env: Mapping[str, str], version: str = "2.38.1") -> dict[str, str]:
+def git_reporting(folder: Path, env: Mapping[str, str], version: str = "2.53.0") -> dict[str, str]:
     """env with a git first on PATH, in folder, that reports version and hands every other
     command to the git env finds.
     """

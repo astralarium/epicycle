@@ -10,7 +10,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.39+, Python 3.9+, pipx, gh, openssl.
+Requirements: git 2.54+, Python 3.11+, pipx, gh, openssl.
 
 Run in a terminal:
 

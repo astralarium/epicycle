@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -20,11 +21,6 @@ from test_epicycle import serve
 from test_epicycle import served
 from test_epicycle import without_blocks
 from test_epicycle import workspace
-
-try:
-    import tomllib  # ty: ignore[import-not-found]
-except ImportError:  # Python before 3.11
-    tomllib = None
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
@@ -105,13 +101,11 @@ class UiDriverBlocksTest(unittest.TestCase):
                 self.epc(path, "install", "v0.1.0")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
-    @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(
         self,
     ) -> None:
         path = self.consumer(SHAPES / "browser")
         self.epc(path, "install", "v0.1.0")
-        assert tomllib is not None
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

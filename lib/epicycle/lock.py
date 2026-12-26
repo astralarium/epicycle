@@ -23,9 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
     from types import FrameType
-    from typing import Union
 
-    Handler = Union[Callable[[int, FrameType | None], object], int, None]
+    Handler = Callable[[int, FrameType | None], object] | int | None
 
 MARKER = environment.TURN.name
 FOLDER = "lock"

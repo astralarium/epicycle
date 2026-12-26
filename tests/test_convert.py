@@ -43,8 +43,8 @@ from epicycle.git import Failure  # noqa: E402
 HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
 
 # What snapshot returns, and the same with a mtime left out.
-Snapshot = dict[str, tuple["str | bytes | None", int, int]]
-Unstamped = dict[str, tuple["str | bytes | None", int, "int | None"]]
+Snapshot = dict[str, tuple[str | bytes | None, int, int]]
+Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
 # setUpModule's folder, and the remote, archives and release commits serving the fixture kit.

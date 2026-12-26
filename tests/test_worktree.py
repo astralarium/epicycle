@@ -764,7 +764,7 @@ class FinishingTest(unittest.TestCase):
 
 
 class WorktreeAddTest(WorktreeTestCase):
-    def test_epc_worktree_add_with_a_git_below_2_39_on_path_refuses_and_changes_nothing(
+    def test_epc_worktree_add_with_a_git_below_the_floor_on_path_refuses_and_changes_nothing(
         self,
     ) -> None:
         ws = self.workspace("app")
@@ -772,7 +772,7 @@ class WorktreeAddTest(WorktreeTestCase):
         self.env = git_reporting(self.dir / "old-git", self.env)
         self.assertEqual(
             self.refused("feat/x", cwd=ws),
-            "epc worktree add: needs git 2.39 or later; found git 2.38.1\n",
+            "epc worktree add: needs git 2.54 or later; found git 2.53.0\n",
         )
         self.assertEqual(snapshot(ws), before)
 

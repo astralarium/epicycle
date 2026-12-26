@@ -36,8 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from email.message import Message
     from typing import Any
-
-    from typing_extensions import TypeGuard
+    from typing import TypeGuard
 
 # Seconds the JWT's issue time sits back, for the host's clock running behind.
 ISSUED_BACK = 60

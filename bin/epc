@@ -14,6 +14,13 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
+from epicycle import python_refusal  # noqa: E402
+
+# Ahead of each further import of epicycle, so this file parses on an older Python.
+if __name__ == "__main__" and (refusal := python_refusal()):
+    guarding = sys.argv[1:2] == ["guard"]
+    print(refusal + (" (the guard fails closed)" if guarding else ""), file=sys.stderr)
+    sys.exit(2 if guarding else 1)  # an agent reads any guard status but 2 as a pass
 
 
 def refuse(label: str, error: object) -> None:
