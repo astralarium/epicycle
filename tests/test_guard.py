@@ -56,20 +56,6 @@ ENV.update(
 HOOK = harness.GUARD
 # A recorded Claude Code PreToolUse payload.
 CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
-# A Codex PreToolUse payload matching a recorded one.
-CODEX_PAYLOAD = {
-    "session_id": "00000000-0000-4000-8000-000000000201",
-    "turn_id": "turn-1",
-    "transcript_path": "/home/user/.codex/sessions/rollout-fixture.jsonl",
-    "cwd": "",
-    "hook_event_name": "PreToolUse",
-    "model": "model-fixture",
-    "permission_mode": "default",
-    "tool_name": "Bash",
-    "tool_input": {"command": ""},
-    "tool_use_id": "call_fixture01",
-}
-
 HEREDOC_COMMIT = """git commit -q -F - <<'EOF'
 fix(app): keep the guard quiet
 
@@ -337,7 +323,7 @@ ALLOWED = [
     "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
     "echo git stash",
-    "cat .epicycle/kit/bin/epc .claude/settings.json .codex/hooks.json",
+    "cat .epicycle/kit/bin/epc .claude/settings.json",
     "cd build/scratch && git rm -q .epicycle/kit/bin/epc",
     # main: the remote's ruleset decides
     "git push origin main",
@@ -492,14 +478,9 @@ def claude_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
     return [], payload(CLAUDE_PAYLOAD, command, cwd)
 
 
-def codex_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
-    """(arguments, stdin) of the Codex hook."""
-    return [], payload(CODEX_PAYLOAD, command, cwd)
-
-
-def codex_bash_lc_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
-    """(arguments, stdin) of the Codex hook on a command Codex wraps in bash -lc."""
-    return codex_form(f"bash -lc {shlex.quote(command)}", cwd)
+def bash_lc_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
+    """(arguments, stdin) of the Claude Code hook on the command wrapped in bash -lc."""
+    return claude_form(f"bash -lc {shlex.quote(command)}", cwd)
 
 
 def cwd_args(command: str, cwd: str | Path) -> tuple[list[str], str]:
@@ -536,12 +517,6 @@ def claude(
         env=dict(env or ENV, CLAUDE_PROJECT_DIR=str(session)),
         check=False,
     )
-
-
-def codex(
-    command: str, cwd: str | Path, env: Mapping[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    return run("sh", "-c", HOOK, cwd=cwd, input=codex_form(command, cwd)[1], env=env, check=False)
 
 
 def cwd_form(
@@ -683,8 +658,8 @@ class VerdictTest(unittest.TestCase):
     def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self) -> None:
         self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(claude_form)))
 
-    def test_every_case_keeps_its_verdict_for_a_codex_payload_running_it_in_bash_lc(self) -> None:
-        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_bash_lc_form)))
+    def test_every_case_keeps_its_verdict_wrapped_in_bash_lc(self) -> None:
+        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(bash_lc_form)))
 
     def test_the_hook_command_keeps_a_samples_verdicts_as_claude_code_runs_it_from_the_workspace_root_and_from_a_feature_worktree(
         self,
@@ -697,9 +672,6 @@ class VerdictTest(unittest.TestCase):
                     )
                 )
 
-    def test_the_hook_command_keeps_a_samples_verdicts_as_codex_runs_it(self) -> None:
-        self.assert_no_failures(wrong_verdicts(SAMPLE, codex, processes=True))
-
     def test_epc_guard_cwd_keeps_a_samples_verdicts(self) -> None:
         self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
 
@@ -710,7 +682,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(cwd_form("git rebase main", TASK, env).returncode, 0)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
-        result = codex("git revert HEAD", MAIN)
+        result = claude(WS, "git revert HEAD", MAIN)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(cwd_judged("git revert HEAD", MAIN).stderr, result.stderr)
         self.assertIn("epc guard", result.stderr)
@@ -1715,7 +1687,7 @@ class RuleTest(unittest.TestCase):
         ]
         failures = [
             failure
-            for form in (claude_form, codex_form, cwd_args)
+            for form in (claude_form, cwd_args)
             for failure in wrong_verdicts(cases, in_process(form))
         ]
         self.assertEqual(failures, [], "\n".join(failures))
@@ -1913,13 +1885,10 @@ class RuleTest(unittest.TestCase):
                 (folder / "epc").write_text(epc)
                 (folder / "epc").chmod(0o755)
             env = dict(ENV, PATH=str(folder))
-            for agent, result in (
-                ("claude", claude(MAIN, "git status", MAIN, env=env)),
-                ("codex", codex("git status", MAIN, env=env)),
-            ):
-                with self.subTest(epc=epc, agent=agent):
-                    self.assertEqual(result.returncode, 2, result.stderr)
-                    self.assertIn(message, result.stderr)
+            with self.subTest(epc=epc):
+                result = claude(MAIN, "git status", MAIN, env=env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 class FailureTest(unittest.TestCase):

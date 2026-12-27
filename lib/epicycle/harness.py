@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import sys
-import tomllib
 from pathlib import Path
 
 from . import check
@@ -22,7 +21,6 @@ from . import style
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from collections.abc import Container
     from collections.abc import Generator
     from collections.abc import Iterator
@@ -44,11 +42,7 @@ GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard |
 
 
 def session_harness() -> str | None:
-    if environment.CLAUDECODE.read() == "1":
-        return "claude"
-    if environment.CODEX_SESSION_ID.read() or environment.CODEX_THREAD_ID.read():
-        return "codex"
-    return None
+    return "claude" if environment.CLAUDECODE.read() == "1" else None
 
 
 def in_agent_session() -> bool:
@@ -62,11 +56,6 @@ def user_only(command: str) -> None:
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
-CODEX_HOOKS = ".codex/hooks.json"
-CODEX_CONFIG = ".codex/config.toml"
-# The Codex table and key holding the lock folder.
-CODEX_TABLE = "sandbox_workspace_write"
-CODEX_ROOTS = "writable_roots"
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 # The SessionStart hook of the matcher compact: its output joins the compacted session's context.
@@ -126,7 +115,6 @@ ASK = (
             "/**/epicycle.json",
             "/.claude/settings.json",
             "/.claude/settings.local.json",
-            "/.codex/hooks.json",
             f"/{GH_SHIM}",
         )
     ),
@@ -135,13 +123,8 @@ ASK = (
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {
     ".claude/skills": ("skills", ""),
-    ".agents/skills": ("skills", ""),
     ".claude/agents": ("agents", ".md"),
 }
-CODEX_AGENTS = ".codex/agents"
-# First line of each Codex agent epc writes; the project owns a file opening otherwise.
-CODEX_HEADER = "# Written by epc from {source}; `epc sync` rewrites the file.\n"
-CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
@@ -223,69 +206,6 @@ def guide(primary: Path) -> Path:
     return agents
 
 
-def toml_string(text: str, multiline: bool = False) -> str:
-    out = []
-    for c in text:
-        if c in '"\\':
-            out.append("\\" + c)
-        elif c == "\n":
-            out.append("\n" if multiline else "\\n")
-        elif c == "\t" or ord(c) >= 0x20 and c != "\x7f":
-            out.append(c)
-        else:
-            out.append(f"\\u{ord(c):04x}")
-    return f'"""\n{"".join(out)}"""' if multiline else f'"{"".join(out)}"'
-
-
-def toml_text(text: str) -> str:
-    if "'''" not in text and not any(
-        c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text
-    ):
-        return f"'''\n{text}'''"
-    return toml_string(text, multiline=True)
-
-
-def codex_agent(path: str, text: str | None, source: str) -> str:
-    """The Codex agent TOML for the kit agent at path, from text (None for a link or binary):
-    the front matter's name and description, the Markdown body as developer_instructions;
-    source names the agent in the header."""
-    lines = (text or "").split("\n")
-    end = next((i for i, line in enumerate(lines) if i and line.strip() == "---"), None)
-    if not lines or lines[0].strip() != "---" or end is None:
-        raise Failure(f"{path}: a kit agent opens with front matter between --- lines")
-    fields = {}
-    for line in lines[1:end]:
-        key, colon, value = line.partition(":")
-        if colon and not key.startswith((" ", "\t")):
-            fields[key.strip()] = value.strip()
-    missing = [key for key in ("name", "description") if not fields.get(key)]
-    if missing:
-        raise Failure(f"{path}: its front matter lacks {' and '.join(missing)}")
-    # Plain one-line values only; quoted values and block scalars are refused.
-    styled = [
-        key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))
-    ]
-    if styled:
-        raise Failure(
-            f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
-            "without quotes, > or |"
-        )
-    body = "\n".join(lines[end + 1 :]).strip("\n") + "\n"
-    return (
-        CODEX_HEADER.format(source=source)
-        + f"name = {toml_string(fields['name'])}\n"
-        + f"description = {toml_string(fields['description'])}\n"
-        + f"developer_instructions = {toml_text(body)}\n"
-    )
-
-
-def is_kit_codex_agent(path: Path) -> bool:
-    if path.is_symlink() or not path.is_file():
-        return False
-    with open(path, "rb") as f:
-        return f.readline().startswith(CODEX_MARK.encode())
-
-
 def command_hooks(
     settings: object, event: str, matcher: str | None = None
 ) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
@@ -332,13 +252,13 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
     return value
 
 
-def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dict[str, Any]:
-    """data, an agent settings object, with the guard hook beside the user's hooks,
-    in place of the kit's guard hooks of another form.
-    excludes is None but for Claude's settings, which also get the session hooks,
-    the ask entries and these claudeMdExcludes, and lose the kit's stale ones."""
-    hooks = member(data, "hooks", dict, rel, {})
-    entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
+def with_guard(data: dict[str, Any], excludes: Excludes) -> dict[str, Any]:
+    """data, Claude's settings object, with the guard hook beside the user's hooks,
+    in place of the kit's guard hooks of another form,
+    with the session hooks, the ask entries and the claudeMdExcludes of excludes,
+    and without the kit's stale excludes."""
+    hooks = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
+    entries = member(hooks, "PreToolUse", list, f"{CLAUDE_SETTINGS}: hooks", [])
     # Bash matcher only: the guard reads Bash payloads.
     others = other_guards(data)
     guarded = has_hook(data, "PreToolUse", GUARD, "Bash")
@@ -350,32 +270,28 @@ def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dic
         entry["hooks"].remove(hook)
         if not entry["hooks"]:
             entries.remove(entry)
-    if excludes is None:
-        return data
     for event, command, matcher in SESSION_HOOKS:
         if not has_hook(data, event, command, matcher):
             entry: dict[str, Any] = {} if matcher is None else {"matcher": matcher}
             entry["hooks"] = [{"type": "command", "command": command}]
-            member(hooks, event, list, f"{rel}: hooks", []).append(entry)
-    allowed = member(data, "permissions", dict, rel, {})
-    present = member(allowed, "ask", list, f"{rel}: permissions", [])
+            member(hooks, event, list, f"{CLAUDE_SETTINGS}: hooks", []).append(entry)
+    allowed = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
+    present = member(allowed, "ask", list, f"{CLAUDE_SETTINGS}: permissions", [])
     present += [entry for entry in ASK if entry not in present]
     missing, stale = exclude_changes(data, excludes)
     if missing or stale:
-        excluded = member(data, "claudeMdExcludes", list, rel, [])
+        excluded = member(data, "claudeMdExcludes", list, CLAUDE_SETTINGS, [])
         excluded[:] = [p for p in excluded if p not in stale] + missing
     return data
 
 
-def settings_gaps(data: dict[str, Any], excludes: Excludes | None) -> list[str]:
-    """Each thing with_guard would add to the agent settings data, change in them or remove."""
+def settings_gaps(data: dict[str, Any], excludes: Excludes) -> list[str]:
+    """Each thing with_guard would add to the settings data, change in them or remove."""
     gaps = []
     if other_guards(data):
         gaps.append("holds the guard hook `epc guard` in another form")
     elif not has_hook(data, "PreToolUse", GUARD, "Bash"):
         gaps.append("lacks the guard hook `epc guard` of the Bash matcher")
-    if excludes is None:
-        return gaps
     gaps += [
         f"lacks the {event} hook `{command}`"
         for event, command, matcher in SESSION_HOOKS
@@ -394,14 +310,10 @@ def lock_folder() -> Path:
     return lock.lock_paths()[0]
 
 
-def allow_writes(data: dict[str, Any], rel: str) -> list[Any]:
-    sandbox = member(data, "sandbox", dict, rel, {})
-    filesystem = member(sandbox, "filesystem", dict, f"{rel}: sandbox", {})
-    return member(filesystem, "allowWrite", list, f"{rel}: sandbox.filesystem", [])
-
-
-def codex_roots_line(folder: str | Path) -> str:
-    return f"{CODEX_ROOTS} = [{toml_string(str(folder))}]"
+def allow_writes(data: dict[str, Any]) -> list[Any]:
+    sandbox = member(data, "sandbox", dict, CLAUDE_SETTINGS, {})
+    filesystem = member(sandbox, "filesystem", dict, f"{CLAUDE_SETTINGS}: sandbox", {})
+    return member(filesystem, "allowWrite", list, f"{CLAUDE_SETTINGS}: sandbox.filesystem", [])
 
 
 def json_text(data: object, before: str | None) -> str:
@@ -489,10 +401,6 @@ class Harness:
                 self.stale.append(
                     f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
                 )
-            elif path.exists():
-                self.stale.append(
-                    f"{rel} is a file; the harness replaces it with its link to {value}"
-                )
             else:
                 self.stale.append(f"{rel} is missing; the harness links it to {value}")
         else:
@@ -553,7 +461,7 @@ class Harness:
         rel = os.path.relpath(target, self.root)
         return None if rel == ".." or rel.startswith(f"..{os.sep}") else tuple(Path(rel).parts)
 
-    def owned(self, link: Path, rel: str, key: str | None) -> bool:
+    def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to the entry key/<name> of the kit's copy or of a primary checkout,
         or to a primary's own rel/<name>."""
@@ -562,13 +470,11 @@ class Harness:
         parts, name = self.target(link), link.name
         if parts is None:
             return False
-        if key and parts == (*Path(KIT_COPY).parts, key, name):
+        if parts == (*Path(KIT_COPY).parts, key, name):
             return True
         for _, primary in self.primaries():
             base = Path(os.path.relpath(primary, self.root)).parts
-            if parts == base + tuple(rel.split("/")) + (name,) or (
-                key and parts == base + (key, name)
-            ):
+            if parts in (base + tuple(rel.split("/")) + (name,), base + (key, name)):
                 return True
         return False
 
@@ -594,23 +500,15 @@ class Harness:
             return sorted(f.name for f in folder.iterdir() if (f / "SKILL.md").is_file())
         return sorted(f.name for f in folder.iterdir() if f.suffix == suffix and f.is_file())
 
-    def repo_entries(
-        self,
-        rel: str,
-        wanted: dict[str, tuple[str, str]],
-        kit: Container[str],
-        keep: Callable[[Path], bool] = lambda entry: True,
-    ) -> None:
-        """Adds to wanted a link to each own entry of a repo, in its primary's folder rel,
-        leaving out a name two repos share and a name kit takes;
-        keep(path) tells a repo's own entry, by default each entry."""
+    def repo_entries(self, rel: str, wanted: dict[str, str], kit: Container[str]) -> None:
+        """Adds to wanted a link to each entry of a repo, in its primary's folder rel,
+        leaving out a name two repos share and a name kit takes."""
         found = {}
         for repo, primary in self.primaries():
             folder = primary / rel
             if folder.is_dir() and not folder.is_symlink():
                 for entry in sorted(folder.iterdir()):
-                    if keep(entry):
-                        found.setdefault(entry.name, []).append((repo, entry))
+                    found.setdefault(entry.name, []).append((repo, entry))
         for name, holders in sorted(found.items()):
             if len(holders) > 1:
                 self.notes.append(
@@ -622,56 +520,34 @@ class Harness:
                     f"{rel}/{name} of the repo {holders[0][0]} is left out: the kit's takes the name"
                 )
             else:
-                wanted[name] = ("link", self.rel(holders[0][1]))
+                wanted[name] = self.rel(holders[0][1])
 
-    def place(self, rel: str, key: str | None, wanted: dict[str, tuple[str, str]]) -> None:
-        """Makes the folder rel hold wanted,
-        name -> ("link", target relative to the root) or ("file", text).
-        Removes the harness's other entries and keeps the user's.
-        key is the kit tree's folder of a link folder, None for the Codex agents folder."""
+    def place(self, rel: str, key: str, wanted: dict[str, str]) -> None:
+        """Makes the folder rel hold wanted, name -> link target relative to the root.
+        Removes the harness's other links and keeps the user's entries.
+        key is the kit tree's folder of the link folder."""
         folder = self.folder(rel)
         if folder is None:
             return
-        wanted = {
-            name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
-            for name, (kind, value) in wanted.items()
-        }
-        replaced = (
-            set()
-        )  # a dry run's links pointing elsewhere and the kit Codex agents it replaces
+        wanted = {name: os.path.relpath(self.root / to, folder) for name, to in wanted.items()}
+        replaced = set()  # a dry run's links pointing elsewhere
         if folder.is_dir():
             for entry in sorted(folder.iterdir()):
-                if self.owned(entry, rel, key):
-                    if wanted.get(entry.name) != ("link", os.readlink(entry)):
-                        if self.dry and entry.name in wanted:
-                            replaced.add(entry.name)
-                        else:
-                            self.remove(entry)
-                elif (
-                    key is None
-                    and is_kit_codex_agent(entry)
-                    and wanted.get(entry.name, ("",))[0] != "file"
-                ):
+                if self.owned(entry, rel, key) and wanted.get(entry.name) != os.readlink(entry):
                     if self.dry and entry.name in wanted:
                         replaced.add(entry.name)
                     else:
                         self.remove(entry)
-        for name, (kind, value) in sorted(wanted.items()):
+        for name, value in sorted(wanted.items()):
             path = folder / name
-            if kind == "link" and path.is_symlink() and os.readlink(path) == value:
-                continue
-            if kind == "file" and is_kit_codex_agent(path):
-                self.write_file(path, value)
+            if path.is_symlink() and os.readlink(path) == value:
                 continue
             if (path.exists() or path.is_symlink()) and name not in replaced:
                 self.note(
                     f"{rel}/{name} belongs to the workspace and stays; the harness leaves it out"
                 )
                 continue
-            if kind == "link":
-                self.link(path, value)
-            else:
-                self.write_file(path, value)
+            self.link(path, value)
 
     def kit_copy(self) -> None:
         """Replaces KIT_COPY whole where it differs from the kit,
@@ -724,30 +600,10 @@ class Harness:
 
     def links(self) -> None:
         for rel, (key, suffix) in LINKS.items():
-            kit = {
-                name: ("link", self.rel(self.tree / key / name))
-                for name in self.kit_names(key, suffix)
-            }
+            kit = {name: self.rel(self.tree / key / name) for name in self.kit_names(key, suffix)}
             wanted = dict(kit)
             self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
-
-    def codex_agents(self) -> None:
-        wanted = {}
-        tree = self.rel(self.tree)
-        for name in self.kit_names("agents", ".md"):
-            path = self.source / "agents" / name
-            try:
-                text = None if path.is_symlink() else path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                text = None
-            wanted[f"{path.stem}.toml"] = (
-                "file",
-                codex_agent(f"agents/{name}", text, f"{tree}/agents/{name}"),
-            )
-        kit = dict(wanted)
-        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
-        self.place(CODEX_AGENTS, None, wanted)
 
     def holds_core(self) -> bool:
         for _, primary in self.primaries():
@@ -840,19 +696,17 @@ class Harness:
             )
 
     def settings(self) -> None:
-        for rel, claude in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
-            path = self.root / rel
-            if self.folder(str(Path(rel).parent)) is None or not self.writable(path):
-                continue
-            text, data = read_json(path, rel)
-            excludes = instruction_excludes(self.workspace) if claude else None
-            data = with_guard(data, rel, excludes)
-            if self.dry and text:
-                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), excludes)]
-            elif not text or json.loads(text) != data:
-                self.write_file(path, json_text(data, text))
-                if rel == CODEX_HOOKS and not self.dry:
-                    self.note(f"Codex runs the hook of {rel} once you approve it: run `/hooks`")
+        path = self.root / CLAUDE_SETTINGS
+        if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is None or not self.writable(path):
+            return
+        text, data = read_json(path, CLAUDE_SETTINGS)
+        excludes = instruction_excludes(self.workspace)
+        data = with_guard(data, excludes)
+        if self.dry and text:
+            gaps = settings_gaps(json.loads(text), excludes)
+            self.stale += [f"{CLAUDE_SETTINGS} {gap}" for gap in gaps]
+        elif not text or json.loads(text) != data:
+            self.write_file(path, json_text(data, text))
 
     def sandbox(self) -> None:
         folder = lock_folder()
@@ -866,7 +720,7 @@ class Harness:
         path = self.root / CLAUDE_SETTINGS
         if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is not None and self.writable(path):
             text, data = read_json(path, CLAUDE_SETTINGS)
-            allowed = allow_writes(data, CLAUDE_SETTINGS)
+            allowed = allow_writes(data)
             if str(folder) not in allowed:
                 allowed.append(str(folder))
                 if self.dry:
@@ -876,53 +730,6 @@ class Harness:
                         )
                 else:
                     self.write_file(path, json_text(data, text))
-        path = self.root / CODEX_CONFIG
-        if self.folder(str(Path(CODEX_CONFIG).parent)) is None or not self.writable(path):
-            return
-        try:
-            text = path.read_text(encoding="utf-8") if path.is_file() else ""
-        except (OSError, UnicodeDecodeError) as error:
-            raise Failure(f"{CODEX_CONFIG} is no text file epc can read: {error}")
-        try:
-            data = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as error:
-            self.note(
-                style.Marked(
-                    style.NEEDS,
-                    f"{CODEX_CONFIG} does not parse as TOML: {error}; the harness leaves it as it "
-                    f"is: fix it, with `{toml_string(str(folder))}` in {CODEX_TABLE}.{CODEX_ROOTS}",
-                )
-            )
-            return
-        if CODEX_TABLE in data:
-            held = data[CODEX_TABLE]
-            roots = held.get(CODEX_ROOTS) if isinstance(held, dict) else None
-            if not isinstance(roots, list) or folder not in (
-                Path(root) for root in roots if isinstance(root, str)
-            ):
-                self.note(
-                    style.Marked(
-                        style.NEEDS,
-                        f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its "
-                        f"{CODEX_ROOTS}; the harness leaves it as it is: add "
-                        f"`{toml_string(str(folder))}` there",
-                    )
-                )
-            return
-        table = f"[{CODEX_TABLE}]\n{codex_roots_line(folder)}\n"
-        if self.dry and path.is_file():
-            self.stale.append(
-                f"{CODEX_CONFIG} lacks the table [{CODEX_TABLE}] holding the lock folder {folder} in "
-                f"{CODEX_ROOTS}"
-            )
-            return
-        self.write_file(
-            path,
-            text
-            + ("\n" if text and not text.endswith("\n") else "")
-            + ("\n" if text.strip() else "")
-            + table,
-        )
 
     def ignores(self) -> None:
         for rel in IGNORES:
@@ -964,7 +771,6 @@ class Harness:
     def write(self) -> Harness:
         self.kit_copy()
         self.links()
-        self.codex_agents()
         self.agents_md()
         self.claude_md()
         self.settings()
@@ -1017,8 +823,7 @@ def write(root: str | Path) -> Harness:
         done = Harness(workspace, kit_tree(workspace)).write()
     for note in done.notes:
         print(f"epc: {note}")
-    folders = (*LINKS, CODEX_AGENTS)
-    shown = {next((f for f in folders if rel.startswith(f"{f}/")), rel) for rel in done.changed}
+    shown = {next((f for f in LINKS if rel.startswith(f"{f}/")), rel) for rel in done.changed}
     if shown:
         print(f"epc: wrote the harness at {done.root}: {', '.join(sorted(shown))}")
     return done

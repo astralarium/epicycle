@@ -896,7 +896,6 @@ class DoctorFixTest(FixLines, HostCase):
             ("EPICYCLE_AGENT", "--yes", lambda: self.fix("--yes")),
             ("EPICYCLE_AGENT", "--yes piped", lambda: self.piped("--yes")),
             ("CLAUDECODE", "--yes piped", lambda: self.piped("--yes")),
-            ("CODEX_THREAD_ID", "--yes piped", lambda: self.piped("--yes")),
         ):
             with self.subTest(name, session=session):
                 self.env = {**env, session: "1"}

@@ -799,10 +799,9 @@ class AppTest(AgentCase):
 
 class EnvTest(AgentCase):
     CLAUDE = {"CLAUDECODE": "1"}
-    CODEX = {"CODEX_THREAD_ID": "t"}
 
     def agent_run(self, cwd: Path, session: dict[str, str]) -> subprocess.CompletedProcess[str]:
-        env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "CODEX"))}
+        env = {k: v for k, v in self.env.items() if not k.startswith("CLAUDE")}
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"],
             cwd=cwd,
@@ -832,7 +831,7 @@ class EnvTest(AgentCase):
     def test_epc_agent_env_in_a_claude_code_session_applies_the_models_overrides_over_the_built_in_table(
         self,
     ) -> None:
-        ws = self.workspace("one", models={"claude": {"lg": "fable"}, "codex": {"md": "other"}})
+        ws = self.workspace("one", models={"claude": {"lg": "fable"}})
         self.assertEqual(
             self.models_line(ws, self.CLAUDE),
             ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=fable xl=fable'"],
@@ -845,19 +844,6 @@ class EnvTest(AgentCase):
             self.models_line(self.scratch, self.CLAUDE),
             ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'"],
         )
-
-    def test_epc_agent_env_in_a_codex_session_of_a_workspace_with_no_models_field_prints_no_models_line(
-        self,
-    ) -> None:
-        ws = self.workspace("one")
-        self.assertEqual(self.models_line(ws, self.CODEX), [])
-        self.assertEqual(self.models_line(self.scratch, {"CODEX_SESSION_ID": "s"}), [])
-
-    def test_epc_agent_env_in_a_codex_session_prints_the_sizes_the_models_field_maps_alone(
-        self,
-    ) -> None:
-        ws = self.workspace("one", models={"codex": {"md": "gpt"}})
-        self.assertEqual(self.models_line(ws, self.CODEX), ["export EPICYCLE_MODELS=md=gpt"])
 
     def test_epc_agent_env_in_a_session_of_no_known_harness_prints_no_models_line(self) -> None:
         ws = self.workspace("one", models={"claude": {"lg": "fable"}})
@@ -1704,7 +1690,7 @@ class SetupTest(AgentCase):
         self.assertIn(f"Set as your default app in {self.user_config / 'agent.json'}.", out)
 
     def test_epc_agent_setup_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 run = subprocess.run(
                     [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", "second"],

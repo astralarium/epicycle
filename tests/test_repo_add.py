@@ -538,7 +538,7 @@ class ForkTest(RepoAddCase):
         self.epc("repo", "add", "https://github.com/alice/tool.git", cwd=self.ws)
         self.host.authorizations.clear()
         before, env = self.contents(), self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)

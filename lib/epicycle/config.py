@@ -112,7 +112,6 @@ SIZES = ("sm", "md", "lg", "xl")
 # size -> model; a size left out runs the harness's default model.
 BUILT_IN_MODELS = {
     "claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"},
-    "codex": {},
 }
 
 # The shell commands, run from the checkout root.

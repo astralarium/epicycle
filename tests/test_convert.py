@@ -40,9 +40,7 @@ from epicycle.git import Failure  # noqa: E402
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [
-    ".agents",
     ".claude",
-    ".codex",
     ".gitignore",
     ".ignore",
     ".vscode",

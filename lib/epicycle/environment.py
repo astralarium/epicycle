@@ -65,14 +65,6 @@ CLAUDECODE = Variable(
     "CLAUDECODE",
     "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
 )
-CODEX_SESSION_ID = Variable(
-    "CODEX_SESSION_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
-CODEX_THREAD_ID = Variable(
-    "CODEX_THREAD_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
@@ -98,8 +90,6 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     CLAUDECODE,
-    CODEX_SESSION_ID,
-    CODEX_THREAD_ID,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
     PATH,

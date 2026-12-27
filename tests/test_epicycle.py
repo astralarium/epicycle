@@ -51,7 +51,7 @@ for folder in ("config", "cache"):
 
 
 # What an agent's harness sets, by which a command the user alone runs refuses.
-AGENT_SESSION = ("CLAUDECODE", "CODEX_SESSION_ID", "CODEX_THREAD_ID")
+AGENT_SESSION = ("CLAUDECODE",)
 
 
 def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:

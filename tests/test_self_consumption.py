@@ -85,9 +85,8 @@ def tearDownModule() -> None:
 
 
 class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_checkout_links_its_verify_skill_for_claude_and_for_codex(self) -> None:
+    def test_the_kits_checkout_links_its_verify_skill_for_claude(self) -> None:
         self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
-        self.assertEqual(os.readlink(ROOT / ".agents/skills/verify"), "../../docs/skills/verify")
 
 
 class SelfConsumptionTest(unittest.TestCase):
