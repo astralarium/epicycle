@@ -1,28 +1,37 @@
-- Base: #<n> or <branch>
+`<type>/<slug>`: <summary>
+
+- Base: <the repo's base branch, or the feature of this repo whose unmerged work this one builds on,
+  as #<n> or an earlier file's branch; of two unmerged stacks, base one on the other>
 
 <the problem, its evidence and what this feature does about it>
 
 ## Decisions
 
-- **<decision>.** <outcome>
+- **<decision; with none, drop this section>.** <what holds now>
   - Reason: <why>
-  - Evidence: <measurement or source>
+  - Evidence: <a measurement or source>
   - Alternatives:
-    - <rejected options>
+    - <each rejected option, and why>
 
-## Open questions
+## #N.1 <title; in a workspace of several repos, open the heading ## <owner>/<repo>#N.1>
 
-- <an outline's question>: <recommendation>
-
-Changes the consumer interface: <an outline's yes or no, and what changes>
-
-## #N.1 <title>
-
-- **Goal**: <outcome>
-- **Waits for**: #<n>.<k>, #N.<k>, `<branch>` task <k>
-- **Interface**: <what others see change>; <before or after the next release>
-- **Files**: <paths>
-- **Spec**: <sections>
+- **Goal**: <the outcome>
+- **Waits for**: <each task whose work this one uses or would redo, in any feature, with commas:
+  #<n>.<k>, or <owner>/<repo>#<n>.<k> in another repo;
+  in a feature file also #N.<k> and `<branch>` task <k> of an earlier file.
+  A shared file is no reason. A task that waits for none has no such line.
+  A wait for a merge, or for a PR without an issue, is `epc task block`, once the task is posted>
+- **Interface**: <what others see change, a breaking change marked `!`.
+  Where `AGENTS.md` names the project's releases, name one:
+  a `!` change comes before the next release, any other change after that release>
+- **Files**: <the paths the task changes>
+- **Spec**: <the rules the task builds; where `AGENTS.md` names a spec or accepted designs,
+  also their sections and entries>
 - **Acceptance tests**:
-  - <a path a user runs, a boundary, or a rule and its `<function>`>
-- **Check**: `<command>`. **Verified by**: <agent or user>.
+  - <one line for each path a user runs, one for each boundary,
+    and one for each rule, naming the function that holds the rule.
+    A boundary is a refusal that protects work, an approval or a token,
+    and the data a refused or failed run leaves untouched.
+    Prose and the absence of something removed take no test; user data a command now keeps does.
+    Prefer a structural guarantee, such as a type, to a test>
+- **Check**: `<command>`. **Verified by**: <`agent` or `user`>
