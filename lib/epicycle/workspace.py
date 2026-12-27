@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -551,15 +550,9 @@ def check_listed(
         raise Failure(f"{primary} exists and holds no checkout")
 
 
-def folder_clash(
-    root: Path,
-    branch: str,
-    folders: Iterable[str],
-    leaves: Callable[[Path], bool] = lambda _: False,
-) -> tuple[str, bool] | None:
-    """(what branch's folder under root clashes with, whether that is a path on disk), or None.
-    folders are the other branch folders.
-    leaves tells whether the command moves a path away, which is then no clash."""
+def folder_clash(root: Path, branch: str, folders: Iterable[str]) -> str | None:
+    """What branch's folder under root clashes with, or None.
+    folders are the other branch folders."""
     parts = branch.split("/")
     for other in sorted(set(folders) - {branch}):
         differing = next(
@@ -567,23 +560,21 @@ def folder_clash(
         )
         # No differing part: one folder holds the other.
         if differing is None or differing[0].lower() == differing[1].lower():
-            return f"the folder of the branch {other}", False
+            return f"the folder of the branch {other}"
     path = root
     for part in parts:
         path /= part
-        if leaves(path):
-            continue
         # Behind a symlink the worktree would sit outside its place, or outside the workspace.
         if path.is_symlink():
-            return f"the symlink {path}", True
+            return f"the symlink {path}"
         if not path.exists():
             break
         if not path.is_dir():
-            return f"the file {path}", True
+            return f"the file {path}"
         if (path / ".git").exists():
-            return f"the checkout {path}", True
+            return f"the checkout {path}"
         if is_bare(path):
-            return f"the bare repo {path}", True
+            return f"the bare repo {path}"
     return None
 
 

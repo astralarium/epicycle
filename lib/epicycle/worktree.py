@@ -309,7 +309,7 @@ def check_folder(ws: layout.Workspace, branch: str) -> None:
     folders = [found.folder for found in layout.checkouts(ws) if found.folder is not None]
     found = workspace.folder_clash(ws.root, branch, folders)
     if found:
-        raise Failure(f"the folder of {branch} clashes with {found[0]}; {another}")
+        raise Failure(f"the folder of {branch} clashes with {found}; {another}")
 
 
 def check_branch(branch: str, primary: Path) -> None:
@@ -637,9 +637,18 @@ def switch_by_user(at: str | Path, branch: str) -> str:
     return f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
 
 
+def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
+    """The commands that move the linked worktree of primary at held to at, which is free."""
+    return [
+        f"mkdir -p {shlex.quote(str(at.parent))}",
+        f"git -C {shlex.quote(str(primary))} worktree move "
+        f"{shlex.quote(str(held))} {shlex.quote(str(at))}",
+    ]
+
+
 def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
     """Refuses a feature git records in a linked worktree outside its folder,
-    naming the command for that worktree."""
+    naming the commands for that worktree."""
     at = layout.path(ws, repo, feature)
     held = held_elsewhere(layout.path(ws, repo), feature, at)
     if not held:
@@ -653,9 +662,9 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
         raise Failure(
             f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
         )
-    raise Failure(
-        f"{feature} of {repo} has its worktree at {held}, not {at}; run `epc convert --worktrees`"
-    )
+    moves = ", then ".join(f"`{c}`" for c in move_commands(layout.path(ws, repo), held, at))
+    free = "move what is there away, then " if os.path.lexists(at) else ""
+    raise Failure(f"{feature} of {repo} has its worktree at {held}, not {at}; {free}run {moves}")
 
 
 def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: str) -> None:

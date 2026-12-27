@@ -702,7 +702,7 @@ def parser() -> Root:
         "convert",
         "Convert a checkout, or several, into a workspace",
         CONVERT,
-        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees),
+        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run),
     )
     command.argument(
         "paths",
@@ -711,9 +711,6 @@ def parser() -> Root:
         help="a path in a checkout, with its repo's name; default: here",
     )
     command.argument("--dir", metavar="<dir>", help="the workspace's folder for several checkouts")
-    command.argument(
-        "--worktrees", action="store_true", help="move linked worktrees in as features"
-    )
     command.argument(
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )

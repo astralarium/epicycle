@@ -183,8 +183,8 @@ class FolderTest(SetupTest):
         rows = [
             (empty, "`epc init`"),
             (files, "`epc init`"),
-            (lone, "`epc convert --worktrees`"),
-            (several, "`epc convert --worktrees`"),
+            (lone, "`epc convert`"),
+            (several, "`epc convert`"),
         ]
         for folder, command in rows:
             with self.subTest(folder=folder.name):
@@ -204,7 +204,7 @@ class FolderTest(SetupTest):
             found = re.findall(r"run `(epc [^`]+)`", result.stdout + result.stderr)
             if found:
                 command = found[0]
-        self.assertEqual(ran, ["epc setup", "epc convert --worktrees"])
+        self.assertEqual(ran, ["epc setup", "epc convert"])
         self.assertEqual(list(config.load_workspace(clone).repos), ["app"])
 
     def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:
@@ -455,7 +455,7 @@ class AdoptionTest(SetupTest):
 
     def test_a_merged_adoption_of_a_primary_on_a_work_branch_leads_to_set_up(self) -> None:
         git("switch", "-q", "-c", "fix/x", cwd=self.ws)
-        self.command("convert", "--worktrees")
+        self.command("convert")
         self.on_github()
         self.host.issue("alice/app", 1, "alice", title="`fix/x`: a fix")
         self.adopt(2)
@@ -476,8 +476,8 @@ class AdoptionTest(SetupTest):
 
     def test_the_printed_steps_lead_from_a_lone_clone_to_set_up(self) -> None:
         (line,) = self.setup_steps()
-        self.assertIn("`epc convert --worktrees`", line)
-        self.command("convert", "--worktrees")
+        self.assertIn("`epc convert`", line)
+        self.command("convert")
         self.on_github()
 
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
@@ -493,7 +493,7 @@ class AdoptionTest(SetupTest):
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
 
     def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up(self) -> None:
-        self.command("convert", "--worktrees")
+        self.command("convert")
         self.on_github()
         self.adopt()
         (number,) = self.host.pulls["alice/app"]

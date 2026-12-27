@@ -604,7 +604,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
         self.assertIn(f"{feature} holds feat/z", kept)
-        self.assertIn("`epc convert --worktrees`", kept)
+        self.assertIn("`epc convert --dry-run`", kept)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(
@@ -617,7 +617,7 @@ class SyncTest(WorktreeTestCase):
         git("worktree", "move", ws / "feat/x" / "app", elsewhere, cwd=ws / "main" / "app")
         self.sync()
         self.assertFalse((ws / "feat/x" / "app").exists())
-        self.epc("convert", "--worktrees", cwd=ws)
+        git("worktree", "move", elsewhere, ws / "feat/x" / "app", cwd=ws / "main" / "app")
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "app"), "feat/x")
 
     def test_epc_sync_reports_once_a_folder_whose_branch_the_repo_lacks(self) -> None:

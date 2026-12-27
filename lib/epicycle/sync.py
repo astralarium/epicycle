@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections.abc import Container
 from collections.abc import Iterable
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 
@@ -48,9 +49,9 @@ CLOSED = ".closed"
 CLOSED_DAYS = 30
 
 
-def shared_record(primary: Path) -> tuple[Path, Path, Path] | None:
-    """(record folder, worktree folder, repository) of a record of primary whose folder's .git file
-    names a record of that other repository; None where primary holds none."""
+def shared_records(primary: Path) -> Iterator[tuple[Path, Path, Path]]:
+    """(record folder, worktree folder, repository) of each record of primary whose folder's
+    .git file names a record of that other repository."""
     for record, folder in layout.admin_records(primary):
         if not (folder / ".git").is_file():
             continue
@@ -59,15 +60,14 @@ def shared_record(primary: Path) -> tuple[Path, Path, Path] | None:
             continue
         common = layout.common_dir(named)
         if common.is_dir() and not os.path.samefile(common, primary / ".git"):
-            return record, folder, common.parent if common.name == ".git" else common
-    return None
+            yield record, folder, common.parent if common.name == ".git" else common
 
 
 def shared_line(ws: layout.Workspace) -> str | None:
     """The refusal of a workspace recording a worktree folder that belongs to another repository,
     which a repair of the record would take from that repository."""
     for primary in present_primaries(ws).values():
-        found = shared_record(primary)
+        found = next(shared_records(primary), None)
         if found is None:
             continue
         record, folder, owner = found
@@ -224,7 +224,7 @@ def feature_folders(
             out[place.folder] = no_branch(place.folder)
     out.update(
         {
-            folder: "; ".join([*reasons, "run `epc convert --worktrees`"])
+            folder: "; ".join([*reasons, "run `epc convert --dry-run`"])
             for folder, reasons in others.items()
         }
     )

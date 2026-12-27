@@ -91,12 +91,12 @@ def folder(cwd: Path) -> None:
         step(AGENT, "once the user agrees, run `epc init`")
         return
     try:
-        convert.convert(dry_run=True, worktrees=True)
+        convert.convert(dry_run=True)
     except GitFailure as error:
         style.say(f"epc: {error}")
         step(AGENT, "once the user agrees, make the fixes the refusals leave to you")
         return
-    step(AGENT, "once the user agrees, run `epc convert --worktrees`")
+    step(AGENT, "once the user agrees, run `epc convert`")
 
 
 def workspace(root: Path, session: provider.Session) -> None:
