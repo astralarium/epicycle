@@ -20,14 +20,11 @@ FENCE = re.compile(r"\s{0,3}(`{3,}(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# List items: the host shows the title and state of a PR a list item names.
-EMPTY_NEEDS = "- Nothing: agents are working"
 # The empty-section line of a list with no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Decisions")
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_LIST, EMPTY_AGAIN))))
+EMPTY = re.compile("|".join(map(re.escape, (EMPTY_LIST, EMPTY_AGAIN))))
 
 
 def lines_of(body: str) -> tuple[list[str], str]:
@@ -203,38 +200,6 @@ def put_marked(body: str, marker: str, text: str) -> str:
     return newline.join(out)
 
 
-def with_section(text: str, name: str, held: Sequence[str]) -> str:
-    """text with the ## section name of PR_SECTIONS holding the lines held.
-    The section replaces its text, else goes before the first section PR_SECTIONS orders after it,
-    else at the end.
-    Empty held drops the section."""
-    lines, newline = lines_of(text)
-    if not held and section(lines, name) is None:
-        return text
-    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
-    if ending:
-        lines.pop()
-    span = section(lines, name)
-    if span is None:
-        later = PR_SECTIONS[PR_SECTIONS.index(name) + 1 :]
-        cut = next(
-            (
-                index
-                for index in unfenced(lines)
-                if HEADING.match(lines[index]) and lines[index].lstrip("#").strip() in later
-            ),
-            len(lines),
-        )
-        span = cut, cut
-    head, tail = trimmed(lines[: span[0]]), trimmed(lines[span[1] :])
-    part = [f"## {name}", "", *held] if held else []
-    out = head
-    for block in (part, tail):
-        if block:
-            out = out + ([""] if out else []) + block
-    return newline.join(out) + ending
-
-
 def trimmed(lines: list[str]) -> list[str]:
     start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
     end = next((i for i in range(len(lines), start, -1) if lines[i - 1].strip()), start)
@@ -343,7 +308,7 @@ def put_need(text: str, name: str, item: str) -> str:
 
 def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
     """text with the lines first opening Needs attention and the lines last closing it;
-    drops its empty-section lines."""
+    a section left empty reads EMPTY_AGAIN."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
@@ -378,7 +343,8 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
             if index not in free or not EMPTY.fullmatch(line.rstrip())
         ]
     )
-    part = [lines[start], "", *blocks(first, rest, last), *([""] if end < len(lines) else [])]
+    held = blocks(first, rest, last) or [EMPTY_AGAIN]
+    part = [lines[start], "", *held, *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 
@@ -570,37 +536,3 @@ def parted(line: str) -> bool:
         and not line[:1].isspace()
         and not DECISION.fullmatch(line)
     )
-
-
-def held_decisions(text: str) -> tuple[dict[str, str], list[str]]:
-    """(named, unnamed) of text's Decisions.
-    named: name -> text of each named Decision, as put_decision takes it:
-    its bullet past the bold name, then its later lines.
-    unnamed: the stripped lines of each Decision without a name and each other line of the section.
-    Raises ValueError as decisions does."""
-    lines = lines_of(text)[0]
-    span = section(lines, DECISIONS)
-    if span is None:
-        return {}, []
-    span = span[0], block_ends(lines, span)[0]
-    found = decisions(lines, span)
-    named_text, unnamed, covered = {}, [], set()
-    for name, start, stop in found:
-        covered.update(range(start, stop))
-        if name is None:
-            unnamed.append("\n".join(line.strip() for line in lines[start:stop]))
-        elif name not in named_text:
-            bullet = DECISION.fullmatch(lines[start].rstrip())
-            assert bullet is not None
-            first = bullet.group(1)
-            bold = BOLD.match(first)
-            assert bold is not None
-            named_text[name] = "\n".join([first[bold.end() :], *lines[start + 1 : stop]])
-    unnamed += [
-        lines[index].strip()
-        for index in range(span[0] + 1, span[1])
-        if index not in covered
-        and lines[index].strip()
-        and not EMPTY.fullmatch(lines[index].strip())
-    ]
-    return named_text, unnamed

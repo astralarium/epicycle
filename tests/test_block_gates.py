@@ -54,15 +54,10 @@ class HostedCase(unittest.TestCase):
         self.path = self.host.cli(stubs)
 
     def pull(self, repo: str, primary: Path, head: str, sha: str) -> None:
+        self.host.issue(repo, 12, "alice", title=f"`{head}`: a feature")
         self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True, title="chore: a change")
         git("config", f"branch.{head}.epc-checked", sha, cwd=primary)
-        data = {
-            "review": "feature",
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
-        self.host.comment(
-            repo, 8, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1
-        )
+        self.host.review_record(repo, 12, sha)
 
     def ready(
         self, repo: str, cwd: Path, env: Mapping[str, str], ok: bool
@@ -397,6 +392,7 @@ class PlainRepoTest(HostedCase):
         self.ready("owner/kit", self.ws, ENV, ok=True)
         git("switch", "-q", "-c", "feat/y", cwd=main)
         sha = self.write(main, {"blocks/rule.md": "Rule text, changed again.\n"})
+        self.host.issue("owner/kit", 13, "alice", title="`feat/y`: a feature")
         self.host.pull(
             "owner/kit", 9, "alice", head="feat/y", sha=sha, draft=True, title="chore: a change"
         )

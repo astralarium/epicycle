@@ -81,6 +81,8 @@ class Details:
     base_sha: str = ""  # the base commit the host records for a PR; empty where sha is
     merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
     created: str = ""  # ISO 8601 UTC
+    closed: str = ""  # when it closed or merged, ISO 8601 UTC; empty while open
+    dropped: bool = False  # an issue closed as not planned or as a duplicate
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
@@ -137,6 +139,13 @@ class Edit:
     time: str  # ISO 8601 UTC
     editor: str  # the editor's login, a bot's ending in [bot]; ghost for a deleted account
     body: str
+
+
+@dataclass(frozen=True)
+class TextEdit:
+    field: str  # title or description, of an item
+    editor: str  # as Edit.editor
+    time: str  # ISO 8601 UTC
 
 
 @dataclass(frozen=True)
@@ -488,7 +497,7 @@ class GitHub:
             "has_issues",
             True,
             "issues",
-            "is a fork with issues off; turn on Issues in Settings > General > Features",
+            "has issues off; turn on Issues in Settings > General > Features",
         ),
     )
     SQUASH_DEFAULT = (
@@ -497,6 +506,7 @@ class GitHub:
     )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
+        *FORK_SETTINGS,
         (
             "allow_merge_commit",
             False,
@@ -852,8 +862,8 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo: str, branch: str) -> str:
-        """The closed PRs into branch, or into any branch where it is empty."""
-        base = f"&base={urllib.parse.quote(branch, safe='')}" if branch else ""
+        """The closed PRs into branch."""
+        base = f"&base={urllib.parse.quote(branch, safe='')}"
         return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
@@ -1653,6 +1663,8 @@ class GitHub:
             sha=head.get("sha", ""),
             base_sha=((pull or {}).get("base") or {}).get("sha", ""),
             created=issue.get("created_at", ""),
+            closed=issue.get("closed_at") or "",
+            dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
             id=issue.get("id") or 0,
             status=self.status_name(issue) if "pull_request" not in issue else "",
             node=(pull or {}).get("node_id") or "",
@@ -1694,6 +1706,7 @@ class GitHub:
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
+            closed=pull.get("closed_at") or "",
             updated=pull.get("updated_at") or "",
             node=pull.get("node_id") or "",
             association=association(pull),
@@ -2090,7 +2103,30 @@ class Session:
             edits += page
             if after is None or until is not None and any(edit.time < until for edit in page):
                 break
-        return body, sorted(edits, key=lambda edit: edit.time)
+        # The host lists newest first and dates to the second.
+        return body, sorted(reversed(edits), key=lambda edit: edit.time)
+
+    def text_edits(
+        self, item: Details, since: str | None = None, history: list[Edit] | None = None
+    ) -> list[TextEdit]:
+        """Each edit of item's title and description, oldest first, those from since on where given.
+        The text item opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone.
+        history: item's body edits where already read."""
+        titles = [
+            TextEdit("title", event.actor, event.time)
+            for event in self.events(item.repo, item.number)
+            if len({title.removeprefix(DRAFT_PREFIX) for title in event.rename}) > 1
+        ]
+        opening = item.created, item.author
+        if history is None:
+            history = self.body_edits(item.repo, item.number, since)[1]
+        bodies = [
+            TextEdit("description", edit.editor, edit.time)
+            for edit in history
+            if (edit.time, edit.editor) != opening
+        ]
+        found = [edit for edit in titles + bodies if since is None or edit.time >= since]
+        return sorted(found, key=lambda edit: edit.time)
 
     def checks(self, repo: str, pull: Details) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
@@ -2114,6 +2150,15 @@ class Session:
         if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def branch_head(self, repo: str, branch: str) -> str | None:
+        """The commit the host holds for branch; None where it holds no branch of that name."""
+        try:
+            return self.get(self.host.branch_url(repo, branch))[0]["commit"]["sha"]
+        except HostError as error:
+            if error.status not in (404, 409):
+                raise
+            return None
 
     def branch_checks(self, repo: str, branch: str) -> Checks | None:
         """The Checks of the head the host holds for branch; None where it holds none.
@@ -3248,16 +3293,14 @@ class Session:
 
     def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
         """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED).
-        An empty branch takes those into any branch; an empty tip reads the host anew."""
+        updated at since or later (MERGED)."""
         first = self.host.merged_pulls_url(repo, branch)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
             data, url = self.get(url, repo=repo)
             entries = entries + data
-            if tip:
-                MERGED[first, tip] = entries, url
+            MERGED[first, tip] = entries, url
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
@@ -3310,15 +3353,6 @@ class Session:
         if self.host.parent(data):
             self.repos[data["full_name"].lower()] = data
         return data["full_name"], made
-
-    def serves(self, repo: str, branch: str) -> bool:
-        try:
-            self.get(self.host.branch_url(repo, branch))
-        except HostError as error:
-            if error.status in (404, 409):
-                return False
-            raise
-        return True
 
     def turn_on_issues(self, repo: str) -> bool:
         field, value = next(

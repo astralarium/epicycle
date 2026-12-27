@@ -148,6 +148,11 @@ class LayoutTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.ws = self.tmp / "ws"
 
+    def test_a_task_s_name_numbers_its_feature_and_its_task_from_1(self) -> None:
+        for name, named in (("app#10.1", True), ("app#0.1", False), ("app#1.0", False)):
+            with self.subTest(name=name):
+                self.assertEqual(layout.task(name) is not None, named)
+
     def test_the_layout_puts_a_one_repo_workspace_s_checkouts_under_the_repo_s_name(self) -> None:
         ws = write_workspace(self.ws, workspace_config(["app"]))
         self.assertEqual(layout.path(ws, "app"), self.ws / "main" / "app")

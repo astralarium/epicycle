@@ -288,7 +288,6 @@ class TwoWorkspacesTest(HostCase):
     ) -> None:
         checkout, _ = self.started()
         head = git("rev-parse", "HEAD", cwd=checkout)
-        self.host.pull(REPO, 40, "alice", head="feat/x", draft=True, body="- Closes #18")
         output, rulings = self.second / "output.md", self.second / "rulings.md"
         output.write_text("1. defect work.txt:1 breaks.\nDefects: 1, suggestions: 0\n")
         rulings.write_text("1. fixed\n")
@@ -301,7 +300,7 @@ class TwoWorkspacesTest(HostCase):
         for args in (
             (*task, "--commit", now, "--md", str(output)),
             (*task, "--round", "1", "--file", str(rulings)),
-            ("review", "record", "40", "--round", "1", "--file", str(rulings)),
+            ("review", "record", "18", "--round", "1", "--file", str(rulings)),
         ):
             with self.subTest(args):
                 run = self.run_in(self.second, *args, ok=False)

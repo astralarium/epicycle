@@ -1,13 +1,13 @@
 # Adopt the workflow
 
-An adoption is a patch: the task `<repo>#0.1` on the branch `chore/epicycle`.
+An adoption is a patch on the branch `chore/epicycle`, with an issue in each repo.
 Start it once the user agrees to adopt the repo.
 Its pull request is the adoption's record, and the user's merge approves it.
 
 ## Steps
 
-1. Run `epc feature start chore/epicycle --repo <repo>,...` for the repos to adopt.
-   Then, for each repo, run `epc task start <repo>#0.1 chore/epicycle`
+1. Run `epc feature start chore/epicycle --title <title> --repo <repo>,...` for the repos to adopt.
+   Then, for each repo, run `epc task start <repo>#<n>.1`
    and `epc install` in its task worktree.
 2. Propose `check.feature` and `checkout.setup` in the repo's `epicycle.json`,
    from its CI, scripts and docs, and run both in the task worktree before the finish.
@@ -24,10 +24,7 @@ After the finish, the pull request goes on.
 ## How an adoption ends
 
 1. The user closes the pull request.
-2. Run `epc task cancel <repo>#0.1 chore/epicycle --reason <text>` to drop the local work.
-   Before a pull request exists, run that command, then `epc worktree remove chore/epicycle`.
-   Where other repos are adopting on the branch,
-   run `epc worktree remove` once their adoptions have merged or ended.
-   Until then, the ended repo's worktree stays.
+2. Run `epc plan cancel <issue> --reason <text>`, which drops the local work
+   and closes the issue.
 
-Reopening the pull request takes a closed adoption up again, in any workspace.
+Reopening the pull request and its issue takes a closed adoption up again, in any workspace.

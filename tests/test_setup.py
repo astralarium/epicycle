@@ -439,7 +439,6 @@ class AdoptionTest(SetupTest):
         self.host.repo("alice/app")
         self.host.answers["/repos/alice/app"].update(SETTINGS)
         self.ws = self.clone(self.bare, self.outside / "app")
-        self.task = self.ws / ".tasks" / FEATURE / "app-0.1" / "app"
 
     def setup_steps(self) -> list[str]:
         """What epc setup prints, the folder and the host left as they were."""
@@ -462,21 +461,21 @@ class AdoptionTest(SetupTest):
         data["repos"]["app"]["remotes"]["origin"] = url
         (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
 
-    def adopt(self) -> None:
-        """adopt.md's steps through the finish."""
-        self.command("feature", "start", FEATURE, "--repo", "app")
-        self.command("task", "start", "app#0.1", FEATURE)
-        self.command("install", cwd=self.task)
-        config = json.loads((self.task / "epicycle.json").read_text())
+    def adopt(self, number: int = 1) -> None:
+        """adopt.md's steps through the finish; number: that of the issue it opens."""
+        task = f"app#{number}.1"
+        checkout = self.ws / ".tasks" / FEATURE / f"app-{number}.1" / "app"
+        self.command("feature", "start", FEATURE, "--title", "Adopt it", "--repo", "app")
+        self.command("task", "start", task)
+        self.command("install", cwd=checkout)
+        config = json.loads((checkout / "epicycle.json").read_text())
         config.update(check={"feature": "true"}, checkout={"setup": "true"})
-        (self.task / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        commit(self.task, "chore: adopt the epicycle workflow")
+        (checkout / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        commit(checkout, "chore: adopt the epicycle workflow")
         # A push as the app's bot passes the insteadOf by.
         env = {key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")}
         message = "chore: adopt the epicycle workflow"
-        sections = self.dir / "sections.md"
-        sections.write_text("## Delivers\n\n- The epicycle workflow.\n")
-        finish = ("task", "finish", "app#0.1", FEATURE, "-m", message, "--file", sections)
+        finish = ("task", "finish", task, "-m", message)
         run(EPC, *finish, cwd=self.ws, env=env)
 
     def merge(self) -> None:
@@ -491,7 +490,8 @@ class AdoptionTest(SetupTest):
         git("switch", "-q", "-c", "fix/x", cwd=self.ws)
         self.command("convert", "--worktrees")
         self.on_github()
-        self.adopt()
+        self.host.issue("alice/app", 1, "alice", title="`fix/x`: a fix")
+        self.adopt(2)
         self.merge()
 
         (line,) = self.setup_steps()
@@ -534,7 +534,7 @@ class AdoptionTest(SetupTest):
         head = git("rev-parse", f"refs/heads/{FEATURE}", cwd=self.bare)
         self.host.push("alice/app", number, head, "alice", "2026-01-02T00:00:00Z")
         self.host.edit("alice/app", number, state="closed")
-        self.command("task", "cancel", "app#0.1", FEATURE, "--reason", "declined")
+        self.command("plan", "cancel", "1", "--reason", "declined")
         self.assertFalse((self.ws / FEATURE / "app").exists())
         main = self.ws / "main" / "app"
         self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")

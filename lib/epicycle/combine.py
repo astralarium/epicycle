@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from . import config
 from . import layout
+from . import tracking
 from . import workspace
 from . import worktree
 from .git import Failure
@@ -553,10 +554,11 @@ def combine(
             f"`git -C {shlex.quote(str(primary))} repack -a -d`, then "
             f"`rm {shlex.quote(str(alternates))}`"
         )
+    titled = tracking.UNTITLED if tracking.served(ws, repo)[0] else None
     for short in taken:
         print(
             f"epc: added the branch {short} to {repo}; "
-            f"run `epc feature start {shlex.quote(short)}{flag}`"
+            f"run `{tracking.add_command(ws, repo, short, titled=titled)}`"
         )
     if covered:
         print(

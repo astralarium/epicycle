@@ -419,8 +419,8 @@ class SelfConsumptionTest(unittest.TestCase):
         git("fetch", "-q", "origin", cwd=consumer)
         ws = consumer.parent.parent
         self.assert_ok(self.installed_epc(ws, "feature", "start", "chore/update"))
-        self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#0.1", "chore/update"))
-        updated = ws / ".tasks" / "chore/update" / "consumer-0.1" / "consumer"
+        self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#1.1", "chore/update"))
+        updated = ws / ".tasks" / "chore/update" / "consumer-1.1" / "consumer"
         self.assert_ok(self.installed_epc(updated, "update", "v0.1.0"))
         self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.1.0")
         run("git", "commit", "-qam", "chore: update epicycle", cwd=updated, env=self.env)
