@@ -79,6 +79,23 @@ to write the issue files to a folder in the session scratchpad.
    Give the reason for a new order in the epic's Decision on its order,
    and edit the epic's prose that names the feature, with `epc issue edit`.
 
+## A full epic
+
+A host limits the features of an epic, the finished ones included.
+Once `epc` says that an epic has no room, new features go into the next epic,
+and the full one closes after its last feature.
+
+1. If the full epic names no next epic, open one by steps 1 to 3 of Posting,
+   and name each of the two in the other's text.
+2. Give the next epic each Decision that its features need:
+   an agent reads only the Decisions of its feature's own epic.
+3. Move the open issues of the full epic's milestones that are no features,
+   such as a release or a question, to the next epic's milestone
+   with `gh issue edit <n> --milestone <title>`: they would keep the full epic open.
+4. Leave the open features where they are.
+   Move one with `epc plan move` only if it belongs in the order of the next epic,
+   and correct the Epic line of its open PR with `epc pr edit`.
+
 ## Plan review
 
 `reviewer`s review the posted issues, in parallel:
