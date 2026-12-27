@@ -297,7 +297,8 @@ def lay_out(
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
             raise Failure(
-                f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(unknown)
+                f"{rel}: kit {version or 'working tree'} has no block {', '.join(unknown)}; "
+                "delete its markers"
             )
         new = filled(lines, found, texts)
         if new != lines:

@@ -16,8 +16,7 @@ Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
   A needed change elsewhere: stop and report.
 - Follow the binding decisions, the architecture doc,
   if `AGENTS.md` names one, and the accepted designs, if it names them.
-  UI work uses the project's UI workflow skill (the skill holding the `ui-workflow` block),
-  if it holds one.
+  UI work uses the skill that `AGENTS.md` names for UI work, if it names one.
 - Write the acceptance tests with the code, each named by the behaviour it shows.
   Acceptance lines that share a setup and a run share a test,
   and a line an existing test shows takes no new test.

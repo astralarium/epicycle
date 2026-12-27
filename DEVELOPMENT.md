@@ -87,7 +87,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | Path | Holds |
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `style`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `workspace` |
 | `bin/` | `epc` |
 | `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
@@ -172,12 +172,10 @@ and, in a task worktree, a missing config:
 | Item | Where |
 | -- | -- |
 | Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Writing rules, if adopted | `AGENTS.md`, the `style` block, its markers placed by the project |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
-| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 
 Each block names the project sections that follow it.
 
@@ -314,7 +312,7 @@ The user's override `git push --no-verify` skips them all, and with them the Git
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
-Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
+Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
 its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
 which makes the commands only the user runs refuse.

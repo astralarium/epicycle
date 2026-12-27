@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -781,7 +782,7 @@ class ForkTest(RepoAddCase):
             self.refused("--fork", UPSTREAM, cwd=self.ws)
             self.assertEqual(git("config", "--local", "--list", cwd=primary), before)
 
-    def test_epc_repo_add_fork_of_an_upstream_and_its_fork_listed_as_two_repos_names_combining_them(
+    def test_epc_repo_add_fork_of_an_upstream_and_its_fork_listed_as_two_repos_names_removing_one(
         self,
     ) -> None:
         self.host.repo("up/other")
@@ -802,9 +803,61 @@ class ForkTest(RepoAddCase):
                 before = snapshot(self.outside)
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
                 self.assertIn(f"mv {self.ws.resolve() / 'main' / 'mine'} <new folder>", refusal)
-                self.assertIn("epc repo combine <new folder> --repo lib", refusal)
+                self.assertIn("delete repos.mine from", refusal)
+                self.assertIn(f"`epc repo add --fork {UPSTREAM}` again", refusal)
                 self.assertEqual(snapshot(self.outside), before)
                 self.assertEqual(self.host.writes, [])
+
+    def test_the_printed_steps_for_a_fork_listed_as_its_own_repo_leave_one_repo_with_its_branches(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.list_as("mine", FORK)
+        tree = self.ws / "feat" / "open" / "mine"
+        mine = self.ws / "main" / "mine"
+        git("worktree", "add", "-q", "-b", "feat/open", tree, cwd=mine)
+        git("commit", "-q", "--allow-empty", "-m", "feat: open", cwd=tree)
+        opened = git("rev-parse", "HEAD", cwd=tree)
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        aside = self.dir / "aside"
+        for value, filled in (
+            ("<new folder>", str(aside)),
+            ("<branch>", "feat/open"),
+            ("<type>/<slug>", "feat/brought"),
+        ):
+            refusal = refusal.replace(value, filled)
+        move, repair, rerun, fetch = re.findall(r"`([^`]+)`", refusal)
+        run(*shlex.split(move), cwd=self.ws)
+        run(*shlex.split(repair), cwd=self.ws)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=tree), opened)
+        data = self.config()
+        del data["repos"]["mine"]
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.epc(*shlex.split(rerun)[1:], cwd=self.ws)
+        run(*shlex.split(fetch), cwd=self.ws, env=self.env)
+        lib = self.ws / "main" / "lib"
+        self.assertEqual(self.remotes("lib"), (FORK, UPSTREAM))
+        self.assertEqual(git("rev-parse", "feat/brought", cwd=lib), opened)
+
+    def test_epc_repo_add_fork_drops_the_push_url_the_listed_origin_had(self) -> None:
+        self.held_fork()
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        lib = self.ws / "main" / "lib"
+        git("config", "remote.origin.pushurl", UPSTREAM, cwd=lib)
+        self.add()
+        self.assertEqual(git("remote", "get-url", "--push", "origin", cwd=lib), FORK)
+
+    def test_epc_repo_add_fork_of_an_upstream_git_cannot_read_is_refused_and_changes_nothing(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.list_as("mine", FORK)
+        (self.github / "up" / "lib.git").rename(self.github / "unreadable.git")
+        before = self.contents()
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        self.assertIn(f"git ls-remote {UPSTREAM}", refusal)
+        self.assertEqual(self.contents(), before)
 
     def test_epc_repo_add_fork_of_an_upstream_a_repo_lists_already_names_the_repo_and_fetches_it(
         self,

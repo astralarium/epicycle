@@ -74,9 +74,20 @@ To take a new release, run `pipx upgrade epicycle`, then `epc update` in the wor
 then ask an agent to update the repos.
 `epc` refuses to run a release newer than itself.
 A new workspace takes the release of `epc`; each workspace keeps the release it pins.
-`epc repo add <url>` adds a repo, with `--fork` your fork of it,
-and `epc repo combine <path>` brings in another clone.
+`epc repo add <url>` adds a repo, with `--fork` your fork of it.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
+To bring in the branches of another clone of a repo, run in `main/<repo>` for each branch,
+`<folder>` being the clone's full path and `<type>/<slug>` a name the repo does not have:
+
+```sh
+git fetch <folder> <branch>:<type>/<slug>
+git push origin <type>/<slug>
+epc feature take <type>/<slug> --title <title>
+```
+
+Stashes and uncommitted files stay in the clone: look there before you delete it.
+To keep another remote of the clone, list it under the repo's `remotes`
+in the workspace's `epicycle.json`; `epc sync` adds it.
 List commands with `epc`; print usage with `epc <command> -h`.
 
 ## Configure
@@ -98,10 +109,6 @@ with an alias that Claude Code takes:
 ```
 
 The field takes effect in the next session.
-
-The kit's rules for writing prose and comments are opt-in.
-To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
-in a repo's `AGENTS.md` and run `epc install`.
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.

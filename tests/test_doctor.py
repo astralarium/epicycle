@@ -169,6 +169,17 @@ class DoctorTest(KitTest):
         )
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
 
+    def test_epc_doctor_names_a_guard_hook_of_another_form(self) -> None:
+        ws = self.consumer().parent.parent
+        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
+            path = ws / rel
+            other = json.dumps(harness.GUARD_START + '" >&2; exit 2; }; exec epc guard')
+            path.write_text(path.read_text().replace(json.dumps(harness.GUARD), other))
+        lines = self.epc(ws, "doctor", ok=False).stderr.splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        for rel, line in zip((harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS), lines):
+            self.assertIn(f"{rel} holds the guard hook `epc guard` in another form", line)
+
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
         config = path.parent.parent / "epicycle.json"
