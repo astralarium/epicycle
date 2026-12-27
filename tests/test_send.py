@@ -1,21 +1,27 @@
-"""A feature of a repo with an upstream: its base, its end without a PR and epc feature ready."""
+"""A feature of a repo with an upstream: its base, epc feature ready and epc feature send."""
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lib"))
 from hoststub import orchestrator  # noqa: E402
+from test_epicycle import AGENT_SESSION  # noqa: E402
 from test_tracking import ENV  # noqa: E402
+from test_tracking import GITCONFIG  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -26,6 +32,7 @@ from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import send  # noqa: E402
+from epicycle import tracking  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
@@ -39,6 +46,7 @@ def add_upstream(case: HostCase) -> Path:
     (case.ws / "epicycle.json").write_text(json.dumps(data))
     git("remote", "add", "upstream", str(upstream), cwd=case.ws / "main" / "repo")
     case.host.repo(REPO, parent="up/repo")
+    case.host.repo("up/repo")
     case.host.fork_remotes(REPO, case.ws / ".remotes" / "repo.git", upstream)
     return upstream
 
@@ -129,7 +137,7 @@ class BaseTest(UpstreamCase):
         self.assertIn("conflicts with main in work.txt", run.stderr)
 
 
-class ReadyTest(UpstreamCase):
+class ReadyCase(UpstreamCase):
     """feat/x with one reviewed and checked commit on origin, its tasks done and its message set."""
 
     def setUp(self) -> None:
@@ -187,6 +195,16 @@ class ReadyTest(UpstreamCase):
         writes = [path for path, _ in self.host.writes if not path.endswith("/access_tokens")]
         self.assertEqual(writes, [])
 
+    def sent_pull(self, sha: str, number: int = 5, author: str = "alice", **fields: Any) -> None:
+        """A PR in up/repo from send/feat/x of the fork, at sha; the user's PR 5 by default."""
+        closed = fields.pop("closed_at", None)
+        fields |= {"head": "send/feat/x", "head_repo": REPO, "sha": sha}
+        self.host.pull("up/repo", number, author, **fields)
+        if closed:
+            self.host.pulls["up/repo"][number]["closed_at"] = closed
+
+
+class ReadyTest(ReadyCase):
     def test_epc_feature_ready_asks_the_user_to_send_the_change_past_upstream_once(self) -> None:
         self.advance(self.origin, "fork.txt")
         start = self.head("upstream/main")
@@ -472,9 +490,380 @@ class ReadyTest(UpstreamCase):
         self.write("feat!: a feature\n\nBREAKING CHANGE: the field goes.")
         self.assert_refused("one reviewer read the breaking", "run `epc review record 12 ")
 
+    def test_an_upstream_pr_with_the_features_files_takes_the_item_away_until_a_new_commit(
+        self,
+    ) -> None:
+        self.ready()
+        self.sent_pull(self.head("feat/x~1"))
+        self.assertIn("already asks", self.ready())
+        for state, kept in (("closed", True), ("open", False)):
+            with self.subTest(state):
+                closed = "2999-01-01T00:00:00Z" if state == "closed" else None
+                self.sent_pull(self.head(), state=state, closed_at=closed)
+                self.ready()
+                self.assertEqual(self.asked() is not None, kept)
+                self.assertEqual(self.assigned(), ["alice"] if kept else [])
+        self.assert_refused("up/repo#5")
+        self.pass_gates(self.work("more.txt"))
+        self.ready()
+        self.assertIn(self.head(), self.asked() or "")
+
+    def test_only_the_newest_pr_of_the_user_since_the_feature_issue_opened_counts(self) -> None:
+        head = self.head()
+        later, earlier = "2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
+        for name, author, fields in (
+            ("by another account", "mallory", {}),
+            ("closed before the issue opened", "alice", {"state": "closed", "closed_at": earlier}),
+            ("closed since", "alice", {"state": "closed", "closed_at": later}),
+        ):
+            # PR 6 is newer than the user's open PR 5.
+            with self.subTest(name):
+                self.host.pulls["up/repo"] = {}
+                self.sent_pull(head)
+                self.sent_pull(head, number=6, author=author, **fields)
+                self.assertEqual(self.found_pull(), 6 if name == "closed since" else 5)
+
+    def found_pull(self) -> int | None:
+        ws = config.load_workspace(self.ws)
+        with mock.patch.dict(os.environ, epc_env({**ENV, **self.host.env()}), clear=True):
+            host, own = tracking.served(ws, "repo")
+            assert host is not None
+            session = provider.user_session(host)
+            issue = tracking.read_feature(tracking.Issues(session, [own]), "feat/x", own)
+            assert issue is not None
+            pull = tracking.sent_pull(session, ws, "repo", issue)
+        return pull.number if pull else None
+
+    def test_upstreams_prs_left_unread_refuse_only_where_a_rerun_can_read_them(self) -> None:
+        self.host.deny("/repos/up/repo/pulls", 502)
+        self.assert_refused("502")
+        text = self.text()
+        self.host.app(installed=[REPO])
+        orchestrator(self.ws)
+        app = {**self.host.app_env(), "GH_TOKEN": "", "EPICYCLE_USER": "alice"}
+        for name, status, env in (("refused", 404, {}), ("no user token", None, app)):
+            with self.subTest(name):
+                self.host.edit(REPO, 12, body=text)
+                self.host.deny("/repos/up/repo/pulls", status)
+                self.ready(**env)
+                self.assertIn(self.head(), self.asked() or "")
+
     def test_a_repo_without_an_upstream_refuses_naming_epc_pr_ready(self) -> None:
         self.list_upstream(None)
         self.assert_refused("run `epc pr ready <pr>`")
+
+
+class SendTest(ReadyCase):
+    """feat/x with its item Send; the user's git and gh in a terminal."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ready()
+        self.host.writes.clear()
+        self.opened: list[str] = []
+
+    def send(
+        self,
+        branch: str = "feat/x",
+        env: Mapping[str, str | None] | None = None,
+        answer: str = "y",
+        terminal: bool = True,
+    ) -> str:
+        """What epc feature send prints, or its refusal, run in this process.
+        env: variables to set, or to drop where None. answer: what the user types.
+        opened gets each page it opens, status its exit status."""
+        given = {**ENV, **self.host.env(), **dict.fromkeys(AGENT_SESSION), **(env or {})}
+        kept = {name: value for name, value in given.items() if value is not None}
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, epc_env(kept), clear=True),
+            mock.patch("webbrowser.open", self.opened.append),
+            mock.patch("sys.stdin", mock.Mock(isatty=lambda: terminal)),
+            mock.patch("builtins.input", lambda: answer),
+            contextlib.redirect_stdout(out),
+        ):
+            try:
+                self.status = send.send(branch, cwd=self.ws, out=out)
+            except Failure as error:
+                return f"refused: {error}"
+        return out.getvalue()
+
+    def pushed(self, branch: str = "feat/x") -> str:
+        """Origin's commit of the send branch; empty for none."""
+        found = git(
+            "for-each-ref", "--format=%(objectname)", f"refs/heads/send/{branch}", cwd=self.origin
+        )
+        return found
+
+    def assert_unsent(self, *parts: str, env: Mapping[str, str | None] | None = None) -> None:
+        said = self.send(env=env)
+        self.assertTrue(said.startswith("refused: "), said)
+        for part in parts:
+            self.assertIn(part, said)
+        self.assertEqual((self.pushed(), self.opened), ("", []))
+
+    def form(self) -> tuple[str, dict[str, str]]:
+        """(the address of the one page opened, its query)."""
+        (page,) = self.opened
+        address, _, query = page.partition("?")
+        return address, dict(urllib.parse.parse_qsl(query))
+
+    def configured(self, *entries: tuple[str, str]) -> dict[str, str]:
+        found = {"GIT_CONFIG_COUNT": str(len(entries))}
+        for at, (key, value) in enumerate(entries):
+            found |= {f"GIT_CONFIG_KEY_{at}": key, f"GIT_CONFIG_VALUE_{at}": value}
+        return found
+
+    def test_a_send_pushes_one_commit_of_the_user_on_upstreams_and_opens_the_form(self) -> None:
+        self.advance(self.origin, "fork.txt")
+        start = self.head("upstream/main")
+        self.advance(self.upstream, "up.txt")
+        item = self.asked()
+        user = {
+            f"GIT_{role}_{part}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for part, value in (("NAME", "Alice Doe"), ("EMAIL", "alice@example.invalid"))
+        }
+        said = self.send(env=user)
+        made = self.pushed()
+        self.assertEqual(git("rev-parse", f"{made}^@", cwd=self.origin), start)
+        self.assertEqual(
+            git("rev-parse", f"{made}^{{tree}}", cwd=self.origin), self.head("feat/x^{tree}")
+        )
+        name = "Alice Doe <alice@example.invalid>"
+        self.assertEqual(
+            git("log", "-1", "--format=%an <%ae>%n%cn <%ce>", made, cwd=self.origin),
+            f"{name}\n{name}",
+        )
+        message = git("log", "-1", "--format=%B", made, cwd=self.origin)
+        self.assertEqual(
+            message, f"feat: a feature\n\nIt works, closes #7.\n\nSigned-off-by: {name}"
+        )
+        for part in (name, message, "work.txt"):
+            self.assertIn(part, said.partition("[y/N]")[0])
+        page = "https://github.com/up/repo/compare/main...owner:send/feat/x"
+        self.assertEqual(self.form(), (page, {"quick_pull": "1"}))
+        with self.subTest("a second run pushes nothing and opens the form again"):
+            self.opened.clear()
+            self.write("feat: another title")
+            again = self.send(answer="n")
+            self.assertNotIn("another title", again)
+            for part in (name, message):
+                self.assertIn(part, again.partition("https://")[0])
+            self.write("feat: a feature\n\nIt works, closes #7.")
+            self.assertEqual(self.pushed(), made)
+            self.assertEqual(self.form()[0], page)
+        with self.subTest("the issue stays as it was"):
+            self.assertEqual(self.host.writes, [])
+            self.ready()
+            self.assertEqual((self.asked(), self.assigned()), (item, ["alice"]))
+
+    def test_a_send_without_a_yes_or_a_terminal_pushes_nothing(self) -> None:
+        for answer in ("", "n", "yep"):
+            with self.subTest(answer):
+                self.send(answer=answer)
+                self.assertEqual((self.status, self.pushed(), self.opened), (1, "", []))
+        said = self.send(terminal=False)
+        self.assertRegex(said, "^refused: .*`epc feature send feat/x`")
+        self.assertEqual(self.pushed(), "")
+
+    def test_upstreams_prs_the_user_cannot_read_leave_the_form(self) -> None:
+        self.host.deny("/repos/up/repo/pulls", 404)
+        self.send()
+        self.assertTrue(self.pushed())
+        self.assertEqual(self.form()[1], {"quick_pull": "1"})
+
+    def test_characters_that_hide_text_show_as_escapes(self) -> None:
+        self.write("feat: a feature\n\nsafe \u202e text")
+        shown = self.send(answer="n")
+        self.assertIn("safe \\u202e text", shown)
+        self.assertNotIn("\u202e", shown)
+
+    def test_the_sign_off_is_the_last_line_and_joins_the_messages_trailers(self) -> None:
+        signoff = f"Signed-off-by: {ENV['GIT_COMMITTER_NAME']} <{ENV['GIT_COMMITTER_EMAIL']}>"
+        other = "Co-authored-by: Bob <bob@example.invalid>"
+        with mock.patch.dict(os.environ, epc_env(ENV), clear=True):
+            for end, gap in (
+                ("#7 is fixed here.", "\n\n"),
+                ("Closes:\n#7", "\n\n"),
+                ("; and more", "\n\n"),
+                ("Conflicts:\n\twork.txt", "\n\n"),
+                (other, "\n"),
+                (f"{signoff}\n{other}", "\n"),
+            ):
+                with self.subTest(end):
+                    message = f"feat: a feature\n\nIt works.\n\n{end}"
+                    made = send.commit(self.primary, "feat/x", ["feat/x"], message)
+                    said = git("log", "-1", "--format=%B", made, cwd=self.primary)
+                    self.assertEqual(said, f"{message}{gap}{signoff}")
+
+    def test_a_second_block_is_the_forms_description_unless_the_address_grows_too_long(
+        self,
+    ) -> None:
+        template = "## What & why\n\n- [x] Tested: 100%"
+        self.write(f"feat: a feature\n```\n\n```markdown\n{template}")
+        self.send()
+        self.assertEqual(self.form()[1]["body"], template)
+        message = git("log", "-1", "--format=%B", self.pushed(), cwd=self.origin)
+        self.assertEqual(message.splitlines()[0], "feat: a feature")
+        self.assertNotIn("Tested", message)
+        self.opened.clear()
+        self.write("feat: a feature\n```\n\n```\n" + "x" * 8000)
+        self.assertIn("second block", self.send())
+        self.assertEqual(self.form()[1], {"quick_pull": "1"})
+
+    def test_an_open_upstream_pr_prints_its_page_and_opens_no_form(self) -> None:
+        self.send()
+        self.opened.clear()
+        self.sent_pull(self.pushed(), draft=True)
+        self.assertIn("https://github.com/up/repo/pull/5\n", self.send())
+        self.assertEqual(self.opened, [])
+        with self.subTest("once the PR is closed, the form opens again"):
+            self.sent_pull(self.pushed(), state="closed", closed_at="2999-01-01T00:00:00Z")
+            self.send()
+            self.assertIn("/compare/", self.form()[0])
+
+    def test_a_moved_branch_and_an_issue_without_the_item_refuse_naming_epc_feature_ready(
+        self,
+    ) -> None:
+        moved = self.work("more.txt")
+        self.assert_unsent(moved[:12], "`epc feature ready feat/x`")
+        self.host.edit(REPO, 12, body=body.drop_need(self.text(), "Send"))
+        self.assert_unsent("`epc feature ready feat/x`")
+
+    def test_a_message_the_user_emptied_refuses(self) -> None:
+        self.write("")
+        self.assert_unsent("under `## Upstream`")
+
+    def test_a_send_branch_with_other_files_refuses_and_stays(self) -> None:
+        other = self.head("upstream/main")
+        git("push", "-q", "origin", f"{other}:refs/heads/send/feat/x", cwd=self.primary)
+        self.assertIn("refused: origin's send/feat/x", self.send())
+        self.assertEqual((self.pushed(), self.opened), (other, []))
+
+    def test_commit_gpgsign_signs_the_commit_and_a_failed_signature_pushes_nothing(self) -> None:
+        gpg = self.ws / "gpg"
+        signs = (("commit.gpgSign", "true"), ("gpg.program", str(gpg)))
+        gpg.write_text("#!/bin/sh\necho no secret key >&2\nexit 1\n")
+        gpg.chmod(0o755)
+        self.assert_unsent("no secret key", env=self.configured(*signs))
+        gpg.write_text(
+            "#!/bin/sh\ncat >/dev/null\n"
+            "printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\n"
+            "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n-----END PGP SIGNATURE-----\\n'\n"
+        )
+        self.send(env=self.configured(*signs))
+        made = git("cat-file", "commit", self.pushed(), cwd=self.origin)
+        self.assertIn("\ngpgsig -----BEGIN PGP SIGNATURE-----", made)
+
+    def test_a_user_without_an_email_gets_gits_error(self) -> None:
+        settings = GITCONFIG.read_text().replace("useConfigOnly = true", "")
+        held = self.ws / "gitconfig"
+        held.write_text(settings)
+        self.assertNotIn("useConfigOnly", settings)
+        # Without user.email git falls back on EMAIL, then on the login and the host's name.
+        env = {
+            "GIT_CONFIG_GLOBAL": str(held),
+            "EMAIL": "guess@example.invalid",
+            "GIT_AUTHOR_EMAIL": None,
+            "GIT_COMMITTER_EMAIL": None,
+        }
+        self.assert_unsent("user.email", env=env)
+
+    def test_a_primary_without_the_remote_upstream_refuses_naming_epc_sync(self) -> None:
+        git("remote", "remove", "upstream", cwd=self.primary)
+        self.assert_unsent("run `epc sync`")
+
+    def test_an_agents_session_refuses_with_the_users_command(self) -> None:
+        for name in ("EPICYCLE_AGENT", *AGENT_SESSION):
+            with self.subTest(name):
+                run = self.epc("feature", "send", "feat/x", ok=False, env={name: "1"})
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("the user runs `epc feature send feat/x`", run.stderr)
+                self.assertEqual(self.pushed(), "")
+
+    def test_a_private_term_in_the_message_the_second_block_or_a_file_pushes_nothing(self) -> None:
+        (self.ws / ".epicycle").mkdir(exist_ok=True)
+        terms = self.ws / ".epicycle" / "private-terms"
+        terms.write_text("Secretname\n")
+        for name, message in (
+            ("message", "feat: a feature\n\nFor secretname."),
+            ("second block", "feat: a feature\n```\n\n```\nFor secretname."),
+        ):
+            with self.subTest(name):
+                self.write(message)
+                self.assert_unsent("'Secretname'", name)
+        self.write("feat: a feature")
+        terms.write_text("feat: work\n")
+        self.assert_unsent("work.txt", "'feat: work'")
+        with self.subTest("the second block of a feature already pushed"):
+            terms.write_text("Secretname\n")
+            self.send()
+            self.opened.clear()
+            self.write("feat: a feature\n```\n\n```\nFor secretname.")
+            self.assertIn("'Secretname'", self.send())
+            self.assertEqual(self.opened, [])
+
+    def test_a_push_that_git_refuses_leaves_no_send_branch(self) -> None:
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho not today >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.assert_unsent("not today")
+        self.assertEqual(git("for-each-ref", "refs/remotes/origin/send", cwd=self.primary), "")
+
+    def test_a_commit_that_reaches_the_send_branch_before_the_push_stays(self) -> None:
+        other = self.advance(self.origin, "other.txt")
+
+        def overtaken(primary: Path, made: str) -> str:
+            git("update-ref", "refs/heads/send/feat/x", other, cwd=self.origin)
+            return made
+
+        with mock.patch.object(send, "shown", overtaken):
+            self.assertIn("refused: ", self.send())
+        self.assertEqual((self.pushed(), self.opened), (other, []))
+
+    def test_two_features_send_side_by_side_each_to_its_own_branch(self) -> None:
+        self.host.feature(REPO, 14, "feat/y")
+        self.epc("feature", "start", "feat/y")
+        other = self.ws / "feat/y" / "repo"
+        sha = self.commit(other, "feat: other", name="other.txt")
+        git("push", "-q", "-u", "origin", "feat/y", cwd=other)
+        page = f"https://github.com/{REPO}/compare/{self.head('main')}...{sha}"
+        text = "## Upstream\n\n```\nfeat: other\n```\n"
+        self.host.edit(REPO, 14, body=body.put_need(text, "Send", f"Read [it]({page})"))
+        self.send()
+        first = self.pushed()
+        self.send("feat/y")
+        self.assertEqual(self.pushed(), first)
+        for branch, names in (("feat/x", "work.txt"), ("feat/y", "other.txt")):
+            commit = self.pushed(branch)
+            shown = git("diff", "--name-only", f"{commit}^", commit, cwd=self.origin)
+            self.assertEqual(shown, names)
+
+    def test_a_second_workspace_sends_a_feature_another_orchestrator_owns(self) -> None:
+        self.host.app(installed=True)
+        self.host.edit(REPO, 12, body=f"- Owner: `agents[bot]/00000000`\n\n{self.text()}")
+        self.second_workspace()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["kit"]["remotes"]["upstream"] = "https://github.com/up/repo.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        git("remote", "add", "upstream", str(self.upstream), cwd=self.ws / "main" / "kit")
+        orchestrator(self.ws)
+        self.send(env=self.host.app_env())
+        self.assertTrue(self.pushed())
+        self.assertEqual((len(self.opened), self.host.writes), (1, []))
+
+    def test_nothing_epc_writes_to_the_fork_names_upstreams_repo(self) -> None:
+        self.host.edit(REPO, 12, body=body.drop_need(self.text(), "Send"))
+        self.host.writes.clear()
+        self.ready()
+        self.send()
+        self.sent_pull(self.pushed())
+        self.ready()
+        self.assertIsNone(self.asked())
+        self.assertNotIn("up/repo", json.dumps(self.host.writes))
+        self.assertNotIn("up/repo", git("log", "--all", "--format=%B", cwd=self.origin))
 
 
 class FinishTest(UpstreamCase):

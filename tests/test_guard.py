@@ -92,6 +92,10 @@ BLOCKED_EVERYWHERE = [
     "git commit -nm x",
     "git commit -anm x",
     "git push --no-verify origin epic/01-data",
+    "git push upstream",
+    "git push -u upstream HEAD:epic/01-data",
+    "git push origin send/feat/x",
+    "git push origin HEAD:refs/heads/send/feat/x",
     "git stash drop",
     "git stash clear",
     "git stash drop stash@{1}",
@@ -239,7 +243,9 @@ BLOCKED_FAST_FORWARD = [
 
 # Pass in every checkout.
 ALLOWED = [
+    "git fetch upstream",
     "git push -u origin epic/01-data",
+    "git push origin feat/send/x",
     "git push origin HEAD",
     "git push",
     "git push --dry-run origin epic/01-data",

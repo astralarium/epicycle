@@ -31,6 +31,8 @@ DAY = 24 * 60 * 60
 class Feature(NamedTuple):
     issue: provider.Details
     pulls: Sequence[provider.Details]  # its open PRs
+    # Reads its upstream PR (tracking.sent_pull); None in a repo without an upstream.
+    sent: Callable[[], provider.Details | None] | None = None
 
 
 class Quiet(NamedTuple):
@@ -91,8 +93,8 @@ def changed(feature: Feature) -> str:
 
 def free_since(feature: Feature, find: Find) -> str | None:
     """When the last wait of the feature's work ended, empty for work that never waited;
-    None while all of it waits and where only a PR is missing."""
-    issue, pulls = feature
+    None while all of it waits, where only a PR is missing and while its upstream PR is open."""
+    issue, pulls, sent = feature
     lines = body.lines_of(issue.body)[0]
     # Only a task's name counts here, so any name serves as its repo's folder.
     held = tracking.task_lines(lines, "repo")
@@ -102,8 +104,18 @@ def free_since(feature: Feature, find: Find) -> str | None:
         if line.rank in (fields.PLANNED, fields.STARTED)
     }
     if not unfinished:
+        if sent is None:
+            waiting = not pulls
+        else:
+            try:
+                upstream = sent()
+            except provider.HostError as error:
+                if not error.lasting:
+                    raise
+                return None
+            waiting = upstream is not None and upstream.state in ("open", "draft")
         awaited = [((issue.repo, number), "") for number in items.awaited(issue.body)]
-        return ended(awaited, find) if pulls else None
+        return None if waiting else ended(awaited, find)
     found = []
     for task, line in unfinished.values():
         waits = waits_of(issue, lines, task, line)
@@ -151,8 +163,7 @@ def ended(waits: list[tuple[tuple[str, int], str]], find: Find) -> str | None:
         try:
             item = find(membership.key(ref))
         except provider.HostError as error:
-            # A refused read, or a repo without a token (200), stays so; other failures pass.
-            if error.limited or error.status not in (200, 401, 403):
+            if not error.lasting:
                 raise
             return None
         if item is None or name and name not in tracking.named_lines(body.lines_of(item.body)[0]):

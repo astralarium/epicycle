@@ -115,6 +115,15 @@ def removes_checkout(
     return f"{flag} of {KIND_NAMES[kind]}" if kind in LAYOUT_KINDS else None
 
 
+def sends(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    """The refspec of a push to a branch that `epc feature send` pushes."""
+    return next(
+        (ref for ref in arguments[1:] if re.match(r"(.*:|\+)?(refs/)?(heads/)?send/", ref)), None
+    )
+
+
 def rebasing(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
@@ -165,6 +174,7 @@ BASE_FIX = "run `epc feature merge <feature> [<base>]`"
 PEER_FIX = "run `epc feature start <branch> --repo <repo> --title <title>`"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: START_FIX}
 PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
+SEND_FIX = "the user sends a feature upstream: run `epc feature ready <branch>`"
 READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
@@ -174,6 +184,14 @@ MERGE_REASON = "without --ff-only can make a merge commit"
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, SKIPS_HOOKS, HOOK_FIX),
     Rule("git push", ("--no-verify",), EVERY, SKIPS_HOOKS, HOOK_FIX),
+    Rule(
+        "git push",
+        ("upstream",),
+        EVERY,
+        "writes to the upstream project",
+        SEND_FIX,
+    ),
+    Rule("git push", (), EVERY, "writes to a branch that goes upstream", SEND_FIX, match=sends),
     Rule(
         "git stash",
         (),

@@ -689,17 +689,20 @@ class ListedTest(AgentCase):
                     f"run `epc repo add {argument}`", str(agent.unlisted(self.ws, self.OTHER))
                 )
 
-    def test_an_unlisted_repo_takes_the_users_token_for_a_read_and_refuses_a_write_naming_epc_repo_add(
+    def test_an_unlisted_repo_takes_the_users_token_for_a_read_and_refuses_a_write_naming_epc_repo_add_but_for_an_upstream(
         self,
     ) -> None:
         tokens = self.session()[1]
         for repo in (self.OTHER, self.UPSTREAM):
             with self.subTest(repo=repo):
                 self.assertEqual(tokens.token(repo, False), self.env["GH_TOKEN"])
-                fix = f"{repo}; run `epc repo add "
-                self.assertIn(fix, self.refusal(tokens, repo))
+                added = repo == self.OTHER
+                refusals = [self.refusal(tokens, repo)]
                 self.assertFalse(tokens.renew(repo))
-                self.assertIn(fix, self.refused(repo, cwd=self.ws))
+                refusals.append(self.refused(repo, cwd=self.ws))
+                for refusal in refusals:
+                    self.assertIn(repo, refusal)
+                    self.assertEqual("run `epc repo add " in refusal, added, refusal)
         self.assertEqual(self.host.minted, [])
 
     def test_outside_a_workspace_the_checkouts_origin_alone_takes_the_apps_token(self) -> None:

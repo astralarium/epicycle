@@ -186,7 +186,7 @@ def adoption(
         return False
     pulls = session.head_pulls(repo, FEATURE)
     pull = pulls[-1] if pulls else None
-    link = f"https://github.com/{pull.repo}/pull/{pull.number}" if pull else ""
+    link = host.pull_page(pull.repo, pull.number) if pull else ""
     local = cloned and has_ref(primary, f"refs/heads/{FEATURE}")
     if pull and pull.state == "open":
         step(USER, f"{name}: read and merge {link}")

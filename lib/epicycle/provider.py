@@ -326,6 +326,12 @@ class HostError(Exception):
         until = f" until {self.until}" if self.until else ""
         self.note = f"rate limit reached{until}" if self.limited else refused
 
+    @property
+    def lasting(self) -> bool:
+        """Whether a rerun meets it too: a refused read, a missing item,
+        or a repo without a token (200)."""
+        return not self.limited and self.status in (200, 401, 403, 404, 410)
+
     def __str__(self) -> str:
         message = super().__str__()
         return message if self.note in message else f"{message}: {self.note}"
@@ -1302,6 +1308,18 @@ class GitHub:
     def compare_page(self, repo: str, start: str, end: str) -> str:
         """The page showing what the commit end of repo changes since start."""
         return f"https://github.com/{repo}/compare/{start}...{end}"
+
+    def pull_page(self, repo: str, number: int) -> str:
+        return f"https://github.com/{repo}/pull/{number}"
+
+    def new_pull_page(self, repo: str, base: str, fork: str, branch: str, body: str = "") -> str:
+        """The form that opens a PR into base of repo from branch of its fork.
+        GitHub fills it from the branch's one commit, and the description from body if given."""
+        head = urllib.parse.quote(branch, safe="/")
+        page = f"https://github.com/{repo}/compare/{urllib.parse.quote(base, safe='/')}"
+        query = {"quick_pull": "1", **({"body": body} if body else {})}
+        filled = urllib.parse.urlencode(query, quote_via=urllib.parse.quote)
+        return f"{page}...{fork.split('/')[0]}:{head}?{filled}"
 
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"

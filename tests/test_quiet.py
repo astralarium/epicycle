@@ -21,6 +21,7 @@ from hoststub import orchestrator  # noqa: E402
 from test_autopilot import T0  # noqa: E402
 from test_autopilot import PilotCase  # noqa: E402
 from test_autopilot import at  # noqa: E402
+from test_send import add_upstream  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import provider  # noqa: E402
@@ -160,6 +161,20 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual(self.judge(given["body"], *pulls, **more), (False, falls))
                 self.assertEqual(self.judge(given["body"], *pulls, now=falls, **more), (True, None))
 
+    def test_a_finished_feature_that_goes_upstream_is_quiet_without_an_open_pr_there(self) -> None:
+        cases: tuple[tuple[str, dict[str, Any], bool], ...] = (
+            ("nobody handed it over", {"return_value": None}, True),
+            ("closed", {"return_value": item(5, kind="pr", state="closed")}, True),
+            ("open", {"return_value": item(5, kind="pr")}, False),
+            ("a draft", {"return_value": item(5, kind="pr", state="draft")}, False),
+            ("refused", {"side_effect": provider.HostError("denied", 403)}, False),
+        )
+        for name, sent, found in cases:
+            with self.subTest(name):
+                feature = quiet.Feature(item(12, text(DONE)), (), mock.Mock(**sent))
+                held, _ = quiet.judge([feature], NAME, T0, {}, lambda key: None)
+                self.assertEqual(bool(held), found)
+
     def test_a_wait_outside_the_items_read_is_read_only_for_a_feature_otherwise_quiet(self) -> None:
         blocked = text("Blocked by #50")
         opened, closed = item(50), item(50, state="closed", updated=at(-60))
@@ -233,6 +248,17 @@ class TwoWorkspacesTest(PilotCase):
         self.assertEqual(self.commands(), ["epc epic refresh 33"])
         self.refresh()
         self.assertEqual((self.next(), self.quiet_lines()), ([], self.listed("2026-03-01")))
+
+    def test_the_epic_lists_a_finished_fork_feature_until_its_upstream_pr_opens(self) -> None:
+        add_upstream(self)
+        self.host.end_tasks(REPO, 12)
+        self.host.edit(REPO, 12, T0)
+        self.host.now = at(DAY)
+        self.refresh()
+        self.assertEqual(self.quiet_lines(), self.listed("2026-03-01"))
+        self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=REPO)
+        self.refresh()
+        self.assertEqual(self.quiet_lines(), [])
 
     def test_a_refresh_replaces_an_earlier_quiet_line_and_keeps_the_text_beside_it(self) -> None:
         self.host.edit(REPO, 12, T0)

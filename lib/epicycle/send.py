@@ -1,4 +1,4 @@
-"""`epc feature ready`: asks the user to send a feature upstream, in a repo with an upstream."""
+"""`epc feature ready` asks the user to send a feature upstream; `epc feature send` sends it."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import contextlib
 import re
 import shlex
 import sys
+import tempfile
+import webbrowser
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -13,20 +15,29 @@ from typing import TextIO
 
 from . import body
 from . import commit_message
+from . import config
 from . import feature
+from . import harness
 from . import items
 from . import layout
+from . import privacy
 from . import provider
 from . import review
+from . import style
 from . import tracking
 from . import worktree
 from .git import Failure
 from .git import default_base
 from .git import git
+from .git import has_ref
+from .git import read_git
+from .git import same_files
 
 # The section of the feature issue whose first fenced block is the message of the commit to send.
 SECTION = "Upstream"
 COMMIT = re.compile(r"/compare/[0-9a-f]{40}\.\.\.([0-9a-f]{40})\)")
+# The longest address of a filled form.
+FORM_LIMIT = 8000
 
 
 def asked(issue: provider.Details) -> str | None:
@@ -45,12 +56,15 @@ def gates(
     repo: str,
     issue: provider.Details,
     change: provider.Details,
+    pull: provider.Details | None = None,
 ) -> list[str]:
     """What keeps change, as feature.change gives it, from going upstream, each with its fix;
-    the message aside.
+    the message aside. pull: its upstream PR (tracking.sent_pull).
     A change that issue asks the user to send is judged as a ready PR, any other as a draft."""
     if not change.sha:
         return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"]
+    if pull and pull.state != "closed" and same_files(layout.path(ws, repo), pull.sha, change.sha):
+        return [f"{pull.reference} has its files, so it takes no send before a new commit"]
     session, sent = issues.session, change.sha == asked(issue)
     if sent:
         change = replace(change, state="open")
@@ -146,6 +160,24 @@ def withdraw(session: provider.Session, issue: provider.Details, user: str, out:
     print(f"{issue.reference} no longer asks to send {issue.head}", file=out)
 
 
+def chosen(
+    repos: Sequence[str], cwd: Path, fix: str
+) -> tuple[layout.Workspace, str, provider.GitHub, str]:
+    """(the workspace, its name of the feature's repo, the repo's host, its owner/repo).
+    fix: what the refusal of a repo without an upstream says to do."""
+    ws = worktree.load(cwd)
+    named = worktree.chosen_repos(ws, repos, cwd)
+    if len(named) > 1:
+        raise Failure(f"a feature is one repo's; name one of {', '.join(named)}")
+    repo = named[0]
+    if tracking.upstream_of(ws, repo) is None:
+        raise Failure(f"{repo} lists no upstream, so its features have a PR: {fix}")
+    host, own = tracking.served(ws, repo)
+    if host is None:
+        raise Failure(f"the origin of {repo} is on a host epc has no provider for")
+    return ws, repo, host, own
+
+
 def ready(
     branch: str,
     repos: Sequence[str] = (),
@@ -157,20 +189,9 @@ def ready(
     With a gate left, takes the item away where the issue holds it, and exits 0;
     else refuses and writes nothing."""
     cwd = Path(cwd or Path.cwd())
-    ws = worktree.load(cwd)
-    chosen = worktree.chosen_repos(ws, repos, cwd)
-    if len(chosen) > 1:
-        raise Failure(f"a feature is one repo's; name one of {', '.join(chosen)}")
-    repo = chosen[0]
-    if tracking.upstream_of(ws, repo) is None:
-        raise Failure(
-            f"{repo} lists no upstream, so its features have a PR: run `epc pr ready <pr>`"
-        )
+    ws, repo, host, own = chosen(repos, cwd, "run `epc pr ready <pr>`")
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     again = shlex.join(["epc", "feature", "ready", branch, *named])
-    host, own = tracking.served(ws, repo)
-    if host is None:
-        raise Failure(f"the origin of {repo} is on a host epc has no provider for")
     try:
         session = provider.session_of(host, ws.root)
         issues = tracking.Issues(session, [own])
@@ -202,7 +223,12 @@ def ready(
             message = next(iter(body.fenced(issue.body, SECTION)), "")
             title, _, rest = message.partition("\n")
             change = replace(change, title=title, body=rest)
-            found = gates(issues, ws, repo, issue, change)
+            pull = None
+            try:
+                pull = readable_pull(session, ws, repo, issue)
+            except provider.HostError as error:
+                unread.append(worktree.one_line(error))
+            found = gates(issues, ws, repo, issue, change, pull)
             found += message_gates(ws, repo, issue, change, message)
         if found and body.drop_need(issue.body, items.SEND) != issue.body:
             withdraw(session, replace(issue, head=branch), user, out)
@@ -226,4 +252,192 @@ def ready(
         session.advance(issue, "In review")
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None
+    return 0
+
+
+def commit(primary: Path, files: str, parents: Sequence[str], message: str) -> str:
+    """A commit with the files of the commit files, on no ref, its sign-off the last line:
+    the user is author and committer, and git signs where commit.gpgSign is true."""
+    # Without this setting git may make up an email address from the login and host name.
+    known = ("-c", "user.useConfigOnly=true")
+    name = git(*known, "var", "GIT_COMMITTER_IDENT", cwd=primary).rsplit(" ", 2)[0]
+    signoff = f"Signed-off-by: {name}"
+    signing = read_git("config", "--type=bool", "commit.gpgSign", cwd=primary) == "true"
+    with tempfile.TemporaryDirectory(prefix="epicycle-send.") as folder:
+        path = Path(folder) / "message"
+        path.write_text(f"{message.strip()}\n", encoding="utf-8")
+        signed = git(
+            # No line of the message is a comment.
+            *("-c", "core.commentChar=\x01"),
+            "interpret-trailers",
+            "--no-divider",
+            "--where=end",
+            "--if-exists=addIfDifferentNeighbor",
+            f"--trailer={signoff}",
+            str(path),
+            cwd=primary,
+        )
+        if not signed.endswith(f"\n{signoff}"):
+            # git puts a trailer ahead of a closing list of conflicts.
+            signed = f"{message.strip()}\n\n{signoff}"
+        path.write_text(f"{signed}\n", encoding="utf-8")
+        return git(
+            *known,
+            "commit-tree",
+            *(["-S"] if signing else []),
+            *(arg for parent in parents for arg in ("-p", parent)),
+            "-F",
+            str(path),
+            f"{files}^{{tree}}",
+            cwd=primary,
+        )
+
+
+def shown(primary: Path, made: str) -> str:
+    """The author and the message of the commit made, control characters escaped."""
+    return escaped(
+        git("log", "-1", "--no-show-signature", "--format=%an <%ae>%n%n%B", made, cwd=primary)
+    )
+
+
+def escaped(text: str) -> str:
+    return "\n".join(map(style.escaped, text.split("\n")))
+
+
+def form(
+    host: provider.GitHub, upstream: str, base: str, own: str, branch: str, template: str
+) -> str:
+    """The address of upstream's new-PR form for the send branch of branch,
+    template as its description where the address stays short enough."""
+    head = tracking.sent_branch(branch)
+    page = host.new_pull_page(upstream, base, own, head, template)
+    return page if len(page) <= FORM_LIMIT else host.new_pull_page(upstream, base, own, head)
+
+
+def readable_pull(
+    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
+) -> provider.Details | None:
+    """The upstream PR of issue's feature; None where the host refuses the read for good."""
+    try:
+        return tracking.sent_pull(session, ws, repo, issue)
+    except provider.HostError as error:
+        if not error.lasting:
+            raise
+        return None
+
+
+def sendable(issue: provider.Details, branch: str, head: str | None, ask: str) -> str:
+    """The commit that the item Send of issue names; refuses unless it is head, origin's branch.
+    ask: what the user asks the agents to run."""
+    held = asked(issue)
+    if held is None:
+        raise Failure(f"{issue.reference} has no open item `Send`: ask the agents to run `{ask}`")
+    if held != head:
+        at = f"is at {head[:12]}" if head else "is gone"
+        raise Failure(
+            f"origin's {branch} {at}, and the item `Send` of {issue.reference} names "
+            f"{held[:12]}: ask the agents to run `{ask}`"
+        )
+    return held
+
+
+def send(
+    branch: str,
+    repos: Sequence[str] = (),
+    cwd: str | Path | None = None,
+    out: TextIO = sys.stdout,
+) -> int:
+    """Pushes the commit that the item Send names to the send branch as one commit of the user,
+    unless that branch has its files or the user declines (1), then opens upstream's new-PR form.
+    With an upstream PR of the feature, prints its page instead.
+    Reads the host as the user and writes nothing there but the push."""
+    from . import doctor
+
+    named = [word for name in repos for word in ("--repo", name)]
+    command = shlex.join(["epc", "feature", "send", branch, *named])
+    harness.user_only(command)
+    if not sys.stdin.isatty():
+        raise Failure(f"a send asks before it pushes: run `{command}` in a terminal")
+    cwd = Path(cwd or Path.cwd())
+    ws, repo, host, own = chosen(repos, cwd, f"read and merge the PR of {branch}")
+    primary, upstream = layout.path(ws, repo), tracking.upstream_of(ws, repo)
+    assert upstream is not None
+    named = ["--repo", repo] if len(ws.repos) > 1 else []
+    again = shlex.join(["epc", "feature", "send", branch, *named])
+    sent = tracking.sent_branch(branch)
+    ref = f"refs/remotes/origin/{sent}"
+    try:
+        default, base = worktree.listed_base(ws, repo, *default_base(primary, repo), fetch=True)
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+        session = provider.user_session(host)
+        issue = tracking.read_feature(tracking.Issues(session, [own]), branch, own)
+        if issue is None:
+            raise Failure(f"{own} has no open feature issue for {branch}")
+        head = read_git(
+            "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", cwd=primary
+        )
+        files = sendable(
+            issue, branch, head, shlex.join(["epc", "feature", "ready", branch, *named])
+        )
+        message, template, *_ = [*body.fenced(issue.body, SECTION), "", ""]
+        pushed = has_ref(primary, ref)
+        if pushed and not same_files(primary, ref, files):
+            raise Failure(
+                f"origin's {sent} has the files of another send: if no PR uses it, delete it on "
+                f"{host.branch_page(own, sent)}, then run `{again}` again"
+            )
+        if pushed:
+            made = ref
+        elif message.strip():
+            start = git("merge-base", base, files, cwd=primary)
+            made = commit(primary, files, [start], message)
+        else:
+            raise Failure(
+                f"{issue.reference} has no message in a fenced block under `## {SECTION}`: "
+                "write it there"
+            )
+        held = privacy.refusals(
+            primary,
+            [made],
+            f"ask the agents to take that out, then run `{again}` again",
+            workspace=ws.root,
+            named=[(f"the second block under {SECTION} of {issue.reference}", template)],
+        )
+        if held:
+            raise Failure("\n".join(held))
+        if not pushed:
+            files_changed = escaped(
+                git("diff", "--stat", "--no-color", f"{made}^", made, cwd=primary)
+            )
+            print(f"{shown(primary, made)}\n\n {files_changed}\n", file=out, flush=True)
+            if not doctor.agreed("Send this? [y/N] "):
+                print("sent nothing", file=out)
+                return 1
+            git("push", "-q", "origin", f"{made}:refs/heads/{sent}", cwd=primary)
+            print(f"pushed {made[:12]} to {sent} of {own}", file=out)
+        pull = readable_pull(session, ws, repo, issue)
+    except provider.HostError as error:
+        raise Failure(f"{error}; run `{again}` again") from None
+    except Failure as error:
+        raise Failure(worktree.one_line(error)) from None
+    if pull and pull.state != "closed":
+        print(f"the PR of {branch}: {host.pull_page(pull.repo, pull.number)}", file=out)
+        return 0
+    if pushed:
+        print(
+            f"{sent} of {own} has these files in the commit of\n\n{shown(primary, made)}\n\n"
+            "edit the title and the description in the form",
+            file=out,
+        )
+    page = form(
+        host, upstream, default.removeprefix(f"{config.UPSTREAM}/"), own, branch, template.strip()
+    )
+    print(f"create the PR of {branch}: {page}", file=out)
+    if template.strip() and "&body=" not in page:
+        print(
+            f"the second block under {SECTION} of {issue.reference} is too long for the form: "
+            "copy it into the description",
+            file=out,
+        )
+    webbrowser.open(page)
     return 0

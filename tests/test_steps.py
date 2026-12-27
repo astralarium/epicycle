@@ -1110,11 +1110,34 @@ class UpstreamStepTest(StepsCase):
         self.assertIn("feat-x.txt", line)
         self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
 
+    def test_epc_next_names_epc_feature_ready_once_the_upstream_pr_has_the_features_files(
+        self,
+    ) -> None:
+        self.ready()
+        clone = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(clone), cwd=self.ws)
+        sent = git("commit-tree", f"{self.sha}^{{tree}}", "-m", "feat: x", cwd=clone)
+        git("push", "-q", "origin", f"{sent}:refs/heads/send/feat/x", cwd=clone)
+        with self.subTest("another workspace sent it"):
+            self.assertEqual(self.commands(), ["epc sync"])
+            self.epc("sync")
+            self.assertEqual(self.commands(), [])
+        fork = "owner/repo"
+        self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=fork, sha=sent)
+        (line,) = self.next()
+        self.assertIn("up/repo#5", line)
+        self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
+        with self.subTest("the host refuses the read"):
+            self.host.deny("/repos/up/repo/pulls", 404)
+            (line,) = self.next()
+            self.assertTrue(line.startswith("repo: the upstream PR of feat/x went unread"), line)
+
     def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
         self,
     ) -> None:
         with self.subTest("origin holds the commit and the primary has it from there"):
-            git("push", "-q", str(self.upstream), f"{self.advance()}:main", cwd=self.primary)
+            self.advance()
+            git("fetch", "-q", str(self.origin()), "main:main", cwd=self.upstream)
             self.assertEqual(self.commands(), ["epc sync"])
         with self.subTest("the primary lacks the remote"):
             git("remote", "remove", "upstream", cwd=self.primary)

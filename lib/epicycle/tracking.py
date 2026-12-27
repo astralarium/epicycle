@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import sys
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 from typing import NamedTuple
@@ -167,6 +168,26 @@ def upstream_of(ws: layout.Workspace, repo: str) -> str | None:
     without a PR in origin; None for a repo whose features have a PR there."""
     listed = config.upstream(ws.repos[repo])
     return provider.provider(listed)[1] if listed is not None else None
+
+
+def sent_branch(branch: str) -> str:
+    """The fork's branch that holds what a send of the feature branch pushed."""
+    return f"send/{branch}"
+
+
+def sent_pull(
+    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
+) -> provider.Details | None:
+    """The newest upstream PR of the feature that issue names, in ws's repo with an upstream:
+    one from sent_branch by a core author of the fork, open at some time while issue was."""
+    upstream, branch = upstream_of(ws, repo), title_branch(issue.title)
+    assert upstream is not None and branch is not None
+    pulls = [
+        pull
+        for pull in session.head_pulls(upstream, sent_branch(branch), fork=issue.repo)
+        if membership.belongs(session, replace(pull, repo=issue.repo, fork=False), issue)
+    ]
+    return pulls[-1] if pulls else None
 
 
 def app_bot(session: provider.Session) -> str:

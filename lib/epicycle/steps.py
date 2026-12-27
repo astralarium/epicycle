@@ -192,7 +192,7 @@ class Move:
 class Reading:
     """The host's and the workspace's state, read once.
     command: the one an unread host's message says to run again.
-    behind: a line for each upstream that plan left unread."""
+    behind: a line for each upstream, or PR there, that plan left unread."""
 
     def __init__(self, ws: layout.Workspace, command: str = "epc next") -> None:
         self.behind: list[str] = []
@@ -219,6 +219,25 @@ class Reading:
 
     def issues(self, session: provider.Session, repo: str) -> tracking.Issues:
         return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
+
+    def sent(self, feature: Feature) -> provider.Details | None:
+        """tracking.sent_pull of a feature with an issue; None where the host refuses the read,
+        which behind then says."""
+        assert feature.issue is not None
+        held = ("sent", feature.repo, feature.branch)
+        if held not in self.cache:
+            found = None
+            try:
+                found = tracking.sent_pull(feature.session, self.ws, feature.repo, feature.issue)
+            except provider.HostError as error:
+                if not error.lasting:
+                    raise
+                self.behind.append(
+                    f"{feature.repo}: the upstream PR of {feature.branch} went unread: "
+                    f"{worktree.one_line(error)}"
+                )
+            self.cache[held] = found
+        return self.cache[held]
 
     @functools.cached_property
     def features(self) -> list[Feature]:
@@ -543,7 +562,8 @@ def unsent(
     ws: layout.Workspace, reading: Reading, feature: Feature, behind: bool = False
 ) -> list[Step]:
     """The step of a feature whose issue asks the user to send it upstream,
-    where epc feature ready would refuse the feature or origin's commit is another.
+    where epc feature ready would refuse the feature, its upstream PR has its files
+    or origin's commit is another.
     behind: upstream went unread, so none where the primary holds no copy to judge by."""
     session, issue = feature.session, feature.issue
     assert issue is not None
@@ -556,7 +576,8 @@ def unsent(
                 reasons = [f"asks to send {str(asked)[:12]}, and origin holds {held}"]
             else:
                 issues = reading.issues(session, feature.own)
-                reasons = send.gates(issues, ws, feature.repo, issue, found)
+                sent = reading.sent(feature)
+                reasons = send.gates(issues, ws, feature.repo, issue, found, sent)
         except Unread:
             raise
         except Failure as error:
@@ -872,6 +893,11 @@ def plan(
         and items.awaited(feature.issue.body)
     ]
     heads += [(feature.repo, feature.branch) for feature in owned if feature.ready()]
+    heads += [
+        (feature.repo, tracking.sent_branch(feature.branch))
+        for feature in owned
+        if feature.to_send()
+    ]
     heads += [
         (feature.repo, pull.head)
         for feature, _ in waiting
