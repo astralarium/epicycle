@@ -35,6 +35,7 @@ from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.config import ConfigError  # noqa: E402
@@ -1473,7 +1474,8 @@ class MergedParentTest(WaitingCase):
         self.host.edit(
             REPO, 14, body=f"- Owner: `{NAME}`\n\n## Tasks\n\n- [x] `#14.1` Only: {head[:12]}\n"
         )
-        self.host.review_record(REPO, 14, head, review="#14.1")
+        change = review.commit_change(self.primary, head)
+        self.host.review_record(REPO, 14, head, review="#14.1", change=change)
         first = git("rev-parse", "origin/feat/a", cwd=self.primary)
         self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=first)
         return checkout, head

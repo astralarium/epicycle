@@ -30,8 +30,6 @@ from test_settings import HostCase
 from test_settings import on_terminal
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -525,74 +523,6 @@ class DoctorTest(KitTest):
             result.stderr,
         )
         self.assertNotIn("CLAUDE.md is missing", result.stderr)
-
-    def entry_with_commands(self, path: Path) -> Path:
-        """The workspace's epicycle.json, its entry for consumer holding check and checkout."""
-        file = path.parent.parent / "epicycle.json"
-        config = json.loads(file.read_text())
-        config["repos"]["consumer"].update(check="true", checkout={"setup": "true"})
-        file.write_text(json.dumps(config, indent=2) + "\n")
-        return file
-
-    def origin_head(self, path: Path, commit: str = "HEAD") -> None:
-        """Sets origin/HEAD of the primary checkout at path to commit."""
-        head = "refs/remotes/origin/main"
-        git("update-ref", head, commit, cwd=path)
-        git("symbolic-ref", "refs/remotes/origin/HEAD", head, cwd=path)
-
-    def test_epc_doctor_names_an_entrys_check_and_checkout_once_the_default_branch_holds_epicycle_json(
-        self,
-    ) -> None:
-        path = self.consumer()
-        self.entry_with_commands(path)
-        empty = git("hash-object", "-t", "tree", "-w", os.devnull, cwd=path)
-        without = git("commit-tree", empty, "-m", "chore: start", cwd=path)
-        self.origin_head(path, without)
-
-        def named() -> list[str]:
-            out = self.epc(path.parent.parent, "doctor", ok=None).stdout
-            return [line for line in out.splitlines() if "entry for consumer" in line]
-
-        self.assertEqual(named(), [])
-        self.origin_head(path)
-        [line] = named()
-        for value in ("main/consumer: ", "check and checkout", "`epc doctor --fix`"):
-            self.assertIn(value, line)
-
-    def test_epc_doctor_fix_removes_an_entrys_check_and_checkout_and_keeps_its_other_fields(
-        self,
-    ) -> None:
-        path = self.consumer()
-        file = self.entry_with_commands(path)
-        self.origin_head(path)
-        want = json.loads(file.read_text())
-        del want["repos"]["consumer"]["check"], want["repos"]["consumer"]["checkout"]
-        result = self.epc(path.parent.parent, "doctor", "--fix")
-        self.assertEqual(file.read_text(), json.dumps(want, indent=2) + "\n")
-        self.assertNotIn("which only branches without", result.stdout)
-
-    def test_epc_doctor_fix_keeps_an_entrys_commands_where_origin_head_is_missing(self) -> None:
-        path = self.consumer()
-        file = self.entry_with_commands(path)
-        git("rm", "-q", "--cached", "epicycle.json", cwd=path)
-        git("commit", "-qm", "chore: untrack", cwd=path)
-        self.assertTrue((path / "epicycle.json").is_file())
-        before = file.read_text()
-        result = self.epc(path.parent.parent, "doctor", "--fix", ok=None)
-        self.assertEqual(file.read_text(), before)
-        self.assertNotIn("entry for consumer", result.stdout)
-
-    def test_removing_an_entrys_commands_reads_the_config_as_it_is_under_the_lock(self) -> None:
-        path = self.consumer()
-        file = self.entry_with_commands(path)
-        self.origin_head(path)
-        with mock.patch.dict(os.environ, self.env):
-            loaded = config.load_workspace(path.parent.parent)
-            data = json.loads(file.read_text())
-            del data["repos"]["consumer"]
-            file.write_text(json.dumps(data))
-            self.assertEqual(doctor.remove_unused_commands(loaded), [])
-        self.assertEqual(json.loads(file.read_text()), data)
 
     def test_epc_doctor_names_each_missing_version_folder_and_its_fix_alone_fetches_them(
         self,

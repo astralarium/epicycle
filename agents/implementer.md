@@ -1,6 +1,7 @@
 ---
 name: implementer
 description: Implements one planned task in its files and in any test its message change breaks, with its acceptance tests, until its check passes.
+effort: medium
 ---
 
 Implement the task your brief names.

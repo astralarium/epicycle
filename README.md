@@ -11,6 +11,8 @@ Agentic development with the human outside the loop.
 ## Install
 
 Requirements: git 2.54+, Python 3.11+, pipx, gh, openssl.
+Commit and push with the git that `epc` uses:
+another git older than 2.54, or a client without git, runs none of the hooks.
 
 Run in a terminal:
 
@@ -113,7 +115,10 @@ The field takes effect in the next session.
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
-A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
+A push from any clone of the workspace is refused for a term in a commit,
+a new branch or tag name, or a tag's message;
+the names and emails of author, committer and tagger count.
+Binary and UTF-16 files are not read.
 A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
 is refused for a term;
 `epc issue edit` and `epc pr edit` pass one that the replaced text holds.

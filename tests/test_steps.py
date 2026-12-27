@@ -32,6 +32,7 @@ from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
@@ -1420,6 +1421,20 @@ class FeatureLineTest(StepsCase):
             with self.subTest(name):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
         ended = {1: finished, 2: "Cancelled: covered"}
+        made = review.commit_change(self.primary, done)
+        for name, change, state in (
+            ("its reviewed change", made, "no feature review"),
+            (
+                "another change",
+                "another",
+                "#12.6, changed since round 1 of its task review: read the change, then rule on a "
+                "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
+            ),
+        ):
+            with self.subTest("the only task finished with " + name):
+                held = record_of("#12.6", round_of(done, "refuted") | {"change": change})
+                line = self.line({6: done[:12]}, held)
+                self.assertEqual(line, f"1 finished; {state}; no PR")
         for name, statuses, pull, line in (
             (
                 "a draft PR without an open task",
