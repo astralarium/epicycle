@@ -200,7 +200,8 @@ a failed check of a default branch, which names no command and whose repair come
 epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
 epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
-Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+After them, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+Last, it says where no autopilot runs in the workspace.
 It writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues.
@@ -228,8 +229,10 @@ It plans again too once a pending check of a default branch finishes
 and once a feature of an epic you lead falls quiet.
 A line left to you that is due at the start is printed and does not end the run:
 run epc next first and act on its lines.
-One that comes up later ends the run, as any line of the watch does,
-with exit 0 and `since <time>` last.
+One that comes up later ends the run with exit 0, as any line of the watch does.
+Each run reads on from where the last one stopped,
+a workspace's first run from the host's first answer.
+Not shown again: lines a session ended without reading, and what changed in a repo a run skipped.
 It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -1038,18 +1041,12 @@ def parser() -> Root:
         metavar="<time>",
         help="count changes after this ISO 8601 time; default: the host's time at its first answer",
     )
-    command = add_command(
+    add_command(
         top,
         "autopilot",
         "Run the due steps and wait for the orchestrator's turn",
         AUTOPILOT,
-        run=lambda a: epicycle.autopilot.main(a.since),
-    )
-    command.argument(
-        "--since",
-        type=since_time,
-        metavar="<time>",
-        help="count changes after this ISO 8601 time; default: the host's time at its first answer",
+        run=lambda a: epicycle.autopilot.main(),
     )
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")

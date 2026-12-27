@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from .watch import Watch
 
 LOCK = "autopilot.lock"
+# The end of the window whose lines were printed, which the next run reads on from.
+SINCE = "autopilot.since"
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
@@ -54,13 +56,55 @@ def alone(root: str | Path) -> Generator[None]:
     folder = Path(root) / layout.VERSIONS
     folder.mkdir(exist_ok=True)
     with open(folder / LOCK, "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise Failure(
-                "an autopilot runs in this workspace already; run `epc watch` to wait on the host"
-            ) from None
+        while not try_flock(handle, fcntl.LOCK_EX):
+            if not try_flock(handle, fcntl.LOCK_SH):
+                raise Failure(
+                    "an autopilot runs in this workspace already; "
+                    "run `epc watch` to wait on the host"
+                )
+            # Only running() holds it shared, for a moment.
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            time.sleep(0.01)
         yield
+
+
+def try_flock(handle: TextIO, kind: int) -> bool:
+    """Whether the lock of kind is taken without waiting; False where another holds it."""
+    try:
+        fcntl.flock(handle, kind | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        raise Failure(
+            f"cannot lock {handle.name}: {error.strerror}; "
+            "keep the workspace on a local file system"
+        ) from None
+    return True
+
+
+def running(root: str | Path) -> bool:
+    """Whether an autopilot runs in the workspace at root. Creates no file."""
+    try:
+        with open(Path(root) / layout.VERSIONS / LOCK) as handle:
+            return not try_flock(handle, fcntl.LOCK_SH)
+    except FileNotFoundError:
+        return False
+
+
+def kept_since(root: str | Path) -> str | None:
+    """The time the last run read to; None without one."""
+    try:
+        return watch.stamp((Path(root) / layout.VERSIONS / SINCE).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def keep_since(root: str | Path, moment: str) -> None:
+    """Only the holder of the autopilot's lock calls it."""
+    path = Path(root) / layout.VERSIONS / SINCE
+    new = path.with_name(f"{SINCE}.new")
+    new.write_text(f"{moment}\n", encoding="utf-8")
+    os.replace(new, path)
 
 
 def error_of(stderr: str, code: int) -> str:
@@ -94,7 +138,6 @@ class Autopilot:
     quiet_times        the host's times at which the last plan expects a feature to fall quiet
                        (steps.refreshes)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
-    since              the end of the window whose lines are printed; None before the first
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
 
@@ -116,7 +159,6 @@ class Autopilot:
         self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
         self.unpassed_branches, self.quiet_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
-        self.since: str | None = None
         self.retry_wait = 0.0
         self.branch_tips = self.process = self.early_signal = None
         self.caught_up = self.has_news = False
@@ -140,10 +182,11 @@ class Autopilot:
         self.has_news = self.has_news or self.caught_up
 
     def report(self, lines: Sequence[str]) -> None:
-        """Prints the watch's lines; they end the run."""
+        """Prints the watch's lines, which end the run, then keeps how far they reach."""
         for line in lines:
             self.say(line)
-        self.since = self.watch.window
+        assert self.watch.window is not None
+        keep_since(self.ws.root, self.watch.window)
         self.has_news = self.has_news or bool(lines)
 
     def read_branch_tips(self) -> str:
@@ -236,12 +279,6 @@ class Autopilot:
             failed, line = self.held_failure
             self.notice(failed.item, line)
         self.held_lines, self.held_failure = [], None
-
-    def end(self) -> None:
-        """Prints what the run still holds, then the time the next run starts from."""
-        self.print_held()
-        if self.since is not None:
-            self.say(f"since {self.since}")
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
@@ -347,8 +384,8 @@ class Autopilot:
         """Whether the host's time passed the next of quiet_times."""
         return bool(self.quiet_times) and (self.watch.session.now or "") >= min(self.quiet_times)
 
-    def run(self, since: str | None) -> None:
-        lines = self.waiter.open(None, since, str(self.ws.root))
+    def run(self) -> None:
+        lines = self.waiter.open(None, kept_since(self.ws.root), str(self.ws.root))
         self.report(lines)
         self.run_due_steps()
         self.caught_up = True
@@ -367,7 +404,6 @@ class Autopilot:
 
 
 def main(
-    since: str | None = None,
     cwd: str | Path | None = None,
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
@@ -392,21 +428,20 @@ def main(
         number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)
     }
     try:
-        # Every way out of the run passes end;
+        # Every way out of the run prints what it holds;
         # a signal before ignore_signals is set is one more way out.
         try:
             try:
                 with alone(root):
-                    pilot.run(since)
+                    pilot.run()
             finally:
                 pilot.ignore_signals = True
         finally:
-            pilot.end()
+            pilot.print_held()
         return 0
     except Stop:
-        if pilot.since is None:
-            again = ["epc", "autopilot", *(["--since", since] if since else [])]
-            pilot.say(f"stopped before the watch began; run `{shlex.join(again)}` again")
+        if pilot.waiter.watch is None or pilot.waiter.watch.window is None:
+            pilot.say("stopped before the watch began; run `epc autopilot` again")
         return 0
     except (watch.Failure, items.Failure, provider.HostError) as error:
         style.emit(f"epc autopilot: {error}", style.FAILED, err)

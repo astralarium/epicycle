@@ -24,6 +24,7 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
+from epicycle import autopilot  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -130,7 +131,7 @@ class StepsCase(HostCase):
         return {}
 
     def next(self) -> list[str]:
-        """The lines of `epc next`, run in this process."""
+        """The lines of `epc next`, run in this process, the one on the autopilot aside."""
         out = io.StringIO()
         env = epc_env({**ENV, **self.host.env(), **self.next_env()})
         held = os.getcwd()
@@ -140,13 +141,13 @@ class StepsCase(HostCase):
                 steps.main(self.ws, out=out)
         finally:
             os.chdir(held)
-        return out.getvalue().splitlines()
+        return [line for line in out.getvalue().splitlines() if line != steps.NO_AUTOPILOT]
 
     def commands(self, lines: list[str] | None = None) -> list[str]:
         """The command of each step's line, the line of a task that can start aside."""
         commands = []
         for line in self.next() if lines is None else lines:
-            if line.endswith(": can start"):
+            if line.endswith(": can start") or line == steps.NO_AUTOPILOT:
                 continue
             found = re.search(r"run `(.*)`$", line)
             assert found is not None, line
@@ -181,7 +182,17 @@ class SyncStepTest(StepsCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.assertEqual(self.epc("next").stdout, "")
+        self.assertEqual(self.epc("next").stdout.splitlines(), [steps.NO_AUTOPILOT])
+
+    def test_epc_next_states_last_that_no_autopilot_runs_and_not_while_one_does(self) -> None:
+        self.advance(fetch=False)
+        lock = self.ws / ".epicycle" / autopilot.LOCK
+        lines = self.epc("next").stdout.splitlines()
+        self.assertEqual((len(lines), lines[-1]), (2, steps.NO_AUTOPILOT), lines)
+        self.assertFalse(lock.exists())
+        with autopilot.alone(self.ws):
+            self.assertNotIn(steps.NO_AUTOPILOT, self.epc("next").stdout.splitlines())
+        self.assertEqual(self.epc("next").stdout.splitlines()[-1], steps.NO_AUTOPILOT)
 
     def test_epc_next_names_epc_sync_where_origins_default_branch_holds_a_commit_the_primary_lacks(
         self,

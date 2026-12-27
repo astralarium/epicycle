@@ -38,18 +38,17 @@ Each session:
 
 1. Run `epc sync`, then the fix each line names.
    If a line offers a choice, ask the user.
-2. Note the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
+2. Run `epc autopilot` in the background, if the harness can.
 3. Read the epic's Decisions and open items, your features' task lists and items,
    and `epc worktree list`.
    Read each issue and open PR of your features with `epc issue view` and `epc pr view`,
    which name the last edit of its text:
-   the autopilot shows nothing the user wrote before the time of step 2.
+   the autopilot shows nothing from before its first run, nor again what a run printed.
 4. Run the first step `epc next` prints, and repeat until it prints no command.
-5. Run `epc autopilot --since <time>` in the background, and keep it running.
 
 The autopilot exits when it needs you.
 Act on its lines, run `epc next` until it prints no command,
-then start it again with the time on its last line.
+and where no autopilot runs, start one in the background if the harness can.
 If another session of the workspace already runs it, run `epc watch` instead.
 If the harness has no background commands, run `epc next` after each change,
 and the steps it prints.

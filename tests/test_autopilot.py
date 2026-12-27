@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import errno
+import fcntl
 import io
 import os
 import shlex
@@ -35,6 +37,7 @@ from epicycle import autopilot  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.config import ConfigError  # noqa: E402
+from epicycle.git import Failure  # noqa: E402
 from epicycle.git import has_ref  # noqa: E402
 
 REPO = "owner/repo"
@@ -127,24 +130,28 @@ class PilotCase(StepsCase):
         *moves: Callable[[], object],
         polls: int = 2,
         since: str | None = None,
+        start: str = T0,
         cwd: str | Path | None = None,
         epc: list[str] | None = None,
         patched: Sequence[object] = (),
         keep: list[autopilot.Autopilot] | None = None,
     ) -> Run:
         """Runs the autopilot in the workspace, calling moves[i] during its i-th wait,
-        then polls more waits."""
+        then polls more waits.
+        since: the time the last run kept; start: the host's time as the run begins."""
         out, err, waits = io.StringIO(), io.StringIO(), []
-        self.host.now = T0
+        self.host.now = start
+        if since:
+            self.since_file().write_text(since)
 
         def sleep(seconds: float) -> None:
             if len(waits) >= len(moves) + polls:
                 raise Quiet(out.getvalue())
-            self.host.now = at(len(waits) + 0.5)
+            self.host.now = at(len(waits) + 0.5, start)
             if len(waits) < len(moves):
                 moves[len(waits)]()
             waits.append(seconds)
-            self.host.now = at(len(waits))
+            self.host.now = at(len(waits), start)
 
         made = keep if keep is not None else []
         held = os.getcwd()
@@ -156,7 +163,6 @@ class PilotCase(StepsCase):
             ):
                 try:
                     status = autopilot.main(
-                        since and watch.stamp(since),
                         str(cwd or self.ws),
                         out=out,
                         err=err,
@@ -171,6 +177,16 @@ class PilotCase(StepsCase):
         finally:
             os.chdir(held)
         return Run(status, printed, err.getvalue(), made[0] if made else None, waits)
+
+    def since_file(self) -> Path:
+        return self.ws / ".epicycle" / "autopilot.since"
+
+    def kept(self) -> str:
+        """The time the autopilot's file holds, "" without the file."""
+        try:
+            return self.since_file().read_text().strip()
+        except FileNotFoundError:
+            return ""
 
     def said(self, run: Run) -> list[str]:
         """The run's lines beside those of the steps it ran and of a task that can start."""
@@ -329,13 +345,12 @@ class StartableTaskTest(PilotCase):
 
 
 class ExitTest(PilotCase):
-    def test_epc_autopilot_exits_0_after_a_change_on_the_host_printing_the_watchs_line_then_since_and_the_time(
+    def test_epc_autopilot_exits_0_after_a_change_on_the_host_printing_the_watchs_line(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
-        self.assertRegex(run.lines[-1], r"^since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
     def test_epc_autopilot_returns_a_ready_pr_whose_issue_closed_to_draft_once_and_leaves_the_fix(
         self,
@@ -406,7 +421,6 @@ class ExitTest(PilotCase):
         self.assertEqual(run.lines[0], "owner/repo#13 pr merged: merged")
         self.assertEqual(run.ran(), ["epc sync"])
         self.assertFalse((self.ws / "feat/x").exists())
-        self.assertTrue(run.lines[-1].startswith("since "))
 
     def test_epc_autopilot_prints_a_change_the_host_made_while_a_merge_ran_runs_no_further_merge_and_exits(
         self,
@@ -481,7 +495,6 @@ class ExitTest(PilotCase):
         self.assertEqual(
             len([line for line in run.lines if line.startswith("feat/x: conflicts")]), 1, run.lines
         )
-        self.assertTrue(run.lines[-1].startswith("since "))
         quiet = self.pilot()
         self.assertEqual(quiet.status, None)
 
@@ -560,7 +573,100 @@ class ExitTest(PilotCase):
         self.host.event(REPO, 13, "assigned", at(-10), actor="alice", assignee="alice")
         run = self.pilot(since=at(-30))
         self.assertEqual(run.lines.count("owner/repo#13 pr draft: assignees alice"), 1, run.lines)
-        self.assertEqual((run.status, run.lines[-1].startswith("since ")), (0, True))
+        self.assertEqual(run.status, 0)
+
+
+class KeptTimeTest(PilotCase):
+    def killed(self, start: str) -> None:
+        """Kills an autopilot once it kept how far its first read reaches."""
+        self.host.now, before = start, self.kept()
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "autopilot"],
+            cwd=self.ws,
+            env=epc_env({**ENV, **self.host.env(), **self.pushing()}),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 60
+            while self.kept() == before:
+                self.assertIsNone(proc.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_a_comment_made_between_two_runs_is_printed_by_the_second_however_the_first_ended(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+
+        def news(start: str) -> None:
+            run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]), start=start)
+            self.assertEqual(run.status, 0)
+
+        def error(start: str) -> None:
+            with mock.patch.object(watch.Watch, "poll", side_effect=watch.Failure("gone")):
+                self.assertEqual(self.pilot(start=start).status, 1)
+
+        for hour, ended in enumerate((news, error, self.killed)):
+            with self.subTest(ended=ended.__name__):
+                ended(at(60 * hour))
+                self.host.comment(REPO, 13, "alice", "Look.", at(60 * hour + 10))
+                run = self.pilot(start=at(60 * hour + 30))
+                found = [line for line in run.lines if "comment by alice" in line]
+                self.assertEqual((run.status, len(found)), (0, 1), run.lines)
+
+    def test_a_line_that_fails_to_print_is_printed_by_the_next_run(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        say, before = autopilot.Autopilot.say, []
+
+        def closed(pilot: autopilot.Autopilot, text: str) -> None:
+            if "comment by alice" in text:
+                raise BrokenPipeError
+            say(pilot, text)
+
+        def comment() -> None:
+            before.append(self.kept())
+            self.host.comment(REPO, 13, "alice", "Look.", at(0.5))
+
+        with (
+            mock.patch.object(autopilot.Autopilot, "say", closed),
+            self.assertRaises(BrokenPipeError),
+        ):
+            self.pilot(comment)
+        self.assertEqual([self.kept()], before)
+        run = self.pilot(start=at(30))
+        self.assertTrue(any("comment by alice" in line for line in run.lines), run.lines)
+
+    def test_a_lock_the_file_system_refuses_is_reported_and_not_taken_for_an_autopilot(
+        self,
+    ) -> None:
+        with autopilot.alone(self.ws):
+            pass
+        refused = OSError(errno.ENOTSUP, "Operation not supported")
+        with mock.patch("fcntl.flock", side_effect=refused):
+            with self.assertRaisesRegex(Failure, "Operation not supported"):
+                autopilot.running(self.ws)
+
+    def test_epc_sync_and_epc_watch_leave_the_time_the_autopilot_kept(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.advance(fetch=False)
+        self.host.now = T0
+        self.host.edit(REPO, 13, assignees=["alice"], time=at(-10))
+        self.host.event(REPO, 13, "assigned", at(-10), actor="alice", assignee="alice")
+        self.since_file().write_text(f"{BEFORE}\n")
+        self.epc("watch", "-R", REPO, "--since", at(-30))
+        self.epc("sync")
+        self.assertEqual(self.since_file().read_text(), f"{BEFORE}\n")
+
+    def test_the_autopilot_reads_on_from_a_time_in_its_file_alone(self) -> None:
+        for held, wanted in ((None, None), ("", None), ("soon\n", None), (f"{T0}\n", T0)):
+            with self.subTest(held=held):
+                if held is not None:
+                    self.since_file().write_text(held)
+                self.assertEqual(autopilot.kept_since(self.ws), wanted)
 
 
 class LinesTest(PilotCase):
@@ -742,7 +848,7 @@ class StateTest(PilotCase):
         self.assertEqual(run.err.count("retrying after"), 1, run.err)
         self.assertNotIn("epc next", run.err)
 
-    def test_epc_autopilot_prints_its_steps_lines_and_since_where_its_plan_meets_a_refused_token(
+    def test_epc_autopilot_prints_its_steps_lines_where_its_plan_meets_a_refused_token(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -764,7 +870,6 @@ class StateTest(PilotCase):
         self.assertEqual((run.status, run.waits), (0, []), run.err)
         self.assertLessEqual({*lines, "failed `epc sync`: exited 1"}, set(run.lines))
         self.assertTrue(any("gh auth login" in line or "app's ID" in line for line in run.lines))
-        self.assertTrue(run.lines[-1].startswith("since "), run.lines)
 
     def test_epc_autopilot_exits_1_in_one_line_where_the_host_refuses_its_token(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -826,6 +931,7 @@ class StateTest(PilotCase):
     def test_a_second_epc_autopilot_in_a_workspace_refuses_in_one_line_naming_epc_watch_and_one_in_another_workspace_runs(
         self,
     ) -> None:
+        self.since_file().write_text(f"{BEFORE}\n")
         other = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
         self.addCleanup(subprocess.run, ["rm", "-rf", str(other)])
         with autopilot.alone(self.ws):
@@ -835,6 +941,17 @@ class StateTest(PilotCase):
             self.assertIn("epc watch", run.stderr)
             with autopilot.alone(other):
                 pass
+        self.assertEqual(self.kept(), BEFORE)
+
+    def test_an_autopilot_starting_while_epc_next_probes_its_lock_runs(self) -> None:
+        with autopilot.alone(self.ws):
+            pass
+        probe = open(self.ws / ".epicycle" / autopilot.LOCK)
+        self.addCleanup(probe.close)
+        fcntl.flock(probe, fcntl.LOCK_SH)
+        with mock.patch("time.sleep", lambda seconds: probe.close()), autopilot.alone(self.ws):
+            self.assertTrue(probe.closed)
+            self.assertTrue(autopilot.running(self.ws))
 
     def test_epc_autopilot_keeps_running_after_a_sync_removes_the_folder_it_was_started_in(
         self,
@@ -851,15 +968,11 @@ class StateTest(PilotCase):
         def interrupt(*args: object) -> None:
             signal.raise_signal(signal.SIGINT)
 
-        for since, rerun in (
-            (None, "epc autopilot"),
-            (at(-30), f"epc autopilot --since {at(-30)}"),
-        ):
-            with self.subTest(since=since), mock.patch.object(watch.Watch, "snapshot", interrupt):
-                run = self.pilot(since=since)
-                self.assertEqual(run.status, 0)
-                self.assertIn(f"`{rerun}`", run.lines[-1])
-                self.assertFalse(run.lines[-1].startswith("since "), run.lines)
+        with mock.patch.object(watch.Watch, "snapshot", interrupt):
+            run = self.pilot(since=BEFORE)
+        self.assertEqual(run.status, 0)
+        self.assertIn("`epc autopilot`", run.lines[-1])
+        self.assertEqual(self.kept(), BEFORE)
 
     def test_epc_autopilot_passes_a_sigterm_that_arrives_as_the_step_starts_to_the_step(
         self,
@@ -888,7 +1001,7 @@ class StateTest(PilotCase):
         self.assertEqual(run.status, 0)
         self.assertTrue(stopped.exists())
 
-    def test_epc_autopilot_stopped_during_a_step_prints_the_steps_lines_then_since(self) -> None:
+    def test_epc_autopilot_stopped_during_a_step_prints_the_steps_lines(self) -> None:
         self.advance(fetch=False)
         started = self.ws / "started"
         epc = self.stub_epc(
@@ -903,10 +1016,9 @@ class StateTest(PilotCase):
 
         threading.Thread(target=terminate, daemon=True).start()
         run = self.pilot(epc=epc)
-        self.assertEqual((run.status, run.lines[:-1]), (0, [LinesTest.MISMATCH]))
-        self.assertTrue(run.lines[-1].startswith("since "), run.lines)
+        self.assertEqual((run.status, run.lines), (0, [LinesTest.MISMATCH]))
 
-    def test_epc_autopilot_stopped_twice_after_a_step_prints_the_steps_lines_then_since(
+    def test_epc_autopilot_stopped_twice_after_a_step_prints_the_steps_lines(
         self,
     ) -> None:
         self.advance(fetch=False)
@@ -930,8 +1042,7 @@ class StateTest(PilotCase):
         ):
             run = self.pilot(epc=self.stub_epc(f"echo '{LinesTest.MISMATCH}'; : > {stepped}"))
         self.assertEqual((run.status, run.ran()), (0, ["epc sync"]))
-        self.assertEqual(run.lines[1:-1], [LinesTest.MISMATCH])
-        self.assertTrue(run.lines[-1].startswith("since "), run.lines)
+        self.assertEqual(run.lines[1:], [LinesTest.MISMATCH])
 
     def test_epc_autopilot_stopped_as_it_prints_a_line_still_prints_the_line(self) -> None:
         self.advance(fetch=False)
@@ -945,9 +1056,9 @@ class StateTest(PilotCase):
 
         with mock.patch.object(autopilot.Autopilot, "say", interrupted):
             run = self.pilot(epc=self.stub_epc(f"echo '{LinesTest.MISMATCH}'"))
-        self.assertEqual((run.status, run.lines[1:-1]), (0, [LinesTest.MISMATCH]))
+        self.assertEqual((run.status, run.lines[1:]), (0, [LinesTest.MISMATCH]))
 
-    def test_epc_autopilot_stopped_before_it_prints_a_change_gives_a_time_before_the_change(
+    def test_epc_autopilot_stopped_before_it_prints_a_change_keeps_a_time_before_the_change(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
@@ -961,10 +1072,10 @@ class StateTest(PilotCase):
 
         with mock.patch.object(watch.Watch, "poll", interrupted):
             run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
-        self.assertEqual((run.status, len(run.lines)), (0, 1), run.lines)
-        self.assertLess(run.lines[0], f"since {at(0.5)}")
+        self.assertEqual((run.status, run.lines), (0, []))
+        self.assertLess(self.kept(), at(0.5))
 
-    def test_epc_autopilot_ended_by_an_error_prints_the_steps_lines_its_failure_and_since(
+    def test_epc_autopilot_ended_by_an_error_prints_the_steps_lines_and_its_failure(
         self,
     ) -> None:
         self.advance(fetch=False)
@@ -978,8 +1089,7 @@ class StateTest(PilotCase):
         with self.assertRaises(ConfigError):
             self.pilot(epc=epc, keep=kept)
         lines = kept[0].out.getvalue().splitlines()
-        self.assertEqual(lines[:-1], [LinesTest.MISMATCH, "failed `epc sync`: exited 1"])
-        self.assertTrue(lines[-1].startswith("since "), lines)
+        self.assertEqual(lines, [LinesTest.MISMATCH, "failed `epc sync`: exited 1"])
 
     def test_epc_autopilot_outside_a_workspace_refuses_in_one_line(self) -> None:
         empty = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 SYNC, BROKEN, REFRESH, ORDER, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 11)
 READY = "open"
+NO_AUTOPILOT = "no autopilot runs in this workspace"
 Unread = worktree.Unread
 
 
@@ -892,6 +893,11 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.OUTSIDE)
+    # autopilot imports this module.
+    from . import autopilot
+
     for step in due(config.load_workspace(root)):
         print(step.line(), file=out)
+    if not autopilot.running(root):
+        print(NO_AUTOPILOT, file=out)
     return 0
