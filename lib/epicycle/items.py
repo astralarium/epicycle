@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Literal
 from typing import TextIO
 
 from epicycle import body
@@ -445,43 +446,33 @@ def needs(
     done: str | None = None,
     text: str | None = None,
     repo_option: str | None = None,
-    assign: bool = False,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
     """Refuses, before any write, an item whose body tracking.owned_body refuses.
     ask: lists text as the item named ask, unchecked, under Needs attention of the issue item:
     the first line after the bold name, each further line a sub-bullet.
-    Keeps the assignment; refuses while the issue's PR is ready, naming epc pr draft.
-    With assign, refuses before any write where the workspace names no user.
-    A rerun with the same text writes nothing and redoes the rest.
-    assign: alone or with ask, assigns the user to an item whose Needs attention holds an
-    unchecked item; refuses an item holding none.
+    Then assigns the user, also where somebody else is assigned.
+    Refuses before any write where the workspace names no user,
+    and while the issue's PR is ready, naming epc pr draft.
+    A rerun with the same text writes no item and redoes the rest.
     done: writes text, the answer, as the Decision of that name,
     then checks the item named done and unassigns the user once no item is unchecked;
     where the workspace names no user, says so in place of the last step."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
-    if assign and done is not None:
-        raise Failure(
-            "--assign hands open items to the user; pass it alone or with --ask, not with --done"
-        )
-    if ask is None and done is None and not assign:
+    if ask is None and done is None:
         raise Failure(
             "pass --ask <name> <text>: the item's name, then its text"
             if text is not None
-            else "pass --ask <name> <text>, --assign, or --done <name>"
+            else "pass --ask <name> <text> or --done <name>"
         )
     if text is not None and not text.strip():
         text = None
-    if ask is None and done is None and text is not None:
-        raise Failure("pass --ask <name> <text>: the item's name, then its text")
     name = (
         item_name(ask, "--ask", "--ask <name> <text>")
         if ask is not None
         else item_name(done, "--done", "--done <name>")
-        if done is not None
-        else None
     )
     if ask is not None:
         if text is None:
@@ -490,9 +481,8 @@ def needs(
     from epicycle import epic
     from epicycle import tracking
 
-    flag = "--ask" if ask is not None else "--done" if done is not None else None
-    given = [shlex.join([flag, name])] if flag and name else []
-    rest = " ".join([*given, *["<text>"] * bool(text), *["--assign"] * assign])
+    given = shlex.join(["--ask" if ask is not None else "--done", name])
+    rest = " ".join([given, *["<text>"] * bool(text)])
     host, repo, number = resolve(item, repo_option, cwd)
 
     def on_pr(pull: provider.Details) -> Failure:
@@ -523,7 +513,6 @@ def needs(
             Edit(details.reference, body.check_need, name)(details.body)
             user = session.user
             if text is not None:
-                assert name is not None
                 write_decision(session, details, name, text, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
@@ -536,17 +525,10 @@ def needs(
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
-        elif ask is None:
-            if not body.pending(details.body):
-                raise Failure(
-                    f"{details.reference} holds no unchecked item under {body.NEEDS_ATTENTION}; raise "
-                    f"one first: epc issue needs {fix_item(details, cwd)} --ask <name> <text> --assign"
-                )
-            needed_user(session)
-            hand(session, details, out)
         else:
-            if assign:
-                needed_user(session)
+            user = session.user
+            if user is None:
+                raise Failure(config.NO_USER)
             written = session.edit_body(
                 repo, number, Edit(details.reference, body.put_need, name, text)
             )
@@ -554,29 +536,14 @@ def needs(
                 f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                 file=out,
             )
-            if assign:
-                hand(session, details, out)
+            if assigned(details, user):
+                print(f"{details.reference} already assigned {user}", file=out)
+            else:
+                session.assign(repo, number, user)
+                print(f"{details.reference} assigned {user}", file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
-
-
-def needed_user(session: provider.Session) -> str:
-    """The user's login; refuses where the workspace names none."""
-    user = session.user
-    if user is None:
-        raise Failure(config.NO_USER)
-    return user
-
-
-def hand(session: provider.Session, details: provider.Details, out: TextIO) -> None:
-    """Writes nothing where the user is assigned already."""
-    user = needed_user(session)
-    if assigned(details, user):
-        print(f"{details.reference} already assigned {user}", file=out)
-        return
-    session.assign(details.repo, details.number, user)
-    print(f"{details.reference} assigned {user}", file=out)
 
 
 def decide(
@@ -1010,7 +977,7 @@ def ready(
     and the gates held names.
     A draft that holders names a PR for stays a draft: its issue gets a waiting line for each,
     and nothing else changes.
-    Then the issue loses its waiting lines, as settled does, and the user's assignment;
+    Then the issue loses its waiting lines, as settled does;
     a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
     the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
@@ -1084,14 +1051,8 @@ def ready(
         session.edit_body(repo, issue.number, Edit(issue.reference, settled, again))
         user = session.user
         if user is None:
-            print(
-                f"{details.reference} left assignment and review request alone: {config.NO_USER}",
-                file=out,
-            )
+            print(f"{details.reference} left the review request alone: {config.NO_USER}", file=out)
         try:
-            if user is not None and assigned(issue, user):
-                session.unassign(repo, issue.number, user)
-                print(f"{issue.reference} unassigned {user}", file=out)
             # The user merges on the mark alone, so it follows each write that can refuse.
             unprefixed = session.ready(repo, number, details.sha)
         except provider.HostError:
@@ -1248,16 +1209,30 @@ def draft(
     return 0
 
 
-def check_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[str]:
-    """Prints each of issues, opened by a core author,
-    whose Needs attention holds no unchecked item while the user is assigned, with its fix.
-    An item without a list stays unnamed; so does one with an unchecked item and the user
-    unassigned, which waits.
+def wrong_assignee(
+    session: provider.Session, issue: provider.Details
+) -> Literal["assign", "unassign"] | None:
+    """What epc sync does with the user's assignment to issue, by its Needs attention:
+    assigns the user where an item is unchecked and nobody is assigned,
+    unassigns them where none is unchecked."""
+    user, pending = session.user, body.pending(issue.body)
+    if issue.state != "open" or user is None or pending is None:
+        return None
+    wrong = not issue.assignees if pending else assigned(issue, user)
+    # The author's trust comes last, since it can take a request.
+    if not wrong or not session.trusted(issue.repo, issue.author):
+        return None
+    return "assign" if pending else "unassign"
+
+
+def correct_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[str]:
+    """Assigns or unassigns the user on each of issues, as wrong_assignee says.
+    Judges an issue on a new read, since the list can be older than another command's write.
     Returns the host failures."""
     session = issues.session
     user = session.user
     if user is None:
-        print(f"epc: left assignment unchecked: {config.NO_USER}", file=out, flush=True)
+        print(f"epc: left assignments as they are: {config.NO_USER}", file=out, flush=True)
         return []
     failed = []
     for repo in issues.repos:
@@ -1266,23 +1241,24 @@ def check_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[s
         except provider.HostError as error:
             failed.append(f"the open issues of {repo} went unread: {error}; run `epc sync` again")
             continue
-        for item in found:
+        for issue in found:
             try:
-                if (
-                    body.pending(item.body) is not False
-                    or not assigned(item, user)
-                    or not session.trusted(repo, item.author)
-                ):
+                if wrong_assignee(session, issue) is None:
+                    continue
+                change = wrong_assignee(session, session.details(repo, issue.number))
+                if change == "assign":
+                    session.assign(repo, issue.number, user)
+                    done = f"assigned {user} to {issue.reference}, which has an unchecked item"
+                elif change == "unassign":
+                    session.unassign(repo, issue.number, user)
+                    done = f"unassigned {user} from {issue.reference}, which has no unchecked item"
+                else:
                     continue
             except provider.HostError as error:
                 failed.append(
-                    f"{item.reference}: its author went unread: {error}; run `epc sync` again"
+                    f"{issue.reference}: the assignment of {user} stays wrong: {error}; "
+                    "run `epc sync` again"
                 )
                 continue
-            print(
-                f"{item.reference} lists no unchecked item and {user} is assigned; run "
-                f"`gh issue edit {item.number} -R {repo} --remove-assignee {user}`",
-                file=out,
-                flush=True,
-            )
+            print(f"epc: {done}", file=out, flush=True)
     return failed

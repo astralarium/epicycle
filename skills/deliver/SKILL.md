@@ -42,8 +42,10 @@ Each session:
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
    What to work on covers a failed check and a task that can start.
 3. Start `epc autopilot` in the background, if the harness can.
-4. Read the epic's Decisions and open items,
+4. Read the epic's Decisions and open items, the open questions of your features,
+   the open issues that say `After #<n> merges:`,
    and each issue and open PR of the features `epc worktree list` names.
+   Raise each step for the user whose wait is over, as The user says.
 
 Then take up the features `epc next` lists under `Under way:`.
 First see which agents still run, above all after a compaction:
@@ -73,7 +75,8 @@ Take the rest to its next step, the first in this list that fits:
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 
 The autopilot exits when it needs you:
-act on its lines, do the steps `epc next` prints, then start it again.
+act on its lines, and where one says that a PR merged, raise the user's steps that waited for it.
+Do the steps `epc next` prints, then start it again.
 The last line of `epc next` says if none runs.
 If another session of the workspace runs it, run `epc watch` instead.
 If the harness has no background commands, run `epc next` after each change.
@@ -173,7 +176,8 @@ One fix review of the feature then covers every fix that needs one.
    with `BREAKING CHANGE: <the edit users make>` for a breaking change,
    in one paragraph of its own; keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
-5. Run `epc pr ready <pr>` at once.
+5. If the user has steps after the merge, make their issue, as The user says.
+6. Run `epc pr ready <pr>` at once.
 
 Once each feature of an epic is merged or dropped, its lead runs the epic review, before any release.
 Its defects become patches or features.
@@ -182,18 +186,25 @@ Once the epic is closed too, the lead closes its milestones.
 ## The user
 
 Every question for the user is an item, even while the user is in the session.
-Raise it with `epc issue needs`:
+Raise it with `epc issue needs`, which assigns the user to the issue:
 
 - before a feature's issue exists: as the plan skill's User decisions says;
 - before the merge: on the feature issue;
-- after the merge, such as a release or a repository setting: on the epic, if you lead it,
-  else on a new question issue, in the epic's milestone where an epic holds the work.
+- after the merge, such as a release or a repository setting:
+  on an issue of its own, a sub-issue of the epic where there is one.
+  Make the issue before you mark the PR ready,
+  with the steps as plain text below `After #<n> merges:`, `<n>` the feature's issue;
+  after the merge, raise the steps as items.
+
+The issues assigned to the user are the list of what needs them:
+raise an item once the user can do it, and never earlier.
+Until then it stands as plain text on its issue.
+Close a question's issue once its answer is recorded.
 
 Take a sensible default where one exists, and ask the user to confirm.
 `epc next` names no task of a feature with an open item:
 start those that do not depend on the answer all the same.
-Once nothing else can move, ask your questions in chat together,
-and assign the user everywhere you hold an open item: `epc issue needs --assign`.
+Once nothing else can move, ask your questions in chat together.
 
 - Write an item as one short line, with details as sub-bullets.
 - To ask for a decision, give a short table of options with your recommendation first,
@@ -225,7 +236,7 @@ Without the agents' app no Owner line is written, and you lead each epic.
 - If an epic names your feature as quiet, go on with it.
 - Only the lead writes the epic's text: it plans the epic, keeps its order,
   and removes a Decision once its work has merged.
-  The others put a Decision or an item for the epic on an issue in its milestone,
+  The others put a Decision or an item for the epic on a sub-issue of it,
   and reach the lead through the user.
 
 Where a follow-up goes:
@@ -234,7 +245,7 @@ Where a follow-up goes:
 | -- | -- |
 | Your open feature needs it | a task there |
 | It belongs to the epic, and you lead | a feature in the epic |
-| It belongs to the epic, and another leads | a feature in the backlog, and a question issue in the epic's milestone |
+| It belongs to the epic, and another leads | a feature in the backlog, and a question issue, a sub-issue of the epic |
 | Anything else | a feature in the backlog |
 
 Use plain `gh` for what `epc` does not cover.

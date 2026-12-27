@@ -3170,8 +3170,19 @@ class Session:
             raise
         return True
 
-    def assign(self, repo: str, number: int, login: str) -> None:
-        self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
+    def assign(self, repo: str, number: int, user: str) -> None:
+        """Assigns the workspace's user.
+        GitHub reports no error for a login without access: its answer lacks the login."""
+        from epicycle import config
+
+        url = self.host.assignees_url(repo, number)
+        answer = self.get(url, "POST", {"assignees": [user]})[0]
+        if user.lower() not in (login(held).lower() for held in answer.get("assignees") or ()):
+            assert self.tokens is not None and self.tokens.root is not None  # user's source
+            raise HostError(
+                f"{self.host.name} did not assign {user} to {repo}#{number}; give it access to "
+                f"{repo}, or correct `user` in {self.tokens.root / config.CONFIG}"
+            )
 
     def unassign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})

@@ -1269,7 +1269,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(failed[0].count("gh auth login"), 1, failed)
         self.assertIn(f"set the base main of {REPO}#3 again", out)
         self.assertIn(f"{REPO}#1 is open and its PR merged", out)
-        self.assertIn(f"{REPO}#1 lists no unchecked item", out)
+        self.assertIn(f"unassigned alice from {REPO}#1", out)
 
     def test_epc_syncs_host_steps_name_a_refused_app_key_in_one_failure(self) -> None:
         self.workspace(repo=REPO, lib=LIB)
