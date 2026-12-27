@@ -90,7 +90,8 @@ to write the issue files to a folder in the session scratchpad.
 
 A patch, an outline and a task added to an open feature take no review of their own.
 
-The brief names the epic, the feature issues, any changed Decisions,
+The brief says that it is a plan review.
+It names the epic, the feature issues, any changed Decisions,
 the open features that rely on them, and a checkout of each repo at its base branch.
 It names a file in your scratchpad for each reviewer's output.
 

@@ -71,7 +71,7 @@ class ReviewCase(HostCase):
     def settle(self, item: str) -> str:
         """The last line of the record of item's round 1 with findings."""
         return (
-            "next: settle each finding, then rule on it: "
+            "next: settle the findings, then rule on each defect and each suggestion you take: "
             f"run `epc review record {item} --round 1 --file <rulings>`\n"
         )
 
@@ -2191,8 +2191,30 @@ class ReviewViewTest(ReviewCase):
         )
         self.assertEqual(
             self.shown("Plan", "--plan", "33", "12"),
-            f"owner/repo#33 An epic\n\n{EPIC}\n{first}".rstrip("\n") + "\n",
+            f"owner/repo#33 An epic\n\n{EPIC}\nOpen sub-issues of owner/repo#33, in order:\n"
+            "- owner/repo#12 `feat/x`: a feature\n- owner/repo#14 `feat/y`: a feature\n\n"
+            f"{first}".rstrip("\n")
+            + "\n",
         )
+
+    def test_the_plan_view_of_an_epic_lists_its_open_sub_issues_in_their_order(self) -> None:
+        self.host.permission(REPO, "mallory", "read")
+        self.plan()
+        self.feature_issue(number=15, branch="feat/z", author="mallory")
+        self.feature_issue(number=16, branch="feat/done")
+        self.host.edit(REPO, 16, state="closed")
+        self.host.sub_issues(REPO, 33, (REPO, 16), (REPO, 14), (REPO, 15), (REPO, 12))
+        listed = [
+            line
+            for line in self.shown("Plan", "--plan", "33").splitlines()
+            if line.startswith("- owner/repo#")
+        ]
+        self.assertEqual(
+            [line.split()[1] for line in listed], [f"{REPO}#14", f"{REPO}#15", f"{REPO}#12"]
+        )
+        self.assertIn("`feat/y`: a feature", listed[0])
+        self.assertIn("mallory", listed[1])
+        self.assertNotIn("feat/z", listed[1])
 
     def test_epc_review_view_plan_prints_nothing_where_an_outsider_opened_an_issue_or_one_goes_unread(
         self,
@@ -2404,6 +2426,15 @@ class FixViewTest(ReadyCase):
         self.finish_reviewed_task("2")
         self.shown("Fix", "12")
         self.commit(self.ws / "feat/x" / "repo", "feat: more", name="more.txt")
+        self.shown("Code", "12")
+
+    def test_a_feature_view_prints_the_code_rules_where_two_records_hold_its_review(self) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.round(("md", FINDINGS))
+        self.rule("12", "1. fixed\n")
+        self.shown("Fix", "12")
+        (held,) = self.comments(12)
+        self.host.comment(REPO, 12, "alice", held["body"], "2026-01-01T00:00:00Z")
         self.shown("Code", "12")
 
 
