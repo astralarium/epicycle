@@ -394,6 +394,13 @@ def relock(target: Path, reason: str) -> None:
     os.replace(admin / "locked.new", admin / "locked")
 
 
+def user_locked(target: Path) -> bool:
+    """Whether git holds the worktree at target locked, and not by epc."""
+    admin = layout.gitdir_of(target)
+    assert admin is not None
+    return layout.Record(admin, target, target).user_locked
+
+
 def adding(target: Path) -> str | None:
     """Names the live process, other than this one, that is still adding the worktree at target;
     None for no such process."""
@@ -428,7 +435,7 @@ def unfinished(primary: Path, target: Path) -> bool:
 
 def create(plan: Plan) -> None:
     """Adds plan's worktree, or takes the peer or unfinished worktree at its target,
-    locked as unfinished.
+    locked as unfinished; a lock of the user's stays in its place.
     The branch's config comes first: a rerun takes an existing branch as it is.
     It holds what --track would write inside git's longer command,
     which leaves the branch half made where another process holds the config's lock."""
@@ -439,7 +446,8 @@ def create(plan: Plan) -> None:
     if plan.branch is not None and plan.start is not None:
         branch = [plan.branch, plan.start]
     if plan.held:
-        relock(plan.target, reason)
+        if not user_locked(plan.target):
+            relock(plan.target, reason)
         if plan.branch is not None and is_peer(plan.target):
             made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
@@ -531,7 +539,9 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
             relock(plan.target, layout.PEER_LOCK)
     else:
         for plan in plans:
-            if plan.branch not in (None, task_branch(base or "", MERGE_TASK)):
+            if plan.branch in (None, task_branch(base or "", MERGE_TASK)):
+                continue
+            if not user_locked(plan.target):
                 git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     return failed
 

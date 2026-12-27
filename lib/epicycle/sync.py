@@ -174,10 +174,14 @@ def sync_fork(
     return failed
 
 
-def unstarted(primary: Path, repo: str, branch: str) -> str | None:
+def unstarted(ws: layout.Workspace, repo: str, branch: str) -> str | None:
+    primary = layout.path(ws, repo)
     start = branch_config(primary, branch, worktree.START_KEY)
     if start is None:
-        return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
+        return (
+            f"{branch} of {repo} holds no start commit; run "
+            f"`{tracking.add_command(ws, repo, branch)}`"
+        )
     if (
         has_ref(primary, f"refs/heads/{branch}")
         and git("rev-parse", f"refs/heads/{branch}", cwd=primary) == start
@@ -275,7 +279,7 @@ def folder_removals(
         features.append(found)
         refusals += lost(found, branch)
         if found.branch is not None:
-            reason = unstarted(layout.path(ws, repo), repo, branch)
+            reason = unstarted(ws, repo, branch)
             if reason:
                 refusals.append(reason)
     if refusals:

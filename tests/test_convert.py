@@ -254,9 +254,9 @@ class ConvertTest(unittest.TestCase):
         main = app / "main" / "app"
         start = git("rev-parse", "main", cwd=main)
         self.assertIn(
-            f"`git -C {main} switch main`, then "
             f"`git -C {main} config branch.topic.epicycleStart {start}`, then "
-            "`epc feature start topic`\n",
+            f"`git -C {main} switch main`, then "
+            f"`cd {app} && epc feature start topic`\n",
             out,
         )
         # git writes the index, and epc its hooks to the config.

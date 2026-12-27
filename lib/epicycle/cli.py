@@ -97,6 +97,7 @@ In an agent session, and without a terminal or --yes, it changes nothing on the 
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
+One checked out in its folder `<branch>/<repo>` becomes a feature there.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"

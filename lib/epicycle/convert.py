@@ -628,12 +628,8 @@ def why_it_stays(
         return "it is detached"
     if tree.branch == default:
         return f"it holds the default branch {tree.branch}"
-    if worktree.item_of(tree.branch):
-        return f"its branch {tree.branch} reads as an issue"
     try:
-        layout.folder(layout.Workspace(root, {}), tree.branch)
-        if tree.name in hosted:
-            feature.check_feature_name(tree.branch)
+        feature.check_startable(tree.branch, tree.name in hosted)
     except (Failure, layout.LayoutError) as error:
         return str(error)
     inner = next((t for t in trees if t.admin and tree.source in t.source.parents), None)

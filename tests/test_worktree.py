@@ -158,6 +158,16 @@ class WorktreeTestCase(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
+    def follow(self, line: str, until: str = "") -> None:
+        """Runs the commands of line as a shell outside the workspace does,
+        up to the one that holds until."""
+        epc = f'epc() {{ {shlex.join([sys.executable, "-B", str(EPC)])} "$@"; }}'
+        for command in re.findall("`([^`]+)`", line):
+            command = command.replace("<type>/<slug>", "feat/x")
+            run("sh", "-c", f"{epc}; {command}", cwd=self.outside, env=self.env)
+            if until and until in command:
+                return
+
     def workspace(self, *names: str) -> Path:
         """A copy of the template for names.
         A test that has changed its environment builds its own workspace,
@@ -1089,8 +1099,7 @@ class FeatureStartTest(WorktreeTestCase):
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn(str(elsewhere), refused.stderr)
         self.assertFalse((ws / ".tasks").exists())
-        for command in re.findall(r"`([^`]*)`", refused.stderr):
-            run("sh", "-c", command, cwd=self.dir)
+        self.follow(refused.stderr)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertTrue((ws / ".tasks" / "feat/x" / "app-1.1" / "app").is_dir())
@@ -1112,12 +1121,7 @@ class FeatureStartTest(WorktreeTestCase):
         self.assertTrue((ws / "feat/x" / "lib").is_dir())
         out = self.epc("convert", "--dry-run", cwd=ws).stdout
         (line,) = [t for t in out.splitlines() if "by hand: to bring in " in t]
-        for printed in re.findall(r"`([^`]*)`", line):
-            program, *args = shlex.split(printed)
-            if program == "epc":
-                self.epc(*args, cwd=ws)
-            else:
-                run(program, *args, cwd=ws)
+        self.follow(line)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_epc_task_start_names_the_switch_of_a_task_worktree_holding_the_feature(

@@ -615,19 +615,40 @@ def work_branch_line(
     checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
     """The user's steps that move the work branch of the primary checkout at primary,
-    read in checkout, to its own folder; None for no work branch and for one that takes no folder.
+    read in checkout, to its own folder; None for no work branch,
+    and for main, which may be a former default branch or hold releases.
     repo: what --repo names, in a workspace of several repos.
     default: origin's default branch."""
+    from . import feature  # feature imports this module
+    from . import provider
+
     held = work_branch(checkout, default)
-    if default is None or held is None or held.split("/")[0].lower() == layout.PRIMARY:
+    if default is None or held is None or held.lower() == layout.PRIMARY:
         return None
-    add = ["epc", "feature", "start", held, *(["--repo", repo] if repo else [])]
-    commands = [f"git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}"]
+    at = f"git -C {shlex.quote(str(primary))}"
+    url = read_git("config", "--get", "remote.origin.url", cwd=checkout) or ""
+    hosted = provider.provider(url)[0] is not None
+    named, commands, title = held, [], ""
+    try:
+        feature.check_startable(held, hosted)
+    except (Failure, layout.LayoutError):
+        named = "<type>/<slug>"
+        # Else the new name tracks origin's branch of the old one until its first push.
+        if branch_config(checkout, held, "merge") is not None:
+            commands.append(f"{at} branch --unset-upstream {shlex.quote(held)}")
+        commands.append(f"{at} branch -m {shlex.quote(held)} {named}")
     if branch_config(checkout, held, config.START_KEY) is None:
+        title = " --title <title>" if hosted else ""
         head = f"refs/heads/{held}"
         start = start_commit(checkout, head, f"refs/remotes/origin/{default}")
-        commands.append(start_command(primary, held, start))
-    steps = ", then ".join(f"`{command}`" for command in [*commands, shlex.join(add)])
+        commands.append(start_command(primary, named, start))
+    # Once the switch is made no command prints these steps again: what start needs comes before it.
+    commands.append(f"{at} switch {shlex.quote(default)}")
+    commands.append(
+        f"cd {shlex.quote(str(primary.parent.parent))} && epc feature start "
+        f"{named if named != held else shlex.quote(held)}{f' --repo {repo}' if repo else ''}{title}"
+    )
+    steps = ", then ".join(f"`{command}`" for command in commands)
     return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
 
 

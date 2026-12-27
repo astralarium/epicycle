@@ -463,16 +463,53 @@ class AdoptionTest(SetupTest):
 
         (line,) = self.setup_steps()
         self.assertTrue(line.startswith("user: app: "), line)
-        commands = re.findall(r"`([^`]+)`", line)
-        self.assertEqual(commands[-1], "epc setup")
-        for printed in commands[:-1]:
-            program, *args = shlex.split(printed)
-            run(EPC if program == "epc" else program, *args, cwd=self.ws, env=self.env)
+        self.assertTrue(line.endswith("`epc setup` again"), line)
+        self.follow(line, title="a fix")
 
         (line,) = self.setup_steps()
         self.assertIn("`epc sync`", line)
         self.command("sync")
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+
+    def follow(self, line: str, **values: str) -> None:
+        """Runs the commands line prints before `epc setup` as a shell outside the workspace does,
+        with values for their placeholders."""
+        for command in re.findall(r"`([^`]+)`", line):
+            if command == "epc setup":
+                continue
+            for name, value in values.items():
+                command = command.replace(f"<{name}>", shlex.quote(value))
+            script = f'epc() {{ {shlex.quote(str(EPC))} "$@"; }}; {command}'
+            run("sh", "-c", script, cwd=self.outside, env=self.env)
+
+    def test_the_steps_for_a_primary_on_a_work_branch_make_it_a_feature_whatever_its_name(
+        self,
+    ) -> None:
+        self.command("convert")
+        self.on_github()
+        main = self.ws / "main" / "app"
+        for held, branch in (("feat/x", "feat/x"), ("dev", "feat/dev")):
+            with self.subTest(branch=held):
+                git("switch", "-q", "-c", held, cwd=main)
+                (main / f"{held.replace('/', '-')}.txt").write_text("work\n")
+                commit(main, "feat: work")
+                run("git", "push", "-q", "-u", "origin", held, cwd=main, env=self.env)
+                head = git("rev-parse", "HEAD", cwd=main)
+                line, last = self.setup_steps()
+                self.assertTrue(line.startswith("user: app: "), line)
+                self.assertEqual(last, "user: the folder is set up: give an agent work")
+                self.follow(line, type="feat", slug="dev", title="Brought")
+                feature = self.ws / branch / "app"
+                self.assertEqual(git("branch", "--show-current", cwd=feature), branch)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
+                key = f"branch.{branch}.epicycleStart"
+                start = git("rev-parse", "origin/main", cwd=main)
+                self.assertEqual(git("config", key, cwd=main), start)
+                self.assertEqual(self.setup_steps(), [last])
+                tracked = run("git", "config", f"branch.{branch}.merge", cwd=main, check=False)
+                self.assertEqual(
+                    tracked.stdout.strip(), "refs/heads/feat/x" if held == branch else ""
+                )
 
     def test_the_printed_steps_lead_from_a_lone_clone_to_set_up(self) -> None:
         (line,) = self.setup_steps()
