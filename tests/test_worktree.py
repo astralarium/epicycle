@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import builtins
+import contextlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
+from collections.abc import Generator
 from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
@@ -46,6 +48,7 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import feature  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -3700,10 +3703,10 @@ class AgentCommitTest(HostCase):
         return run.stdout.strip() or None
 
     def git_log(self) -> tuple[str, Path]:
-        """Returns (its PATH, the file)."""
+        """Returns (its PATH, the file of its arguments and its variables with an app's token)."""
         folder, log = Path(tempfile.mkdtemp(dir=self.ws)), self.ws / "git-arguments.log"
         (folder / "git").write_text(
-            f'#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done >>"{log}"\n'
+            f'#!/bin/sh\n{{ for arg in "$@"; do printf \'%s\\n\' "$arg"; done; env | grep ghs_; }} >>"{log}"\n'
             f'exec {shutil.which("git")} "$@"\n'
         )
         (folder / "git").chmod(0o755)
@@ -4012,6 +4015,56 @@ class AgentCommitTest(HostCase):
         self,
     ) -> None:
         self.pushed_past(f'[url "http://127.0.0.1:9/o/r.git"]\n\tinsteadOf = {self.pushes_to}\n')
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_credential_settings_to_a_renamed_repo(
+        self,
+    ) -> None:
+        self.host.renamed[REPO] = "owner/new"
+        self.host.git_remote("owner/new", self.remote)
+        settings = 'username = another\n\tuseHttpPath = true\n\thelper = "!echo password=other;"\n'
+        self.pushed_past(
+            "[credential]\n\tusername = other\n\tuseHttpPath = true\n"
+            f'[credential "{self.pushes_to}"]\n\t{settings}'
+            f'[credential "{self.host.git_url}/owner/new.git"]\n\t{settings}'
+        )
+
+    def scratch_folder(self) -> Path:
+        """A new TMPDIR whose path holds a space."""
+        folder = self.ws / ".scratch" / "temporary files"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_epcs_push_removes_its_tokens_file_whether_origin_refused_or_took_it(self) -> None:
+        self.app()
+        self.task()
+        scratch = self.scratch_folder()
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("pre-receive", self.finish(ok=False, env={"TMPDIR": str(scratch)}).stderr)
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        hook.unlink()
+        self.finish(env={"TMPDIR": str(scratch)})
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
+        self,
+    ) -> None:
+        self.app()
+        self.task()
+        scratch, held = self.scratch_folder(), self.ws / ".scratch" / "held.log"
+        folder = self.script(
+            "git",
+            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\nkill -TERM "$PPID"\n'
+            'for _ in 1 2 3 4 5 6 7 8 9 10; do\nsleep 0.3\nls "$TMPDIR" | grep -q epicycle-push || break\n'
+            f'done\nls "$TMPDIR" >"{held}.after"\nexit 1\n;;\nesac\nexec {shutil.which("git")} "$@"\n',
+        ).parent
+        path = f"{folder}{os.pathsep}{HOST_ENV['PATH']}"
+        run = self.finish(ok=False, env={"PATH": path, "TMPDIR": str(scratch)})
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("epicycle-push.", held.read_text())
+        self.assertNotIn("epicycle-push.", Path(f"{held}.after").read_text())
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(
         self,
@@ -4471,6 +4524,62 @@ class TaskNameTest(unittest.TestCase):
         ):
             with self.subTest(typed=typed), self.assertRaisesRegex(Failure, said):
                 worktree.task_named(self.workspace, typed, self.ws)
+
+
+class PushTokenTest(unittest.TestCase):
+    URL = "http://h.invalid:81/o/r.git"
+    TOKEN = "ghs_made/up%2B+@:"
+
+    @contextlib.contextmanager
+    def pushing(self) -> Generator[tuple[Path, dict[str, str]]]:
+        """(the token's file, git's environment) during a push."""
+        token = environment.Secret(self.TOKEN, "a test")
+        with (
+            tempfile.TemporaryDirectory(prefix="a folder.") as folder,
+            mock.patch.dict(os.environ, HOST_ENV, clear=True),
+            mock.patch.object(tempfile, "tempdir", folder),
+            feature.Writer(url=self.URL, token=lambda: token).push_env(folder) as added,
+        ):
+            (path,) = Path(folder).glob("epicycle-push.*/*")
+            yield path, {**HOST_ENV, **added}
+
+    def test_a_pushs_git_reads_the_token_from_a_private_file(self) -> None:
+        with self.pushing() as (path, env):
+            modes = [found.stat().st_mode & 0o777 for found in (path, path.parent)]
+            self.assertEqual(modes, [0o600, 0o700])
+            self.assertNotIn(self.TOKEN, " ".join(env.values()))
+            said = subprocess.run(
+                ["git", "credential", "fill"],
+                input="protocol=http\nhost=h.invalid:81\n\n",
+                capture_output=True,
+                text=True,
+                cwd=path.parent,
+                env=env,
+            ).stdout.splitlines()
+        self.assertIn("username=x-access-token", said)
+        self.assertIn(f"password={self.TOKEN}", said)
+
+    def test_the_tokens_file_goes_before_the_handler_of_a_signal_that_stops_the_push_runs(
+        self,
+    ) -> None:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signum=signum):
+                held = []
+
+                def handler(number: int, frame: object) -> None:
+                    held.append((number, path.parent.exists()))
+
+                self.addCleanup(signal.signal, signum, signal.signal(signum, handler))
+                with self.pushing() as (path, _):
+                    signal.raise_signal(signum)
+                    self.assertEqual(held, [(signum, False)])
+                self.assertIs(signal.getsignal(signum), handler)
+
+    def test_a_signal_ignored_before_the_push_leaves_the_tokens_file(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with self.pushing() as (path, _):
+            signal.raise_signal(signal.SIGHUP)
+            self.assertTrue(path.exists())
 
 
 class PushRuleTest(unittest.TestCase):

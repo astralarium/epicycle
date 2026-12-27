@@ -47,7 +47,7 @@ RENEW = 300
 JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and EPICYCLE_APP_KEY"
+SETUP = "the user runs `epc agent setup` in a terminal"
 NO_APP = f"no agents' app; {SETUP}"
 NO_ACCOUNT_TOKEN = "the workspace's agents write as {}, for which epc holds no token"
 READS = "or run `gh auth login` for host reads"
@@ -134,8 +134,7 @@ class ModelsProblem(config.ConfigError):
 @dataclass(frozen=True)
 class App:
     id: int
-    key_path: Path | None = None  # the key's file; None where the text comes from the environment
-    key_text: str | None = None  # the key's text from the environment
+    key_path: Path
     # where the app is configured, and the fix there if the host lacks the app
     place: tuple[str | Path | None, str | None] = field(default=(None, None), compare=False)
 
@@ -184,27 +183,11 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
 
 
 def find_app(root: Path | None, data: dict[str, Any]) -> App:
-    """The App the environment names, else the workspace's agent field, else the user's config;
-    refuses where none does.
-    A workspace naming an account raises NamesAccount, whatever the other two hold."""
+    """The App the workspace's agent field names, else the user's config; refuses where none does.
+    A workspace naming an account raises NamesAccount, whatever the user's config holds."""
     account = config.agent_account(data)
     if account:
         raise NamesAccount(account)
-    app, text = environment.APP.read().strip(), environment.APP_KEY.read()
-    if app or text.strip():
-        if not app.isdigit() or not text.strip():
-            raise Failure(
-                "EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both"
-            )
-        return App(
-            int(app),
-            key_text=text,
-            place=(
-                "EPICYCLE_APP",
-                "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the user runs "
-                "`epc agent setup` and sets both to the new app's",
-            ),
-        )
     entry = data.get("agent")
     if entry is not None:
         assert root is not None
@@ -266,11 +249,8 @@ def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
 
 
 def key_problem(app: App) -> str | None:
-    """None for a sound key or the environment's key text."""
-    if app.key_text is not None:
-        return None
+    """None for a sound key."""
     path = app.key_path
-    assert path is not None
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o177:
@@ -295,8 +275,6 @@ def encoded(data: bytes) -> str:
 
 
 def jwt(app: App) -> environment.Secret:
-    """Signs with the key file;
-    the environment's key text goes through a mode 600 file removed after signing."""
     check_key(app)
     openssl = shutil.which("openssl")
     if openssl is None:
@@ -307,25 +285,13 @@ def jwt(app: App) -> environment.Secret:
         json.dumps({"iat": issued, "exp": issued + JWT_LIFE, "iss": str(app.id)}).encode()
     )
     signed = f"{header}.{claims}"
-    if app.key_text is None:
-        assert app.key_path is not None
-        run = sign(openssl, app.key_path, signed)
-        source = app.key_path
-    else:
-        with tempfile.TemporaryDirectory(prefix="epicycle-agent.") as folder:
-            key = Path(folder) / "key.pem"
-            with open(
-                os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8"
-            ) as out:
-                out.write(app.key_text)
-            run = sign(openssl, key, signed)
-        source = "EPICYCLE_APP_KEY"
+    run = sign(openssl, app.key_path, signed)
     if run.returncode != 0:
         last = (
             run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
         )[0]
         raise Failure(
-            f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or the user "
+            f"openssl cannot sign with the app's key {app.key_path}: {last}; give the app's private key, or the user "
             "runs `epc agent setup` for a new app"
         )
     return environment.Secret(f"{signed}.{encoded(run.stdout)}", "the agents' app's key")

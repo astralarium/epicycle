@@ -133,7 +133,7 @@ class LoginTest(SetupTest):
         rows = [
             ("no gh", dict(self.env, PATH=str(bare)), "install gh from https://cli.github.com"),
             ("no token", self.without("GH_TOKEN"), "set GH_TOKEN or run `gh auth login`"),
-            ("no app", self.without("EPICYCLE_APP"), "`epc agent setup`"),
+            ("no app", {**self.env, **self.host.env()}, "`epc agent setup`"),
         ]
         for row, env, named in rows:
             with self.subTest(row=row):
@@ -152,7 +152,7 @@ class LoginTest(SetupTest):
         folder.mkdir(parents=True, mode=0o700)
         key = folder / "app.pem"
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
-        env = dict(self.without("EPICYCLE_APP"), XDG_CONFIG_HOME=str(folder.parent))
+        env = dict(self.env, XDG_CONFIG_HOME=str(folder.parent))
         line = self.step(self.outside, env)
         self.assertIn(f"the app's key {key} is missing; restore the key", line)
 
@@ -473,7 +473,7 @@ class AdoptionTest(SetupTest):
         (checkout / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(checkout, "chore: adopt the epicycle workflow")
         # A push as the app's bot passes the insteadOf by.
-        env = {key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")}
+        env = {**self.env, **self.host.env()}
         message = "chore: adopt the epicycle workflow"
         finish = ("task", "finish", task, "-m", message)
         run(EPC, *finish, cwd=self.ws, env=env)

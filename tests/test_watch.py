@@ -79,6 +79,9 @@ class WatchTest(unittest.TestCase):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
         self.workspace(repo=REPO)
+        env = mock.patch.dict(os.environ, self.host.env())
+        env.start()
+        self.addCleanup(env.stop)
         orchestrator(self.ws)
         for repo in (REPO, LIB):
             self.host.repo(repo)
@@ -131,15 +134,14 @@ class WatchTest(unittest.TestCase):
         held = os.getcwd()
         os.chdir(ws or self.ws)
         try:
-            with mock.patch.dict(os.environ, self.host.env()):
-                status = watch.main(
-                    repo,
-                    since and watch.stamp(since),
-                    str(ws or self.ws),
-                    out=out,
-                    err=err,
-                    sleep=sleep,
-                )
+            status = watch.main(
+                repo,
+                since and watch.stamp(since),
+                str(ws or self.ws),
+                out=out,
+                err=err,
+                sleep=sleep,
+            )
         except Quiet:
             return None, None, err.getvalue()
         finally:

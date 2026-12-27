@@ -379,6 +379,8 @@ class HostStub:
         # each git request's (method, path with query,
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
+        # owner/repo -> the name it was renamed to, where git's requests for it are sent on.
+        self.renamed = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
         # which merge-upstream fast-forwards.
         self.forks = {}
@@ -621,7 +623,16 @@ sys.exit(answer["status"])
         }
 
     def app_env(self, number: int = 1) -> dict[str, str]:
-        return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
+        """XDG_CONFIG_HOME of a folder whose agent.json names the app; it goes after env()'s."""
+        base = self.xdg / f"app{number}"
+        folder = base / "epicycle"
+        if not folder.exists():
+            folder.mkdir(parents=True, mode=0o700)
+            key = folder / "app.pem"
+            key.touch(mode=0o600)
+            key.write_text(app_key())
+            (folder / "agent.json").write_text(json.dumps({"app": number, "key": str(key)}))
+        return {"XDG_CONFIG_HOME": str(base)}
 
     def app(
         self,
@@ -714,6 +725,14 @@ sys.exit(answer["status"])
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
         match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT) :])
+        if match and match[1] in self.renamed:
+            handler.send_response(301)
+            query = f"?{query}" if query else ""
+            to = f"{self.git_url}/{self.renamed[match[1]]}.git{match[2]}{query}"
+            handler.send_header("Location", to)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
         remote = self.remotes.get(match.group(1)) if match else None
         body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
         if match is None or remote is None:

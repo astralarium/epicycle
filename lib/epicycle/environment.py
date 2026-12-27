@@ -87,12 +87,6 @@ USER = Variable(
     "EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's"
 )
 AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
-APP = Variable(
-    "EPICYCLE_APP",
-    "the agents' app ID, with EPICYCLE_APP_KEY; default: the workspace's agent, "
-    "else the user's agent.json; unused where the workspace names an account",
-)
-APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
 GH_TOKEN = TokenVariable(
     "GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`"
 )
@@ -152,8 +146,6 @@ VARIABLES = (
     GITHUB_GIT,
     USER,
     AGENT,
-    APP,
-    APP_KEY,
     GH_TOKEN,
     GH_REPO,
     XDG_CACHE_HOME,

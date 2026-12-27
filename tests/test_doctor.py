@@ -660,8 +660,7 @@ class DoctorTest(KitTest):
 
 class AppTest(HostCase):
     NO_APP = (
-        "epc doctor: needs user: no agents' app; the user runs `epc agent setup` in a terminal, "
-        "or sets EPICYCLE_APP and EPICYCLE_APP_KEY\n"
+        "epc doctor: needs user: no agents' app; the user runs `epc agent setup` in a terminal\n"
     )
 
     def configure(self) -> Path:
@@ -721,12 +720,6 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(
             f"epc doctor: failed: openssl cannot sign with the app's key {key}: ", run.stderr
-        )
-        self.env = dict(self.env, EPICYCLE_APP="1", EPICYCLE_APP_KEY="no key\n")
-        run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn(
-            "epc doctor: failed: openssl cannot sign with the app's key EPICYCLE_APP_KEY: ",
-            run.stderr,
         )
 
     def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(

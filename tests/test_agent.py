@@ -295,17 +295,6 @@ class TokenTest(AgentCase):
         self.token("owner/one", cwd=ws)
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"2"})
 
-    def test_agent_token_takes_epicycle_app_and_epicycle_app_key_over_the_workspace_and_the_users_config(
-        self,
-    ) -> None:
-        self.configure(app=1, key=self.scratch / "missing.pem")
-        self.host.app(3, installed=["owner/one"])
-        ws = self.workspace("one", agent={"app": 2, "key": "missing.pem"})
-        self.token(
-            "owner/one", cwd=ws, env={"EPICYCLE_APP": "3", "EPICYCLE_APP_KEY": self.key.read_text()}
-        )
-        self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"3"})
-
 
 class CacheFolderTest(AgentCase):
     def setUp(self) -> None:
@@ -359,13 +348,8 @@ class CacheFolderTest(AgentCase):
 
 
 class RefusalTest(AgentCase):
-    def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_variables_in_one_line(
-        self,
-    ) -> None:
-        message = self.refused(REPO)
-        for named in ("epc agent setup", "EPICYCLE_APP ", "EPICYCLE_APP_KEY"):
-            with self.subTest(named=named):
-                self.assertIn(named, message)
+    def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_in_one_line(self) -> None:
+        self.assertIn("epc agent setup", self.refused(REPO))
         self.assertEqual(self.host.requests, [])
 
     def test_agent_token_refuses_an_unreadable_key_naming_its_path(self) -> None:
@@ -423,16 +407,12 @@ class RefusalTest(AgentCase):
             "fix its JSON, or the user deletes the file and runs `epc agent setup`", message
         )
 
-    def test_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
-        self,
-    ) -> None:
+    def test_agent_token_names_the_keys_path_where_openssl_cannot_sign(self) -> None:
         self.host.app(installed=[REPO])
         self.key.write_text("no key\n")
         self.configure()
         message = self.refused(REPO)
         self.assertIn(f"openssl cannot sign with the app's key {self.key}: ", message)
-        message = self.refused(REPO, env={"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "no key\n"})
-        self.assertIn("openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", message)
         self.assertEqual(self.host.requests, [])
 
     def test_agent_token_names_a_refused_jwt_for_a_401_and_the_hosts_answer_for_any_other_failed_installation_read(
@@ -486,25 +466,23 @@ class AccountTest(AgentCase):
 
     def assert_names_the_account_and_no_app(self, line: str) -> None:
         self.assertIn(self.ACCOUNT, line)
-        for asked in ("epc agent setup", "EPICYCLE_APP", "agents' app"):
+        for asked in ("epc agent setup", "agents' app"):
             self.assertNotIn(asked, line)
 
     def test_a_workspace_with_an_account_takes_no_app_whatever_the_machine_holds(self) -> None:
         ws = self.account_workspace()
         self.host.app(installed=["owner/one"])
-        key = {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()}
 
         def unreadable() -> None:
             (self.user_config / "agent.json").write_text("{nope")
 
-        for held, make, env in (
-            ("nothing", lambda: None, {}),
-            ("a sound agent.json", self.configure, {}),
-            ("an unreadable agent.json", unreadable, {}),
-            ("the variables", lambda: None, key),
+        for held, make in (
+            ("nothing", lambda: None),
+            ("a sound agent.json", self.configure),
+            ("an unreadable agent.json", unreadable),
         ):
             make()
-            with self.subTest(held=held), mock.patch.dict(os.environ, dict(self.env, **env)):
+            with self.subTest(held=held), mock.patch.dict(os.environ, self.env):
                 with self.assertRaises(agent.NamesAccount) as caught:
                     agent.token("owner/one", ws)
                 self.assert_names_the_account_and_no_app(str(caught.exception))
@@ -559,29 +537,20 @@ class MissingAppTest(AgentCase):
             (
                 "the user's config",
                 plain,
-                {},
                 f"the app in {config_file}; correct its app and key, "
                 "or the user deletes the file and runs `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
-                {},
                 f"the app in the agent field of {field}; correct that "
                 "field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
-            (
-                "the environment",
-                plain,
-                {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
-                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the "
-                "user runs `epc agent setup` and sets both to the new app's",
-            ),
         )
         self.configure()
-        for label, cwd, env, said in sources:
+        for label, cwd, said in sources:
             with self.subTest(source=label):
-                message = self.refused(REPO, cwd=cwd, env=env)
+                message = self.refused(REPO, cwd=cwd)
                 self.assertIn(f"the host has no agents' app 1, {said}", message)
         self.host.issue(REPO, 7, "alice", title="The title")
         run = subprocess.run(
@@ -759,10 +728,7 @@ class ListedTest(AgentCase):
 class AppTest(AgentCase):
     def test_the_agents_bot_is_the_apps_slug_with_bot_and_the_apps_owner_is_the_user(self) -> None:
         self.host.app(7, slug="team-agents", owner="carol")
-        with mock.patch.dict(
-            os.environ,
-            dict(self.host.env(), EPICYCLE_APP="7", EPICYCLE_APP_KEY=self.key.read_text()),
-        ):
+        with mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env(7)}):
             self.assertEqual(
                 agent.identity(agent.find_app(None, {})), ("team-agents[bot]", "carol")
             )

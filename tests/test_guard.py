@@ -1122,8 +1122,7 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and "
-                        "EPICYCLE_APP_KEY",
+                        "; the user runs `epc agent setup` in a terminal",
                         result.stderr,
                     )
 
@@ -1197,8 +1196,6 @@ class RuleTest(unittest.TestCase):
                 )
             ]
         )
-        with mock.patch.dict(os.environ, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
-            self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
         config = TMP / "config"
         (config / "epicycle").mkdir(parents=True)
         self.addCleanup(shutil.rmtree, config)
