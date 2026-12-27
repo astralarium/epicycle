@@ -66,7 +66,8 @@ SYNC = """Clone missing repos, sync each fork's default branch with its upstream
 fast-forward each primary checkout, fetch each pinned release that is missing,
 write the kit's git hooks and the harness,
 remove merged feature folders.
-It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
+It moves `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/`
+once issue or PR `<n>` is closed or merged, and deletes it 30 days later.
 A fork's refused sync prints one note.
 A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.

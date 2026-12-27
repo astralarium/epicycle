@@ -3631,7 +3631,7 @@ class WorkFolderTest(HostCase):
         (path / "report.md").write_text("report\n")
         return path
 
-    def test_epc_sync_deletes_the_folders_of_closed_issues_and_merged_prs_alone(self) -> None:
+    def test_epc_sync_moves_the_folders_of_closed_issues_and_merged_prs_alone(self) -> None:
         self.host.repo("owner/repo-2")
         self.workspace("repo", "repo-2")
         for number in (1, 2, 8, 9):
@@ -3669,6 +3669,9 @@ class WorkFolderTest(HostCase):
         for path, value in zip(gone, ("owner/repo#1", "owner/repo#3", "owner/repo-2#1")):
             line = next(line for line in run.stdout.splitlines() if str(path) in line)
             self.assertIn(value, line)
+            moved = next(notes.glob(f".closed/*/{path.name}"))
+            self.assertIn(str(moved), line)
+            self.assertEqual((moved / "report.md").read_text(), "report\n")
         self.assertIn("owner/repo#6", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
 
@@ -3703,8 +3706,8 @@ class WorkFolderTest(HostCase):
                 self.assertIn(f"{notes}:", run.stderr)
                 self.assertIn("run `epc sync` again", run.stderr)
 
-    @unittest.skipIf(os.geteuid() == 0, "root deletes from a read-only folder")
-    def test_epc_sync_names_a_folder_it_cannot_delete_and_deletes_the_rest(self) -> None:
+    @unittest.skipIf(os.geteuid() == 0, "root moves a read-only folder")
+    def test_epc_sync_names_a_folder_it_cannot_move_and_moves_the_rest(self) -> None:
         self.workspace("repo")
         for number in (1, 2):
             self.host.issue("owner/repo", number, "alice", state="closed")
