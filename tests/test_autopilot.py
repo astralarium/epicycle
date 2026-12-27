@@ -270,7 +270,7 @@ class StartableTaskTest(PilotCase):
         body = f"- Owner: `{NAME}`\n\n## Tasks\n\n{listed}"
 
         def move() -> None:
-            self.host.edit(REPO, 12, body=body)
+            self.host.edit(REPO, 12, body=body, editor=BOT)
             git("branch", "-f", f"moved-{len(status)}", "main", cwd=self.primary)
 
         return move

@@ -41,7 +41,8 @@ Each session:
 2. Note the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Read the epic's Decisions and open items, your features' task lists and items,
    and `epc worktree list`.
-   Read each open PR of your features with `epc pr view`, which names the last edit of its text:
+   Read each issue and open PR of your features with `epc issue view` and `epc pr view`,
+   which name the last edit of its text:
    the autopilot shows nothing the user wrote before the time of step 2.
 4. Run the first step `epc next` prints, and repeat until it prints no command.
 5. Run `epc autopilot --since <time>` in the background, and keep it running.

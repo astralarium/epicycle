@@ -282,6 +282,20 @@ class ItemsTest(HostCase):
         self.edited("alice", T4)
         self.assertNotIn("```", self.view("pr", f"{REPO}#8", env=self.host.app_env()))
 
+    def test_epc_issue_view_names_the_last_editor_and_the_trust_level_of_one_outside_core(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.edit(REPO, 7, body="More.", editor="alice", time=T2)
+        self.assertIn(f"description last edited by alice, {T2}\n", self.view("issue", f"{REPO}#7"))
+        self.host.edit(REPO, 7, body="Theirs.", editor="mallory", time=T3)
+        out = self.view("issue", f"{REPO}#7")
+        for text in (
+            f"description last edited by mallory (community), {T3}\n",
+            "description by mallory (community):\n```\nTheirs.\n```\n",
+        ):
+            self.assertIn(text, out)
+
     def test_epc_pr_view_prints_each_review_comments_id(self) -> None:
         self.host.pull(REPO, 8, "alice", title="A change", base="main", head="feat/change")
         found = self.host.review_comment(REPO, 8, "bob", "Rename this.", T1)

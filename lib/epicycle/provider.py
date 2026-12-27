@@ -142,7 +142,7 @@ class Edit:
 
 @dataclass(frozen=True)
 class TextEdit:
-    field: str  # title or description, of a PR
+    field: str  # title or description, of an item
     editor: str  # as Edit.editor
     time: str  # ISO 8601 UTC
 
@@ -2101,20 +2101,26 @@ class Session:
             edits += page
             if after is None or until is not None and any(edit.time < until for edit in page):
                 break
-        return body, sorted(edits, key=lambda edit: edit.time)
+        # The host lists newest first and dates to the second.
+        return body, sorted(reversed(edits), key=lambda edit: edit.time)
 
-    def text_edits(self, pull: Details, since: str | None = None) -> list[TextEdit]:
-        """Each edit of pull's title and description, oldest first, those from since on where given.
-        The text pull opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone."""
+    def text_edits(
+        self, item: Details, since: str | None = None, history: list[Edit] | None = None
+    ) -> list[TextEdit]:
+        """Each edit of item's title and description, oldest first, those from since on where given.
+        The text item opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone.
+        history: item's body edits where already read."""
         titles = [
             TextEdit("title", event.actor, event.time)
-            for event in self.events(pull.repo, pull.number)
+            for event in self.events(item.repo, item.number)
             if len({title.removeprefix(DRAFT_PREFIX) for title in event.rename}) > 1
         ]
-        opening = pull.created, pull.author
+        opening = item.created, item.author
+        if history is None:
+            history = self.body_edits(item.repo, item.number, since)[1]
         bodies = [
             TextEdit("description", edit.editor, edit.time)
-            for edit in self.body_edits(pull.repo, pull.number, since)[1]
+            for edit in history
             if (edit.time, edit.editor) != opening
         ]
         found = [edit for edit in titles + bodies if since is None or edit.time >= since]

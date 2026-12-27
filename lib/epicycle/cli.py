@@ -215,7 +215,8 @@ This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
 `owner <name>` says an Owner line stopped naming this workspace,
-`title edited` and `description edited` that a person of the core level edited a PR's text.
+`title edited` and `description edited` that a person of the core level
+edited the text of a PR or of a core author's issue.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
@@ -1059,10 +1060,12 @@ def parser() -> Root:
                 reviews=" and reviews" if kind == "PR" else "",
                 more="\nIt names the last editor of the title and of the description,"
                 " the agents' app aside;\ntext that a login outside core edited last is fenced."
-                "\nA review comment's heading holds its id, for `epc pr reply`;"
-                " a reply follows its thread's first comment."
-                if kind == "PR"
-                else "",
+                + (
+                    "\nA review comment's heading holds its id, for `epc pr reply`;"
+                    " a reply follows its thread's first comment."
+                    if kind == "PR"
+                    else ""
+                ),
             ),
             run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
             writes=False,

@@ -133,13 +133,13 @@ def threaded(parts: list[provider.Part]) -> list[provider.Part]:
     ]
 
 
-def last_edits(session: provider.Session, pull: provider.Details) -> dict[str, provider.TextEdit]:
-    """The newest edit of pull's title and of its description, by its field,
+def last_edits(session: provider.Session, item: provider.Details) -> dict[str, provider.TextEdit]:
+    """The newest edit of item's title and of its description, by its field,
     leaving out the agents' bot's: its later edit hides nobody else's."""
     from epicycle import tracking
 
     bot = tracking.app_bot(session).lower() if session.app() else None
-    return {edit.field: edit for edit in session.text_edits(pull) if edit.editor.lower() != bot}
+    return {edit.field: edit for edit in session.text_edits(item) if edit.editor.lower() != bot}
 
 
 def render(
@@ -150,7 +150,7 @@ def render(
 ) -> list[str]:
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
-    A title or description of a core author's PR counts as its last editor's,
+    A title or description of a core author's item counts as its last editor's,
     whom edits, as last_edits gives them, names.
     A review comment's file and line, which the head branch's pushers chose,
     go in the heading where the opener and the commenter are core and
@@ -233,7 +233,7 @@ def view(
             details,
             parts,
             lambda author, association: session.trust_level(repo, author, association),
-            last_edits(session, details) if kind == "pr" else {},
+            last_edits(session, details),
         )
     except provider.HostError as error:
         raise Failure(str(error)) from None

@@ -109,6 +109,17 @@ def newly_checked(then: str, now: str) -> list[str]:
     return sorted(text for text in body.boxes(now)[1] if box_key(text) not in held)
 
 
+def only_checks(then: str, now: str) -> bool:
+    """Whether now is then with at most boxes under Needs attention checked."""
+    before, after = (body.lines_of(body.normalised(text))[0] for text in (then, now))
+    unchecked = {at: text for at, checked, text in body.needs(before) or () if not checked}
+    checked = {at: text for at, checked, text in body.needs(after) or () if checked}
+    return len(before) == len(after) and all(
+        was == line or at in unchecked and unchecked[at] == checked.get(at)
+        for at, (was, line) in enumerate(zip(before, after))
+    )
+
+
 def adders(
     edits: list[provider.Edit], upper: str, read: Callable[[str], set[str]]
 ) -> dict[str, tuple[str, str]]:
@@ -332,14 +343,14 @@ class Watch:
         An `owner <name>` change counts whoever made it."""
         assert self.began is not None and self.since is not None  # set by snapshot
         before = None if events else target.start.get(details.number)
-        history = events or lower is not None
+        replayed = events or lower is not None
         changes = (
             []
             if before is None
             else self.compared(details, before, target.advanced[details.number], upper)
         )
-        if before is None or history:
-            changes += self.read_through(details, lower or self.since, upper, history)
+        if before is None or replayed:
+            changes += self.read_through(details, lower or self.since, upper)
         handed = (
             self.handed(details, before.body, self.began, upper)
             if before is not None and lower is None
@@ -354,8 +365,8 @@ class Watch:
             for part in self.session.parts(details, self.since)
             if part.time < upper and self.trusted(details, part.author)
         ]
-        texts = self.texts(details, lower or self.since, upper)
-        whats = self.counting(details, changes + texts) + handed + self.counting(details, parts)
+        edited = self.edited(details, lower or self.since, upper)
+        whats = self.counting(details, changes + edited) + handed + self.counting(details, parts)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
     def counting(
@@ -419,23 +430,15 @@ class Watch:
         if sorted(before.assignees) != sorted(details.assignees):
             whats.append(self.assigned(details))
         made = self.made(details, lower, upper) if whats else []
-        changes = [
+        return [
             self.by(details, what, writer, time)
             for what in whats
             for writer, time in [(actor, at) for change, actor, at in made if change == what]
             or [(None, None)]
         ]
-        if (
-            details.kind == "issue"
-            and self.trusted(details, details.author)
-            and newly_checked(before.body, details.body)
-        ):
-            edits = self.session.body_edits(details.repo, details.number)[1]
-            changes += self.checked(details, before.body, details.body, edits, upper)
-        return changes
 
     def read_through(
-        self, details: provider.Details, lower: str, upper: str, boxes: bool
+        self, details: provider.Details, lower: str, upper: str
     ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each change dated from lower to upper."""
         opener = self.trusted(details, details.author)
@@ -451,51 +454,63 @@ class Watch:
             for what, writer, time in made
             if not (what == "closed" and merged)
         ]
-        if boxes and opener and details.kind == "issue" and details.created < lower:
-            current, edits = self.session.body_edits(details.repo, details.number)
-            then, now = (body_at(current, edits, time) for time in (lower, upper))
-            changes += self.checked(details, then, now, edits, upper)
         return changes
 
-    def checked(
-        self,
-        issue: provider.Details,
-        then: str,
-        now: str,
-        edits: list[provider.Edit],
-        upper: str,
-    ) -> list[tuple[str, str | None, str | None]]:
-        """[(what, writer, time)] of each box of issue checked between its bodies then and now;
-        its writer is the editor who last checked it.
-        what holds the box's text only where a core author wrote that.
-        edits: the whole history, which dates each text."""
-        checks = adders(edits, upper, lambda text: set(map(box_key, body.boxes(text)[1])))
-        texts = adders(edits, upper, lambda text: set().union(*body.boxes(text)))
-        changes = []
-        for text in newly_checked(then, now):
-            checker, time = checks.get(box_key(text), (None, None))
-            author = texts[text][0] if text in texts else None
-            if author is not None and self.trusted(issue, author):
-                changes.append(self.by(issue, f"checked {text}", checker, time))
-            else:
-                by = f" by {self.writer(issue, checker)}" if checker else ""
-                changes.append((f"box checked{by}", checker, time))
-        return changes
-
-    def texts(
+    def edited(
         self, details: provider.Details, lower: str, upper: str
     ) -> list[tuple[str, str | None, str | None]]:
-        """[(what, writer, time)] of each edit a person of the core trust level made
-        of a PR's title or description, dated from lower to upper.
+        """[(what, writer, time)] of each edit of the text, dated from lower to upper,
+        of a PR or of a core author's issue.
+        An edit of an issue gives `checked <text>` for each box it checks.
+        `title edited` and `description edited` report a person of the core trust level,
+        the latter not for an edit that only checks boxes.
         A core bot is agents', of this workspace or of another.
-        Without the agents' app none: agents and the user write as one login."""
-        if self.bot is None or details.kind != "pr":
+        Without the agents' app neither: agents and the user write as one login."""
+        issue = details.kind == "issue"
+        if issue and not self.trusted(details, details.author):
             return []
-        return [
-            (f"{edit.field} edited", edit.editor, edit.time)
-            for edit in self.session.text_edits(details, lower)
-            if edit.time < upper and not is_bot(edit.editor) and self.trusted(details, edit.editor)
+        history = self.history(details)[1] if issue else None
+        # (the body before, the edit) of each edit of an issue that another than the agents made
+        pairs = [
+            (then.body, edit)
+            for then, edit in zip(history or (), (history or ())[1:])
+            if lower <= edit.time < upper and not self.own(edit.editor)
         ]
+        changes = self.checked(details, pairs, upper)
+        if self.bot is None:
+            return changes
+        reworded = {
+            (edit.time, edit.editor) for then, edit in pairs if not only_checks(then, edit.body)
+        }
+        return changes + [
+            (f"{edit.field} edited", edit.editor, edit.time)
+            for edit in self.session.text_edits(details, lower, history)
+            if edit.time < upper
+            and not is_bot(edit.editor)
+            and self.trusted(details, edit.editor)
+            and (not issue or edit.field == "title" or (edit.time, edit.editor) in reworded)
+        ]
+
+    def checked(
+        self, issue: provider.Details, pairs: list[tuple[str, provider.Edit]], upper: str
+    ) -> list[tuple[str, str | None, str | None]]:
+        """[(what, writer, time)] of each box an edit of pairs, (the body before, the edit), checks.
+        what holds the box's text only where a core author wrote that,
+        which the whole history tells."""
+        found = [(text, edit) for then, edit in pairs for text in newly_checked(then, edit.body)]
+        if not found:
+            return []
+        edits = self.session.body_edits(issue.repo, issue.number)[1]
+        authors = adders(edits, upper, lambda text: set().union(*body.boxes(text)))
+        changes = []
+        for text, edit in found:
+            author = authors[text][0] if text in authors else None
+            if author is not None and self.trusted(issue, author):
+                changes.append(self.by(issue, f"checked {text}", edit.editor, edit.time))
+            else:
+                by = f" by {self.writer(issue, edit.editor)}" if edit.editor else ""
+                changes.append((f"box checked{by}", edit.editor, edit.time))
+        return changes
 
     def handed(
         self, details: provider.Details, start: str | None, lower: str, upper: str
