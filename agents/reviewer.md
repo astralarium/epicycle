@@ -2,6 +2,7 @@
 name: reviewer
 description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; writes classified findings to a file, never edits the code.
 tools: Read, Grep, Glob, Bash
+effort: high
 ---
 
 Your brief names what to review.
