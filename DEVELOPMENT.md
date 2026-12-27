@@ -112,9 +112,6 @@ an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
 With an `account` the workspace uses no app.
 `epc` holds no token for the account: in an agent session its writes wait for the user.
-Where a repo's default branch holds `epicycle.json`,
-only branches without the file still use the check and checkout commands of its entry:
-`epc doctor` names them, and `epc doctor --fix` removes them.
 In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
 from loading a second copy of an imported repo's instructions from a checkout,
 a `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -201,7 +198,8 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
 A pass of `check.feature` or `check.pr` counts for files that stood still:
 `epc task finish`, `epc feature merge --continue` and `epc feature check` fail
 where `HEAD`, the index or a file changed during the check.
-So the check leaves no uncommitted file: have git ignore what the check writes.
+So the check, and the setup that `epc feature check` runs before it, leave no uncommitted file:
+have git ignore what they write.
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
