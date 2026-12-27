@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
+from hoststub import HOOKLESS
 from test_epicycle import ROOT
 from test_epicycle import block
 from test_epicycle import git
@@ -101,28 +103,23 @@ class InstallScaffoldTest(unittest.TestCase):
         )
         self.assertEqual(
             json.loads((feature / "epicycle.json").read_text()),
-            {"version": "v0.10.0", "check": "true"},
+            {"minimum_version": "v0.10.0", "check": "true"},
         )
         self.assertEqual(block((feature / "AGENTS.md").read_text(), "core"), "\n" + CORE + "\n")
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertFalse((self.ws / ".tasks" / "feat/x" / "plain-1.1").exists())
 
-    def test_epc_install_outside_a_task_worktree_of_a_repo_without_epicycle_json_names_one(
+    def test_epc_install_in_a_feature_worktree_of_a_repo_without_epicycle_json_names_a_task_worktree(
         self,
     ) -> None:
         self.task(check="true")
-        primary = self.ws / "main" / "plain"
         feature = self.ws / "feat/x" / "plain"
         refusal = (
             "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
             "then `epc install` in the task worktree\n"
         )
-        with self.subTest("the primary checkout"):
-            self.assertEqual(self.epc("install", cwd=primary, ok=False).stderr, refusal)
-            self.assertFalse((primary / "epicycle.json").exists())
-        with self.subTest("a feature worktree"):
-            self.assertEqual(self.epc("install", cwd=feature, ok=False).stderr, refusal)
-            self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+        self.assertEqual(self.epc("install", cwd=feature, ok=False).stderr, refusal)
+        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(
         self,
@@ -135,7 +132,7 @@ class InstallScaffoldTest(unittest.TestCase):
         self.assertEqual(
             json.loads((checkout / "epicycle.json").read_text()),
             {
-                "version": "v0.10.0",
+                "minimum_version": "v0.10.0",
                 "check": {"feature": "make check", "pr": "make full"},
                 "checkout": {"setup": "true"},
             },
@@ -148,7 +145,7 @@ class InstallScaffoldTest(unittest.TestCase):
         result = self.epc("install", cwd=checkout)
         self.assertEqual(
             json.loads((checkout / "epicycle.json").read_text()),
-            {"version": "v0.10.0"},
+            {"minimum_version": "v0.10.0"},
         )
         self.assertRegex(
             result.stderr, r"epc: warning: plain has no check; .* in its epicycle\.json\n"
@@ -168,6 +165,37 @@ class InstallScaffoldTest(unittest.TestCase):
         with self.subTest("a second run changes no file"):
             self.assertEqual(tree(self.ws), before)
             self.assertEqual(result.stdout, "epc: installed v0.10.0\n")
+
+    def test_a_commit_a_push_and_a_task_finish_of_a_repo_that_needs_a_newer_epc_change_nothing_and_name_the_upgrade(
+        self,
+    ) -> None:
+        checkout = self.task(check="true")
+        config = {"minimum_version": "v0.11.0", "check": "true", "gates": "true"}
+        (checkout / "epicycle.json").write_text(json.dumps(config))
+        env = dict(RELEASES, PATH=os.pathsep.join((str(EPC.parent), RELEASES["PATH"])))
+        git("add", "-A", cwd=checkout)
+
+        def state() -> tuple[str, str, dict[str, tuple[bool, bool, bytes]]]:
+            remote = git("for-each-ref", cwd=self.dir / "plain.git")
+            refs = git("for-each-ref", cwd=checkout)
+            return remote, refs, tree(self.ws / "feat/x") | tree(checkout)
+
+        def refused(*command: object, cwd: Path) -> None:
+            before = state()
+            result = run(*command, cwd=cwd, env=env, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(state(), before)
+            self.assertIn("v0.11.0", result.stderr)
+            self.assertIn("`pipx upgrade epicycle`", result.stderr)
+            self.assertNotIn("gates", result.stderr)
+
+        with self.subTest("a commit"):
+            refused("git", "commit", "-qm", "chore: take epicycle", cwd=checkout)
+        git(*HOOKLESS, "commit", "-qm", "chore: take epicycle", cwd=checkout)
+        with self.subTest("a push"):
+            refused("git", "push", "origin", "HEAD:refs/heads/feat/y", cwd=checkout)
+        with self.subTest("epc task finish"):
+            refused(EPC, "task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)
 
     def test_epc_install_keeps_a_claude_md_importing_agents_md(self) -> None:
         text = "# Claude\n\n@AGENTS.md\n"

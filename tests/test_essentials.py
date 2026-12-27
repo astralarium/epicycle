@@ -10,6 +10,7 @@ import unittest
 import test_epicycle
 from test_epicycle import EPC
 from test_epicycle import KitTest
+from test_epicycle import update_worktree
 
 
 def setUpModule() -> None:
@@ -23,10 +24,11 @@ def tearDownModule() -> None:
 class EssentialsTest(KitTest):
     def test_each_refusal_epc_prints_is_one_line(self) -> None:
         checkout = self.consumer(install=False)
-        self.edit_config(checkout, bogus=1, check=5)
+        worktree = update_worktree(checkout)
+        self.edit_config(worktree, bogus=1, check=5)
         refusals = {
-            ("install", "v0.9.0"): (checkout, "install", 2),
-            ("install",): (self.dir, "install", 1),
+            ("install",): (worktree, "install", 2),
+            ("install", "v0.9.0"): (self.dir, "install", 1),
             ("worktree", "list"): (self.dir, "worktree list", 1),
             ("hook",): (checkout, "hook", 1),
             ("clone",): (self.dir, "clone", 1),

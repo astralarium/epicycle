@@ -17,7 +17,7 @@ from unittest import mock
 import hoststub
 import test_epicycle
 from hoststub import Json
-from test_epicycle import EPC
+from test_epicycle import release_epc
 from test_settings import REPO
 from test_settings import HostCase
 from test_settings import SessionCase
@@ -1139,7 +1139,7 @@ class DoctorFixTest(DoctorCase):
 
     def fix(self, *answers: str, args: tuple[str, ...] = ()) -> str:
         """What epc doctor --fix shows at a terminal, one of answers typed at each question."""
-        command = [str(EPC), "doctor", "--fix", *args]
+        command = [str(release_epc(test_epicycle.KIT, self.release)), "doctor", "--fix", *args]
         env = dict(self.env, NO_COLOR="1")
         typed = [f"{answer}\n" for answer in answers]
         code, shown, errors = on_terminal(command, self.ws, env, typed)
@@ -1219,7 +1219,12 @@ class DoctorFixTest(DoctorCase):
                 with self.subTest(name, state=arrange.__name__):
                     arrange()
                     self.env = dict(env, EPICYCLE_AGENT="1") if agent_session else env
-                    command = [str(EPC), "doctor", "--fix", *args]
+                    command = [
+                        str(release_epc(test_epicycle.KIT, self.release)),
+                        "doctor",
+                        "--fix",
+                        *args,
+                    ]
                     if agent_session:
                         code, output, _ = on_terminal(command, self.ws, self.env, ["y\n"] * 6)
                     else:

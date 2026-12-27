@@ -19,6 +19,7 @@ from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
 
 REPO = "owner/consumer"
@@ -45,6 +46,9 @@ def edited(path: Path, old: str, new: str) -> None:
 
 
 class HostedCase(unittest.TestCase):
+    def command(self) -> Path:
+        return EPC
+
     def host_setUp(self, scratch: Path, repo: str) -> None:
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
@@ -65,7 +69,7 @@ class HostedCase(unittest.TestCase):
         result = run(
             sys.executable,
             "-B",
-            EPC,
+            self.command(),
             "pr",
             "ready",
             f"{repo}#8",
@@ -99,11 +103,14 @@ class BlockCase(KitTest, HostedCase):
         self.agents = self.main / "AGENTS.md"
         self.line = line_of(self.agents, "block-one")
 
+    def command(self) -> Path:
+        return release_epc(test_epicycle.KIT, self.release)
+
     def epc_at(self, cwd: Path, *args: object, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = run(
             sys.executable,
             "-B",
-            EPC,
+            self.command(),
             *args,
             cwd=cwd,
             env={**self.env, **self.host.env()},
@@ -113,8 +120,20 @@ class BlockCase(KitTest, HostedCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def kit_at(self, version: str) -> str:
-        return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
+    def kit_at(self) -> str:
+        return f"the kit's blocks/ at {self.command().parent.parent.resolve()}"
+
+    def needs_newer(self, checkout: Path) -> None:
+        """Commits a minimum newer than the epc, an unknown field and an edited block."""
+        self.edit_config(checkout, minimum_version="v0.10.0", gates="true")
+        edited(checkout / "AGENTS.md", "first bullet", "first changed bullet")
+        commit(checkout, "chore: use a newer epc")
+
+    def assert_newer_alone(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
+        self.assertIn("`pipx upgrade epicycle`", result.stderr)
+        for word in ("gates", "block-one"):
+            self.assertNotIn(word, result.stderr)
 
     def feature(self) -> Path:
         path = self.ws / "feat/x" / "consumer"
@@ -139,14 +158,14 @@ class SyncTest(BlockCase):
     def sync(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc_at(self.ws, "sync", ok=ok)
 
-    def test_epc_sync_reports_a_primary_checkouts_marked_block_that_differs_from_the_kit_its_checkout_pins_naming_the_fix_and_exits_1(
+    def test_epc_sync_reports_a_primary_checkouts_marked_block_that_differs_from_the_kits_naming_the_fix_and_exits_1(
         self,
     ) -> None:
         edited(self.agents, "first bullet", "first changed bullet")
         commit(self.main, "docs: edit the block")
         result = self.sync(ok=False)
         self.assertIn(
-            f"{self.main}/AGENTS.md:{self.line}: block block-one differs from {self.kit_at('v0.9.0')} at "
+            f"{self.main}/AGENTS.md:{self.line}: block block-one differs from {self.kit_at()} at "
             "word ",
             result.stderr,
         )
@@ -155,59 +174,115 @@ class SyncTest(BlockCase):
         )
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
-    def merged_update(self) -> Path:
-        """A teammate's update, merged into origin's main;
-        returns the version folder that this workspace lacks."""
-        feature = self.feature()
-        self.epc_at(feature, "install", "v0.10.0")
-        commit(feature, "chore: update epicycle")
-        push = ("push", "-q", self.origin, "HEAD:main")
-        git(*HOOKLESS, *push, cwd=feature)
-        git("worktree", "remove", "--force", feature, cwd=self.main)
-        git("branch", "-q", "-D", "feat/x", cwd=self.main)
-        folder = self.ws / ".epicycle" / "v0.10.0"
-        shutil.rmtree(folder)
-        return folder
+    def push(self, checkout: Path, *refs: str) -> None:
+        git(*HOOKLESS, "push", "-q", "-u", "origin", *refs, cwd=checkout)
 
-    def test_epc_sync_fetches_the_release_a_merged_update_pins(
+    def merged(self) -> Path:
+        """The worktree of consumer's merged feature feat/y, whose config needs a newer epc."""
+        self.epc_at(self.ws, "feature", "start", "feat/y", "--repo", "consumer")
+        feature = self.ws / "feat/y" / "consumer"
+        self.edit_config(feature, minimum_version="v0.10.0")
+        commit(feature, "feat: use a newer epc")
+        self.push(feature, "feat/y")
+        git(*HOOKLESS, "push", "-q", "origin", "feat/y:main", cwd=feature)
+        return feature
+
+    def add_lib(self) -> Path:
+        """The primary checkout of a second repo."""
+        origin, primary = self.dir / "lib.git", self.ws / "main" / "lib"
+        git("init", "-q", "--bare", "-b", "main", origin, cwd=self.dir)
+        git("clone", "-q", origin, primary, cwd=self.dir)
+        (primary / "README.md").write_text("# lib\n")
+        commit(primary, "chore: start")
+        self.push(primary, "main")
+        path = self.ws / "epicycle.json"
+        config = json.loads(path.read_text())
+        config["repos"]["lib"] = {"remotes": {"origin": str(origin)}}
+        path.write_text(json.dumps(config, indent=2) + "\n")
+        return primary
+
+    def test_epc_sync_and_epc_doctor_name_a_repo_that_needs_a_newer_epc_once_and_do_their_other_steps(
         self,
     ) -> None:
-        folder = self.merged_update()
-        self.sync()
-        self.assertTrue((folder / "bin" / "epc").is_file())
-        self.epc_at(self.ws, "doctor")
-
-    def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(
-        self,
-    ) -> None:
-        folder = self.merged_update()
-        shutil.rmtree(self.dir / "cache" / "kit" / "v0.10.0")
-        self.offline()
+        merged = self.merged()
+        lib, folder = self.add_lib(), self.ws / "feat/x"
+        git("worktree", "add", "-q", "-b", "feat/x", folder / "lib", cwd=lib)
+        peer = folder / "consumer"
+        git("pull", "-q", "--ff-only", cwd=self.main)
+        self.edit_config(self.main, checkout={"setup": "touch ready", "teardown": "true"})
+        self.needs_newer(self.main)
+        self.push(self.main, "main")
         skill = self.ws / ".claude" / "skills" / "skill-two"
         skill.unlink()
-        result = self.sync(ok=False)
-        self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
-        self.assertIn(self.env["EPICYCLE_INDEX"], result.stderr)
-        self.assertFalse(folder.exists())
-        self.assertEqual(self.head(self.main), git("rev-parse", "main", cwd=self.origin))
+        examined = self.epc_at(self.ws, "doctor", ok=False)
+        self.assert_newer_alone(examined)
+        self.assertIn(".claude/skills/skill-two is missing", examined.stderr)
+        for _ in range(2):
+            synced = self.sync(ok=False)
+            self.assert_newer_alone(synced)
+            self.assertNotIn("feat/y", synced.stdout + synced.stderr)
+            self.assertTrue(merged.is_dir())
+            self.assertFalse(peer.exists())
         self.assertTrue(skill.exists())
+
+        config = json.loads((self.main / "epicycle.json").read_text())
+        del config["gates"]
+        (self.main / "epicycle.json").write_text(json.dumps(config))
+        commit(self.main, "chore: drop the field")
+        self.push(self.main, "main")
+        self.epc_at(self.ws, "install", "v0.10.0")
+        self.release = "v0.10.0"
+        # The blocks of consumer are still those of v0.9.0.
+        failure = self.sync(ok=False).stderr.splitlines()[-1]
+        self.assertIn("block-one differs", failure)
+        self.assertNotIn("feat/", failure)
+        self.assertFalse(merged.parent.exists())
+        self.assertTrue((peer / "ready").is_file())
+
+    def test_epc_sync_removes_a_merged_feature_that_holds_a_peer_of_a_repo_that_needs_a_newer_epc(
+        self,
+    ) -> None:
+        torn = self.dir / "torn"
+        self.edit_config(self.main, checkout={"teardown": f"touch '{torn}'"})
+        commit(self.main, "chore: tear down")
+        self.push(self.main, "main")
+        self.add_lib()
+        self.epc_at(self.ws, "feature", "start", "feat/x", "--repo", "lib")
+        folder = self.ws / "feat/x"
+        (folder / "lib" / "notes.txt").write_text("notes\n")
+        commit(folder / "lib", "feat: add notes")
+        self.push(folder / "lib", "feat/x")
+        git(*HOOKLESS, "push", "-q", "origin", "feat/x:main", cwd=folder / "lib")
+        peer = folder / "consumer"
+        older = self.head(peer)
+        self.needs_newer(self.main)
+        self.push(self.main, "main")
+        with self.subTest("a peer whose own config needs the newer epc stays with its folder"):
+            git("switch", "-q", "--detach", "origin/main", cwd=peer)
+            kept = self.sync(ok=False)
+            self.assert_newer_alone(kept)
+            self.assertIn(f"epc: kept {folder}: its peer {peer} ", kept.stdout)
+            self.assertTrue((folder / "lib").is_dir())
+            git("switch", "-q", "--detach", older, cwd=peer)
+        self.assert_newer_alone(self.sync(ok=False))
+        self.assertFalse(folder.exists())
+        self.assertTrue(torn.is_file())
+
+    def test_epc_sync_keeps_a_merged_feature_that_alone_needs_a_newer_epc_in_one_line(self) -> None:
+        merged = self.merged()
+        git("pull", "-q", "--ff-only", cwd=self.main)
+        self.edit_config(self.main, minimum_version="v0.9.0")
+        commit(self.main, "chore: work with the older epc again")
+        self.push(self.main, "main")
+        result = self.sync(ok=False)
+        self.assert_newer_alone(result)
+        self.assertIn(str(merged), result.stderr)
+        self.assertNotIn("teardown", result.stderr)
+        self.assertTrue(merged.is_dir())
 
     def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self) -> None:
         result = self.sync()
         self.assertNotIn("block", result.stdout + result.stderr)
-
-    def test_epc_sync_compares_a_checkout_holding_no_pin_with_the_kit_the_workspace_pins(
-        self,
-    ) -> None:
-        self.epc_at(self.ws, "install", "v0.10.0")
-        self.edit_config(self.main, version="")
-        commit(self.main, "chore: drop the pin")
-        result = self.sync(ok=False)
-        self.assertIn(
-            f"{self.main}/AGENTS.md:{self.line}: block block-one differs from {self.kit_at('v0.10.0')} at "
-            "word ",
-            result.stderr,
-        )
 
     def test_epc_sync_leaves_the_markers_of_a_primary_checkout_without_epicycle_json_unread(
         self,
@@ -239,45 +314,18 @@ class ReadyTest(BlockCase):
         return self.ready(REPO, self.ws, self.env, ok)
 
     def gate_line(
-        self, sha: str, version: str, fix: str = "run `epc install` in a task worktree of feat/x"
+        self, sha: str, fix: str = "run `epc install` in a task worktree of feat/x"
     ) -> tuple[str, str]:
         return (
-            f"the head {sha[:12]} holds AGENTS.md:{self.line}: block block-one differs from {self.kit_at(version)} "
+            f"the head {sha[:12]} holds AGENTS.md:{self.line}: block block-one differs from {self.kit_at()} "
             f"at word ",
             fix,
         )
 
-    def assert_gate(self, result: subprocess.CompletedProcess[str], sha: str, version: str) -> None:
-        opening, fix = self.gate_line(sha, version)
+    def assert_gate(self, result: subprocess.CompletedProcess[str], sha: str) -> None:
+        opening, fix = self.gate_line(sha)
         self.assertIn(opening, result.stderr)
         self.assertIn(f"here; {fix}", result.stderr)
-
-    def test_epc_pr_ready_passes_a_pr_whose_head_moves_the_pin_and_its_blocks_together(
-        self,
-    ) -> None:
-        feature = self.feature()
-        self.epc_at(feature, "install", "v0.10.0")
-        commit(feature, "chore: update epicycle")
-        self.assertIn("first bullet, revised", (feature / "AGENTS.md").read_text())
-        self.ready_on(self.head(feature), ok=True)
-
-    def test_epc_pr_ready_refuses_a_pr_whose_head_moves_the_pin_and_leaves_its_blocks(self) -> None:
-        feature = self.feature()
-        self.epc_at(feature, "install", "v0.10.0")
-        git("checkout", "main", "--", "AGENTS.md", cwd=feature)
-        commit(feature, "chore: move the pin")
-        sha = self.head(feature)
-        self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
-
-    def test_epc_pr_ready_compares_a_head_holding_no_pin_with_the_kit_the_workspace_pins(
-        self,
-    ) -> None:
-        self.epc_at(self.ws, "install", "v0.10.0")
-        feature = self.feature()
-        self.edit_config(feature, version="")
-        commit(feature, "chore: drop the pin")
-        sha = self.head(feature)
-        self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.10.0")
 
     def test_epc_pr_ready_leaves_the_markers_of_a_head_without_epicycle_json_unread(self) -> None:
         feature = self.feature()
@@ -294,7 +342,7 @@ class ReadyTest(BlockCase):
         commit(feature, "docs: edit the block")
         edited(feature / "AGENTS.md", "first changed bullet", "first bullet")
         sha = self.head(feature)
-        self.assert_gate(self.ready_on(sha, ok=False), sha, "v0.9.0")
+        self.assert_gate(self.ready_on(sha, ok=False), sha)
 
     def test_epc_pr_ready_fetches_a_head_no_checkout_of_the_workspace_holds_into_the_primary_checkout_and_reads_its_blocks_there(
         self,
@@ -314,23 +362,16 @@ class ReadyTest(BlockCase):
         )
         self.assertNotEqual(missing.returncode, 0)
         result = self.ready_on(sha, ok=False)
-        self.assert_gate(result, sha, "v0.9.0")
+        self.assert_gate(result, sha)
         self.assertNotIn("holds no head", result.stderr)
         git("cat-file", "-e", f"{sha}^{{commit}}", cwd=self.main)
 
-    def test_epc_pr_ready_refuses_naming_the_fix_where_the_workspace_lacks_the_version_folder_the_head_pins(
+    def test_epc_pr_ready_names_a_head_that_needs_a_newer_epc_and_compares_none_of_its_blocks(
         self,
     ) -> None:
         feature = self.feature()
-        self.edit_config(feature, version="v0.10.0")
-        commit(feature, "chore: move the pin")
-        sha = self.head(feature)
-        result = self.ready_on(sha, ok=False)
-        self.assertIn(
-            f"the marked blocks of the head {sha[:12]} went unread: the version folder "
-            f"{self.ws / '.epicycle' / 'v0.10.0'} is missing; run `epc install` in the checkout",
-            result.stderr,
-        )
+        self.needs_newer(feature)
+        self.assert_newer_alone(self.ready_on(self.head(feature), ok=False))
 
     def test_epc_pr_ready_passes_the_gate_for_a_head_whose_blocks_match(self) -> None:
         feature = self.feature()

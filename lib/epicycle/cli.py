@@ -63,7 +63,7 @@ A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 Refuses --fork in an agent session."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
-fast-forward each primary checkout, fetch each pinned release that is missing,
+fast-forward each primary checkout, fetch the pinned release where it is missing,
 write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
@@ -77,11 +77,12 @@ A feature another orchestrator owns gets one line, its owner, in place of its fi
 An epic no orchestrator leads gets one line, its take,
 and so does another's epic whose Needs attention lacks a feature quiet for two days.
 It names each task in progress in the workspace.
-A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
-INSTALL = """In a checkout: pin the version, fill the marked blocks,
+A primary checkout's marked block that differs from the running kit's fails, naming the fix."""
+INSTALL = """In a task or feature worktree: fill the marked blocks from this release,
 add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each.
 A task worktree of a repo new to the kit gains `epicycle.json`.
-Elsewhere: pin the workspace, write its harness.
+`minimum_version` becomes this release where a block changes or the file has none.
+At the workspace's root: pin the workspace at <version>, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
@@ -262,7 +263,8 @@ a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
-a head commit with a marked block that differs from the pinned kit's,
+a head commit that needs a newer epc,
+or with a marked block that differs from the running kit's,
 no feature review, for which a feature of one task takes its task's review:
 by two reviewers for a breaking commit and, in a draft, for a breaking title;
 for a draft, this checkout holds the commit read,
@@ -411,8 +413,6 @@ a guard that fails to run blocks."""
 def field_label(field: config.Field) -> str:
     if field.name.startswith("<") or field.need == config.REQUIRED:
         return field.name
-    if field.need == config.PINNED:
-        return f"{field.name} (pinned)"
     return f"[{field.name}]"
 
 
@@ -469,8 +469,7 @@ A <version> is a release, vMAJOR.MINOR.PATCH; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
         field_table(
-            "A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):\n"
-            "(pinned) fields are required once `epc install` has run.",
+            "A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
             config.CHECKOUT_FIELDS,
         ),
         field_table("The workspace's `epicycle.json`, in its folder:", config.WORKSPACE_FIELDS),
@@ -669,7 +668,7 @@ def parser() -> Root:
         "setup",
         "Print the next step in setting up a folder",
         SETUP,
-        run=lambda a: launcher.handing_over(epicycle.setup.main),
+        run=lambda a: epicycle.setup.main(),
     )
     add_command(
         top,
@@ -754,7 +753,7 @@ def parser() -> Root:
         "version",
         nargs="?",
         metavar="<version>",
-        help="a release; default: the pin, else the workspace's",
+        help="a release, at the workspace's root alone; default: the pin",
     )
     command = add_command(
         top,

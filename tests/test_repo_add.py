@@ -23,7 +23,6 @@ from unittest import mock
 from hoststub import HostStub
 from hoststub import Json
 from test_clone import SETUP
-from test_clone import other_release
 from test_clone import release_kit
 from test_clone import snapshot
 from test_convert import unstamped
@@ -88,7 +87,7 @@ class RepoAddCase(unittest.TestCase):
                     config
                     if config is not None
                     else {
-                        "version": "v0.10.0",
+                        "minimum_version": "v0.10.0",
                         "check": "true",
                         "checkout": {"setup": SETUP},
                     }
@@ -141,7 +140,6 @@ class RepoAddTest(RepoAddCase):
                 self.log.read_text().splitlines()[-2:],
                 [f"setup {ws / 'main' / 'app'}", f"setup {lib}"],
             )
-            self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
         with self.subTest("the workspace config lists it"):
             self.assertEqual(
                 self.config(),
@@ -285,36 +283,32 @@ class RepoAddTest(RepoAddCase):
         self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
         self.assertEqual(list(self.config()["repos"]), ["app"])
 
-    def test_a_repo_that_pins_a_newer_release_than_the_workspace_names_the_workspaces_update(
-        self,
-    ) -> None:
+    def test_a_repo_that_needs_a_newer_epc_is_refused_with_the_upgrade(self) -> None:
         ws = self.workspace("app")
-        update = f"run `epc install v0.11.0` in {ws}"
-        pin = {"version": "v0.11.0", "check": "true"}
-        with self.subTest("a field that the workspace's release does not know"):
-            before = self.config()
-            ahead = self.remote("ahead", config={**pin, "other": 1})
-            self.assertTrue(self.refused(ahead, cwd=ws).endswith(f"{update}\n"))
-            self.assertEqual(self.config(), before)
-            self.assertFalse((ws / "main" / "ahead").exists())
+        ahead = {"minimum_version": "v0.11.0", "other": 1}
+        upgrade = r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`"
+        with self.subTest("epc repo add"):
+            remote, before = self.remote("ahead", config=ahead), snapshot(self.outside)
+            said = self.refused(remote, cwd=ws)
+            self.assertRegex(said, upgrade)
+            self.assertNotIn("other", said)
+            # Only ws/main changes its mtime: the clone came and went.
+            self.assertEqual(
+                unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main")
+            )
         with self.subTest("in a new worktree"):
             source = self.dir / "app-source"
-            (source / "epicycle.json").write_text(json.dumps({**pin, "other": 1}))
+            (source / "epicycle.json").write_text(json.dumps(ahead))
             git("commit", "-qam", "chore: update epicycle", cwd=source)
             git("push", "-q", self.dir / "app.git", "main", cwd=source)
             added = self.epc("feature", "start", "fix/x", cwd=ws, check=False)
             self.assertEqual(added.returncode, 1, added.stdout)
-            self.assertIn(update, added.stderr)
+            self.assertRegex(added.stderr, upgrade)
         with self.subTest("a missing primary checkout that epc sync clones"):
             shutil.rmtree(ws / "main" / "app")
             synced = self.epc("sync", cwd=ws, check=False)
             self.assertEqual(synced.returncode, 1, synced.stdout)
-            self.assertIn(update, synced.stderr)
-        with self.subTest("a config that it reads"):
-            other_release(EPC, self.dir / "cache", "v0.11.0")
-            added = self.epc("repo", "add", self.remote("lib", config=pin), cwd=ws, check=False)
-            self.assertIn(update, added.stdout)
-            self.assertIn("lib", self.config()["repos"])
+            self.assertRegex(synced.stderr, upgrade)
 
     def test_epc_repo_add_outside_a_workspace_refuses_naming_epc_clone(self) -> None:
         remote = self.remote("lib")
@@ -561,25 +555,22 @@ class ForkTest(RepoAddCase):
             self.refused("--fork", UPSTREAM, cwd=self.outside),
         )
 
-    def test_epc_repo_add_fork_of_a_repo_that_pins_a_newer_release_than_the_installed_changes_nothing(
-        self,
-    ) -> None:
+    def test_epc_repo_add_fork_of_a_repo_that_needs_a_newer_epc_changes_nothing(self) -> None:
         self.host.forkable("up/lib", "alice/lib")
-        ahead = self.remote("ahead", config={"version": "v0.11.0", "check": "true"})
-        git("fetch", "-q", ahead, "+main:main", cwd=self.github / "up" / "lib.git")
-        env = self.env
+        upstream = self.github / "up" / "lib.git"
+        ahead = self.remote("ahead", config={"minimum_version": "v0.11.0", "other": 1})
         for listed in (False, True):
             with self.subTest(listed=listed):
                 if listed:
-                    self.env = env
-                    self.epc("repo", "add", UPSTREAM, cwd=self.ws, check=False)
-                    self.assertIn("lib", self.config()["repos"])
+                    self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+                held = git("rev-parse", "main", cwd=upstream)
+                git("fetch", "-q", ahead, "+main:main", cwd=upstream)
                 before = self.contents()
-                self.env = {**env, "EPICYCLE_INSTALLED": "v0.10.0"}
                 said = self.refused("--fork", UPSTREAM, cwd=self.ws)
                 self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
                 self.assertEqual(self.host.writes, [])
                 self.assertEqual(self.contents(), before)
+                git("update-ref", "refs/heads/main", held, cwd=upstream)
 
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)

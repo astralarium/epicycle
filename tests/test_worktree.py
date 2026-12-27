@@ -137,7 +137,6 @@ class WorktreeTestCase(unittest.TestCase):
             (source / "epicycle.json").write_text(
                 json.dumps(
                     {
-                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": checkout,
                     }

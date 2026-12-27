@@ -97,7 +97,7 @@ since the package holds only these folders.
 
 ## The consumer interface
 
-A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
+A workspace holds a project's repos and, in `.epicycle/<version>/`, the kit release it pins.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
 `.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
@@ -157,13 +157,10 @@ so a workspace that pins it needs no download.
 A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
 Behind an index that asks for a login,
 `pip install epicycle==<version>` and then one `epc` command put that release into the cache.
-Inside a workspace the release that the workspace pins runs every command but two:
-the installed `epc` serves `epc lock`,
-and the release that a checkout pins runs the checkout's hooks.
-Outside a workspace the installed release runs,
-and `epc init`, `clone` and `convert` pin it where no repo names a release.
-Where the workspace that `epc clone`, `convert` or `setup` joins pins another release,
-or the newest pin of the repos that make a new one names another,
+Inside a workspace the release that the workspace pins runs every command and hook
+but `epc lock`, which the installed `epc` serves.
+Outside a workspace the installed release runs, and `epc init`, `clone` and `convert` pin it.
+Where the workspace that `epc clone` or `convert` joins pins another release,
 that release runs the command instead, before anything changes.
 The installed `epc` refuses a release newer than itself, before anything changes;
 only `epc guard` runs the release that the workspace pins, whatever its version.
@@ -224,7 +221,13 @@ A check reads these variables:
   Set `GIT_INDEX_FILE` only for that git command:
   a git command in another repository would write into the index.
 
-`epc install <version>` moves the pin in one change on a branch.
+A repo may state the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
+An older `epc` refuses to work there and names the upgrade.
+That check comes before every other check of the file, whose fields a newer release may have added.
+`epc install`, on a branch, fills the repo's blocks from the running release
+and sets `minimum_version` to it where a block changes or the file has none.
+An `epc` that is no release, run from a checkout or a commit, meets every minimum,
+and its `epc install` refuses: no minimum fits the text of its blocks.
 
 The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
 Its interface holds for every v0.2.x kit and every later launcher:
@@ -275,19 +278,11 @@ The launcher's own, free to change with the launcher:
 
 v0.2.0's launcher holds one turn at a time per user and machine.
 
-A kit hands work to another release by running that release's `bin/epc`
-with `EPICYCLE_INSTALLER=1`:
-
-- for a checkout, `install <version>`, run by the release the checkout takes,
-  and `doctor`, run by the release it pins;
-- for the workspace root, `install` alone, run by the release the workspace takes,
-  which writes the harness.
-
-A handed-off `doctor` examines the checkout alone, exits 0 where it passes,
-and prints a line on stderr for each problem, with `failed: ` before it.
+At the workspace's root, `epc install` has the release that the workspace takes write the harness:
+it runs that release's `bin/epc install` with `EPICYCLE_INSTALLER=1`.
 This holds for every release from v0.2.0.
 
-`epc clone`, `convert` and `setup` hand over as `--kit <version>` does:
+`epc clone` and `convert` hand over as `--kit <version>` does:
 the pinned release's `bin/epc` runs the same arguments in the process's place.
 
 ## Git hooks and agent guard
@@ -300,10 +295,11 @@ the pinned release's `bin/epc` runs the same arguments in the process's place.
 In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
 and `epc pr ready` a PR head's.
+Both hooks refuse in a checkout whose `minimum_version` is newer than the `epc` that runs them.
 
 `epc clone`, `epc convert`, `epc repo add`, `epc sync` and `epc doctor --fix`
 write the hooks to each clone's git config, as `hook.epc-pre-commit` and `hook.epc-pre-push`.
-Each starts `epc hook <name>` of the release that the checkout pins.
+Each starts `epc hook <name>` of the release that the workspace pins.
 So a kit passes a hook name that it lacks.
 A checkout that holds an `epicycle.json` refuses each commit and push
 of a git that finds no `epc` on its `PATH`, such as a GUI client's.
@@ -491,6 +487,11 @@ Else the tag message holds each `BREAKING CHANGE:` footer,
 and the title of a breaking change without a readable one.
 A footer opening with `none` is left out.
 A release refuses where a PR it needs goes unread.
+
+From v0.2.0 on, a release still reads a field of `epicycle.json` that it drops or renames,
+until the next minor release:
+all repos meet a new release at once, and an unknown field stops every commit.
+
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 
@@ -498,7 +499,7 @@ The bump rules and what it refuses:
 
 While the run waits for your approval, install its trial wheel in an environment of its own.
 Try it on a throwaway repo without an `epicycle.json`:
-its workspace and an adoption there pin the trial, so each command and hook runs it.
+its workspace pins the trial, so each command and hook runs it.
 In a new shell, with the run's ID from its page:
 
 ```sh
@@ -536,5 +537,5 @@ Yank a broken release on PyPI, with a reason, and never delete it:
 a pin of a yanked release still installs.
 An installed `epc` refuses the releases after it, so the wheel's layout
 and the form of `releases.json` may change.
-It still has to find the workspace and read the `version` of an `epicycle.json`
-that a later release wrote.
+It still has to find the workspace and read the `version` and the `minimum_version`
+of an `epicycle.json` that a later release wrote.

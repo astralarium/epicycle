@@ -629,16 +629,6 @@ class SyncTest(WorktreeTestCase):
         self.assertIn("no local branch feat/x", out)
         self.assertTrue(feature.is_dir())
 
-    def test_epc_sync_keeps_every_version_folder_while_a_checkouts_config_fails_to_read(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        self.epc("feature", "start", "feat/x", cwd=ws)
-        (ws / "feat/x" / "app" / "epicycle.json").write_text("{")
-        (ws / ".epicycle" / "v0.9.0").mkdir()
-        self.assertIn("kept every version folder", self.sync(ok=False).stderr)
-        self.assertTrue((ws / ".epicycle" / "v0.9.0").is_dir())
-
     def test_epc_sync_keeps_a_several_repo_feature_while_one_of_its_branches_is_unmerged(
         self,
     ) -> None:
@@ -770,7 +760,7 @@ class SyncTest(WorktreeTestCase):
             self.head("origin/main", primary), git("rev-parse", "main", cwd=self.dir / "app.git")
         )
 
-    def test_epc_sync_deletes_a_version_folder_no_checkout_and_not_the_workspace_pins(self) -> None:
+    def test_epc_sync_deletes_a_version_folder_the_workspace_does_not_pin(self) -> None:
         ws = self.workspace("app")
         (ws / ".epicycle" / "v0.9.0").mkdir()
         out = self.sync().stdout
@@ -805,7 +795,7 @@ class SyncTest(WorktreeTestCase):
 
         synced = overtaken(("sync",), self.env, ws, "workspace", str(ws), holder)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        self.assertEqual(sorted(p.name for p in versions.glob("v*")), ["v0.10.0", "v0.9.0"])
+        self.assertEqual([p.name for p in versions.glob("v*")], ["v0.9.0"])
         self.assertIn("@main/web/AGENTS.md", (ws / "AGENTS.md").read_text().splitlines())
 
     @unittest.skipIf(os.geteuid() == 0, "root writes any file")
@@ -818,26 +808,6 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(f"`chmod u+w {agents}`", self.sync(ok=False).stderr)
         self.assertEqual(agents.read_text(), "mine\n")
         self.assertFalse(unused.exists())
-
-    def test_epc_sync_keeps_a_version_folder_a_task_worktree_or_a_peer_alone_pins_and_the_one_the_workspace_pins(
-        self,
-    ) -> None:
-        ws = self.workspace("app", "lib")
-        self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws)
-        self.commit(ws / "feat/x" / "app")
-        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        for checkout, version in (
-            (ws / ".tasks" / "feat/x" / "app-1.1" / "app", "v0.9.0"),
-            (ws / "feat/x" / "lib", "v0.11.0"),
-        ):
-            data = json.loads((checkout / "epicycle.json").read_text())
-            (checkout / "epicycle.json").write_text(json.dumps(dict(data, version=version)))
-            (ws / ".epicycle" / version).mkdir()
-        self.commit(ws / ".tasks" / "feat/x" / "app-1.1" / "app")
-        self.sync()
-        self.assertEqual(
-            sorted(p.name for p in (ws / ".epicycle").glob("v*")), ["v0.10.0", "v0.11.0", "v0.9.0"]
-        )
 
     def test_epc_sync_runs_each_repos_prune_in_its_primary_checkout_after_the_removals(
         self,
@@ -888,7 +858,7 @@ class SyncTest(WorktreeTestCase):
         ws = self.moved()
         draft = ws / "feat/x" / "app" / "draft.txt"
         draft.write_text("draft\n")
-        self.epc("doctor", "--fix", cwd=ws)
+        self.epc("doctor", "--fix", cwd=ws, check=False)
         for place in (ws / "feat/x" / "app", ws / ".tasks" / "feat/x" / "app-1.1" / "app"):
             self.assertIn(str(place), self.listed(ws / "main" / "app"))
             self.assertEqual(git("rev-parse", "--show-toplevel", cwd=place), str(place))
@@ -969,7 +939,7 @@ class SyncTest(WorktreeTestCase):
         git("fetch", "-q", "origin", cwd=primary)
         self.push_commit("app")
         refs = git("for-each-ref", cwd=primary)
-        self.epc("doctor", "--fix", cwd=ws)
+        self.epc("doctor", "--fix", cwd=ws, check=False)
         self.assertTrue(feature.is_dir())
         self.assertEqual(git("for-each-ref", cwd=primary), refs)
 

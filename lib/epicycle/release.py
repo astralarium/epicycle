@@ -317,7 +317,7 @@ def trial(wheel: Path) -> None:
         app = root / "app"
         app.mkdir()
         check = {"commit": "touch checked; false", "feature": "true"}
-        (app / "epicycle.json").write_text(json.dumps({"version": version, "check": check}))
+        (app / "epicycle.json").write_text(json.dumps({"minimum_version": version, "check": check}))
         pip = ("python", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-index")
         for command in (
             (sys.executable, "-m", "venv", "venv"),

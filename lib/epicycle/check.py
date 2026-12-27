@@ -244,24 +244,6 @@ def kit_blocks(kit: str | Path) -> dict[str, str]:
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.md"))}
 
 
-def pinned_blocks(workspace: layout.Workspace, version: str | None) -> tuple[dict[str, str], str]:
-    """({block name: text}, where they come from) of the kit at version;
-    with no version, of the kit the workspace pins."""
-    if version:
-        tree = launcher.version_tree(workspace.root, version)
-        if tree is None:
-            raise config.ConfigError(
-                f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
-                "missing; run `epc install` in the checkout"
-            )
-    else:
-        try:
-            tree = launcher.pinned_tree(workspace)
-        except launcher.Failure as error:
-            raise config.ConfigError(str(error)) from None
-    return kit_blocks(tree), f"the kit's blocks/ at {tree}"
-
-
 def decoded(rel: str, data: bytes) -> str:
     try:
         return data.decode("utf-8")
@@ -325,18 +307,17 @@ def commit_blocks(repository: str | Path, commit: str) -> tuple[dict[str, str], 
     )
 
 
-def commit_pin(repository: str | Path, commit: str) -> tuple[str | None, bool]:
-    """(the version commit's epicycle.json pins or None,
-    whether commit holds the kit itself: bin/epc and an epicycle.json pinning nothing)."""
+def commit_kit(repository: str | Path, commit: str) -> tuple[str | None, bool]:
+    """(config.too_new of commit's epicycle.json,
+    whether commit holds the kit itself: bin/epc and an epicycle.json)."""
     kit = launcher.COMMAND.as_posix()
     files = commit_files(repository, commit, [layout.CONFIG, kit])
     try:
         data = json.loads(files.get(layout.CONFIG, b"{}").decode("utf-8"))
     except ValueError:
         data = {}
-    version = data.get("version") if isinstance(data, dict) else None
-    version = version if isinstance(version, str) and version else None
-    return version, version is None and layout.CONFIG in files and kit in files
+    refused = config.too_new(data) if isinstance(data, dict) else None
+    return refused, layout.CONFIG in files and kit in files
 
 
 def held_files(

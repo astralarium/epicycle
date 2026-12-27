@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Container
 from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
@@ -53,48 +54,28 @@ def release_folder(entry: Path) -> bool:
     )
 
 
-def unused_versions(ws: layout.Workspace) -> tuple[list[Path], list[str]]:
-    """Returns (the version folders no pin names, the config of each checkout failing to read).
-    A version folder is a real folder named as a release and holding no .git.
-    Pins come from ws, from checkouts at a place of the layout
-    and from linked worktrees of a primary checkout, wherever they sit."""
+def unused_versions(ws: layout.Workspace) -> list[Path]:
+    """The version folders other than the one ws pins.
+    A version folder is a real folder named as a release and holding no .git."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
-        return [], []
-    roots = set()
-    for found in layout.checkouts(ws):
-        assert found.root is not None
-        roots.add(found.root)
-    roots |= {tree for repo in ws.repos for tree in layout.linked_worktrees(layout.path(ws, repo))}
-    # A config epc doctor reports can hold a version that is no string.
-    pins: set[str | None] = {str(ws.version)}
-    unread = []
-    for root in sorted(roots):
-        try:
-            layout.read_config(root)
-        except layout.LayoutError as error:
-            unread.append(str(error))
-        pins.add(launcher.read_pin(root))
+        return []
     return [
         entry
         for entry in sorted(folder.iterdir())
-        if release_folder(entry) and entry.name not in pins
-    ], unread
+        if release_folder(entry) and entry.name != ws.version
+    ]
 
 
 def delete_unused_versions(ws: layout.Workspace) -> list[str]:
-    """Deletes none while a checkout's config fails to read or the workspace takes no lock.
-    Reads the pins again, which another command may have moved since ws was read."""
+    """Deletes none while the workspace takes no lock.
+    Reads the pin again, which another command may have moved since ws was read."""
     failed = []
-    unused, unread = unused_versions(ws)
-    if not unused and not unread:
+    if not unused_versions(ws):
         return []
     try:
         with harness.alone(ws.root):
-            unused, unread = unused_versions(layout.read_workspace(ws.root))
-            if unread:
-                return [f"kept every version folder: {'; '.join(unread)}"]
-            for folder in unused:
+            for folder in unused_versions(layout.read_workspace(ws.root)):
                 try:
                     # First, so a deletion cut short leaves no folder that passes for a release.
                     (folder / launcher.COMMAND).unlink(missing_ok=True)
@@ -102,9 +83,7 @@ def delete_unused_versions(ws: layout.Workspace) -> list[str]:
                 except OSError as error:
                     failed.append(f"cannot delete the version folder {folder}: {error}")
                     continue
-                print(
-                    f"epc: deleted {folder}, a version folder no checkout and not the workspace pins"
-                )
+                print(f"epc: deleted {folder}, a version folder the workspace does not pin")
     except lock.Refusal as refusal:
         failed.append(f"kept every version folder: {refusal}")
     return failed
@@ -345,13 +324,23 @@ def folder_removals(
     return tasks, features
 
 
-def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
+def remove_folder(
+    ws: layout.Workspace, branch: str, todo: Work, newer: Container[str]
+) -> tuple[list[str], bool]:
     """Returns (the failures, whether the folder went).
-    A folder todo keeps stays."""
+    A folder todo keeps stays.
+    newer: the repos already named as needing a newer epc."""
     folder = layout.folder(ws, branch)
     if branch in todo.kept:
         return [], False
     tasks, features = todo.removals[branch]
+    for removal in (*tasks, *features):
+        refused = config.checkout_too_new(removal.target)
+        if refused and removal.repo in newer:
+            print(f"epc: kept {folder}: its peer {removal.target} needs the newer epc too")
+            return [], False
+        if refused:
+            return [f"kept {folder}: {refused}"], False
     failed = worktree.remove_all(ws, tasks, "epc sync")
     for removal in tasks:
         worktree.remove_empty(removal.target.parent, ws.root)
@@ -396,6 +385,20 @@ class Work:
     def remove(self) -> list[str]:
         """The branches of the folders that stand to be removed."""
         return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
+
+    def leave(self, ws: layout.Workspace, repos: Container[str | None]) -> set[str]:
+        """Drops repos and every branch folder that holds a feature or task worktree of one;
+        returns those folders."""
+        held = {
+            place.folder
+            for place in layout.checkouts(ws)
+            if place.repo in repos and place.kind in ("feature", "task") and place.folder
+        }
+        self.listed = {repo: found for repo, found in self.listed.items() if repo not in repos}
+        for folders in (self.removals, self.kept, self.folders):
+            for folder in held & folders.keys():
+                del folders[folder]
+        return held
 
 
 def ls_remote(primary: Path, *args: str) -> str:
@@ -574,7 +577,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
-            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, ws)
+            workspace.checked_clone(config.origin(entry), primary, repo, ws.root)
         except Failure as error:
             failed.append(str(error))
             continue
@@ -622,19 +625,14 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     return failed
 
 
-def block_failures(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
+def block_failures(primaries: Iterable[Path]) -> list[str]:
     from . import check
 
     failed = []
-    for repo, primary in primaries.items():
+    for primary in primaries:
         if not (primary / layout.CONFIG).is_file():
             continue
-        version = launcher.read_pin(primary)
-        if ws.version != layout.MAIN and launcher.release_key(version):
-            if not (Path(ws.root) / layout.VERSIONS / str(version)).is_dir():
-                continue  # place_versions named the release that it could not fetch
-        own = launcher.is_own_kit(primary)
-        kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary))
+        kit = primary if launcher.is_own_kit(primary) else check.KIT
         try:
             problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
         except config.ConfigError as error:
@@ -730,12 +728,14 @@ def delete_work_folders(ws: layout.Workspace, session: provider.Session) -> list
     notes, failed = ws.root / ".notes", []
     if notes.is_symlink():
         return []
+    # ws can leave out a repo that the workspace lists.
+    names = layout.workspace_repos(ws.root) or {}
     folders = []
     try:
         for entry in sorted(notes.iterdir()) if notes.is_dir() else []:
             repo, _, number = entry.name.rpartition("-")
             # A listed repo's own name, such as app-2 beside app, is no <repo>-<n>.
-            if entry.name in ws.repos or repo not in ws.repos or not WORK_NUMBER.fullmatch(number):
+            if entry.name in names or repo not in ws.repos or not WORK_NUMBER.fullmatch(number):
                 continue
             # lstat raises for an unreadable entry, where is_dir can answer False.
             if stat.S_ISDIR(entry.lstat().st_mode):
@@ -930,20 +930,31 @@ def sync(cwd: str | Path | None = None) -> int:
     failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     sys.stdout.flush()
-    failed += block_failures(ws, primaries)
+    # The steps from here on leave alone a repo that needs a newer epc,
+    # and the feature and task folders of its own.
+    newer = {
+        repo: refused
+        for repo, primary in primaries.items()
+        if (refused := config.checkout_too_new(primary))
+    }
+    failed += newer.values()
+    # Folders fill_peers skips: those, kept folders and folders whose removal ran, failed or not.
+    left = todo.leave(ws, newer)
+    primaries = {repo: primary for repo, primary in primaries.items() if repo not in newer}
+    entries = {repo: entry for repo, entry in ws.repos.items() if repo not in newer}
+    whole, ws = ws, layout.Workspace(ws.root, entries, ws.version)
+    failed += block_failures(primaries.values())
     listed, folders = todo.listed, todo.folders
     features = {
         folder: task_names(ws, folder, listed) for folder, why in folders.items() if why is None
     }
-    # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
-    left = set()
     for folder, why in folders.items():
         removed = False
         if why is not None:
             print(f"epc: kept {ws.root / folder}: {why}")
             left.add(folder)
         else:
-            found, removed = remove_folder(ws, folder, todo)
+            found, removed = remove_folder(whole, folder, todo, newer)
             failed += found
             if found or removed:
                 left.add(folder)

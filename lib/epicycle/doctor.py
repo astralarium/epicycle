@@ -15,11 +15,9 @@ from dataclasses import field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
-from typing import Any
 
 from . import check as kit_check
 from . import config as kit_config
-from . import environment
 from . import harness
 from . import hooks as kit_hooks
 from . import launcher
@@ -40,13 +38,9 @@ from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
-from .install import HANDED_OFF
-from .install import INSTALLER
 from .install import RELEASE
-from .install import config_problems
 from .install import marked_files
 from .install import project_blocks
-from .install import runs_installer
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
@@ -57,6 +51,7 @@ if TYPE_CHECKING:
     from . import provider
 
 CONFIG = kit_config.CONFIG
+KIT = kit_check.KIT
 Failure = kit_config.ConfigError
 
 
@@ -169,6 +164,12 @@ def check_claude_file(root: Path) -> list[str]:
     return []
 
 
+def kit_name() -> str:
+    """The running kit, as doctor names it."""
+    release = launcher.own_release()
+    return f"kit {release}" if release else f"the kit's working tree at {KIT}"
+
+
 def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | None, list[str]]:
     """Returns (folder or None, problems)."""
     folder = launcher.version_tree(workspace.root, version)
@@ -180,64 +181,21 @@ def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | Non
     ]
 
 
-def pinned_blocks(
-    workspace: layout.Workspace, root: Path, config: dict[str, Any]
-) -> tuple[dict[str, str] | None, list[str]]:
-    """(the blocks of the version folder the checkout pins, the problems reading them)."""
-    folder, problems = placed_folder(workspace, config["version"])
-    if folder is None:
-        return None, problems
+def checkout_problems(root: Path) -> list[str]:
+    """One line alone for a checkout whose config needs a newer epc."""
+    problems, config = [], None
     try:
-        return kit_check.kit_blocks(folder), []
-    except (Failure, OSError) as error:
-        return None, [str(error)]
-
-
-def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
-    kit = is_kit(root)
-    # A workspace pinned to main runs the kit primary's working tree for every checkout.
-    primary = launcher.kit_primary(workspace) if workspace.version == layout.MAIN else None
-    problems = []
-    config = None
-    pinned, unreleased = not kit and primary is None, False
-    try:
-        _, config = kit_config.read(root)
-        version = config.get("version") if isinstance(config, dict) else None
-        # Only epc install <version> replaces such a version.
-        unreleased = (
-            pinned and isinstance(version, str) and bool(version) and not RELEASE.fullmatch(version)
-        )
-        # The kit sets no pin, so its pin fields take the line below alone.
-        found = (
-            kit_config.problems(config)
-            if kit and isinstance(config, dict)
-            else config_problems(config, pinned and not unreleased, root.name)
-        )
-        problems += [f"{CONFIG}: {p}" for p in found]
-        config = config if isinstance(config, dict) else None
+        config = kit_config.read_object(root)
+        refused = kit_config.too_new(config)
+        if refused:
+            return [f"{CONFIG}: {refused}"]
+        problems += [f"{CONFIG}: {p}" for p in kit_config.problems(config)]
     except Failure as error:
         problems.append(str(error))
-    texts, at = None, None
-    if config is not None and kit:
-        problems += [
-            f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
-            for key in kit_config.PIN
-            if key in config
-        ]
-        texts, at = kit_check.kit_blocks(root), "the kit's working tree"
-    elif config is not None and primary is not None:
-        texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
-    elif config is not None and unreleased:
-        problems.append(
-            f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc install <version>` in a task worktree of {root.name}"
-        )
-    elif config is not None and launcher.pinned_version(config):
-        texts, found = pinned_blocks(workspace, root, config)
-        problems += found
-        at = f"kit {config['version']}"
-    if texts is not None:
-        assert at
+    if config is not None:
+        own = is_kit(root)
+        texts = kit_check.kit_blocks(root if own else KIT)
+        at = "the kit's working tree" if own else kit_name()
         problems += check_verify_skill(root, texts, at)
         try:
             problems += check_blocks(root, texts, at)
@@ -253,51 +211,6 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
 OF_REPO = re.compile(rf"({layout.PRIMARY}/[^ :]+): (.*)", re.DOTALL)
 # The command a line says to run.
 RUN = re.compile(r"run `([^`]+)`")
-
-
-def handed_off(folder: Path, root: Path) -> list[str]:
-    command = folder / INSTALLER
-    env = {**environment.copy(), HANDED_OFF: "1"}
-    try:
-        run = subprocess.run(
-            [str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True
-        )
-    except OSError as error:
-        return [f"cannot run {command}: {error.strerror}"]
-    prefix = "epc doctor: "
-    word = f"{style.FAILED}: "
-    found = [
-        line[len(prefix) :].removeprefix(word)
-        for line in run.stderr.splitlines()
-        if line.startswith(prefix)
-    ]
-    if run.returncode != 0 and not found:
-        found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
-    return found if run.returncode != 0 else []
-
-
-def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
-    """A version other than this kit hands the checkout to that version's doctor."""
-    try:
-        config = kit_config.read_object(root)
-    except Failure:
-        config = None
-    if (
-        config is not None
-        and workspace.version != layout.MAIN
-        and not is_kit(root)
-        and isinstance(config.get("version"), str)
-        and RELEASE.fullmatch(config["version"])
-    ):
-        newer = launcher.newer_problem(config["version"])
-        if newer:
-            return [newer]
-        folder, problems = placed_folder(workspace, config["version"])
-        if folder is None:
-            return problems
-        if not runs_installer(folder):
-            return handed_off(folder, root)
-    return checkout_problems(workspace, root)
 
 
 def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path | None]:
@@ -329,20 +242,14 @@ def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path
 
 
 def unused_versions(workspace: layout.Workspace) -> list[tuple[str, str]]:
-    """No problem while a checkout's config fails to read."""
-    unused, unread = sync.unused_versions(workspace)
-    return (
-        []
-        if unread
-        else [
-            (
-                style.NOTE,
-                f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
-                "workspace pins; run `epc sync`",
-            )
-            for folder in unused
-        ]
-    )
+    return [
+        (
+            style.NOTE,
+            f"{layout.VERSIONS}/{folder.name} is a version folder the workspace does not pin; "
+            "run `epc sync`",
+        )
+        for folder in sync.unused_versions(workspace)
+    ]
 
 
 def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[str]:
@@ -858,10 +765,7 @@ def workspace_doctor(
         if stale:
             notices.append((style.NOTE, f"{rel}: {unused_line(repo, stale)}"))
         if (primary / CONFIG).is_file():
-            try:
-                problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
-            except launcher.Failure as error:
-                problems.append(f"{rel}: {error}")
+            problems += [f"{rel}: {p}" for p in checkout_problems(primary)]
         elif not harness.conventions_note(workspace, repo).is_file():
             notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
         problems += [f"{rel}: {p}" for p in kit_hooks.problems(primary)]
@@ -1030,11 +934,7 @@ def doctor(
     if checkout_alone:
         if place.root is None:
             raise Failure("examines a checkout; run it inside one")
-        return (
-            checkout_problems(workspace, place.root),
-            [],
-            str(launcher.read_pin(place.root)),
-        )
+        return checkout_problems(place.root), [], kit_name()
     problems, notices = workspace_doctor(workspace, offer)
     problems += lock_problems(directory)
     return (

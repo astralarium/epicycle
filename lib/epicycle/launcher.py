@@ -28,7 +28,6 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
-    from typing import Any
     from typing import NoReturn
 
 # The kit this module is in: the installed one for the installed epc.
@@ -83,15 +82,13 @@ INSTALLER = environment.INSTALLER.name
 REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
-REPIN_SOURCE = "set `version` in the epicycle.json of {repo} to a release that exists"
-REPIN_REPO = "run `epc install <version>` in a task worktree of {repo}"
 OUTSIDE = "runs inside a workspace; run `epc setup`"
 HOOK_OUTSIDE = (
     f"{OUTSIDE}, or remove the kit's hooks from this clone: "
     "run `git config --remove-section hook.epc-pre-commit`, "
     "then `git config --remove-section hook.epc-pre-push`"
 )
-UPGRADE = "run `pipx upgrade epicycle`"
+UPGRADE = "run `pipx upgrade epicycle` or `uv tool upgrade epicycle`"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -107,13 +104,12 @@ class HandOver(Exception):
     """Ends a command that another release has to run, before the command changes anything.
 
     version  that release
-    root     the workspace that pins it; None for a pin of a repo outside one
-    fix      what sets another pin
+    root     the workspace that pins it
     """
 
-    def __init__(self, version: str, root: Path | None, fix: str) -> None:
+    def __init__(self, version: str, root: Path) -> None:
         super().__init__(version)
-        self.version, self.root, self.fix = version, root, fix
+        self.version, self.root = version, root
 
 
 def short(commit: str) -> str:
@@ -406,41 +402,29 @@ def workspace_release(
 def pinned_release(
     workspace: layout.Workspace,
     version: str | None,
-    repo: str | None = None,
     releases: Releases | None = None,
 ) -> Path:
-    """workspace_release of the version that repo pins, else the workspace;
+    """workspace_release of the version that the workspace pins;
     refuses a pin that names no release that runs, with the command that sets another."""
     try:
         return workspace_release(workspace, version, releases)
     except PinFailure as error:
-        fix = REPIN_REPO.format(repo=repo) if repo else REPIN
-        raise PinFailure(f"{error}; {fix}") from None
-
-
-def pinned_version(config: dict[str, Any]) -> str | None:
-    """None where config's version is missing, empty or no string."""
-    version = config.get("version")
-    return version if isinstance(version, str) and version else None
+        raise PinFailure(f"{error}; {REPIN}") from None
 
 
 def read_pin(root: str | Path) -> str | None:
-    """The version root's config pins.
-    None where the config fails to read; the running kit reports that."""
+    """The version that the config of the workspace at root pins.
+    None where the config fails to read, or its version is empty or no string."""
     try:
         data = layout.read_config(root) or {}
     except layout.LayoutError:
         data = {}
-    return pinned_version(data)
+    version = data.get("version")
+    return version if isinstance(version, str) and version else None
 
 
-def is_own_kit(root: Path | None) -> bool:
-    return (
-        root is not None
-        and (root / COMMAND).is_file()
-        and (root / layout.CONFIG).is_file()
-        and read_pin(root) is None
-    )
+def is_own_kit(root: Path) -> bool:
+    return (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
 
 
 def same_kit(tree: str | Path, kit: str | Path) -> bool:
@@ -456,18 +440,15 @@ def same_kit(tree: str | Path, kit: str | Path) -> bool:
 
 
 def kit_primary(workspace: layout.Workspace) -> Path:
-    """The first listed primary checkout of the kit;
-    one whose epicycle.json wrongly pins a version counts only where no other is there."""
-    held = [layout.path(workspace, repo) for repo in workspace.repos]
-    held = [
-        root for root in held if all((root / name).is_file() for name in (COMMAND, layout.CONFIG))
-    ]
-    if not held:
-        raise Failure(
-            f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds "
-            f"{COMMAND} and {layout.CONFIG}"
-        )
-    return next(filter(is_own_kit, held), held[0])
+    """The first listed primary checkout of the kit."""
+    for repo in workspace.repos:
+        root = layout.path(workspace, repo)
+        if is_own_kit(root):
+            return root
+    raise Failure(
+        f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds "
+        f"{COMMAND} and {layout.CONFIG}"
+    )
 
 
 def version_tree(root: str | Path, version: str) -> Path | None:
@@ -562,8 +543,7 @@ def epc_argv() -> list[str]:
 def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
     """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
     Outside a workspace, and in one that pins nothing, this kit.
-    A listed repo's checkout picks it for its hooks: by its pin,
-    or in a workspace that pins main, as its own tree where the repo is the kit's."""
+    In a workspace that pins main, a checkout of the kit's repo runs its hooks from its own tree."""
     directory = Path(directory).resolve()
     found = hook_place(directory) if command == HOOK else None
     if command == HOOK and found is None:
@@ -572,28 +552,23 @@ def kit_tree(directory: str | Path, command: str | None, releases: Releases | No
     if root is None:
         return KIT
     workspace = layout.read_workspace(root)
-    picking = found.root if found and found.repo else None
     if workspace.version == layout.MAIN:
         primary = kit_primary(workspace)
-        own = picking if found and found.repo == primary.name else None
+        own = found.root if found and found.repo == primary.name else None
         return own if own and is_own_kit(own) else primary
-    if found and picking:
-        pinned = read_pin(picking)
-        if pinned:
-            return pinned_release(workspace, pinned, found.repo, releases)
     if not workspace.version:
         return KIT
-    return pinned_release(workspace, workspace.version, releases=releases)
+    return pinned_release(workspace, workspace.version, releases)
 
 
-def follow(version: str | None, root: Path | None, fix: str) -> None:
-    """Has the release version run the command where the running kit is another:
-    raises HandOver, which takes root and fix.
+def follow(version: str | None, root: Path) -> None:
+    """Has the release version, which the workspace at root pins,
+    run the command where the running kit is another: raises HandOver.
     No release, as `main` or no pin, changes nothing."""
     if version and release_key(version):
         refuse_newer(version)
         if version != own_release():
-            raise HandOver(version, root, fix)
+            raise HandOver(version, root)
 
 
 def handing_over(run: Callable[[], int]) -> int:
@@ -606,12 +581,11 @@ def handing_over(run: Callable[[], int]) -> int:
         pinned = found
     version = pinned.version
     try:
-        held = version_tree(pinned.root, version) if pinned.root else None
-        tree = held or Releases().cached(version)
+        tree = version_tree(pinned.root, version) or Releases().cached(version)
         if own_release(tree) != version:
             raise PinFailure(f"the kit {tree} is not the release {version}")
     except PinFailure as error:
-        raise PinFailure(f"{error}; {pinned.fix}") from None
+        raise PinFailure(f"{error}; {REPIN}") from None
     except OSError as error:
         raise Failure(
             f"cannot place {version} in the cache: {error}; "

@@ -35,11 +35,9 @@ from .workspace import add_to_config
 from .workspace import drop_folder
 from .workspace import finish
 from .workspace import folder_clash
-from .workspace import follow_newest
 from .workspace import is_relative_path
 from .workspace import load_pinned
 from .workspace import merged_config
-from .workspace import newer_pin
 from .workspace import own_pin
 from .workspace import repo_name
 from .workspace import same_path
@@ -537,39 +535,27 @@ def filesystem_refusal(path: Path, move: Move) -> Refusal | None:
     return None
 
 
-def newer_refusal(workspace: layout.Workspace, repo: str) -> Refusal | None:
-    """The Refusal of a repo that workspace holds
-    whose config takes a newer release than the workspace's to read."""
-    primary = layout.path(workspace, repo)
-    newer = newer_pin(workspace, primary)
-    if newer:
-        try:
-            config.load(primary)
-        except config.ConfigError:
-            return Refusal(f"{repo} {newer[0]}", f"{newer[1]}, then convert")
-    return None
+def minimum_refusal(checkout: Path) -> Refusal | None:
+    """The Refusal of checkout where its epicycle.json needs a newer epc."""
+    refused = config.checkout_too_new(checkout)
+    return Refusal(refused, "then convert") if refused else None
 
 
-def placement_refusals(
-    move: Move, moves: list[Move], workspace: layout.Workspace | None
-) -> list[Refusal]:
+def placement_refusals(move: Move, moves: list[Move]) -> list[Refusal]:
     """Each Refusal of the primary checkout of move taking its place: its target taken
     outside the source of each of moves, which empties as it moves,
-    its own epicycle.json refused, or its pin newer than the installed epc.
-    workspace: the one it joins."""
+    or its own epicycle.json refused."""
     out = []
     if move.moves and taken(move.target, moves):
         out.append(Refusal(f"{move.target} exists", "move it aside, then convert"))
     if (move.source / CONFIG).is_file():
-        newer = newer_pin(workspace, move.source) if workspace else None
-        ahead = Refusal(f"{move.source} {newer[0]}", f"{newer[1]}, then convert") if newer else None
-        if ahead and launcher.newer_problem(launcher.read_pin(move.source)):
-            return out + [ahead]
+        newer = minimum_refusal(move.source)
+        if newer:
+            return out + [newer]
         try:
             config.load(move.source)
         except config.ConfigError as error:
-            edit = f"edit {move.source / CONFIG}, then convert"
-            return out + [ahead or Refusal(str(error), edit)]
+            out.append(Refusal(str(error), f"edit {move.source / CONFIG}, then convert"))
     return out
 
 
@@ -1423,16 +1409,15 @@ class Plan:
         self.relay = relay
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
-        if workspace is None:
-            follow_newest({move.name: move.source for move in moves})
         self.pinned = None if workspace else launcher.own_release()
         shared, twins = shared_refusals(self.new)
         self.refusals += shared + twins
         self.refusals += move_refusals(self.new)
         if workspace:
-            self.refusals += [found for repo in held if (found := newer_refusal(workspace, repo))]
+            primaries = [layout.path(workspace, repo) for repo in held]
+            self.refusals += filter(None, map(minimum_refusal, primaries))
         self.refusals += [
-            reason for move in self.new for reason in placement_refusals(move, self.new, workspace)
+            reason for move in self.new for reason in placement_refusals(move, self.new)
         ]
         if (
             workspace is None

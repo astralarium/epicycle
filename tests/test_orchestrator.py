@@ -23,9 +23,11 @@ from hoststub import orchestrator as claimed  # noqa: E402
 from test_clone import release_kit  # noqa: E402
 from test_epicycle import copy_tree  # noqa: E402
 from test_epicycle import release_epc  # noqa: E402
+from test_epicycle import run  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
@@ -476,7 +478,8 @@ class SetupTest(HostCase):
     def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)
         index, cache = release_kit(self.ws), self.ws / "cache"
-        copy_tree(release_epc(self.ws / "kit").parent.parent, cache / "kit" / "v0.10.0")
+        release = release_epc(self.ws / "kit")
+        copy_tree(release.parent.parent, cache / "kit" / "v0.10.0")
         env = {
             **self.host.app_env(),
             "EPICYCLE_INDEX": index.as_uri(),
@@ -484,8 +487,7 @@ class SetupTest(HostCase):
         }
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)
-        pinned = {"version": "v0.10.0", "check": "true"}
-        (source / "epicycle.json").write_text(json.dumps(pinned))
+        (source / "epicycle.json").write_text(json.dumps({"check": "true"}))
         self.commit(source, "chore: start")
         git("clone", "-q", "--bare", str(source), str(scratch / "repo.git"), cwd=scratch)
         self.ws = scratch / "project"
@@ -493,7 +495,10 @@ class SetupTest(HostCase):
         git("remote", "set-url", "origin", f"https://github.com/{REPO}.git", cwd=self.ws)
         self.feature_issue()
         for command in ("convert", "install", "sync"):
-            self.epc(command, env=env)
+            if command == "convert":
+                run(release, command, cwd=self.ws, env=epc_env({**ENV, **self.host.env(), **env}))
+            else:
+                self.epc(command, env=env)
             env.update(
                 GIT_CONFIG_COUNT="1",
                 GIT_CONFIG_KEY_0=f"url.{scratch / 'repo.git'}.insteadOf",

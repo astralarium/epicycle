@@ -14,9 +14,9 @@ from pathlib import Path
 
 import test_epicycle
 from test_clone import snapshot
-from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import KitTest
+from test_epicycle import release_epc
 
 sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
@@ -57,7 +57,13 @@ class SandboxSettingsTest(KitTest):
     def doctor(
         self, ok: bool | None = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = test_epicycle.run(EPC, "doctor", cwd=self.ws, env=env or self.env, check=False)
+        result = test_epicycle.run(
+            release_epc(test_epicycle.KIT, self.release),
+            "doctor",
+            cwd=self.ws,
+            env=env or self.env,
+            check=False,
+        )
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
@@ -146,9 +152,13 @@ class SandboxSettingsTest(KitTest):
     def test_a_codex_config_holding_the_lock_folder_escaped_is_not_reported(self) -> None:
         env = dict(self.env, EPICYCLE_CACHE=str(self.dir / 'a"b'))
         self.codex.unlink()
-        test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
+        test_epicycle.run(
+            release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
+        )
         self.assertIn('a\\"b', self.codex.read_text())
-        result = test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
+        result = test_epicycle.run(
+            release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
+        )
         self.assertNotIn(harness.CODEX_CONFIG, result.stdout)
 
     def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
@@ -168,7 +178,9 @@ class SandboxSettingsTest(KitTest):
             with self.subTest(variable=label):
                 self.claude.write_text(json.dumps({}) + "\n")
                 self.codex.unlink()
-                test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
+                test_epicycle.run(
+                    release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
+                )
                 self.assertEqual(self.allowed(), [str(folder)])
                 self.assertEqual(self.codex.read_text(), roots_table(folder))
                 self.assertTrue(folder.is_dir())
