@@ -1263,6 +1263,11 @@ def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int
     return item.parent if membership.key(item.parent) in named else None
 
 
+def short(repo: str, number: int, where: str) -> str:
+    """Returns #<n> where repo is where, else owner/repo#<n>."""
+    return f"#{number}" if repo == where else f"{repo}#{number}"
+
+
 def open_pull(
     issues: Issues,
     issue: provider.Details,
@@ -1275,7 +1280,7 @@ def open_pull(
     Returns None where a PR of the repo belongs to issue,
     for an open PR of branch by an author outside the core trust level, which it names,
     and in a repo with an upstream (upstream_of), where it names epc feature ready.
-    The body: `- Closes #<n>`."""
+    The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
     if upstream_of(ws, repo):
         print(
             f"{issue.reference}: {branch} goes upstream without a PR here; "
@@ -1300,7 +1305,11 @@ def open_pull(
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = f"{branch.partition('/')[0]}: {issue.title[named.end() :].strip()}"
-    pull = session.create_pull(own, branch, base, title, fields.closes_line(issue.number))
+    text = fields.closes_line(issue.number)
+    held = epic_of(session, issue)
+    if held:
+        text += "\n" + fields.epic_line(short(*held, issue.repo))
+    pull = session.create_pull(own, branch, base, title, text)
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"
     )

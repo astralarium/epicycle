@@ -177,7 +177,7 @@ One fix review of the feature then covers every fix that needs one.
 4. With `epc pr edit`, write the PR's title as a commit header, with `!` for a breaking change,
    and its description as what the feature delivers,
    with `BREAKING CHANGE: <the edit users make>` for a breaking change,
-   in one paragraph of its own; keep the Closes line.
+   in one paragraph of its own; keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. Run `epc pr ready <pr>` at once.
 
