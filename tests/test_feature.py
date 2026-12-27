@@ -2783,6 +2783,54 @@ class FeatureCheckTest(WorktreeTestCase):
         self.assertEqual(self.branch_config(self.KEY, primary), head)
         self.assertIn(f"epc: checked feat/x of plain at {head[:12]}\n", out)
 
+    def test_epc_feature_check_runs_checkout_setup_first_and_a_failed_one_leaves_the_head_unchecked(
+        self,
+    ) -> None:
+        feature, primary = self.checked()
+
+        def entry(setup: str) -> None:
+            data = json.loads((self.ws / "epicycle.json").read_text())
+            data["repos"]["plain"]["check"] = {"pr": 'cmp lock "$KIT_TEST_LOG"'}
+            data["repos"]["plain"]["checkout"] = {"setup": setup}
+            (self.ws / "epicycle.json").write_text(json.dumps(data))
+
+        entry('cp lock "$KIT_TEST_LOG"')
+        self.commit(feature, "lock")
+        self.epc("feature", "check", "feat/x", cwd=self.ws)
+        checked = self.head("HEAD", feature)
+        self.assertEqual(self.branch_config(self.KEY, primary), checked)
+
+        entry("exit 3")
+        self.commit(feature, "more.txt")
+        stderr = self.refused("feat/x", cwd=self.ws, action="check")
+        head = self.head("HEAD", feature)
+        for value in (
+            f"checkout.setup exited 3 in {feature}",
+            f"{head[:12]} of feat/x in plain",
+            "`epc feature check feat/x`",
+        ):
+            self.assertIn(value, stderr)
+        self.assertEqual(self.branch_config(self.KEY, primary), checked)
+
+    def test_a_setup_that_stages_a_write_of_a_tracked_file_leaves_the_head_unchecked(self) -> None:
+        feature, primary = self.checked()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["checkout"] = {"setup": "echo more >>work.txt && git add work.txt"}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        stderr = self.refused("feat/x", cwd=self.ws, action="check")
+        self.assertIn("work.txt", stderr)
+        self.assertIn("stays unchecked", stderr)
+        self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_epc_feature_check_runs_no_setup_where_the_repo_names_no_pr_check(self) -> None:
+        feature, primary = self.checked()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        del data["repos"]["plain"]["check"]
+        data["repos"]["plain"]["checkout"] = {"setup": "exit 3"}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("feature", "check", "feat/x", cwd=self.ws)
+        self.assertEqual(self.branch_config(self.KEY, primary), self.head("HEAD", feature))
+
     def test_a_clean_merge_that_changes_the_files_leaves_the_pr_check_to_run_again(self) -> None:
         ws, feature = self.feature()
         self.checking(feature, 'echo ran >>"$KIT_TEST_LOG"')
