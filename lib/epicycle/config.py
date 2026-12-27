@@ -132,7 +132,9 @@ CHECKOUT = Field(
     "commands run from a checkout's root",
     OPTIONAL,
     (
-        Field("setup", "after its creation", OPTIONAL),
+        Field(
+            "setup", "after its creation, and before `epc feature check` runs check.pr", OPTIONAL
+        ),
         Field("teardown", "before its removal", OPTIONAL),
         Field("prune", "sweep leftovers of removed checkouts", OPTIONAL),
     ),

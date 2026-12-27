@@ -92,12 +92,9 @@ Without --fix, doctor writes nothing in the workspace or on the host.
 asks which team approves where an organization's repos ask none, making a new one once agreed,
 asks each change of an organization and its required team's members, one question each,
 applies the repos' settings and roles after one question, then reports.
-Where a repo's default branch holds epicycle.json, only branches without it still use the check
-and checkout of its workspace entry: doctor names them, and --fix removes them.
 --yes applies the repos' changes unasked and changes no organization.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
-The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix.
-Only --fix removes an entry's commands."""
+The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
@@ -137,6 +134,7 @@ A rerun pushes a finished merge that origin lacks.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
 FEATURE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
 recording its head.
+Where the repo names that check, checkout.setup runs before it.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
 from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.

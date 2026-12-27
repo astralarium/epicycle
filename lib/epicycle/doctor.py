@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
 import shlex
@@ -22,7 +21,6 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
-from . import lock
 from . import style
 from . import sync
 from .check import AGENTS_IMPORT
@@ -260,53 +258,6 @@ def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[st
     ]
 
 
-def unused_commands(workspace: layout.Workspace, repo: str) -> list[str]:
-    """The command fields of the repo's entry that only branches without epicycle.json use:
-    all it holds once the repo's origin/HEAD holds the file, else none."""
-    entry = workspace.repos[repo]
-    if kit_config.repo_problems(repo, entry):
-        return []
-    held = [group for group in kit_config.GROUPS if group in entry]
-    primary = layout.path(workspace, repo)
-    if not held or not (primary / ".git").is_dir():
-        return []
-    return held if kit_config.origin_holds_config(primary) else []
-
-
-def unused_line(repo: str, held: list[str]) -> str:
-    removed = "them" if len(held) > 1 else "it"
-    return (
-        f"the workspace's entry for {repo} holds {' and '.join(held)}, which only branches without "
-        f"{CONFIG} still use; run `epc doctor --fix` to remove {removed}"
-    )
-
-
-def unused_entries(workspace: layout.Workspace) -> dict[str, list[str]]:
-    """The unused_commands of each repo that has some."""
-    return {repo: held for repo in workspace.repos if (held := unused_commands(workspace, repo))}
-
-
-def remove_unused_commands(workspace: layout.Workspace) -> list[str]:
-    """Deletes each entry's unused_commands from the workspace's epicycle.json;
-    returns the failures."""
-    if not unused_entries(workspace):
-        return []
-    path = Path(workspace.root) / CONFIG
-    try:
-        with harness.alone(workspace.root):
-            found = unused_entries(kit_config.load_workspace(workspace.root))
-            data = kit_config.read_object(workspace.root)
-            for repo, held in found.items():
-                for group in held:
-                    data["repos"][repo].pop(group, None)
-            layout.write_whole(path, json.dumps(data, indent=2) + "\n")
-    except (Failure, layout.LayoutError, lock.Refusal, OSError) as error:
-        return [str(error)]
-    for repo, held in found.items():
-        print(f"epc: removed {' and '.join(held)} from the workspace's entry for {repo}")
-    return []
-
-
 def no_note(workspace: layout.Workspace, repo: str) -> str:
     note = Path(
         os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)
@@ -524,7 +475,6 @@ def fix(directory: Path, yes: bool) -> int:
         # The report names the problem.
         return report(*doctor(directory))
     failed = sync.local_fixes(workspace)
-    failed += remove_unused_commands(workspace)
     sys.stdout.flush()
     changing = not harness.in_agent_session() and (
         yes or sys.stdin.isatty() and sys.stdout.isatty()
@@ -761,9 +711,6 @@ def workspace_doctor(
         with contextlib.suppress(Failure):
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
                 notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
-        stale = unused_commands(workspace, repo)
-        if stale:
-            notices.append((style.NOTE, f"{rel}: {unused_line(repo, stale)}"))
         if (primary / CONFIG).is_file():
             problems += [f"{rel}: {p}" for p in checkout_problems(primary)]
         elif not harness.conventions_note(workspace, repo).is_file():
