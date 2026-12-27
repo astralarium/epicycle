@@ -775,7 +775,7 @@ class SyncTest(WorktreeTestCase):
         (ws / ".epicycle" / "v0.9.0").mkdir()
         out = self.sync().stdout
         self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.9.0'}", out)
-        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0"])
+        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").glob("v*")), ["v0.10.0"])
 
     def test_a_version_folder_whose_deletion_fails_halfway_holds_no_bin_epc(self) -> None:
         ws = self.workspace("app")
@@ -805,7 +805,7 @@ class SyncTest(WorktreeTestCase):
 
         synced = overtaken(("sync",), self.env, ws, "workspace", str(ws), holder)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        self.assertEqual(sorted(os.listdir(versions)), ["v0.10.0", "v0.9.0"])
+        self.assertEqual(sorted(p.name for p in versions.glob("v*")), ["v0.10.0", "v0.9.0"])
         self.assertIn("@main/web/AGENTS.md", (ws / "AGENTS.md").read_text().splitlines())
 
     @unittest.skipIf(os.geteuid() == 0, "root writes any file")
@@ -836,7 +836,7 @@ class SyncTest(WorktreeTestCase):
         self.commit(ws / ".tasks" / "feat/x" / "app-1.1" / "app")
         self.sync()
         self.assertEqual(
-            sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0", "v0.11.0", "v0.9.0"]
+            sorted(p.name for p in (ws / ".epicycle").glob("v*")), ["v0.10.0", "v0.11.0", "v0.9.0"]
         )
 
     def test_epc_sync_runs_each_repos_prune_in_its_primary_checkout_after_the_removals(

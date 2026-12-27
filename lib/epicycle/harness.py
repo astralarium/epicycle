@@ -83,15 +83,27 @@ COMPACTING = (
     "Keep the user's decisions that are recorded nowhere else, what is in progress, "
     "and the next step."
 )
+# The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
+KIT_COPY = f"{layout.VERSIONS}/kit"
+COPIED = ("skills", "agents", f"blocks/{check.CORE}.md", "lib")
+# The file of the copy that names its release, or NO_RELEASE for a kit that is none.
+RELEASE = "release"
+NO_RELEASE = "none"
+BYTECODE = "__pycache__"
 GH_SHIM = ".claude/shims/gh"
-# The gh shim loads epicycle.agent from the kit tree's lib, {lib}, relative to the workspace root.
+# The gh shim loads epicycle.agent from the kit's lib, {lib}, relative to the workspace root.
 GH_SHIM_TEXT = """#!/usr/bin/env python3
 # Written by epc: runs the next gh on PATH with the token of the agents' app for the command's repo.
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / {lib!r}))
+lib = Path(__file__).resolve().parent.parent.parent / {lib!r}
+# Else Python would take another package of this name.
+if not (lib / "epicycle" / "__init__.py").is_file():
+    print("epc: the gh shim finds no code in %s; run `epc sync`" % lib, file=sys.stderr)
+    sys.exit(1)
+sys.path.insert(0, str(lib))
 from epicycle import python_refusal  # noqa: E402
 
 refusal = python_refusal()
@@ -128,7 +140,7 @@ LINKS = {
 }
 CODEX_AGENTS = ".codex/agents"
 # First line of each Codex agent epc writes; the project owns a file opening otherwise.
-CODEX_HEADER = "# Written by epc from {source}; `epc install` rewrites the file.\n"
+CODEX_HEADER = "# Written by epc from {source}; `epc sync` rewrites the file.\n"
 CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
@@ -411,18 +423,55 @@ def read_json(path: Path, rel: str) -> tuple[str, dict[str, Any]]:
     return text, data
 
 
-class Harness:
-    """The harness of the workspace at root, linking the kit tree tree.
+def contents(folder: Path, *parts: str) -> dict[str, tuple[bytes, bool] | None]:
+    """{path in folder: (bytes, whether executable)} of each file in parts of folder,
+    Python's bytecode aside; None for a link, an empty folder and what cannot be read."""
+    found: dict[str, tuple[bytes, bool] | None] = {}
+    for path in [path for part in parts for path in (folder / part, *(folder / part).rglob("*"))]:
+        rel = path.relative_to(folder).as_posix()
+        try:
+            if path.is_symlink():
+                found[rel] = None
+            elif path.is_dir():
+                if path.name != BYTECODE and not any(path.iterdir()):
+                    found[rel] = None
+            elif path.exists() and (path.parent.name != BYTECODE or path.suffix != ".pyc"):
+                found[rel] = (path.read_bytes(), os.access(path, os.X_OK))
+        except OSError:
+            found[rel] = None
+    return found
 
+
+def differing(copy: Path, wanted: dict[str, tuple[bytes, bool]]) -> list[str] | None:
+    """The paths where copy differs from wanted; None where copy is no folder.
+    An executable bit that wanted lacks is no difference: some file systems set each."""
+    if copy.is_symlink() or not copy.is_dir():
+        return None
+    held = contents(copy, "")
+
+    def same(path: str) -> bool:
+        want, have = wanted.get(path), held.get(path)
+        return bool(want and have and want[0] == have[0] and have[1] >= want[1])
+
+    return sorted(path for path in {*wanted, *held} if not same(path))
+
+
+class Harness:
+    """The harness of the workspace, by the kit at source.
+
+    tree     the kit its links lead to: the workspace's copy of source,
+             or source itself, a primary checkout, where the workspace runs that
     dry      writes nothing; stale names each piece a write would change
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
     """
 
-    def __init__(self, workspace: layout.Workspace, tree: str | Path, dry: bool = False) -> None:
-        self.workspace, self.tree, self.dry = workspace, Path(tree), dry
+    def __init__(self, workspace: layout.Workspace, source: str | Path, dry: bool = False) -> None:
+        self.workspace, self.source, self.dry = workspace, Path(source), dry
         self.root = Path(workspace.root)
+        self.copies = workspace.version != layout.MAIN
+        self.tree = self.root / KIT_COPY if self.copies else self.source
         self.changed, self.stale, self.notes = [], [], []
 
     def remove(self, path: Path) -> None:
@@ -506,7 +555,7 @@ class Harness:
 
     def owned(self, link: Path, rel: str, key: str | None) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
-        a link to the kit's entry key/<name> in a version folder or a primary checkout,
+        a link to the kit's entry key/<name> in a folder of .epicycle or a primary checkout,
         or to a primary's own rel/<name>."""
         if not link.is_symlink():
             return False
@@ -538,7 +587,7 @@ class Harness:
         return folder
 
     def kit_names(self, key: str, suffix: str) -> list[str]:
-        folder = self.tree / key
+        folder = self.source / key
         if not folder.is_dir():
             return []
         if key == "skills":
@@ -624,6 +673,55 @@ class Harness:
             else:
                 self.write_file(path, value)
 
+    def kit_copy(self) -> None:
+        """Replaces KIT_COPY whole where it differs from the kit,
+        and removes it where the links lead elsewhere."""
+        copy = self.root / KIT_COPY
+        there = os.path.lexists(copy)
+        wanted = self.copied() if self.copies else {}
+        paths = differing(copy, wanted)
+        if paths == [] if self.copies else not there:
+            return
+        self.changed.append(KIT_COPY)
+        if self.dry:
+            state = "is stale"
+            if self.copies:
+                state = "is no folder" if there else "is missing"
+            if self.copies and paths:
+                more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
+                state = f"differs from the kit in {', '.join(paths[:3])}{more}"
+            self.stale.append(f"{KIT_COPY} {state}")
+            return
+
+        def write(target: Path) -> None:
+            for rel, (data, executable) in wanted.items():
+                path = target / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                if executable:
+                    path.chmod(0o755)
+            launcher.compile_library(target)
+
+        try:
+            if self.copies:
+                launcher.replace(copy, write, lambda: differing(copy, wanted) == [])
+            else:
+                with launcher.beside(copy) as aside:
+                    os.rename(copy, aside / "former")
+        except OSError as error:
+            raise Failure(f"cannot replace {copy}: {error}") from None
+
+    def copied(self) -> dict[str, tuple[bytes, bool]]:
+        """The contents that KIT_COPY gets."""
+        found = {}
+        for path, held in contents(self.source, *COPIED).items():
+            if held:
+                found[path] = held
+            elif not (self.source / path).is_dir():
+                raise Failure(f"{self.source / path} is a link or cannot be read")
+        release = launcher.own_release(self.source) or NO_RELEASE
+        return {**found, RELEASE: (f"{release}\n".encode(), False)}
+
     def links(self) -> None:
         for rel, (key, suffix) in LINKS.items():
             kit = {
@@ -636,16 +734,16 @@ class Harness:
 
     def codex_agents(self) -> None:
         wanted = {}
-        source = self.rel(self.tree)
+        tree = self.rel(self.tree)
         for name in self.kit_names("agents", ".md"):
-            path = self.tree / "agents" / name
+            path = self.source / "agents" / name
             try:
                 text = None if path.is_symlink() else path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 text = None
             wanted[f"{path.stem}.toml"] = (
                 "file",
-                codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"),
+                codex_agent(f"agents/{name}", text, f"{tree}/agents/{name}"),
             )
         kit = dict(wanted)
         self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
@@ -665,19 +763,20 @@ class Harness:
 
     def block_text(self, held: set[str], current: set[str]) -> str:
         """The workspace block: the kit's text,
-        then an import of the kit tree's core block
+        then an import of the kit's core block
         where the AGENTS.md of no primary holding epicycle.json has it,
         then an import of each repo's primary guide,
         followed for a repo without epicycle.json by one of its conventions note, present or not.
         A repo whose primary checkout is missing keeps the imports that current holds,
         the lines of the block now.
         Imports held, those the user's text has, are left out."""
-        source = self.tree / "blocks" / f"{BLOCK}.md"
+        source = self.source / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
             encoding="utf-8"
         )
-        core = self.tree / "blocks" / f"{check.CORE}.md"
-        imports = [f"@{self.rel(core)}"] if core.is_file() and not self.holds_core() else []
+        core = f"blocks/{check.CORE}.md"
+        held_core = (self.source / core).is_file()
+        imports = [f"@{self.rel(self.tree / core)}"] if held_core and not self.holds_core() else []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             note = conventions_note(self.workspace, repo)
@@ -863,6 +962,7 @@ class Harness:
             self.write_file(path, json_text(data, text))
 
     def write(self) -> Harness:
+        self.kit_copy()
         self.links()
         self.codex_agents()
         self.agents_md()

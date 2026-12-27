@@ -421,7 +421,7 @@ class KitTest(unittest.TestCase):
 
     def versions(self, path: Path) -> list[str]:
         folder = path.parent.parent / ".epicycle"
-        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+        return sorted(p.name for p in folder.glob("v*"))
 
 
 class EpicycleTest(KitTest):

@@ -1291,7 +1291,8 @@ class PackageTest(unittest.TestCase):
             return json.loads((ws / "epicycle.json").read_text())["version"]
 
         def linked(version: str) -> None:
-            kit = (ws / ".epicycle" / version).resolve()
+            kit = (ws / ".epicycle/kit").resolve()
+            self.assertEqual((kit / "release").read_text(), f"{version}\n")
             for folder in ("skills", "agents"):
                 for source in (self.source / folder).iterdir():
                     link = ws / ".claude" / folder / source.name

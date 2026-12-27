@@ -216,7 +216,7 @@ class ConvertTest(unittest.TestCase):
                 "version": "v0.10.0",
             },
         )
-        self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.10.0"])
+        self.assertEqual(sorted(p.name for p in (app / ".epicycle").glob("v*")), ["v0.10.0"])
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
 
     def test_epc_convert_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(

@@ -444,7 +444,7 @@ class SelfConsumptionTest(unittest.TestCase):
         )
         self.assertEqual(
             os.readlink(consumer.parent.parent / ".claude" / "agents" / "reviewer.md"),
-            "../../.epicycle/v0.2.0/agents/reviewer.md",
+            "../../.epicycle/kit/agents/reviewer.md",
         )
 
     def test_install_of_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(

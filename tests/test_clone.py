@@ -226,7 +226,7 @@ class CloneTest(CloneCase):
                 {k: v for k, v in self.config(ws).items() if k != "repos"},
                 {"version": "v0.10.0"},
             )
-            self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0"])
+            self.assertEqual(sorted(p.name for p in (ws / ".epicycle").glob("v*")), ["v0.10.0"])
             self.assertEqual(
                 (ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n"
             )

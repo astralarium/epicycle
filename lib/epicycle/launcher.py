@@ -27,6 +27,7 @@ from . import layout
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Generator
     from typing import Any
     from typing import NoReturn
 
@@ -330,11 +331,21 @@ def compile_library(tree: Path) -> None:
 
 
 def place(folder: Path, write: Callable[[Path], None]) -> Path:
-    """Returns folder where it holds bin/epc.
-    Else has write make the release at a path beside folder, then renames it into place:
+    """Returns folder where it holds bin/epc, else has write make the release there:
     of two processes that place one folder at once, one release stays, whole."""
-    if (folder / COMMAND).is_file():
-        return folder
+
+    def placed() -> bool:
+        return (folder / COMMAND).is_file()
+
+    if not placed():
+        replace(folder, write, placed)
+    return folder
+
+
+@contextlib.contextmanager
+def beside(folder: Path) -> Generator[Path]:
+    """A temporary folder beside folder, for what is renamed into its place or out of it.
+    Deletes those that a lost process left."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     for left in folder.parent.glob(f"{PLACING}*"):
         with contextlib.suppress(FileNotFoundError):
@@ -342,22 +353,30 @@ def place(folder: Path, write: Callable[[Path], None]) -> Path:
                 shutil.rmtree(left, ignore_errors=True)
     with tempfile.TemporaryDirectory(
         dir=folder.parent, prefix=PLACING, ignore_cleanup_errors=True
-    ) as beside:
-        made = Path(beside) / "made"
+    ) as made:
+        yield Path(made)
+
+
+def replace(
+    folder: Path, write: Callable[[Path], None], placed: Callable[[], bool] = lambda: False
+) -> None:
+    """Has write make folder anew at a path beside it, then renames that into place.
+    What was there, a file or a link too, goes,
+    unless placed says that another process has put the wanted folder there meanwhile."""
+    with beside(folder) as aside:
+        made = aside / "made"
         write(made)
         for last in (False, True):
             try:
                 os.rename(made, folder)
                 break
             except OSError:
-                if (folder / COMMAND).is_file():
+                if placed():
                     break
                 if last:
                     raise
-            # A damaged folder, a file or a link is in the way.
             with contextlib.suppress(FileNotFoundError):
-                os.rename(folder, Path(beside) / "damaged")
-    return folder
+                os.rename(folder, aside / "former")
 
 
 def version_folder(folder: str | Path, version: str, releases: Releases | None = None) -> Path:

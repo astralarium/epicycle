@@ -100,6 +100,11 @@ since the package holds only these folders.
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
+`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
+and its file `release` names the release.
+The harness's links, the Codex agents, the import of `core` and the `gh` shim lead there.
+`epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
+A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
 Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
 commit rules and expected host settings hold.
 Without that file, the workspace's entry for the repo holds its check and checkout commands,
