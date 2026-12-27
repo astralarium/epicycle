@@ -321,7 +321,10 @@ and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirm
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes.
 With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
-REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
+REVIEW_VIEW = """Print the rules of the review due, those of a fix review where the range holds only fixes;
+then the range since the last round, rulings and Decisions, of a task what epc task view prints.
+With --plan, print the rules of a plan review, then each issue's title and body
+and their epic's Decisions; with --code, the rules of a code review alone, without the host."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
 else of the repo a bare issue number would name,
@@ -1198,14 +1201,22 @@ def parser() -> Root:
         help="a file of rulings on the round",
     )
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
-    add_command(
+    command = add_command(
         actions,
         "view",
-        "View a review's context",
+        "View a review's rules and context",
         REVIEW_VIEW,
-        run=lambda a: epicycle.review.view(a.item),
+        run=lambda a: epicycle.review.view(a.items, a.plan, a.code),
         writes=False,
-    ).argument("item", metavar="<issue>|<epic>", help="the feature issue or the epic")
+    )
+    command.argument(
+        "items",
+        nargs="*",
+        metavar="<task>|<issue>|<epic>",
+        help="a task, a feature issue or an epic; with --plan, one or more issues",
+    )
+    command.argument("--plan", action="store_true", help="review the issues as a plan")
+    command.argument("--code", action="store_true", help="print the rules of a code review alone")
     actions = add_group(top, "plan", "Plan feature issues")
     command = add_command(
         actions,

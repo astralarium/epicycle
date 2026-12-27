@@ -41,6 +41,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
 
+    from . import review
+
 
 TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
 STATUS_IN_TITLE = "holds a task's status after its colon; reword the title"
@@ -982,18 +984,22 @@ def view(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     try:
-        lines = feature_view(ws, task.repo, task)
+        lines, _, _ = feature_view(ws, task.repo, task, f"epc task view {task}")
     except provider.HostError as error:
         raise Failure(f"{error}; run `epc task view {task}` again once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
 
 
-def feature_view(ws: layout.Workspace, repo: str, task: layout.Task) -> list[str]:
+def feature_view(
+    ws: layout.Workspace, repo: str, task: layout.Task, again: str
+) -> tuple[list[str], review.Review, list[review.Record]]:
+    """(the lines of task's view, its Review, the records of that review).
+    again: the command a failed read tells the user to run again."""
     from . import review
 
     session, issue, titled = tracking.feature_issue(
-        ws, repo, task.number, command=None, closed=True, rerun=f"epc task view {task}"
+        ws, repo, task.number, command=None, closed=True, rerun=again
     )
     fix = tracking.fix_item(ws, issue)
     try:
@@ -1024,36 +1030,35 @@ def feature_view(ws: layout.Workspace, repo: str, task: layout.Task) -> list[str
             if line.blocked
             else f"run `epc task start {task}`"
         )
-        out += checkout_lines(
-            ws,
-            repo,
-            titled,
-            task,
-            review.last_heads([held for record in records for held in record.rounds]).get(
-                issue.repo.lower()
-            ),
-            lambda: missing,
-        )
+        place, reviewed.spans = checkout_lines(ws, repo, issue.repo, titled, task, lambda: missing)
+        out += place
+        heads = review.last_heads([held for record in records for held in record.rounds])
+        for span in reviewed.spans:
+            since = review.since(span, heads)
+            out.append(f"range: {review.short(since)}..{review.short(span.head)}")
     held = task_sections(lines).get(task.name)
     if held:
         out += ["", *body.blocks([f"## {body.title(lines[held[0]])}"], body.content(lines, held))]
     else:
         out += ["", "section: none"]
     out.append("")
-    for held in review.record_lines("task review", records):
+    for held in review.record_lines("task review", reviewed.name, records):
         out += held
-    return out + review.decisions(session, issue) + review.epic_decisions(session, issue)
+    out += review.decisions(session, issue) + review.epic_decisions(session, issue)
+    return out, reviewed, records
 
 
 def checkout_lines(
     ws: layout.Workspace,
     repo: str,
+    own: str,
     feature: str,
     task: str,
-    reviewed: str | None,
     missing: Callable[[], str],
-) -> list[str]:
-    """missing() returns the fix for a missing worktree git holds no record of."""
+) -> tuple[list[str], list[review.Span]]:
+    """(the lines of task's worktree and branch, its span; none without a branch).
+    own: the owner/repo of repo.
+    missing() returns the fix for a missing worktree git holds no record of."""
     from . import review
 
     primary, named = layout.path(ws, repo), task_branch(feature, task)
@@ -1064,7 +1069,7 @@ def checkout_lines(
         record = worktree.gone_at(ws, repo, place)
         out = [f"worktree: none; {layout.gone_line(primary, record) if record else missing()}"]
     if not has_ref(primary, f"refs/heads/{named}"):
-        return out
+        return out, []
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    since = review.reached(primary, reviewed, head) or worktree.task_start(primary, feature, named)
-    return out + [f"branch: {named}", f"range: {review.short(since)}..{review.short(head)}"]
+    start = worktree.task_start(primary, feature, named)
+    return [*out, f"branch: {named}"], [review.Span(own, primary, start, head)]

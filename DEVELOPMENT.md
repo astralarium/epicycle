@@ -89,7 +89,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
 | `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `style`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `bin/` | `epc` |
-| `lib/` | modules behind `bin/` |
+| `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
 
 A file that commands read sits under `bin/`, `lib/`, `skills/`, `agents/` or `blocks/`,

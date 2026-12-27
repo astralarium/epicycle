@@ -26,6 +26,7 @@ from . import fields
 from . import items
 from . import layout
 from . import lock
+from . import membership
 from . import provider
 from . import style
 from . import tasks
@@ -70,6 +71,7 @@ SIZES = ("xl", "lg", "md")
 RULING = re.compile(r"([0-9]+)\.\s+([^:]*?)\s*(?::\s*(.*))?")
 RULING_FORM = "`<n>. <ruling>[: <reason>]`"
 RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
+RULES = Path(__file__).with_name("review.md")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
@@ -113,6 +115,11 @@ class Review:
     @property
     def title(self) -> str:
         return f"Task review of {self.key}" if self.task else TITLES[self.key]
+
+    @property
+    def name(self) -> str:
+        """The item in the name of a finding, `<name> R<round>F<number>`."""
+        return self.task.name if self.task else f"#{self.holder.number}"
 
     @property
     def label(self) -> str:
@@ -350,14 +357,15 @@ def held_record(review: Review) -> Record:
     return found[0] if found else Record()
 
 
-def record_lines(label: str, records: list[Record]) -> list[list[str]]:
+def record_lines(label: str, name: str, records: list[Record]) -> list[list[str]]:
     """The lines of each of records: its count of rounds, then the rounds.
+    name: the item in the names of its findings.
     Two or more also name their comments."""
     return [
         [
             f"{label}: {items.plural(len(record.rounds), 'round')} recorded"
             + (f" in comment {record.comment}" if len(records) > 1 else ""),
-            *round_lines(record.rounds, record.text),
+            *round_lines(record.rounds, name, record.text),
         ]
         for record in records or [Record()]
     ]
@@ -1058,7 +1066,9 @@ def recorded(
         print(f"{where} task {review.task}: {status}", file=out)
     write(review, comment, written)
     print(
-        f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): {counts(found)}",
+        f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): "
+        + counts(found)
+        + (f", {finding_names(review.name, len(rounds))}" if found else ""),
         file=out,
     )
     if found:
@@ -1177,14 +1187,21 @@ def epic_decisions(session: provider.Session, item: provider.Details) -> list[st
         return ["", str(error)]
 
 
-def round_lines(rounds: list[dict[str, Any]], text: str | None = None) -> list[str]:
-    """A line per round of a review, each finding and its ruling indented under it.
+def finding_names(name: str, number: int) -> str:
+    """The words on how to name a finding of round number of the item name."""
+    return f"its findings `{name} R{number}F<n>`"
+
+
+def round_lines(rounds: list[dict[str, Any]], name: str, text: str | None = None) -> list[str]:
+    """A line per round of the review of item name, each finding and its ruling indented under it.
     text, the record's comment, adds the last round's finding text."""
     texts = last_texts(text, rounds)[0] if rounds and text is not None else []
     out = []
     for number, held in enumerate(rounds, 1):
-        spans = ranges(held).replace("`", "")
-        out.append(f"round {number} ({spans}):" + ("" if held["findings"] else " no findings"))
+        out.append(
+            f"round {number} ({ranges(held)})"
+            + (f", {finding_names(name, number)}:" if held["findings"] else ": no findings")
+        )
         # A merged round numbers on past its first reviewer's findings.
         merged = any(finding.get("own", at) != at for at, finding in enumerate(held["findings"], 1))
         for at, finding in enumerate(held["findings"], 1):
@@ -1197,36 +1214,136 @@ def round_lines(rounds: list[dict[str, Any]], text: str | None = None) -> list[s
     return out
 
 
-def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
-    """Prints the context of the feature or epic review of item:
-    the range since its last round in each repo, the rounds' findings and rulings,
-    and the feature's and the epic's Decisions."""
+def kind(rounds: list[dict[str, Any]], unread: bool = False) -> str:
+    """The section of RULES for the next review of an item with rounds.
+    unread: whether its range holds a commit that is no fix and no review read."""
+    fixed = rounds and any(ruling == "fixed" for _, ruling in defects_left(rounds))
+    return "Fix" if fixed and not unread else "Code"
+
+
+def kind_of(ws: layout.Workspace, review: Review, records: list[Record]) -> str:
+    """The kind of review's next round:
+    Fix only where each span holds the commit a round last read in its repo,
+    and each commit past that one counts as a fix."""
+    if len(records) != 1 or kind(records[0].rounds) == "Code":
+        return "Code"
+    heads = last_heads(records[0].rounds)
+    reads = [
+        (span, reached(span.primary, heads.get(span.repo.lower()), span.head))
+        for span in review.spans
+    ]
+    fixes = reads and all(read and settled(ws, review, span, read) for span, read in reads)
+    return kind(records[0].rounds, unread=not fixes)
+
+
+def settled(ws: layout.Workspace, review: Review, span: Span, read: str) -> bool:
+    """Whether each commit of span past read, the head of a round, counts as a fix.
+    A feature's open PR tells its fixes from other commits;
+    nothing tells more of a task's or an epic's commits, so each counts."""
+    if review.key != "feature" or read == span.head:
+        return True
+    pulls = epic.feature_pulls(review.session, review.holder)
+    # The range ends at the branch here, which may be ahead of the PR's head.
+    pulls = [replace(pull, sha=span.head) for pull in pulls if pull.state in ("open", "draft")]
+    return bool(pulls) and not any(
+        unreviewed(ws, review, pull, span.primary, read) for pull in pulls
+    )
+
+
+def rules(name: str) -> list[str]:
+    """The section name of RULES."""
+    lines = body.lines_of(RULES.read_text(encoding="utf-8"))[0]
+    span = body.section(lines, name)
+    assert span
+    return body.content(lines, span)
+
+
+def opening(name: str) -> list[str]:
+    """The lines ahead of the host's text in a view: the rules of the section name, then End,
+    whose last line marks where that text begins."""
+    return [*rules(name), "", *rules("End"), ""]
+
+
+def view(
+    named: Sequence[str],
+    plan: bool = False,
+    code: bool = False,
+    cwd: str | Path | None = None,
+    out: TextIO = sys.stdout,
+) -> int:
+    """Prints the rules of the review of the one item named, then its context;
+    with plan, those of a plan review and the text of each issue named;
+    with code, the rules of a code review alone, from no workspace and no host."""
+    if code:
+        if named or plan:
+            raise Failure("--code takes no item and no --plan: run `epc review view --code`")
+        print("\n".join(rules("Code")), file=out)
+        return 0
+    if not named or len(named) > 1 and not plan:
+        raise Failure(
+            "a review takes one item: run `epc review view (<task> | <issue> | <epic>)`; "
+            "a plan takes one or more: run `epc review view --plan <issue>...`"
+        )
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
-    if layout.TYPED_TASK.fullmatch(item):
-        item = worktree.task_named(ws, item, cwd)
-        raise Failure(
-            f"{item} is a task; its review prints in its view: run `epc task view {item}`"
-        )
+    again = shlex.join(["epc", "review", "view", *(["--plan"] if plan else []), *named])
     try:
-        review = item_review(ws, item, cwd, "view")
-        records = held_records(review)
-        heads = last_heads([held for record in records for held in record.rounds])
-        lines = []
-        for span in review.spans:
-            named = "" if len(review.spans) == 1 else f" of {span.repo}"
-            lines.append(f"range{named}: {short(since(span, heads))}..{short(span.head)}")
-        (count, *rounds), *others = record_lines(review.label, records)
-        lines = [f"{review.holder.reference} {count}", *lines, *rounds, *itertools.chain(*others)]
-        lines += decisions(review.session, review.holder)
-        if review.key == "feature":
-            lines += epic_decisions(review.session, review.holder)
+        if plan:
+            lines = opening("Plan") + plan_lines(ws, named, cwd)
+        elif layout.TYPED_TASK.fullmatch(named[0]):
+            task = worktree.task_named(ws, named[0], cwd)
+            held, review, records = tasks.feature_view(ws, task.repo, task, again)
+            lines = opening(kind_of(ws, review, records)) + held
+        else:
+            lines = item_view(ws, named[0], cwd)
     except provider.HostError as error:
-        raise Failure(
-            f"{error}; run `epc review view {item}` again once the host answers"
-        ) from None
+        raise Failure(f"{error}; run `{again}` again once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
+
+
+def item_view(ws: layout.Workspace, item: str, cwd: Path) -> list[str]:
+    """The rules of the next review of item, a feature issue or an epic,
+    the range since its last round in each repo, the rounds' findings and rulings,
+    and the feature's and the epic's Decisions."""
+    review = item_review(ws, item, cwd, "view")
+    review.comments = comments_of(review.session, review.holder)
+    records = held_records(review)
+    heads = last_heads([held for record in records for held in record.rounds])
+    ranged = []
+    for span in review.spans:
+        repo = "" if len(review.spans) == 1 else f" of {span.repo}"
+        ranged.append(f"range{repo}: {short(since(span, heads))}..{short(span.head)}")
+    (count, *rounds), *others = record_lines(review.label, review.name, records)
+    lines = [
+        *opening(kind_of(ws, review, records)),
+        f"{review.holder.reference} {count}",
+        *ranged,
+        *rounds,
+        *itertools.chain(*others),
+        *decisions(review.session, review.holder),
+    ]
+    if review.key == "feature":
+        lines += epic_decisions(review.session, review.holder)
+    return lines
+
+
+def plan_lines(ws: layout.Workspace, named: Sequence[str], cwd: Path) -> list[str]:
+    """The title and body of each issue named, a feature issue or an epic,
+    then the Decisions of each epic they belong to that is not named."""
+    reviews = [item_review(ws, item, cwd, "view --plan", ranged=False) for item in named]
+    held = {review.holder.key: review for review in reviews}
+    lines, epics = [], {}
+    for review in held.values():
+        issue = review.holder
+        text = body.trimmed(body.lines_of(issue.body)[0])
+        lines += [f"{issue.reference} {issue.title}", "", *text, ""]
+        found = tracking.epic_of(review.session, issue)
+        if found and membership.key(found) not in held:
+            epics.setdefault(membership.key(found), (review.session, issue))
+    for session, issue in epics.values():
+        lines += epic_decisions(session, issue)[1:] + [""]
+    return lines[:-1]
 
 
 def defects_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:

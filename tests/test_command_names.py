@@ -22,7 +22,7 @@ BARE = re.compile(r"epc (?:--kit \S+ )?([^`:;]+)\Z")
 def spans() -> Iterator[tuple[Path, str]]:
     """(file, the text after `epc`) of each command named in the Markdown files and templates a
     reader sees, and in the strings of lib/ and bin/epc."""
-    folders = ("skills", "agents", "blocks", "docs")
+    folders = ("skills", "agents", "blocks", "docs", "lib")
     prose = [p for f in folders for p in (ROOT / f).rglob("*") if p.suffix in (".md", ".tmpl")]
     for path in sorted([*ROOT.glob("*.md"), *prose]):
         for span in SPAN.findall(path.read_text(encoding="utf-8")):
