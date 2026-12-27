@@ -3912,12 +3912,9 @@ class AgentCommitTest(HostCase):
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("the app's token for the push went unread: ", run.stderr)
-        self.assertTrue(
-            run.stderr.endswith(
-                "; feat/x and the task stay as they were: fix the failure, then run "
-                "`epc task finish repo#18.1 feat/x -m <message>` again\n"
-            ),
+        self.assertIn(str(self.ws / "epicycle.json"), run.stderr)
+        self.assertIn(
+            "run `epc task finish repo#18.1 feat/x -m <message>` again\n",
             run.stderr,
         )
         self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)

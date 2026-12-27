@@ -21,8 +21,10 @@ from . import provider
 from . import style
 from . import tracking
 from . import worktree
+from .feature import check_draft
 from .feature import finish_squashed
 from .feature import finishing
+from .feature import open_pulls
 from .feature import squash_task
 from .git import Failure
 from .git import default_base
@@ -455,6 +457,26 @@ def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str 
         )
 
 
+def finished_refusal(task: str, commit: str) -> str:
+    return (
+        f"{task} is finished as {commit} and stays: to undo the "
+        f"task, run `git revert {commit}` in a task of its own"
+    )
+
+
+def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task) -> None:
+    """Refuses a finish where the line of task in issue is cancelled or blocked."""
+    held = tracking.task_lines(body.lines_of(issue.body)[0], task.repo).get(task)
+    if held is None:
+        return
+    if held[1].rank == fields.CANCELLED:
+        raise Failure(
+            f"{task} is {held[1].status}; nothing to finish: for its work, run "
+            f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
+        )
+    blocked(task, held[1].status)
+
+
 def blocked(task: str, status: str) -> None:
     if status.startswith(fields.BLOCKED):
         raise Failure(f"{task} is {status}; once it clears, run `epc task unblock {task}`")
@@ -803,13 +825,15 @@ def check_elsewhere(
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """With the agents' app, refuses a feature another orchestrator owns (check_owner),
+    """Refuses a feature whose PR is ready.
+    With the agents' app, refuses a feature another orchestrator owns (check_owner),
     one that none owns
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     repo = task.repo
     rerun = f"epc task start {task}" + (f" {shlex.quote(branch)}" if branch else "")
+    rerun += " --take" if take else ""
     found = start_issue(ws, repo, task, branch)
     if found is not None:
         session, issue, branch = found
@@ -832,6 +856,7 @@ def start(
     else:
         assert branch is not None  # start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
+    check_draft(open_pulls(ws, repo, branch), rerun)
     worktree.check_feature_folder(ws, repo, branch, fix)
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
@@ -872,8 +897,8 @@ def finish(
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
     Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
-    a message holding a Task: trailer, a cancelled or blocked task,
-    and an unfinished task without its task folder or message."""
+    a message holding a Task: trailer,
+    and an unfinished task that is cancelled, blocked or without its task folder or message."""
     style.next_step("run `epc next`")
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
@@ -897,15 +922,10 @@ def finish(
         # The finish would add a second line beside it.
         if held is None and (refusal := uncoded_refusal(lines, issue.reference, task)):
             raise Failure(refusal)
-        if held is not None and held[1].rank == fields.CANCELLED:
-            raise Failure(
-                f"{task} is {held[1].status}; nothing to finish: for its work, run "
-                f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
-            )
-        if held is not None:
-            blocked(task, held[1].status)
     rerun = tracking.finish_command(task, branch)
     commit = worktree.task_commit(ws, repo, branch, task)
+    if issue is not None and commit is None:
+        check_going(ws, issue, task)
     if unread is not None:
         then = (
             f"the finish of {task} on {branch} goes on"
@@ -934,16 +954,21 @@ def struck(text: str, reference: str, task: layout.Task, item: str, status: str)
     """Refuses a finished task, naming the `git revert` of its commit."""
     index, line = entry(text, reference, task, item)
     if line.rank == fields.DONE:
-        raise ValueError(
-            f"{task} is finished as {line.status} and stays: to undo the "
-            f"task, run `git revert {line.status}` in a task of its own"
-        )
+        raise ValueError(finished_refusal(task, line.status))
     if line.rank == fields.CANCELLED:
         return text
     lines = Body(text)
     lines.lines[index] = fields.TaskLine(task.name, line.title, status).text()
     lines.lines = dropped_section(lines.lines, task)
     return lines.text()
+
+
+def drop(ws: layout.Workspace, repo: str, feature: str, task: str, rerun: str) -> None:
+    """Removes task's folder and branch, and prints the head dropped."""
+    dropping = worktree.discarding(ws, repo, feature, rerun, task)
+    failed = worktree.discard(ws, repo, feature, dropping, rerun)
+    if failed:
+        raise Failure("; ".join(failed))
 
 
 def cancel(
@@ -953,6 +978,8 @@ def cancel(
     out: TextIO = sys.stdout,
 ) -> int:
     """Prints the dropped branch's head.
+    Waits for a finish of task, and refuses a task whose commit is on the feature.
+    After the feature's PR merged, only removes the task's folder and branch.
     With the agents' app, refuses before any removal
     a feature another orchestrator owns (check_owner),
     and a feature whose Owner line stays unchecked while the agents' bot is unread."""
@@ -962,8 +989,25 @@ def cancel(
     repo = task.repo
     rerun = f"epc task cancel {task} " + shlex.join(["--reason", reason])
     session, issue, titled = tracking.feature_issue(
-        ws, repo, task.number, command=None, rerun=rerun
+        ws, repo, task.number, command=None, closed=True, rerun=rerun
     )
+    try:
+        pull = tracking.merged_pull(session, titled, issue)
+    except provider.HostError as error:
+        raise Failure(
+            f"the PRs of {titled} went unread: {error}; run `{rerun}` again once the host answers"
+        ) from None
+    if pull is not None:
+        if not has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(titled, task)}"):
+            raise Failure(
+                f"{pull.reference}, the PR of {titled}, is merged, and this workspace holds "
+                f"no branch of {task}: nothing is left to cancel"
+            )
+        check_owner(session, issue, rerun=rerun)
+        with finishing(ws, repo, titled, task, rerun, wait=True):
+            drop(ws, repo, titled, task, rerun)
+        return 0
+    tracking.check_issue_open(issue, "a task")
     item = tracking.fix_item(ws, issue)
     status = fields.cancelled_status(reason)
     try:
@@ -972,15 +1016,19 @@ def cancel(
     except ValueError as error:
         raise Failure(str(error)) from None
     check_owner(session, issue, rerun=rerun)
-    failed = worktree.discard(
-        ws, repo, titled, worktree.discarding(ws, repo, titled, rerun, task), rerun
-    )
-    if failed:
-        raise Failure("; ".join(failed))
+    with finishing(ws, repo, titled, task, rerun, wait=True):
+        try:
+            commit = worktree.landed_commit(ws, repo, titled, task)
+        except Failure as error:
+            raise Failure(f"{worktree.one_line(error)}; run `{rerun}` again") from None
+        if commit is not None:
+            raise Failure(finished_refusal(task, commit[:12]))
+        drop(ws, repo, titled, task, rerun)
     if line.rank == fields.CANCELLED:
         print(f"{issue.reference} task {task}: {line.status}, already", file=out)
         return 0
-    wrote = write(session, issue, Edit(None, struck, issue.reference, task, item, status), rerun)
+    edit = Edit(None, struck, issue.reference, task, item, status)
+    wrote = write(session, issue, edit, rerun)
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
 

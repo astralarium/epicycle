@@ -705,6 +705,49 @@ def merges(
     return out
 
 
+def left_behind(
+    feature: Feature, unfinished: dict[tuple[str, str], str], command: str = "epc next"
+) -> dict[str, str]:
+    """task -> what the merged PR of feature lacks of it and the way out,
+    empty where another orchestrator owns the feature.
+    Asks the host only for a feature without an open PR.
+    unfinished: sync.Work's. command: the rerun an unread host's message names."""
+    if feature.pull is not None:
+        return {}
+    out: dict[str, str] = {}
+    # One answer for all tasks of an issue.
+    read: dict[int, tuple[provider.Details | None, bool]] = {}
+    for (branch, name), commit in unfinished.items():
+        task = layout.task(name)
+        if task is None or (branch, task.repo) != (feature.branch, feature.repo):
+            continue
+        if task.number not in read:
+            read[task.number] = merged_of(feature, task.number, command)
+        pull, owned = read[task.number]
+        if pull is None:
+            continue
+        out[task] = (
+            f"{pull.reference}, the PR of {feature.branch}, merged without {commit[:12]}; "
+            f"take the commits you need from {task_branch(feature.branch, task)} "
+            f"into a new feature, then run `epc task cancel {task} --reason <text>`"
+            if owned
+            else ""
+        )
+    return out
+
+
+def merged_of(feature: Feature, number: int, command: str) -> tuple[provider.Details | None, bool]:
+    """(the merged PR of feature for its issue number, whether this workspace owns that issue)."""
+    session, issue = feature.session, feature.issue
+    with unread(session.host, command):
+        if issue is None or issue.number != number:
+            issue = session.item(feature.own, number)
+        if issue is None:
+            return None, False
+        pull = tracking.merged_pull(session, feature.branch, issue)
+        return pull, pull is not None and tracking.owned_body(session, issue) is None
+
+
 def busy(feature: Feature) -> bool:
     """Whether the workspace holds a task worktree of the feature whose task is not blocked.
     A feature another orchestrator owns counts none."""
@@ -854,6 +897,9 @@ def plan(
                 ["sync"],
             )
         )
+    for feature in features:
+        left = left_behind(feature, todo.unfinished)
+        steps += [Step(BROKEN, task, why, [], True) for task, why in left.items() if why]
     steps += broken(ws, reading, unpassed_branches)
     steps += refreshes(ws, epics, quiet_times)
     steps += reorders(ws, epics)

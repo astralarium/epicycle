@@ -534,16 +534,17 @@ class ReviewRecordTest(ReviewCase):
             self.assertEqual(run.returncode, 1, run.stdout)
             self.assertIn(rerun, run.stderr)
             self.assertNotIn("next: ", run.stdout)
-        for name, path in (
-            ("the PR waits", f"/repos/{REPO}/pulls"),
-            ("the line waits", f"/repos/{REPO}/issues/12"),
+        for name, path, status in (
+            ("the PR waits", f"/repos/{REPO}/pulls", 0),
+            ("the line waits", f"/repos/{REPO}/issues/12", 1),
         ):
             with self.subTest(name):
                 self.host.edit(REPO, 12, body=FEATURE.replace("Planned", "In progress"))
                 self.host.refuse(path)
-                run = self.epc(*finish)
+                run = self.epc(*finish, ok=False)
                 self.host.refuse(path, None)
-                self.assertIn(rerun, run.stdout)
+                self.assertEqual(run.returncode, status, run.stdout + run.stderr)
+                self.assertIn(rerun, run.stderr if status else run.stdout)
                 self.assertNotIn("next: ", run.stdout)
         with self.subTest("the issue goes unread"):
             self.host.deny(f"/repos/{REPO}/issues/12", 500, after=0)

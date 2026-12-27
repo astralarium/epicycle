@@ -101,13 +101,20 @@ class StepsCase(HostCase):
             self.host.review_record(own, number, sha)
 
     def start_task(self, number: int, branch: str) -> None:
-        """Starts task <number>.1, Planned again where the feature's ready PR has it finished."""
+        """Starts task <number>.1, Planned again where the feature's ready PR has it finished.
+        A ready PR of branch is a draft during the start."""
         text = self.host.issues["owner/repo"][number]["body"]
         line = f"`#{number}.1` First: "
         planned = text.replace(f"- [x] {line}{'0' * 12}", f"- [ ] {line}Planned")
         if planned != text:
             self.host.edit("owner/repo", number, body=planned)
+        pulls = self.host.pulls.get("owner/repo", {}).values()
+        ready = [pull for pull in pulls if pull["head"]["ref"] == branch and not pull["draft"]]
+        for pull in ready:
+            pull["draft"] = True
         self.epc("task", "start", f"repo#{number}.1", branch)
+        for pull in ready:
+            pull["draft"] = False
 
     def advance(
         self,
@@ -258,6 +265,97 @@ class SyncStepTest(StepsCase):
         git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
         (checkout / "scratch.txt").write_text("uncommitted\n")
         self.assertEqual(self.next(), [])
+
+    def left(self, owner: str | None = None) -> tuple[Path, str]:
+        """(the worktree of a task that the merge of its feature's PR left behind, its commit)."""
+        _, sha = self.make("feat/x", 12, pull=13, owner=owner)
+        self.start_task(12, "feat/x")
+        checkout = self.ws / ".tasks" / "feat/x" / "repo-12.1" / "repo"
+        commit = self.commit(checkout, "feat: left", name="left.txt")
+        self.merged_origin()
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        self.host.pull("owner/repo", 13, "alice", head="feat/x", merged=True, sha=sha)
+        self.host.edit("owner/repo", 12, state="closed")
+        return checkout, commit[:12]
+
+    def kept(self, env: dict[str, str] | None = None) -> str:
+        """Why epc sync keeps the folder of feat/x."""
+        (line,) = [
+            line
+            for line in self.epc("sync", env=env).stdout.splitlines()
+            if line.startswith("epc: kept ") and "feat/x: " in line
+        ]
+        return line
+
+    def test_a_task_a_merge_left_behind_names_its_branch_and_then_a_cancel_that_ends_it(
+        self,
+    ) -> None:
+        checkout, commit = self.left()
+        branch = git("branch", "--show-current", cwd=checkout)
+        (step,) = self.next()
+        self.assertTrue(step.startswith("repo#12.1: "), step)
+        for line in (self.kept(), step):
+            with self.subTest(line):
+                for value in (commit, "owner/repo#13", branch):
+                    self.assertIn(value, line)
+                self.assertEqual(
+                    re.findall("`(.*?)`", line), ["epc task cancel repo#12.1 --reason <text>"]
+                )
+        self.assertNotIn("gh issue reopen", self.epc("sync").stdout)
+        run = self.epc("task", "cancel", "repo#12.1", "--reason", "dropped")
+        self.assertIn(commit, run.stdout)
+        self.assertFalse(checkout.exists())
+        self.assertEqual(git("branch", "--list", "task/*", cwd=self.primary), "")
+        self.assertEqual(self.commands(), ["epc sync"])
+        self.epc("sync")
+        self.assertFalse((self.ws / "feat/x").exists())
+        self.assertEqual(self.next(), [])
+
+    def test_a_cancel_after_the_merge_only_removes_the_task_here_though_the_pr_holds_its_commit(
+        self,
+    ) -> None:
+        checkout, _ = self.left()
+        feature = self.ws / "feat/x" / "repo"
+        sha = self.commit(feature, "feat: left\n\nTask: #12.1", name="landed.txt")
+        git("push", "-q", "origin", "feat/x", cwd=feature)
+        git("reset", "-q", "--hard", "HEAD^", cwd=feature)
+        self.host.pulls["owner/repo"][13]["head"]["sha"] = sha
+        issue = self.host.issues["owner/repo"][12]
+        before = issue["body"]
+        self.epc("task", "cancel", "repo#12.1", "--reason", "dropped")
+        self.assertFalse(checkout.exists())
+        for state in ("closed", "open"):
+            with self.subTest("no branch is left", state=state):
+                self.host.edit("owner/repo", 12, state=state)
+                run = self.epc("task", "cancel", "repo#12.1", "--reason", "dropped", ok=False)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("owner/repo#13", run.stderr)
+        self.assertEqual(issue["body"], before)
+
+    def test_a_task_left_behind_in_another_orchestrators_feature_gets_no_step_and_no_fix(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.left(owner="agents[bot]/00000000")
+        env = self.host.app_env()
+        self.assertEqual(step_lines(self.epc("next", env=env).stdout.splitlines()), [])
+        kept = self.kept(env)
+        self.assertIn("repo#12.1", kept)
+        self.assertNotIn("run `", kept)
+
+    def test_unfinished_tasks_of_a_feature_with_an_open_pr_cost_epc_next_no_request(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        before = len(self.host.requests)
+        self.next()
+        plain = len(self.host.requests) - before
+        self.start_task(12, "feat/x")
+        self.commit(self.ws / ".tasks" / "feat/x" / "repo-12.1" / "repo", "feat: work")
+        before = len(self.host.requests)
+        self.next()
+        self.assertEqual([path for path in self.host.requests[before:] if "head=" in path], [])
+        self.assertLessEqual(len(self.host.requests) - before, plain + 1)
 
     def test_epc_next_names_no_epc_sync_for_a_primary_diverged_from_its_upstream(self) -> None:
         self.commit(self.primary, "chore: local", name="local.txt")

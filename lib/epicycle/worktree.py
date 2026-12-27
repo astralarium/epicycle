@@ -997,9 +997,10 @@ def removal(
     revs = [rev for rev in heads if rev and rev not in squashed]
     if revs and git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary):
         if task is not None:
-            raise Failure(
+            raise Unfinished(
                 f"task {task} of {repo} is unfinished: its HEAD sits outside {holders}; "
-                f"{task_fixes(task, feature)}"
+                f"{task_fixes(task, feature)}",
+                revs[0],
             )
         try:
             squashes = counted_squashes(ws, repo, *revs, *refs)
@@ -1087,10 +1088,19 @@ def check_squashed(
     if run.stdout.split("\n", 1)[0].strip() != git(
         "rev-parse", f"refs/heads/{feature}^{{tree}}", cwd=primary
     ):
-        raise Failure(
+        raise Unfinished(
             f"task {task} of {repo} is unfinished: {branch} holds changes outside {feature}; "
-            f"{task_fixes(task, feature)}"
+            f"{task_fixes(task, feature)}",
+            tip,
         )
+
+
+class Unfinished(Failure):
+    """A task holds work outside its feature. commit: the head that holds it."""
+
+    def __init__(self, message: str, commit: str) -> None:
+        super().__init__(message)
+        self.commit = commit
 
 
 def abort_fix(feature: str) -> str:
@@ -1954,6 +1964,23 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
     at = checkout if live_record(checkout) else primary
     found = [commit for commit in held(remote) if is_own(at, feature, branch, commit)]
     return found[-1] if found else None
+
+
+def landed_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
+    """The newest commit holding task's Task: trailer on the open feature, here or on origin,
+    whoever made the commit.
+    Fetches origin; raises Failure where the fetch fails."""
+    primary = layout.path(ws, repo)
+    heads = [f"refs/heads/{feature}"]
+    if has_origin(primary):
+        git("fetch", "-q", "--no-recurse-submodules", "--prune", "origin", cwd=primary)
+        heads.append(f"refs/remotes/origin/{feature}")
+    heads = [ref for ref in heads if has_ref(primary, ref)]
+    if not heads:
+        return None
+    refs = holding_refs(primary, repo, feature, None)[0]
+    log = tracking.task_log(primary, repo, "--first-parent", *heads, "--not", *refs)
+    return next((commit for commit, _, tasks, _ in log if task in tasks), None)
 
 
 def is_own(at: Path, feature: str, branch: str, commit: str) -> bool:

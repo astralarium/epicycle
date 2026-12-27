@@ -1211,7 +1211,7 @@ class WatchTest(unittest.TestCase):
                     mock.patch.dict(os.environ, self.host.env()),
                     contextlib.redirect_stdout(out),
                 ):
-                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
                 # A refused user read names no missing login.
                 self.assertNotIn("EPICYCLE_USER", out.getvalue())
                 self.assertEqual(len(failed), 1, failed)
@@ -1225,7 +1225,7 @@ class WatchTest(unittest.TestCase):
             mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env()}),
             contextlib.redirect_stdout(out),
         ):
-            failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+            failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
         return failed, out.getvalue()
 
     def feature_checkout(self, name: str, branch: str) -> tuple[str, str]:

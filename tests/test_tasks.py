@@ -1474,7 +1474,9 @@ class TaskCancelTest(TaskStartCase):
         git(*allow, "submodule", "--quiet", "add", str(library), "sub", cwd=primary)
         shutil.rmtree(library)
         git("config", "submodule.recurse", "true", cwd=primary)
+        # A fetch from a folder fails: the cancel fetches origin, so the repo has none.
         git("config", "protocol.file.allow", "never", cwd=primary)
+        git("remote", "remove", "origin", cwd=primary)
         self.cancel("repo#12.2", "--reason", "x")
         self.no_task()
 

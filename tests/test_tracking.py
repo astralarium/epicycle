@@ -184,9 +184,17 @@ class TaskLineTest(unittest.TestCase):
     def test_a_blocked_line_reads_in_progress_and_a_struck_line_stays_as_it_is(self) -> None:
         text = "## Tasks\n\n- [ ] `#1.1` A: Blocked by #30\n- ~~`#1.2` B~~: Cancelled: covered"
         self.assertEqual(tracking.put(text, task(1), "In progress"), text)
-        self.assertEqual(tracking.put(text, task(2), "0123456789ab", "B"), text)
+        self.assertEqual(tracking.put(text, task(2), "In progress", "B"), text)
         index, line = tracking.task_lines(list(text.split("\n")), "repo")[task(2)]
         self.assertEqual((index, line.title, line.rank), (3, "B", fields.CANCELLED))
+
+    def test_a_commit_replaces_a_struck_line_keeping_its_title(self) -> None:
+        self.assertEqual(
+            tracking.put(
+                "## Tasks\n\n- ~~`#1.2` B~~: Cancelled: covered", task(2), "0123456789ab", "feat: b"
+            ),
+            "## Tasks\n\n- [x] `#1.2` B: 0123456789ab",
+        )
 
     def test_a_new_line_follows_the_last_task_line_ahead_of_the_next_section(self) -> None:
         self.assertEqual(
@@ -1182,6 +1190,202 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
 
 
+class FinishOrderTest(HostCase):
+    """A finish of repo#18.1 beside another command on that task, each order forced by a gate."""
+
+    FINISH = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+    CANCEL = ("task", "cancel", "repo#18.1", "--reason", "dropped")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.feature_issue()
+        self.primary = self.ws / "main" / "repo"
+        self.reached, self.answer = self.ws / "reached", self.ws / "answer"
+        os.mkfifo(self.reached)
+        os.mkfifo(self.answer)
+
+    def gate(self, **entry: object) -> None:
+        """Sets fields of the repo's entry in the workspace's epicycle.json."""
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["repo"].update(entry)
+        path.write_text(json.dumps(data))
+
+    def stop(self) -> str:
+        """A shell command that stops until passed gives its exit status."""
+        reached, answer = shlex.quote(str(self.reached)), shlex.quote(str(self.answer))
+        return f"echo >{reached}; exit $(cat {answer})"
+
+    def started(self, *args: str) -> subprocess.Popen[str]:
+        run = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+            cwd=self.ws,
+            env=epc_env({**ENV, **self.host.env()}),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(run.communicate)
+        self.addCleanup(run.kill)
+        return run
+
+    def stopped(self, *args: str) -> subprocess.Popen[str]:
+        """The command, once it stands at the gate."""
+        run = self.started(*args)
+        subprocess.run(["cat", str(self.reached)], capture_output=True, timeout=60, check=True)
+        return run
+
+    def passed(self, status: int = 0) -> None:
+        self.answer.write_text(f"{status}\n")
+
+    def result(self, run: subprocess.Popen[str]) -> tuple[int, str]:
+        """(the exit status, stderr)."""
+        _, stderr = run.communicate(timeout=120)
+        return run.returncode, stderr
+
+    def head(self, ref: str = "feat/x") -> str:
+        return git("rev-parse", ref, cwd=self.primary)
+
+    def test_a_task_blocked_or_cancelled_during_its_check_is_not_landed(self) -> None:
+        checkout = self.task()
+        self.gate(check=self.stop())
+        head, work = self.head(), self.head("task/feat/x/repo-18.1")
+        struck = "## Tasks\n\n- ~~`#18.1` First~~: Cancelled: dropped"
+        cases: tuple[tuple[Callable[[], object], str], ...] = (
+            (lambda: self.epc("task", "block", "repo#18.1", "900"), "epc task unblock repo#18.1"),
+            (lambda: self.host.edit(REPO, 18, body=struck), "Cancelled: dropped"),
+        )
+        for change, said in cases:
+            with self.subTest(said):
+                finish = self.stopped(*self.FINISH)
+                change()
+                line = self.body()
+                self.passed()
+                status, stderr = self.result(finish)
+                self.assertEqual((status, len(stderr.splitlines())), (1, 1), stderr)
+                self.assertIn(said, stderr)
+                self.assertEqual(self.body(), line)
+                self.assertEqual(self.head(), head)
+                remote = self.ws / ".remotes" / "repo.git"
+                self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+                self.assertEqual(git("status", "--porcelain", "--branch", cwd=checkout)[:3], "## ")
+                self.assertEqual(git("branch", "--show-current", cwd=checkout)[:5], "task/")
+                self.assertEqual(self.head("task/feat/x/repo-18.1"), work)
+            self.feature_issue(body="## Tasks\n\n- [ ] `#18.1` First: In progress")
+
+    def test_a_cancel_waits_for_a_finish_and_removes_a_task_that_did_not_land(self) -> None:
+        for status in (1, 0):
+            with self.subTest("landed" if status == 0 else "a failed check"):
+                checkout = self.task()
+                self.gate(check=self.stop())
+                finish = self.stopped(*self.FINISH)
+                cancel = self.started(*self.CANCEL)
+                assert cancel.stderr is not None
+                self.assertIn("repo#18.1", cancel.stderr.readline())
+                self.assertTrue(checkout.exists())
+                self.passed(status)
+                self.assertEqual(self.result(finish)[0], status)
+                ended, stderr = self.result(cancel)
+                self.assertFalse(checkout.exists())
+                if status:
+                    self.assertEqual((ended, stderr), (0, ""))
+                    self.assertIn("Cancelled: dropped", self.body())
+                    self.feature_issue()
+                else:
+                    self.assertEqual(ended, 1)
+                    self.assertIn(f"git revert {self.task_commit()}", stderr)
+                    self.assertIn(f"- [x] `#18.1` First: {self.task_commit()}", self.body())
+
+    def test_a_second_finish_and_one_beside_a_cancel_refuse_naming_the_rerun(self) -> None:
+        self.task()
+        again = "run `epc task finish repo#18.1 feat/x -m <message>` again"
+        self.gate(check=self.stop(), checkout={"teardown": self.stop()})
+        for held, status in ((self.FINISH, 1), (self.CANCEL, 0)):
+            with self.subTest(held[1]):
+                holder = self.stopped(*held)
+                run = self.epc(*self.FINISH, ok=False)
+                self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1))
+                self.assertIn(again, run.stderr)
+                self.passed(status)
+                self.assertEqual(self.result(holder)[0], status)
+        self.assertIn("Cancelled: dropped", self.body())
+
+    def test_a_finish_whose_line_the_host_refuses_fails_and_its_task_stays_finished(self) -> None:
+        checkout = self.task()
+        self.host.refuse(ISSUE, 500)
+        run = self.epc(*self.FINISH, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("run `epc task finish repo#18.1 feat/x` again", run.stderr)
+        self.assertFalse(checkout.exists())
+        self.host.refuse(ISSUE, None)
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
+        commit = self.task_commit()
+        run = self.epc(*self.CANCEL, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"git revert {commit}", run.stderr)
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
+        for line in (
+            "- [ ] `#18.1` First: Blocked by #900",
+            "- ~~`#18.1` First~~: Cancelled: dropped",
+        ):
+            with self.subTest("the commit decides over a later line", line=line):
+                self.host.edit(REPO, 18, body=f"## Tasks\n\n{line}")
+                self.epc("task", "finish", "repo#18.1", "feat/x")
+                self.assertEqual(self.body(), f"## Tasks\n\n- [x] `#18.1` First: {commit}")
+
+    def test_a_cancel_after_a_killed_finish_waits_for_the_process_of_its_steps(self) -> None:
+        self.task()
+        self.gate(check=self.stop())
+        finish = self.stopped(*self.FINISH)
+        finish.kill()
+        finish.wait()
+        cancel = self.started(*self.CANCEL)
+        assert cancel.stderr is not None
+        self.assertIn("repo#18.1", cancel.stderr.readline())
+        self.passed()
+        status, stderr = self.result(cancel)
+        self.assertEqual(status, 1)
+        self.assertIn(f"git revert {self.task_commit()}", stderr)
+        self.epc("task", "finish", "repo#18.1", "feat/x")
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] `#18.1` First: {self.task_commit()}")
+
+    def test_a_cancel_refuses_a_task_another_workspace_landed_and_an_unread_origin(self) -> None:
+        self.task()
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
+        first = self.second_workspace()
+        second = self.ws
+        self.epc("feature", "take", "feat/x")
+        self.ws = first
+        self.host.refuse(ISSUE, 500)
+        self.epc(*self.FINISH, ok=False)
+        self.host.refuse(ISSUE, None)
+        commit, line = self.task_commit(), self.body()
+        self.ws = second
+        cancel = ("task", "cancel", "kit#18.1", "--reason", "dropped")
+        run = self.epc(*cancel, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"git revert {commit}", run.stderr)
+        (first / ".remotes" / "repo.git").rename(first / "gone")
+        run = self.epc(*cancel, ok=False)
+        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+        self.assertIn("run `epc task cancel kit#18.1 --reason dropped` again", run.stderr)
+        self.assertEqual(self.body(), line)
+
+    def test_a_task_of_a_feature_with_a_ready_pr_does_not_start(self) -> None:
+        self.epc("feature", "start", "feat/x")
+        self.host.pull(REPO, 19, "alice", head="feat/x")
+        self.host.writes.clear()
+        run = self.epc("task", "start", "repo#18.1", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("run `epc pr draft 19`, then `epc task start repo#18.1` again", run.stderr)
+        run = self.epc("task", "start", "repo#18.1", "--take", ok=False)
+        self.assertIn("then `epc task start repo#18.1 --take` again", run.stderr)
+        self.assertEqual(self.host.writes, [])
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertEqual(git("branch", "--list", "task/*", cwd=self.primary), "")
+
+
 class EpicOfTest(unittest.TestCase):
     def test_an_issue_belongs_to_its_parent_where_a_milestone_names_that_as_an_epic(self) -> None:
         class Session:
@@ -1842,16 +2046,6 @@ class FeaturePullTest(HostCase):
         )
         self.finish_task("1")
         self.task("2")
-        git("push", "-q", "origin", "feat/x:main", cwd=self.ws / "feat/x" / "repo")
-        number = self.made()["number"]
-        self.host.pull(
-            REPO,
-            number,
-            "alice",
-            head="feat/x",
-            merged=True,
-            body=self.host.pulls[REPO][number]["body"],
-        )
         self.host.answers[ISSUE]["state"] = "closed"
         run = self.epc("sync")
         lines = run.stdout.splitlines()

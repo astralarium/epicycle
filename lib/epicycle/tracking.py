@@ -94,14 +94,15 @@ def fix_item(ws: layout.Workspace, issue: provider.Details) -> str:
 def put(text: str, task: layout.Task, status: str, title: str | None = None) -> str:
     """Returns text with the line of task moved forward to status.
     A task without a line gains one where title is given.
-    A line only moves forward; a struck line stays."""
+    A line only moves forward; a struck line stays, but for a commit."""
     lines, newline = body.lines_of(text)
     found = named_lines(lines)
     held = found.get(task.name)
     moved_to = fields.TaskLine(task.name, title or "", status)
     if held is not None:
         index, line = held
-        if line.rank >= moved_to.rank:
+        landed = line.rank == fields.CANCELLED and moved_to.rank == fields.DONE
+        if line.rank >= moved_to.rank and not landed:
             return text
         lines[index] = fields.TaskLine(task.name, line.title, status).text()
         return newline.join(lines)
@@ -323,18 +324,22 @@ def feature_issue(
             raise Failure(f"{found.reference} {lacked}")
         item = feature.number if bare else feature.reference
         raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
-    if found.state != "open" and not closed:
-        taker = "a feature worktree" if command == "feature start" else "a task"
-        raise Failure(
-            f"{found.reference} is closed; {taker} takes an open feature issue: "
-            f"run `{reopen_command(found)}`"
-        )
+    if not closed:
+        check_issue_open(found, "a feature worktree" if command == "feature start" else "a task")
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(
             f"the title of {found.reference} names no branch; run `{retitle_command(found)}`"
         )
     return session, found, branch
+
+
+def check_issue_open(issue: provider.Details, taker: str) -> None:
+    if issue.state != "open":
+        raise Failure(
+            f"{issue.reference} is closed; {taker} takes an open feature issue: "
+            f"run `{reopen_command(issue)}`"
+        )
 
 
 class Placeholder(str):
@@ -369,13 +374,11 @@ def unread(branch: str, error: Exception, then: str) -> str:
     return f"{error}; {then}"
 
 
-def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> None:
-    """Prints the rerun; a refused write prints nothing, as `epc` names it on stderr."""
+def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> list[str]:
+    """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
-        return
-    style.say_rerun(
-        f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"
-    )
+        return []
+    return [f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"]
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -383,7 +386,8 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
     try:
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
-        unwritten(issue, task, error, f"epc task start {task}")
+        for line in unwritten(issue, task, error, f"epc task start {task}"):
+            style.say_rerun(line)
     progress(session, issue)
 
 
@@ -407,36 +411,39 @@ def finish(
     commit: str,
     title: str,
     rerun: str,
-) -> None:
-    """A failure warns, naming rerun: the `epc task finish` that redoes the step.
+) -> list[str]:
+    """Writes the task's line and opens the feature's PR.
+    Returns the failure of a refused write of the line; any other failure warns.
+    Each names rerun: the `epc task finish` that redoes the step.
     Owned (another orchestrator's feature) warns with its own message."""
+    failed: list[str] = []
     host, own = served(ws, repo)
     if host is None:
-        return
+        return failed
     try:
         session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
         style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-        return
+        return failed
     if issue is None:
         try:
             fix = issue_fix(issues, own, branch)
         except provider.HostError as error:
             style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-            return
+            return failed
         style.say_rerun(
             f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again"
         )
-        return
+        return failed
     try:
         if task.number == issue.number:
             write(session, issue, [(task, commit[:12], title)])
         else:
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
-        unwritten(issue, task, error, rerun)
+        failed = unwritten(issue, task, error, rerun)
     except Owned as error:
         print(f"epc: {error}", flush=True)
     try:
@@ -450,12 +457,11 @@ def finish(
         )
     except Owned as error:
         print(f"epc: {error}", flush=True)
-        return
     except (provider.HostError, Failure) as error:
         style.say_rerun(
             f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again"
         )
-        return
+    return failed
 
 
 def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = None) -> str | None:
@@ -1445,14 +1451,28 @@ def closed_pull(
     return pulls[-1] if pulls and pulls[-1].state == "closed" and not going else None
 
 
+def merged_pull(
+    session: provider.Session, branch: str, issue: provider.Details
+) -> provider.Details | None:
+    """The merged PR of the feature issue, from branch; None while branch has an open PR."""
+    pulls = [
+        pull
+        for pull in session.head_pulls(issue.repo, branch)
+        if pull.state != "closed" and membership.belongs(session, pull, issue)
+    ]
+    return pulls[-1] if pulls and all(pull.state == "merged" for pull in pulls) else None
+
+
 def check_features(
     ws: layout.Workspace,
     issues: Issues,
     features: Mapping[str, Sequence[str]],
     elsewhere: set[tuple[str, str]],
+    merged: Collection[tuple[str, str]] = (),
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}.
-    A branch with no issue in the repo gets check_issueless.
+    A branch with no issue in the repo gets check_issueless,
+    unless merged holds its (branch, repo): a merge left all its unfinished tasks behind.
     Writes the base of a branch whose base merged (follow_base), and nothing else.
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
@@ -1491,6 +1511,8 @@ def check_features(
             repo_tasks = [
                 found for found in map(layout.task, tasks) if found and found.repo == repo
             ]
+            if issue is None and (branch, repo) in merged:
+                continue
             if issue is None:
                 failed += check_issueless(issues, ws, repo, branch, repo_tasks, local)
             else:

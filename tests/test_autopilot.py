@@ -598,6 +598,11 @@ class KeptTimeTest(PilotCase):
         finally:
             proc.kill()
             proc.wait()
+        # A program it was starting holds the lock until its exec.
+        deadline = time.monotonic() + 60
+        while autopilot.running(self.ws):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
 
     def test_a_comment_made_between_two_runs_is_printed_by_the_second_however_the_first_ended(
         self,
