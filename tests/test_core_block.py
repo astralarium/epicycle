@@ -315,7 +315,10 @@ class CoreBlockTest(unittest.TestCase):
         self.assertIn(f"AGENTS.md:{line}: block unheard-of is not in ", result.stderr)
         self.assertIn(f"delete its markers in a task worktree of {path.name}\n", result.stderr)
         result = self.epc(path, "install", "v0.1.0", ok=False)
-        self.assertIn("epc install: AGENTS.md: kit v0.1.0 has no block unheard-of\n", result.stderr)
+        self.assertIn(
+            "epc install: AGENTS.md: kit v0.1.0 has no block unheard-of; delete its markers\n",
+            result.stderr,
+        )
 
     def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self) -> None:
         path = self.installed()
@@ -387,7 +390,9 @@ class CoreBlockTest(unittest.TestCase):
 
         path = update_worktree(path)
         result = self.epc(path, "update", ok=False, env=env)
-        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose\n", result.stderr)
+        self.assertIn(
+            "AGENTS.md: kit v0.2.0 has no block prose; delete its markers\n", result.stderr
+        )
         self.assertEqual(
             result.stdout,
             "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"

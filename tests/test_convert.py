@@ -455,10 +455,8 @@ class ConvertTest(unittest.TestCase):
                 out = self.convert("--worktrees", cwd=folder).stdout
                 self.assertTrue((folder / "main" / "lib" / ".git").is_dir(), out)
 
-    def follow(
-        self, refused: str, cwd: Path, values: Mapping[str, object], upto: int | None = None
-    ) -> Path:
-        """Runs the first upto commands of the refusal refused as printed, each <…> filled from
+    def follow(self, refused: str, cwd: Path, values: Mapping[str, object]) -> Path:
+        """Runs the commands of the refusal refused as printed, each <…> filled from
         values, a list with each of its items, from cwd and then from the workspace folder a
         command builds, which it returns."""
 
@@ -466,7 +464,7 @@ class ConvertTest(unittest.TestCase):
             value = values[found[0]]
             return shlex.join(map(str, value if isinstance(value, list) else [value]))
 
-        for command in commands(refused)[:upto]:
+        for command in commands(refused):
             args = shlex.split(re.sub(r"<[^>]*>(\.\.\.)?", fill, command))
             if args[0] == "epc":
                 run(sys.executable, "-B", EPC, *args[1:], cwd=cwd, env=self.env)
