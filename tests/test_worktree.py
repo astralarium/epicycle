@@ -3196,6 +3196,27 @@ class WorktreeListTest(WorktreeTestCase):
                 self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
             )
 
+    def test_epc_worktree_list_looks_up_the_prs_of_all_features_with_one_token(self) -> None:
+        host, env = self.hosted("feat/y", "feat/z", "feat/w")
+        host.app(installed=["example/app"])
+        prs = dict(enumerate(("feat/x", "feat/y", "feat/z", "feat/w"), 7))
+        for number, branch in prs.items():
+            host.pull("example/app", number, "alice", head=branch)
+        cache = self.dir / "cache" / "agent"
+        # The command opens two sessions: for the other orchestrators' issues, and for the PRs.
+        for written, count in ((True, 1), (False, 2)):
+            with self.subTest(written=written):
+                if not written:
+                    shutil.rmtree(cache)
+                    cache.write_text("a file where the cache folder goes\n")
+                host.minted.clear()
+                host.requests.clear()
+                out = self.list(env={**env, **host.app_env()})
+                for number, branch in prs.items():
+                    self.assertIn(f"PR #{number} ready", self.row(out, f"{branch}/app"))
+                self.assertEqual(len(host.minted), count)
+                self.assertEqual(host.requests.count("/repos/example/app/installation"), count)
+
     def test_epc_worktree_list_reads_each_author_once_across_features(self) -> None:
         host, env = self.hosted("feat/y", "feat/z")
         bare = "no task finished, 0 ahead of main"
@@ -3823,7 +3844,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.requests[-1], pulls)
 
     def checked(self, step: str) -> Path:
-        cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
+        name = agent.cache_file(agent.App(1, Path()), REPO, [REPO]).name
+        cache = agent_cache({**HOST_ENV, **self.host.env()}) / name
         held = self.ws / ".scratch" / "held.json"
         check = self.script(
             "check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held)))

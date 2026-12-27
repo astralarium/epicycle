@@ -307,8 +307,9 @@ def origin(url: str) -> tuple[str, str | None, int | None]:
 
 
 @functools.cache
-def opener() -> OpenerDirector:
-    """Opens requests as urlopen does; a redirect to another origin goes without the token."""
+def opener(follow: bool) -> OpenerDirector:
+    """Opens requests as urlopen does; a redirect to another origin goes without the token.
+    Without follow, a redirect raises the HTTPError of its status."""
     import urllib.request
 
     class Redirects(urllib.request.HTTPRedirectHandler):
@@ -321,6 +322,8 @@ def opener() -> OpenerDirector:
             headers: HTTPMessage,
             newurl: str,
         ) -> Request | None:
+            if not follow:
+                return None
             found = super().redirect_request(req, fp, code, msg, headers, newurl)
             # A proxy changes req.host and leaves req.full_url.
             if found is not None and origin(found.full_url) != origin(req.full_url):
@@ -1949,6 +1952,7 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
 class Session:
     """Calls of one host's API, each with token, else with the token tokens gives its repo.
     of_app: token is the agents' app's JWT or installation token.
+    follow: whether a GET follows a redirect, else a HostError of the redirect's status.
     now: the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
@@ -1958,8 +1962,9 @@ class Session:
         token: environment.Secret | None = None,
         tokens: agent.Tokens | None = None,
         of_app: bool = False,
+        follow: bool = True,
     ) -> None:
-        self.of_app = of_app
+        self.of_app, self.follow = of_app, follow
         self.host, self.token, self.tokens, self.permissions, self.repos = (
             host,
             token,
@@ -2076,7 +2081,7 @@ class Session:
         import urllib.error
 
         try:
-            with opener().open(request, timeout=TIMEOUT) as response:
+            with opener(self.follow).open(request, timeout=TIMEOUT) as response:
                 self.clock(response.headers)
                 body = b"null" if response.status == 204 else response.read()
         except (OSError, http.client.HTTPException) as error:

@@ -247,7 +247,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
                     action()
-            if path in self.server.refused:
+            repo = re.match(r"/repos/([^/]+/[^/]+)", path)
+            if repo and not stub.opens(token, repo[1]):
+                answered = 403, {"message": "Resource not accessible by integration"}
+            elif path in self.server.refused:
                 status, stub.reply_headers = self.server.refused[path]
                 answered = status, {"message": "refused"}
             else:
@@ -372,7 +375,10 @@ class HostStub:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         # authorizations: each request's (method, path as sent, Authorization header);
         # minted_for: minted token -> the owner of its installation.
+        # minted_repos: minted token -> the lowercased repos it opens; the stub refuses its writes
+        # and pushes to any other.
         self.authorizations, self.minted, self.minted_for = [], [], {}
+        self.minted_repos: dict[str, set[str]] = {}
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves;
@@ -646,7 +652,8 @@ sys.exit(answer["status"])
         """The agents' app numbered number.
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
         Each repo of installed answers its installation, one per owner.
-        Its POST of access_tokens mints a token expiring expires seconds after now.
+        Its POST of access_tokens mints a token of the repos it names,
+        expiring expires seconds after now, and answers 422 where the app is left out of one.
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {
             "id": number,
@@ -688,7 +695,7 @@ sys.exit(answer["status"])
             "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
-            self.expires, account
+            self.expires, account, data["repositories"]
         )
 
     def install(self, repo: str) -> None:
@@ -720,7 +727,7 @@ sys.exit(answer["status"])
 
     def serve_git(self, handler: Handler) -> None:
         """Answers a git smart HTTP request through git http-backend.
-        A push's requests take a Basic password among self.minted, else 401."""
+        A push's requests take a Basic password among self.minted that opens the repo, else 401."""
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
@@ -738,10 +745,12 @@ sys.exit(answer["status"])
         if match is None or remote is None:
             handler.answer(404, {"message": "Not Found"})
             return
-        password = None
+        password = ""
         if auth and auth.startswith("Basic "):
             password = base64.b64decode(auth[len("Basic ") :]).decode().partition(":")[2]
-        if "git-receive-pack" in handler.path and password not in self.minted:
+        if "git-receive-pack" in handler.path and (
+            password not in self.minted or not self.opens(password, match[1])
+        ):
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
             handler.send_header("Content-Length", "0")
@@ -776,7 +785,18 @@ sys.exit(answer["status"])
         handler.end_headers()
         handler.wfile.write(answer)
 
-    def mint(self, expires: int, account: str | None = None) -> Reply:
+    def opens(self, token: str, repo: str) -> bool:
+        """Whether a write to repo may carry token; any but a minted one may.
+        A renamed repo stays open to the token of its earlier name."""
+        names = {repo, *(old for old, new in self.renamed.items() if new == repo)}
+        opened = self.minted_repos.get(token)
+        return opened is None or any(name.lower() in opened for name in names)
+
+    def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
+        repos = {f"{account}/{name}".lower() for name in names}
+        paths = {path.lower() for path in self.answers}
+        if not repos or any(f"/repos/{repo}/installation" not in paths for repo in repos):
+            return 422, {"message": "a repository is not accessible to the installation"}
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
@@ -786,6 +806,7 @@ sys.exit(answer["status"])
         )
         self.minted.append(f"ghs_minted{len(self.minted) + 1}")
         self.minted_for[self.minted[-1]] = account
+        self.minted_repos[self.minted[-1]] = repos
         stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return 201, {"token": self.minted[-1], "expires_at": stamp}
 

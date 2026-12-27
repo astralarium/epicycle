@@ -29,7 +29,6 @@ from hoststub import HostStub  # noqa: E402
 from hoststub import Json  # noqa: E402
 from hoststub import Reply  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
-from test_agent import agent_cache  # noqa: E402
 from test_review import FINDINGS  # noqa: E402
 from test_review import ReviewCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
@@ -3505,26 +3504,22 @@ class AppTest(WriteCase):
     def test_epc_renews_the_apps_token_after_a_401_and_retries_the_request_once(self) -> None:
         self.host.app(installed=[REPO])
         self.host.issue(REPO, 7, "alice", title="The title")
-        cache = agent_cache(self.host.env())
-        cache.mkdir(parents=True, mode=0o700)
-        expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
-        (cache / "1.owner.repo.json").write_text(
-            json.dumps({"token": "ghs_stale", "expires_at": expires})
-        )
-        self.host.revoked.add("ghs_stale")
-        self.assertIn("title: The title", self.run_epc("issue", "view", f"{REPO}#7").stdout)
-        self.assertEqual(self.host.minted, ["ghs_minted1"])
-        reads = [auth for _, path, auth in self.host.authorizations if path == ISSUE]
-        self.assertEqual(reads, ["Bearer ghs_stale", "Bearer ghs_minted1"])
-        self.host.revoked.update({"ghs_minted1", "ghs_minted2"})
+        view = ("issue", "view", f"{REPO}#7")
+
+        def reads() -> list[str | None]:
+            return [auth for _, path, auth in self.host.authorizations if path == ISSUE]
+
+        self.run_epc(*view)
+        self.host.revoked.add("ghs_minted1")
         del self.host.authorizations[:]
-        run = self.run_epc("issue", "view", f"{REPO}#7", ok=False)
-        self.assertIn("401", run.stderr)
+        self.assertIn("title: The title", self.run_epc(*view).stdout)
         self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
-        self.assertEqual(
-            [auth for _, path, auth in self.host.authorizations if path == ISSUE],
-            ["Bearer ghs_minted1", "Bearer ghs_minted2"],
-        )
+        self.assertEqual(reads(), ["Bearer ghs_minted1", "Bearer ghs_minted2"])
+        self.host.revoked.update({"ghs_minted2", "ghs_minted3"})
+        del self.host.authorizations[:]
+        self.assertIn("401", self.run_epc(*view, ok=False).stderr)
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2", "ghs_minted3"])
+        self.assertEqual(reads(), ["Bearer ghs_minted2", "Bearer ghs_minted3"])
 
     def test_epc_reads_a_repo_the_installation_leaves_out_with_the_users_token(self) -> None:
         self.host.app(installed=[OTHER])

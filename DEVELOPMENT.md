@@ -110,6 +110,9 @@ In a session opened in the workspace, Claude Code asks the user before `epc repo
 `agent` of the workspace's `epicycle.json` names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
+An app's token opens the repos of one owner that the workspace lists, where the app is installed,
+and GitHub refuses a write with it to any other repo.
+In an agent session `gh` reads no other private repo with it.
 With an `account` the workspace uses no app.
 `epc` holds no token for the account: in an agent session its writes wait for the user.
 Where a repo's default branch holds `epicycle.json`,

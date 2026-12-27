@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -226,7 +227,13 @@ class TokenTest(AgentCase):
         self.token(REPO)
         path = next(self.cache.iterdir())
         held = json.loads(path.read_text())
-        cases = ({"token": "two words"}, {"token": ""}, {"token": 7}, {"expires_at": "never"})
+        cases = (
+            {"token": "two words"},
+            {"token": ""},
+            {"token": 7},
+            {"expires_at": "never"},
+            {"repos": None},
+        )
         for count, fields in enumerate(cases, 2):
             with self.subTest(fields=fields):
                 path.write_text(json.dumps({**held, **fields}))
@@ -236,9 +243,9 @@ class TokenTest(AgentCase):
         self,
     ) -> None:
         self.configure()
-        self.host.app(installed=[REPO, "owner/other"])
+        self.host.app(installed=[REPO, "another/thing"])
         self.token(REPO)
-        self.token("owner/other")
+        self.token("another/thing")
         self.assertEqual(self.cache.stat().st_mode & 0o777, 0o700)
         files = sorted(self.cache.iterdir())
         self.assertEqual(len(files), 2)
@@ -294,6 +301,155 @@ class TokenTest(AgentCase):
         ws = self.workspace("one", agent={"app": 2, "key": "../app.pem"})
         self.token("owner/one", cwd=ws)
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"2"})
+
+
+class OpenedTest(AgentCase):
+    """The repos that a token of the app opens."""
+
+    ONE, TWO = "owner/one", "owner/two"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.configure()
+
+    def asked(self) -> list[list[str]]:
+        """The sorted repositories of each request for a token."""
+        return [
+            sorted(data["repositories"], key=str.lower)
+            for path, data in self.host.writes
+            if "/app/" in path
+        ]
+
+    def test_a_token_is_asked_for_with_the_workspaces_repos_of_that_owner_alone(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "owner/unlisted", "other/thing"])
+        listed = [self.ONE, "other/thing", "Owner/Two"]
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            held = agent.mint(agent.App(1, self.key), self.ONE, listed)
+        self.assertEqual(self.asked(), [["one", "Two"]])
+        self.assertEqual(held.repos, {self.ONE, self.TWO})
+
+    def test_a_token_opens_the_other_repos_where_the_app_is_left_out_of_one(self) -> None:
+        self.host.app(installed=[self.ONE, "owner/three"])
+        ws = self.workspace("one", "two", "three")
+        self.assertEqual(self.token(self.ONE, ws), "ghs_minted1")
+        self.assertEqual(self.asked(), [["one", "three", "two"], ["one", "three"]])
+        self.assertIn(agent.install_page("agents"), self.refused(self.TWO, ws))
+        self.host.requests.clear()
+        for repo in (self.ONE, "owner/three"):
+            self.assertEqual(self.token(repo, ws), "ghs_minted1")
+        self.assertEqual(self.host.requests, [])
+        self.host.install(self.TWO)
+        self.assertEqual(self.token(self.TWO, ws), "ghs_minted2")
+        self.assertEqual(self.token(self.ONE, ws), "ghs_minted2")
+
+    def test_a_moved_repo_is_left_out_and_its_refusal_names_the_remote_to_correct(self) -> None:
+        old = "owner/old"
+        for moved in ("owner/new", "other/old"):
+            with self.subTest(moved=moved):
+                self.host.app(installed=[self.ONE, moved])
+                self.host.writes.clear()
+                to = f"{self.host.url}/repos/{moved}/installation"
+                self.host.deny(f"/repos/{old}/installation", 301, headers={"Location": to})
+                ws = self.workspace("one", "old")
+                said = self.refused(old, ws)
+                self.assertIn(f"{old} moved", said)
+                self.assertIn("epicycle.json", said)
+                self.assertEqual(self.asked(), [])
+                held = self.token(self.ONE, ws)
+                self.assertEqual(self.host.minted_repos[held], {self.ONE})
+                self.assertEqual(self.asked(), [["old", "one"], ["one"]])
+                shutil.rmtree(self.cache)
+
+    def test_an_installation_counts_for_the_repos_of_its_own_account(self) -> None:
+        self.host.app(installed=[self.ONE, "other/thing"])
+        path = f"/repos/{self.TWO}/installation"
+        self.host.answers[path] = self.host.installations["other"]
+        self.assertIn(self.TWO, self.refused(self.TWO, self.workspace("one", "two")))
+        self.assertEqual(self.asked(), [])
+
+    def test_a_second_refusal_of_a_token_ends_with_the_hosts_reason_and_caches_none(self) -> None:
+        self.host.app(installed=[self.ONE])
+        self.host.refuse(MINT.format(100), agent.LEFT_OUT)
+        said = self.refused(self.ONE, self.workspace("one", "two"))
+        self.assertIn(f"minted no token for {self.ONE}: {agent.LEFT_OUT} refused", said)
+        self.assertEqual(self.asked(), [["one", "two"], ["one"]])
+        self.assertFalse(self.cache.exists())
+
+    def test_workspaces_share_a_token_where_they_list_the_same_repos_of_its_owner(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "other/thing"])
+        ws = self.workspace("one")
+        for repos, folder, token in (
+            (("one",), "ws", "ghs_minted1"),
+            (("one", "two"), "ws", "ghs_minted2"),
+            (("one",), "apart", "ghs_minted1"),
+            (("two", "one", "other/thing"), "apart", "ghs_minted2"),
+        ):
+            with self.subTest(repos=repos, folder=folder):
+                ws = self.workspace(*repos, folder=folder)
+                self.assertEqual(self.token(self.ONE, ws), token)
+
+    def test_lookups_at_once_without_a_cache_make_one_token_for_each_owner(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "other/thing"])
+        ws = self.workspace("one", "two", "other/thing")
+        blocked = self.scratch / "blocked"
+        blocked.write_text("a file where the cache folder goes\n")
+        repos = [self.ONE, self.TWO, "other/thing"] * 4
+        start = threading.Barrier(len(repos), timeout=30)
+        with mock.patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(blocked)}, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+
+            def lookup(repo: str) -> str:
+                start.wait()
+                return tokens.token(repo, True).reveal()
+
+            with ThreadPoolExecutor(len(repos)) as pool:
+                found = list(pool.map(lookup, repos))
+        self.assertEqual(sorted(self.asked()), [["one", "two"], ["thing"]])
+        self.assertEqual(
+            [self.host.minted_for[token] for token in found],
+            [repo.split("/")[0] for repo in repos],
+        )
+        self.assertEqual(len(self.host.requests), 2)
+
+    def test_lookups_waiting_on_a_failed_one_take_its_failure_and_a_later_one_asks_again(
+        self,
+    ) -> None:
+        self.host.app(installed=[self.ONE, self.TWO])
+        ws = self.workspace("one", "two")
+        waiting = 4
+        begun, turn = threading.Semaphore(0), threading.Lock()
+        entry = mock.MagicMock()
+        entry.__enter__.side_effect = lambda: (begun.release(), turn.acquire())
+        entry.__exit__.side_effect = lambda *_: turn.release()
+        mint, calls = agent.mint, []
+
+        def failing(*args: object) -> agent.Grant:
+            """Fails the first call once every other lookup waits."""
+            calls.append(args)
+            for _ in range(waiting + 1 if len(calls) == 1 else 0):
+                self.assertTrue(begun.acquire(timeout=30))
+            raise agent.Failure("the host is away", 503)
+
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+
+            def lookup(repo: str) -> str:
+                with self.assertRaises(provider.HostError) as caught:
+                    tokens.token(repo, True)
+                return str(caught.exception)
+
+            tokens.turn = entry
+            with (
+                mock.patch.object(agent, "mint", failing),
+                ThreadPoolExecutor(waiting + 1) as pool,
+            ):
+                first = pool.submit(lookup, self.ONE)
+                rest = [pool.submit(lookup, self.TWO) for _ in range(waiting)]
+                said = {found.result() for found in (first, *rest)}
+            self.assertEqual(said, {"the host is away"})
+            self.assertEqual(len(calls), 1)
+            with mock.patch.object(agent, "mint", mint):
+                self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted1")
 
 
 class CacheFolderTest(AgentCase):

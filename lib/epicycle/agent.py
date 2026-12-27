@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -43,6 +45,10 @@ ISSUED_BACK = 60
 # Seconds the JWT lives from its issue time; the host takes at most ten minutes ahead of its clock.
 JWT_LIFE = 600
 RENEW = 300
+# The host's status for a token of a repo that the installation leaves out.
+LEFT_OUT = 422
+# The host's statuses for a repo that has another name or owner now.
+MOVED = (301, 302, 307, 308)
 # The key of the app's JWT in Tokens.refusals.
 JWT = "jwt"
 USER_CONFIG = "agent.json"
@@ -137,6 +143,18 @@ class App:
     key_path: Path
     # where the app is configured, and the fix there if the host lacks the app
     place: tuple[str | Path | None, str | None] = field(default=(None, None), compare=False)
+
+
+@dataclass(frozen=True)
+class Grant:
+    """An installation token of the agents' app."""
+
+    token: environment.Secret
+    expires_at: str
+    repos: frozenset[str]  # the lowercased owner/repo of each repo the token opens
+
+    def lasts(self) -> bool:
+        return expiry(self.expires_at) - time.time() > RENEW
 
 
 def user_config() -> Path:
@@ -355,25 +373,37 @@ def identity(app: App) -> tuple[str, str | None]:
     return f"{data['slug']}[bot]", data["owner"].get("login")
 
 
-def cache_file(app: App, repo: str) -> Path:
-    owner, name = repo.lower().split("/", 1)
-    return cache_folder() / f"{app.id}.{owner}.{name}.json"
+def owner_of(repo: str) -> str:
+    return repo.lower().split("/")[0]
 
 
-def app_token(data: dict[str, Any]) -> tuple[environment.Secret, str]:
-    """(token, expires_at) of a mint's answer or a cache; raises MALFORMED for any other data."""
-    token = environment.Secret(data["token"], "the agents' app")
+def owned(repo: str, repos: Iterable[str]) -> dict[str, str]:
+    """The lowercased owner/repo -> owner/repo of repo and of those of repos under its owner."""
+    return {held.lower(): held for held in (repo, *repos) if owner_of(held) == owner_of(repo)}
+
+
+def cache_file(app: App, repo: str, repos: Iterable[str]) -> Path:
+    """Named by all repos asked for, also where the token opens fewer."""
+    named = "\n".join(sorted(owned(repo, repos)))
+    digest = hashlib.sha256(named.encode()).hexdigest()[:12]
+    return cache_folder() / f"{app.id}.{owner_of(repo)}.{digest}.json"
+
+
+def grant(data: dict[str, Any]) -> Grant:
+    """The Grant of a cache, or of a mint's answer with its repos.
+    Raises MALFORMED for any other data."""
     expiry(data["expires_at"])
-    return token, data["expires_at"]
+    token = environment.Secret(data["token"], "the agents' app")
+    return Grant(token, data["expires_at"], frozenset(data["repos"]))
 
 
-def cached(app: App, repo: str, now: float) -> tuple[environment.Secret, str] | None:
-    """(token, expires_at)."""
+def cached(app: App, repo: str, repos: Iterable[str]) -> Grant | None:
+    """None too for a file whose token leaves out repo."""
     try:
-        held = app_token(json.loads(cache_file(app, repo).read_text(encoding="utf-8")))
+        held = grant(json.loads(cache_file(app, repo, repos).read_text(encoding="utf-8")))
     except (OSError, *MALFORMED):
         return None
-    return held if expiry(held[1]) - now > RENEW else None
+    return held if repo.lower() in held.repos and held.lasts() else None
 
 
 def expiry(text: str) -> float:
@@ -381,8 +411,13 @@ def expiry(text: str) -> float:
     return stamp.timestamp()
 
 
-def store(app: App, repo: str, token: environment.Secret, expires_at: str) -> None:
-    write_cache(cache_file(app, repo), {"token": token.reveal(), "expires_at": expires_at})
+def store(app: App, repo: str, repos: Iterable[str], held: Grant) -> None:
+    data: dict[str, object] = {
+        "token": held.token.reveal(),
+        "expires_at": held.expires_at,
+        "repos": sorted(held.repos),
+    }
+    write_cache(cache_file(app, repo, repos), data)
 
 
 def write_cache(path: Path, data: dict[str, object]) -> None:
@@ -401,26 +436,52 @@ def write_cache(path: Path, data: dict[str, object]) -> None:
                 os.unlink(scratch)
 
 
-def mint(app: App, repo: str) -> tuple[environment.Secret, str]:
-    """(token, expires_at) of the installation on the repo's owner."""
-    session = app_session(app)
-    base = session.host.base()
+def covering(session: provider.Session, repo: str) -> tuple[dict[str, Any] | None, bool]:
+    """(the installation holding repo under its listed name and owner, else None;
+    whether repo moved), for a session that follows no redirect."""
     try:
-        installation = session.get(f"{base}/repos/{repo}/installation")[0]
+        found = installation(session, repo)
     except provider.HostError as error:
-        if error.status != 404:
-            raise failed(error, f"installation for {repo}") from None
-        slug = app_entry(app, session)["slug"]
-        raise NotInstalled(
-            f"the agents' app {slug} is not installed on {repo}; install the app at "
-            f"{install_page(slug)}"
-        ) from None
+        if error.status not in MOVED:
+            raise
+        return None, True
+    own = found is not None and provider.login(found.get("account")).lower() == owner_of(repo)
+    return found if own else None, False
+
+
+def mint(app: App, repo: str, repos: Iterable[str]) -> Grant:
+    """A new token of repo and of those of repos under its owner that the app is installed on."""
+    session = provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True, follow=False)
     try:
-        return app_token(
-            session.get(
-                f"{base}/app/installations/{installation['id']}/access_tokens", method="POST"
-            )[0]
+        found, moved = covering(session, repo)
+    except provider.HostError as error:
+        raise failed(error, f"installation for {repo}") from None
+    if found is None:
+        raise NotInstalled(
+            f"{repo} moved to another name or owner; the user corrects its remote in {config.CONFIG}"
+            if moved
+            else not_installed(app_entry(app, session)["slug"], repo)
         )
+    asked = owned(repo, repos)
+
+    def ask(opened: dict[str, str]) -> Grant:
+        url = f"{session.host.base()}/app/installations/{found['id']}/access_tokens"
+        names = [held.split("/")[1] for held in opened.values()]
+        data = session.get(url, method="POST", data={"repositories": names})[0]
+        return grant({**data, "repos": opened})
+
+    try:
+        try:
+            return ask(asked)
+        except provider.HostError as error:
+            if error.status != LEFT_OUT:
+                raise
+        covered = {
+            key: held
+            for key, held in asked.items()
+            if key == repo.lower() or covering(session, held)[0] is not None
+        }
+        return ask(covered)
     except provider.HostError as error:
         raise Failure(
             f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers
@@ -485,14 +546,13 @@ def is_author(entry: object) -> TypeGuard[list[str]]:
     )
 
 
-def installation_token(app: App, repo: str, renew: bool = False) -> tuple[environment.Secret, str]:
-    """(token, expires_at) of repo; renew mints a new token despite the cache."""
-    held = None if renew else cached(app, repo, time.time())
-    if held:
-        return held
-    minted, expires_at = mint(app, repo)
-    store(app, repo, minted, expires_at)
-    return minted, expires_at
+def installation_token(app: App, repo: str, repos: Iterable[str], renew: bool = False) -> Grant:
+    """The Grant of mint, from the cache where it holds one; renew mints despite the cache."""
+    held = None if renew else cached(app, repo, repos)
+    if held is None:
+        held = mint(app, repo, repos)
+        store(app, repo, repos, held)
+    return held
 
 
 def checkout_repo(cwd: str | Path) -> str | None:
@@ -538,13 +598,12 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
 
 
-def listed_token(
-    app: App, repo: str, cwd: str | Path, renew: bool = False
-) -> tuple[environment.Secret, str]:
+def listed_token(app: App, repo: str, cwd: str | Path, renew: bool = False) -> Grant:
     """installation_token of a repo the workspace holding cwd lists; raises Unlisted for another."""
-    if not lists(cwd, repo):
+    repos = listed_repos(cwd)
+    if repo.lower() not in map(str.lower, repos):
         raise unlisted(cwd, repo)
-    return installation_token(app, repo, renew)
+    return installation_token(app, repo, repos, renew)
 
 
 def host_error(error: Failure) -> provider.HostError:
@@ -553,7 +612,8 @@ def host_error(error: Failure) -> provider.HostError:
 
 class Tokens:
     """The token of each host request of epc.
-    With the agents' app: the installation token of the request's repo.
+    With the agents' app: the installation token of the workspace's repos of the owner
+    of the request's repo, one for all threads.
     The user's token serves a request naming no repo
     and a read of a repo the workspace does not list or the installation leaves out;
     a write there is refused, naming the fix.
@@ -566,8 +626,12 @@ class Tokens:
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
         self.host = host
         self.cwd = Path(cwd or os.getcwd()).resolve()
-        # lowercased repo -> (token, expiry in epoch seconds), or the NotInstalled that refuses it.
-        self.held = {}
+        # lowercased repo -> its Grant, or the NotInstalled that refuses it.
+        self.held: dict[str, Grant | NotInstalled] = {}
+        # Held while a thread mints, so that the others take what it got.
+        self.turn = threading.Lock()
+        # owner -> the last failure of a mint for it.
+        self.failures: dict[str, provider.HostError] = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
         self.no_app = NO_APP
@@ -631,35 +695,40 @@ class Tokens:
             return self.user_token()
         if repo is None:
             return self.user_token()
-        held = self.held.get(repo.lower())
-        # An unlisted repo is asked anew: a command can add it to the workspace meanwhile.
-        if (
-            held is None
-            or isinstance(held, Unlisted)
-            or isinstance(held, tuple)
-            and held[1] - time.time() <= RENEW
-        ):
-            held = self.mint(repo)
+        held = self.mint(repo)
         if isinstance(held, NotInstalled):
             if write:
                 raise self.refused(str(held))
             return self.user_token(repo)
-        return held[0]
+        return held.token
 
-    def mint(
-        self, repo: str, renew: bool = False
-    ) -> tuple[environment.Secret, float] | NotInstalled:
+    def mint(self, repo: str, renew: bool = False) -> Grant | NotInstalled:
+        """What held has for repo, else a token kept for each repo it opens.
+        A thread whose wait saw a mint for the owner fail raises that failure."""
         assert self.app is not None
-        if renew or not cached(self.app, repo, time.time()):
-            self.check(JWT)
-        try:
-            token, expires_at = listed_token(self.app, repo, self.cwd, renew)
-            self.held[repo.lower()] = token, expiry(expires_at)
-        except NotInstalled as error:
-            self.held[repo.lower()] = error
-        except Failure as error:
-            raise self.app_refusal(error) from None
-        return self.held[repo.lower()]
+        owner = owner_of(repo)
+        before = self.failures.get(owner)
+        with self.turn:
+            held = self.held.get(repo.lower())
+            # An unlisted repo is asked anew: a command can add it to the workspace meanwhile.
+            usable = held.lasts() if isinstance(held, Grant) else type(held) is NotInstalled
+            if held is not None and usable and not renew:
+                return held
+            failure = self.failures.get(owner)
+            if failure is not None and failure is not before:
+                raise failure
+            if renew or not cached(self.app, repo, listed_repos(self.cwd)):
+                self.check(JWT)
+            try:
+                held = listed_token(self.app, repo, self.cwd, renew)
+            except NotInstalled as error:
+                held = self.held[repo.lower()] = error
+            except Failure as error:
+                self.failures[owner] = self.app_refusal(error)
+                raise self.failures[owner] from None
+            else:
+                self.held.update(dict.fromkeys(held.repos, held))
+            return held
 
     def lists(self, repo: str) -> bool:
         return lists(self.cwd, repo)
@@ -705,7 +774,7 @@ def token(repo: str, cwd: str | Path) -> environment.Secret:
     """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     check_key(app)
-    return listed_token(app, repo, cwd)[0]
+    return listed_token(app, repo, cwd).token
 
 
 def has_app(cwd: str | Path) -> bool:
@@ -1148,13 +1217,13 @@ def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> environmen
     app = find_app(held, data)
     check_key(app)
     try:
-        return listed_token(app, command_repo(args) or default_repo(cwd, data), root)[0]
+        return listed_token(app, command_repo(args) or default_repo(cwd, data), root).token
     except NotInstalled:
         listed, own = listed_repos(root), (checkout_repo(cwd) or "").lower()
         if guard.gh_write(args) or not listed:
             raise
         fallback = next((repo for repo in listed if repo.lower() == own), listed[0])
-        return listed_token(app, fallback, root)[0]
+        return listed_token(app, fallback, root).token
 
 
 def local(args: list[str]) -> bool:
