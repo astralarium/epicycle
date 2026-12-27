@@ -567,7 +567,7 @@ class HookTest(unittest.TestCase):
     ) -> None:
         checkout = app(self.dir, config())
         for field, value, named in (
-            ("gates", "true", ("'gates'", "`pipx upgrade epicycle`")),
+            ("gates", "true", ("'gates'", "`pipx install --force epicycle`")),
             ("minimum_version", "0.3.0", ("'0.3.0'", "vMAJOR.MINOR.PATCH")),
         ):
             with self.subTest(field):

@@ -32,12 +32,12 @@ from .check import block_fix
 from .check import block_problems
 from .check import find_blocks
 from .check import first_difference
-from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
 from .install import marked_files
 from .install import project_blocks
+from .launcher import KIT
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from . import provider
 
 CONFIG = kit_config.CONFIG
-KIT = kit_check.KIT
 Failure = kit_config.ConfigError
 
 
@@ -111,7 +110,7 @@ def check_core(root: Path, texts: dict[str, str]) -> list[str]:
     if CORE not in texts:
         return []
     # epc install refuses in the kit's own checkout.
-    if is_kit(root):
+    if launcher.is_kit(root):
         fix = f"add blocks/{CORE}.md to it between two lines <!-- epicycle:{CORE} -->"
     else:
         fix = block_fix(root, AGENTS_MD, CORE, False)
@@ -143,7 +142,7 @@ def check_claude_import(root: Path) -> list[str]:
 def check_claude_file(root: Path) -> list[str]:
     claude = root / CLAUDE_MD
     # epc install refuses in the kit's own checkout.
-    if is_kit(root):
+    if launcher.is_kit(root):
         where, add = "", f"add {CLAUDE_MD} with the line @{AGENTS_MD}"
         again = add
     else:
@@ -179,7 +178,7 @@ def checkout_problems(root: Path) -> list[str]:
     except Failure as error:
         problems.append(str(error))
     if config is not None:
-        own = is_kit(root)
+        own = launcher.is_kit(root)
         texts = kit_check.kit_blocks(root if own else KIT)
         at = "the kit's working tree" if own else kit_name()
         problems += check_verify_skill(root, texts, at)

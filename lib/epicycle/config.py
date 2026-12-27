@@ -603,9 +603,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         if key not in known
     ]
     if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
-        out.append(
-            f"version takes {layout.MAIN} alone; delete the field, or set it to {layout.MAIN}"
-        )
+        out.append("version takes no release; delete the field, then run `epc sync`")
     if AGENT.name in data:
         out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
@@ -668,8 +666,8 @@ def minimum_text(text: str, config: dict[str, Any], version: str) -> str:
     elif opening:
         # A missing key opens the object, followed by the space before its first key.
         space = opening.group(1) or " "
-        pin = f'"{field}": {json.dumps(version)},'
-        edited = text[: opening.end()] + pin + space + text[opening.end() :]
+        added = f'"{field}": {json.dumps(version)},'
+        edited = text[: opening.end()] + added + space + text[opening.end() :]
     try:
         if json.loads(edited) == want:
             return edited

@@ -358,7 +358,7 @@ class CloneTest(CloneCase):
     def test_epc_clone_of_a_repo_that_needs_a_newer_epc_leaves_nothing_behind(self) -> None:
         remote = self.remote({"minimum_version": "v0.11.0", "other": 1})
         stderr = self.refused(remote, "--dir", "ws")
-        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_a_failed_epc_clone_keeps_what_something_else_wrote_into_the_folder_meanwhile(
@@ -495,7 +495,7 @@ class ForkCloneTest(CloneCase):
         self.host.repo("up/tool")
         self.host.forkable("up/tool", "alice/tool")
         said = self.refused("--fork", "https://github.com/up/tool.git", "--dir", "ws")
-        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(self.host.writes, [])
         self.assertFalse((self.outside / "ws").exists())
 

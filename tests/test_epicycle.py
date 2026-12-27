@@ -747,7 +747,7 @@ class ConfigProblemsTest(unittest.TestCase):
                 self.assertIn(problem, found)
 
     def test_minimum_text_writes_only_the_minimum_version_and_keeps_the_rest_as_it_is(self) -> None:
-        for held, pinned in (
+        for held, wanted in (
             (
                 '{ "minimum_version": "v1.0.0",\n\n "check": "true" }',
                 '{ "minimum_version": "v2.0.0",\n\n "check": "true" }',
@@ -760,7 +760,7 @@ class ConfigProblemsTest(unittest.TestCase):
         ):
             with self.subTest(held=held):
                 written = kit_config.minimum_text(held, json.loads(held), "v2.0.0")
-                self.assertEqual(written, pinned)
+                self.assertEqual(written, wanted)
 
     def test_a_minimum_version_newer_than_the_running_release_is_refused_with_the_upgrade(
         self,
@@ -785,8 +785,8 @@ class ConfigProblemsTest(unittest.TestCase):
                     for named in (
                         str(minimum),
                         str(own),
-                        "`pipx upgrade epicycle`",
-                        "`uv tool upgrade epicycle`",
+                        "`pipx install --force epicycle`",
+                        "`uv tool install --force epicycle`",
                     ):
                         self.assertIn(named, found)
                     self.assertEqual(kit_config.problems({**data, "future": 1}), [found])

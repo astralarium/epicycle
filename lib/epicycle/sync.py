@@ -589,7 +589,7 @@ def block_failures(primaries: Iterable[Path]) -> list[str]:
     for primary in primaries:
         if not (primary / layout.CONFIG).is_file():
             continue
-        kit = primary if launcher.is_own_kit(primary) else check.KIT
+        kit = primary if launcher.is_kit(primary) else launcher.KIT
         try:
             problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
         except config.ConfigError as error:
@@ -887,9 +887,8 @@ def update_own_code(
     Returns {repo: what update_primary returned} where the checkout stayed,
     {} where no primary holds the code.
     A refused fast-forward goes unnamed here: the caller's own pass meets the refusal again."""
-    code = Path(__file__).resolve().parents[2]
     for repo, primary in present_primaries(ws).items():
-        if primary.resolve() != code:
+        if primary.resolve() != launcher.KIT:
             continue
         failed, fetched = update_primary(ws, repo, primary, sessions)
         upstream = forwarding(primary, origin_default(primary))[0] if fetched else None
@@ -900,7 +899,7 @@ def update_own_code(
             if git("rev-parse", "HEAD", cwd=primary) != head:
                 sys.stdout.flush()
                 sys.stderr.flush()
-                command = str(code / "bin" / "epc")
+                command = str(launcher.KIT / launcher.COMMAND)
                 os.execv(command, [command, *sys.argv[1:]])
         return {repo: (failed, fetched)}
     return {}

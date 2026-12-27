@@ -17,9 +17,4 @@ sys.path.insert(0, str(KIT / "lib"))
 import epicycle  # noqa: E402
 
 if __name__ == "__main__":
-    # Ahead of each further import of epicycle, so this file parses on an older Python.
-    refusal = epicycle.python_refusal()
-    if refusal:
-        print(refusal, file=sys.stderr)
-        sys.exit(epicycle.refused_status(sys.argv[1:]))
     sys.exit(epicycle.main(sys.argv[1:]))

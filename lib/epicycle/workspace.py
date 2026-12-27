@@ -736,23 +736,6 @@ def cannot_join(name: str, url: str, why: object) -> Failure:
     return Failure(f"the repo {name} from {url} cannot join the workspace: {why}")
 
 
-def refuse_too_new(urls: Mapping[str, str], cwd: Path) -> None:
-    """Refuses a repo of urls, repo name -> URL, whose epicycle.json needs a newer epc,
-    each read in a throwaway clone."""
-    with tempfile.TemporaryDirectory() as folder:
-        for name, url in urls.items():
-            path = Path(folder) / name
-            clone_into(url, path, cwd, "--depth=1")
-            if not (path / CONFIG).is_file():
-                continue
-            try:
-                refused = config.too_new(config.read_object(path))
-            except config.ConfigError as error:
-                raise cannot_join(name, url, error) from None
-            if refused:
-                raise cannot_join(name, url, f"{CONFIG}: {refused}")
-
-
 def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], dict[str, str]]:
     """(a Spec per spec of specs naming the user's fork of its URL, name -> upstream URL):
     finds the user's fork of each upstream, else makes one,
@@ -762,7 +745,7 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
     once the forks are served, a note names the install page of the agents' app
     where its installation leaves one out.
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun.
-    refuse_too_new reads the repos ahead of a fork."""
+    Refuses ahead of a fork a repo that checked_clone refuses."""
     from . import agent
     from . import provider
 
@@ -785,7 +768,9 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
             found.name: host.fork_url(found.value, fork) if fork else found.value
             for found, (host, _), fork in zip(specs, targets, held)
         }
-        refuse_too_new(urls, cwd)
+        with tempfile.TemporaryDirectory() as folder:
+            for name, url in urls.items():
+                checked_clone(url, Path(folder) / name, name, cwd, "--depth=1")
         for found, (host, upstream), fork in zip(specs, targets, held):
             session = sessions[host.name]
             if fork is None:
@@ -885,10 +870,11 @@ def checked_clone(
     path: Path,
     name: str,
     cwd: str | Path,
+    *options: str,
 ) -> None:
     """Clones url into path as the repo name, which the workspace lists;
     a clone that check_clone refuses is removed."""
-    origin = clone_into(url, path, cwd)
+    origin = clone_into(url, path, cwd, *options)
     try:
         check_clone(url, path, name, origin, {})
     except BaseException:

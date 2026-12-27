@@ -36,6 +36,21 @@ and each checkout of the kit runs its own working tree's hooks
 (`kit_tree` in `lib/epicycle/launcher.py`).
 The installed `epc` still picks the tree and serves `epc lock` and `epc --version`.
 Where the primary checkout is missing, the installed `epc` runs, so `epc sync` clones it.
+To run unreleased code as the installed `epc`, install the primary checkout as editable.
+At the workspace's root, with pipx:
+
+```sh
+pipx install --force --editable ./main/epicycle
+```
+
+or with uv:
+
+```sh
+uv tool install --force --editable ./main/epicycle
+```
+
+It follows each edit of the code;
+after a change of `pyproject.toml`, run the command again.
 After editing a block in `blocks/`,
 copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
@@ -89,7 +104,8 @@ The workspace links each repo's skills and agents.
 and its file `release` names the release.
 The harness's links, the Codex agents, the import of `core` and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
-Upgrade `epc` with the tool that installed it, such as `pipx upgrade epicycle`.
+Upgrade `epc` with the tool that installed it:
+run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
 Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
@@ -222,7 +238,7 @@ Each release keeps to this:
 A release may change the rest:
 
 - Options precede `--`; the only option is `-h`.
-  An unknown option refuses in one line naming `pipx upgrade epicycle`.
+  An unknown option refuses in one line naming the upgrade.
 - A waiting request says so on stderr and waits without limit.
 - A line of `lock/holder` reads
   `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`.
@@ -500,6 +516,9 @@ Once `main` moves, a new run releases the next version, and the failed version s
 
 Yank a broken release on PyPI, with a reason, and never delete it:
 `pipx install --force epicycle==<version>` still installs a yanked release.
+To go back to the newest release, run `pipx install --force epicycle`
+or `uv tool install --force epicycle`:
+after an install of an exact version, `pipx upgrade` and `uv tool upgrade` change nothing.
 The wheel's layout may change.
 An installed `epc` still has to find the workspace and read the `version`
 and the `minimum_version` of an `epicycle.json` that a later release wrote.

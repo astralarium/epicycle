@@ -83,7 +83,7 @@ print(json.dumps(held))
 
 TIMEOUT = 30
 WAITING = "epc: waiting for the check of "
-UPGRADE = "pipx upgrade epicycle"
+UPGRADE = "`pipx install --force epicycle`"
 
 
 class LauncherLockTest(unittest.TestCase):
@@ -273,7 +273,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([found["held"] for found in self.records(record)], [True])
 
-    def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_pipx_upgrade_epicycle(
+    def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_the_upgrade(
         self,
     ) -> None:
         for option in ("-x", "--fair"):

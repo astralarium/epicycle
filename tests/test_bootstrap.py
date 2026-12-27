@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -25,6 +27,7 @@ from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import write_package
 
+import epicycle  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import release  # noqa: E402
@@ -32,6 +35,12 @@ from epicycle import release  # noqa: E402
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
 INSTALLED = ("-P", "-c", "import sys; from epicycle import launch; sys.exit(launch())")
+# The script of an editable install made before launch was the entry.
+FORMER_SCRIPT = """import sys
+from epicycle_kit.lib.epicycle.launcher import main
+if __name__ == "__main__":
+    sys.exit(main())
+"""
 # A bin/epc that prints the kit it belongs to, the text of the kit's lib/release, and its arguments.
 STUB = """#!/bin/sh
 printf '%s %s\\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"
@@ -294,7 +303,7 @@ class InstalledTest(LauncherTest):
         self,
     ) -> None:
         ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertRegex(self.refused("sync", cwd=ws), "version .*delete the field")
+        self.assertRegex(self.refused("sync", cwd=ws), "version .*delete the field.*`epc sync`")
         self.assertEqual(self.guard(ws), 2)
 
     def test_the_installed_epc_clones_the_kits_missing_checkout_and_its_guard_blocks_until_then(
@@ -378,7 +387,7 @@ class InstalledTest(LauncherTest):
         shutil.rmtree(self.dir / "ws" / "main" / "app")
         result = run(epc, "sync", cwd=self.dir / "ws", env=self.env, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(result.stderr, r"v0\.12\.0\b.*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(result.stderr, r"v0\.12\.0\b.*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertNotIn("epc install", result.stdout + result.stderr)
 
     def test_an_installed_epc_guard_starts_no_second_process_and_still_fails_closed(self) -> None:
@@ -407,6 +416,31 @@ class InstalledTest(LauncherTest):
                 self.assertNotIn("started by", result.stderr)
                 self.assertEqual("fails closed" in result.stderr, text != rules, result.stderr)
 
+    def test_the_script_of_an_editable_install_made_before_launch_was_the_entry_runs_each_command(
+        self,
+    ) -> None:
+        site, script = self.dir / "site", self.dir / "epc"
+        site.mkdir()
+        (site / "epicycle_kit").symlink_to(ROOT)
+        script.write_text(FORMER_SCRIPT)
+        env = dict(self.env, PYTHONPATH=str(site))
+        own = workspace(self.dir / "ws", minimum="v0.9.0")
+        main = workspace(self.dir / "main", "main", kit="tree")
+        for ws, args, status, said in (
+            (own, ("worktree", "list"), 0, "feat/data"),
+            (own, ("guard", "--cwd", ".", "--", "git status"), 0, ""),
+            (own, ("guard", "--cwd", ".", "--", "git stash"), 2, ""),
+            (own, ("hook", "pre-commit"), 0, ""),
+            (own, ("lock", "--", "echo", "ran"), 0, "ran"),
+            (main, ("worktree", "list"), 0, "tree worktree list"),
+        ):
+            with self.subTest(ws=ws.name, args=args):
+                app = ws / "main" / "app"
+                result = run(sys.executable, "-B", script, *args, cwd=app, env=env, check=False)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(said, result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_the_guard_in_a_folder_that_is_gone_blocks_and_names_it(self) -> None:
         gone = self.dir / "gone"
         gone.mkdir()
@@ -432,13 +466,13 @@ class InstalledTest(LauncherTest):
             argv = (sys.executable, "-B", *INSTALLED, *args)
             return run(*argv, cwd=ws / "main" / "app", env=env, check=False)
 
-        def asked(epc: Path, *args: object) -> bool:
+        def asked(epc: Path, *args: object, held: str = "v0.9.0") -> bool:
             result = start(epc, *args)
             lines = [line for line in result.stderr.splitlines() if "`epc sync`" in line]
             self.assertLessEqual(len(lines), 1, result.stderr)
             if lines:
                 self.assertEqual(result.stderr.splitlines()[-1:], lines)
-                self.assertRegex(lines[0], r"v0\.9\.0\b.*v0\.10\.0\b")
+                self.assertRegex(lines[0], rf"\b{re.escape(held)}\b.*\bv0\.10\.0\b")
             return bool(lines)
 
         self.assertFalse(asked(older, "worktree", "list"))
@@ -458,6 +492,23 @@ class InstalledTest(LauncherTest):
         self.assertFalse(asked(newer, "sync"))
         self.assertFalse(asked(newer, "worktree", "list"))
         self.assertEqual((ws / ".epicycle/kit/release").read_text(), "v0.10.0\n")
+        shutil.rmtree(ws / ".epicycle/kit")
+        self.assertTrue(asked(newer, "worktree", "list", held="none"))
+        # The kit's own workspace has no copy.
+        set_config(ws, {**json.loads((ws / "epicycle.json").read_text()), "version": "main"})
+        self.assertFalse(asked(newer, "worktree", "list"))
+
+
+class PythonTest(unittest.TestCase):
+    def test_the_installed_epc_refuses_an_older_python_and_its_guard_blocks(self) -> None:
+        for argv, status in ((["guard"], 2), (["lock", "--", "true"], 75), (["sync"], 1)):
+            with (
+                self.subTest(argv=argv),
+                mock.patch.object(sys, "version_info", (3, 10, 9)),
+                contextlib.redirect_stderr(io.StringIO()) as said,
+            ):
+                self.assertEqual(epicycle.main(argv, installed=True), status)
+                self.assertRegex(said.getvalue(), r"3\.11 .*3\.10\.9\n$")
 
 
 class OwnReleaseTest(unittest.TestCase):
@@ -504,64 +555,6 @@ class BytecodeTest(unittest.TestCase):
                     (kit / ".git").mkdir()
                 run(kit / "bin" / "epc", "-h", cwd=self.dir, env=self.env)
                 self.assertEqual(list(kit.rglob("__pycache__")) == [], checked_out)
-
-    def library(self) -> Path:
-        (self.dir / "lib").mkdir()
-        module = self.dir / "lib" / "module.py"
-        module.write_text("NAME = 'compiled'\n")
-        return module
-
-    def test_a_compiled_library_is_read_under_new_modification_times_and_an_edit_wins_over_it(
-        self,
-    ) -> None:
-        module = self.library()
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            launcher.compile_library(self.dir)
-        os.utime(module, (2_000_000_000, 2_000_000_000))
-        command = ("python3", "-B", "-v", "-c", "import module; print(module.NAME)")
-        env = dict(self.env, PYTHONPATH=str(module.parent))
-        first = run(*command, cwd=self.dir, env=env)
-        self.assertEqual(first.stdout, "compiled\n")
-        self.assertRegex(first.stderr, rf"code object from '{module.parent}/__pycache__/module\.")
-        module.write_text("NAME = 'edited'\n")
-        self.assertEqual(run(*command, cwd=self.dir, env=env).stdout, "edited\n")
-
-    def test_a_compile_that_fails_or_finds_no_python3_leaves_the_library_as_it_is(self) -> None:
-        module = self.library()
-        tools = self.dir / "tools"
-        tools.mkdir()
-        for name in ("no python3", "a failing one"):
-            with self.subTest(name), mock.patch.dict(os.environ, PATH=str(tools)):
-                launcher.compile_library(self.dir)
-                self.assertEqual(list(module.parent.iterdir()), [module])
-            (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
-            (tools / "python3").chmod(0o755)
-
-
-class ReplaceTest(unittest.TestCase):
-    def test_replace_keeps_what_was_placed_meanwhile_and_clears_only_the_folders_of_dead_runs(
-        self,
-    ) -> None:
-        for name in ("absent", "damaged"):
-            with self.subTest(name):
-                place = Path(tempfile.mkdtemp(dir=TMP)) / "kit"
-                for left in ("dead", "alive"):
-                    (place.parent / f"{launcher.PLACING}{left}").mkdir()
-                os.utime(place.parent / f"{launcher.PLACING}dead", (0, 0))
-                if name == "damaged":
-                    place.mkdir()
-
-                def write(made: Path) -> None:
-                    for folder, text in ((made, "ours"), (place, "theirs")):
-                        folder.mkdir(exist_ok=True)
-                        (folder / "release").write_text(text)
-
-                launcher.replace(place, write, (place / "release").is_file)
-                self.assertEqual((place / "release").read_text(), "theirs")
-                self.assertEqual(
-                    sorted(p.name for p in place.parent.iterdir()),
-                    [f"{launcher.PLACING}alive", "kit"],
-                )
 
 
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")

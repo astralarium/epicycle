@@ -7,7 +7,11 @@ import json
 import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -19,6 +23,7 @@ from . import launcher
 from . import layout
 from . import lock
 from . import style
+from .launcher import KIT
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -33,7 +38,6 @@ if TYPE_CHECKING:
     T = TypeVar("T")
     Excludes = tuple[list[str], re.Pattern[str]]  # (wanted, kit) of instruction_excludes
 
-KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
 AGENTS_MD = check.AGENTS_MD
 CLAUDE_MD = check.CLAUDE_MD
@@ -86,9 +90,11 @@ COMPACTING = (
 # The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
 KIT_COPY = f"{layout.LOCAL}/kit"
 COPIED = ("skills", "agents", f"blocks/{check.CORE}.md", "lib")
-# The file of the copy that names its release, or NO_RELEASE for a kit that is none.
+# The file of the copy that names its release.
 RELEASE = "release"
-NO_RELEASE = "none"
+# The folders that replace writes in, beside a folder; one older than an hour lost its process.
+PLACING = ".placing-"
+PLACING_SECONDS = 3600
 BYTECODE = "__pycache__"
 GH_SHIM = ".claude/shims/gh"
 # The gh shim loads epicycle.agent from the kit's lib, {lib}, relative to the workspace root.
@@ -456,6 +462,52 @@ def differing(copy: Path, wanted: dict[str, tuple[bytes, bool]]) -> list[str] | 
     return sorted(path for path in {*wanted, *held} if not same(path))
 
 
+def compile_library(tree: Path) -> None:
+    """Writes checked-hash bytecode of tree's lib/ for PATH's python3, which runs tree's scripts.
+    Silent: a missing python3 or a failing compile costs a compile at each run."""
+    python = shutil.which("python3")
+    if not python:
+        return
+    command = [python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash"]
+    with contextlib.suppress(OSError):
+        subprocess.run([*command, str(tree / "lib")], capture_output=True)
+
+
+@contextlib.contextmanager
+def beside(folder: Path) -> Generator[Path]:
+    """A temporary folder beside folder, for what is renamed into its place or out of it.
+    Deletes those that a lost process left."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    for left in folder.parent.glob(f"{PLACING}*"):
+        with contextlib.suppress(FileNotFoundError):
+            if left.stat().st_mtime < time.time() - PLACING_SECONDS:
+                shutil.rmtree(left, ignore_errors=True)
+    with tempfile.TemporaryDirectory(
+        dir=folder.parent, prefix=PLACING, ignore_cleanup_errors=True
+    ) as made:
+        yield Path(made)
+
+
+def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bool]) -> None:
+    """Has write make folder anew at a path beside it, then renames that into place.
+    What was there, a file or a link too, goes,
+    unless placed says that another process has put the wanted folder there meanwhile."""
+    with beside(folder) as aside:
+        made = aside / "made"
+        write(made)
+        for last in (False, True):
+            try:
+                os.rename(made, folder)
+                break
+            except OSError:
+                if placed():
+                    break
+                if last:
+                    raise
+            with contextlib.suppress(FileNotFoundError):
+                os.rename(folder, aside / "former")
+
+
 class Harness:
     """The harness of the workspace, by the kit at source.
 
@@ -700,13 +752,13 @@ class Harness:
                 path.write_bytes(data)
                 if executable:
                     path.chmod(0o755)
-            launcher.compile_library(target)
+            compile_library(target)
 
         try:
             if self.copies:
-                launcher.replace(copy, write, lambda: differing(copy, wanted) == [])
+                replace(copy, write, lambda: differing(copy, wanted) == [])
             else:
-                with launcher.beside(copy) as aside:
+                with beside(copy) as aside:
                     os.rename(copy, aside / "former")
         except OSError as error:
             raise Failure(f"cannot replace {copy}: {error}") from None
@@ -719,7 +771,7 @@ class Harness:
                 found[path] = held
             elif not (self.source / path).is_dir():
                 raise Failure(f"{self.source / path} is a link or cannot be read")
-        release = launcher.own_release(self.source) or NO_RELEASE
+        release = launcher.own_release(self.source) or launcher.NO_RELEASE
         return {**found, RELEASE: (f"{release}\n".encode(), False)}
 
     def links(self) -> None:

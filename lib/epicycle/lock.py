@@ -18,6 +18,7 @@ from pathlib import Path
 from . import HELP
 from . import LOCK_REFUSED as REFUSED
 from . import environment
+from . import launcher
 from . import layout
 
 TYPE_CHECKING = False
@@ -44,8 +45,8 @@ Where the checkout names a check.feature,
 epc task finish and epc feature merge hold a turn from their build to their push;
 epc feature check and epc check run their check in one."""
 UNKNOWN = (
-    "epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
-    "run `pipx upgrade epicycle`"
+    "epc lock: unknown option {option}, -h its one option; "
+    f"{launcher.UPGRADE} where a newer epc knows it"
 )
 TAKES = f"epc lock: takes -- and a command: {SYNOPSIS}"
 MARKER = environment.TURN.name
@@ -57,7 +58,7 @@ KINDS = ("workspace", "repo", "item")
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
 WAITING_GONE = (
-    "epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
+    "epc: waiting for the check of {holder}, its epc gone; the processes holding the turn: "
     "{lister} {path}"
 )
 WAITING_NAME = "epc: waiting for another command to finish with {name}"

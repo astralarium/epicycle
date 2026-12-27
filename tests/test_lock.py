@@ -892,7 +892,7 @@ class OrderTest(LockTest):
                 self.finish(request)
                 self.assertEqual(
                     request.stderr(),
-                    f"epc: waiting for the check of {line}, its launcher gone; the "
+                    f"epc: waiting for the check of {line}, its epc gone; the "
                     f"processes holding the turn: {lister} {self.check}\n",
                 )
         self.release("holder")

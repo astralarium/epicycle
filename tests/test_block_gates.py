@@ -131,7 +131,7 @@ class BlockCase(KitTest, HostedCase):
 
     def assert_newer_alone(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
-        self.assertIn("`pipx upgrade epicycle`", result.stderr)
+        self.assertIn("`pipx install --force epicycle`", result.stderr)
         for word in ("gates", "block-one"):
             self.assertNotIn(word, result.stderr)
 

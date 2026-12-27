@@ -1,33 +1,21 @@
-"""The kit that serves a command, its release, and the folders of a workspace that it replaces."""
+"""The kit that serves a command, and its release."""
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 
 from . import environment
 from . import layout
-
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from collections.abc import Generator
 
 # The kit this module is in: the installed one for the installed epc.
 KIT = Path(__file__).resolve().parents[2]
 COMMAND = Path("bin") / "epc"
 # The folder of the kit in the installed package, as pyproject.toml names it.
 PACKAGE = "epicycle_kit"
-# The folders that replace writes in, beside a folder; one older than an hour lost its process.
-PLACING = ".placing-"
-PLACING_SECONDS = 3600
 HOOK = "hook"
 LOCK = "lock"
 GUARD = "guard"
@@ -40,9 +28,12 @@ HOOK_OUTSIDE = (
     "run `git config --remove-section hook.epc-pre-commit`, "
     "then `git config --remove-section hook.epc-pre-push`"
 )
-UPGRADE = "run `pipx upgrade epicycle` or `uv tool upgrade epicycle`"
+# These also upgrade an epc that was installed at an exact version, unlike `pipx upgrade`.
+UPGRADE = "run `pipx install --force epicycle` or `uv tool install --force epicycle`"
 # The file that names the release of the workspace's copy of the kit.
 SYNCED = f"{layout.LOCAL}/kit/release"
+# What stands for the release of a kit that is none, and of a copy that is missing.
+NO_RELEASE = "none"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -80,60 +71,14 @@ def own_release(kit: Path | None = None) -> str | None:
     return version if release_key(version) else None
 
 
-def compile_library(tree: Path) -> None:
-    """Writes checked-hash bytecode of tree's lib/ for PATH's python3, which runs tree's scripts.
-    Silent: a missing python3 or a failing compile costs a compile at each run."""
-    python = shutil.which("python3")
-    if not python:
-        return
-    command = [python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash"]
-    with contextlib.suppress(OSError):
-        subprocess.run([*command, str(tree / "lib")], capture_output=True)
-
-
-@contextlib.contextmanager
-def beside(folder: Path) -> Generator[Path]:
-    """A temporary folder beside folder, for what is renamed into its place or out of it.
-    Deletes those that a lost process left."""
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    for left in folder.parent.glob(f"{PLACING}*"):
-        with contextlib.suppress(FileNotFoundError):
-            if left.stat().st_mtime < time.time() - PLACING_SECONDS:
-                shutil.rmtree(left, ignore_errors=True)
-    with tempfile.TemporaryDirectory(
-        dir=folder.parent, prefix=PLACING, ignore_cleanup_errors=True
-    ) as made:
-        yield Path(made)
-
-
-def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bool]) -> None:
-    """Has write make folder anew at a path beside it, then renames that into place.
-    What was there, a file or a link too, goes,
-    unless placed says that another process has put the wanted folder there meanwhile."""
-    with beside(folder) as aside:
-        made = aside / "made"
-        write(made)
-        for last in (False, True):
-            try:
-                os.rename(made, folder)
-                break
-            except OSError:
-                if placed():
-                    break
-                if last:
-                    raise
-            with contextlib.suppress(FileNotFoundError):
-                os.rename(folder, aside / "former")
-
-
-def is_own_kit(root: Path) -> bool:
+def is_kit(root: Path) -> bool:
     return (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
 
 
 def kit_primary(workspace: layout.Workspace) -> Path | None:
     """The first listed primary checkout of the kit; None where none is there."""
     primaries = (layout.path(workspace, repo) for repo in workspace.repos)
-    return next((root for root in primaries if is_own_kit(root)), None)
+    return next((root for root in primaries if is_kit(root)), None)
 
 
 def hook_place(directory: str | Path) -> layout.Place | None:
@@ -193,7 +138,7 @@ def kit_tree(directory: Path, command: str | None) -> Path:
     if primary is None:
         return KIT
     own = place.root if place and place.repo == primary.name else None
-    return own if own and is_own_kit(own) else primary
+    return own if own and is_kit(own) else primary
 
 
 def run_checkout(argv: list[str]) -> int | None:
@@ -252,17 +197,28 @@ def print_version() -> int:
 
 
 def ask_sync() -> None:
-    """Prints a line where the workspace's copy of the kit is of another release than this kit.
-    A kit that is no release, as a checkout run by hand, asks for nothing."""
+    """Prints a line where the workspace's copy of the kit is missing or of another release
+    than this kit. Asks for nothing in a workspace that runs main, which has no copy,
+    and where this kit is no release, as a checkout run by hand."""
+    own = own_release()
     try:
-        root = layout.find_workspace(Path.cwd())
-        held = (root / SYNCED).read_text(encoding="utf-8").strip() if root else None
+        root = layout.find_workspace(Path.cwd()) if own else None
+        if root is None or layout.read_workspace(root).version == layout.MAIN:
+            return
+        synced = root / SYNCED
+        held = synced.read_text(encoding="utf-8").strip() if synced.is_file() else NO_RELEASE
     except (OSError, UnicodeDecodeError, layout.LayoutError):
         return
-    own = own_release() if held else None
-    if own and held != own:
+    if held != own:
         print(
-            f"epc: the workspace's skills are of another release ({held}) than epc ({own}); "
+            f"epc: the release of the workspace's skills is {held}, and that of epc is {own}; "
             "run `epc sync`",
             file=sys.stderr,
         )
+
+
+def main() -> int:
+    """The entry that an editable install made before launch names in its script."""
+    from . import launch
+
+    return launch()

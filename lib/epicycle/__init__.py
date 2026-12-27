@@ -5,8 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-# An entry checks it ahead of its other imports of epicycle,
-# so this file parses on an older Python.
+# Checked ahead of each other import of epicycle, so this file parses on an older Python.
 PYTHON_FLOOR = (3, 11)
 # The exit status of an epc lock that ran no command.
 LOCK_REFUSED = 75
@@ -97,6 +96,10 @@ def main(argv: list[str], installed: bool = False) -> int:
     """Runs an epc command, each one of them, and returns its exit status.
     installed: the kit's checkout runs the command in a workspace that says so,
     and after an upgrade the command asks for epc sync."""
+    refusal = python_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return refused_status(argv)
 
     def run() -> int:
         if installed:
