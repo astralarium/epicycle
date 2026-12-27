@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shlex
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -24,8 +26,10 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
+from epicycle import autopilot  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import fields  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
@@ -35,6 +39,12 @@ from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
 
 CHECKED = "epc-checked"
+
+
+def step_lines(lines: list[str]) -> list[str]:
+    """The lines of `epc next` ahead of the work under way and the one on the autopilot."""
+    ends = (steps.UNDER_WAY, steps.NO_AUTOPILOT)
+    return lines[: next((at for at, line in enumerate(lines) if line in ends), len(lines))]
 
 
 class StepsCase(HostCase):
@@ -130,7 +140,10 @@ class StepsCase(HostCase):
         return {}
 
     def next(self) -> list[str]:
-        """The lines of `epc next`, run in this process."""
+        """The lines of the steps `epc next` prints, run in this process."""
+        return step_lines(self.printed_next())
+
+    def printed_next(self) -> list[str]:
         out = io.StringIO()
         env = epc_env({**ENV, **self.host.env(), **self.next_env()})
         held = os.getcwd()
@@ -145,7 +158,7 @@ class StepsCase(HostCase):
     def commands(self, lines: list[str] | None = None) -> list[str]:
         """The command of each step's line, the line of a task that can start aside."""
         commands = []
-        for line in self.next() if lines is None else lines:
+        for line in self.next() if lines is None else step_lines(lines):
             if line.endswith(": can start"):
                 continue
             found = re.search(r"run `(.*)`$", line)
@@ -181,7 +194,17 @@ class SyncStepTest(StepsCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.assertEqual(self.epc("next").stdout, "")
+        self.assertEqual(step_lines(self.epc("next").stdout.splitlines()), [])
+
+    def test_epc_next_states_last_that_no_autopilot_runs_and_not_while_one_does(self) -> None:
+        self.advance(fetch=False)
+        lock = self.ws / ".epicycle" / autopilot.LOCK
+        lines = self.epc("next").stdout.splitlines()
+        self.assertEqual((len(lines), lines[-1]), (2, steps.NO_AUTOPILOT), lines)
+        self.assertFalse(lock.exists())
+        with autopilot.alone(self.ws):
+            self.assertNotIn(steps.NO_AUTOPILOT, self.epc("next").stdout.splitlines())
+        self.assertEqual(self.epc("next").stdout.splitlines()[-1], steps.NO_AUTOPILOT)
 
     def test_epc_next_names_epc_sync_where_origins_default_branch_holds_a_commit_the_primary_lacks(
         self,
@@ -1233,6 +1256,239 @@ class OrderStepTest(StepsCase):
         self.assertIn(line, self.next())
         self.epc("plan", "move", "14", "--epic", "33", "--before", "12", env=self.host.app_env())
         self.assertNotIn(line, self.next())
+
+
+def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
+    """A review round that read sha, with a defect for each ruling of defects, None for unruled."""
+    findings = [{"kind": "defect", **({"ruling": ruling} if ruling else {})} for ruling in defects]
+    return {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": findings}
+
+
+def record_of(review: str, *rounds: dict[str, Any]) -> str:
+    data = {"review": review, "rounds": list(rounds)}
+    return f"<!-- epc-review {json.dumps(data)} -->"
+
+
+class FeatureLineTest(StepsCase):
+    def task_tree(self, k: int) -> Path:
+        """A worktree of task 12.<k> on its task branch, at the head of feat/x."""
+        tree = self.ws / ".tasks" / "feat/x" / f"repo-12.{k}" / "repo"
+        branch = f"task/feat/x/repo-12.{k}"
+        git("worktree", "add", "-q", "-b", branch, str(tree), "feat/x", cwd=self.primary)
+        return tree
+
+    def line(self, statuses: dict[int, str], *records: str, pull: str = "") -> str | None:
+        """feature_line past the feature's name, its issue's tasks 12.<k> in statuses.
+        pull: the state of its PR 13; empty for no PR."""
+
+        def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
+            return provider.Details(
+                "owner/repo", number, kind, state, "alice", "", text, (), "", "", "", False
+            )
+
+        lines = [
+            fields.TaskLine(f"#12.{k}", "Run `epc sync`", status).text()
+            for k, status in statuses.items()
+        ]
+        issue = item(12, "issue", "open", "\n".join(["## Tasks", "", *lines]))
+        comments = [{"id": 1, "body": record, "user": {"login": "alice"}} for record in records]
+        session = mock.Mock(**{"trusted.return_value": True, "pages.return_value": comments})
+        ws = config.load_workspace(self.ws)
+        root = self.ws / "feat/x" / "repo"
+        feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])
+        feature.pull = item(13, "pr", pull) if pull else None
+        line = steps.feature_line(feature, issue)
+        if line is None:
+            return None
+        named, _, states = line.partition(": ")
+        self.assertEqual(named, "feat/x (repo#12)")
+        return states
+
+    def test_a_features_line_states_each_task_under_way_the_counts_of_the_others_and_its_review(
+        self,
+    ) -> None:
+        git("worktree", "add", "-q", "-b", "feat/x", str(self.ws / "feat/x/repo"), cwd=self.primary)
+        self.task_tree(1)
+        worked = self.task_tree(2)
+        read = self.commit(worked, "feat: one", name="one.txt")
+        # A merge of the feature's two commits counts as one.
+        for name in ("a.txt", "b.txt"):
+            self.commit(self.ws / "feat/x" / "repo", "feat: other", name=name)
+        git("merge", "-q", "--no-edit", "feat/x", cwd=worked)
+        (worked / "draft.txt").write_text("draft\n")
+        broken = self.task_tree(3)
+        record = Path(git("rev-parse", "--absolute-git-dir", cwd=broken))
+        (record / "index").write_text("broken")
+        git("branch", "task/feat/x/repo-12.4", read, cwd=self.primary)
+        feature = git("rev-parse", "feat/x~1", cwd=self.primary)
+        done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
+        committed = f"committed as {done[:12]}, its line unwritten"
+        started, reviewed, finished = "In progress", "Review 1", "a1b2c3d4e5f6"
+        round_1 = "#12.2 round 1"
+        cases = (
+            ("no commits", {1: started}, (), "#12.1 in progress, 0 commits, no review"),
+            (
+                "commits and no round",
+                {2: started},
+                (),
+                "#12.2 in progress, 2 commits, uncommitted changes, no review",
+            ),
+            (
+                "an unruled defect",
+                {2: reviewed},
+                (record_of("#12.2", round_of(read, "refuted", None)),),
+                f"{round_1}, finding 2 unruled, 1 commit since, uncommitted changes",
+            ),
+            (
+                "a defect ruled fixed",
+                {2: reviewed},
+                (record_of("#12.2", round_of(read, "fixed")),),
+                f"{round_1}, finding 1 ruled fixed, 1 commit since, uncommitted changes",
+            ),
+            (
+                "a passed round",
+                {2: "Review 2"},
+                (record_of("#12.2", round_of(read, None), round_of(read)),),
+                "#12.2 round 2 left no defect, 1 commit since, uncommitted changes",
+            ),
+            (
+                "a round whose commit git lacks",
+                {2: reviewed},
+                (record_of("#12.2", round_of("f" * 40)),),
+                f"{round_1} left no defect, uncommitted changes",
+            ),
+            (
+                "a round that read another repo",
+                {2: reviewed},
+                (record_of("#12.2", round_of(read, repo="owner/lib")),),
+                f"{round_1} left no defect, uncommitted changes",
+            ),
+            (
+                "two records of one review",
+                {1: reviewed},
+                (record_of("#12.1", round_of(read)),) * 2,
+                "#12.1 2 records of rounds",
+            ),
+            (
+                "a broken worktree",
+                {3: started},
+                (),
+                "#12.3 in progress, worktree unread, no review",
+            ),
+            (
+                "a branch without a worktree",
+                {4: started},
+                (),
+                "#12.4 in progress, 1 commit, no worktree here, no review",
+            ),
+            ("no branch", {5: started}, (), "#12.5 in progress, no worktree here, no review"),
+            (
+                "a status without its record",
+                {1: "Review 1"},
+                (),
+                "#12.1 in progress, 0 commits, no review",
+            ),
+            (
+                "committed, its line unwritten",
+                {6: started},
+                (),
+                f"#12.6 in progress, {committed}, no review",
+            ),
+            (
+                "committed after a round",
+                {6: reviewed},
+                (record_of("#12.6", round_of(done)),),
+                f"#12.6 round 1 left no defect, {committed}",
+            ),
+            ("blocked, with a note", {1: "Blocked by #7: run it"}, (), "#12.1 blocked by #7"),
+            ("blocked elsewhere", {1: "Blocked by o/lib#7"}, (), "#12.1 blocked by o/lib#7"),
+            ("blocked by no item", {1: "Blocked by the weather"}, (), "#12.1 blocked"),
+            (
+                "planned ones",
+                {1: "Planned", 2: finished, 5: "Planned"},
+                (),
+                "2 planned; 1 finished",
+            ),
+            ("all finished", {1: finished, 2: finished}, (), "2 finished; no feature review"),
+            (
+                "all finished with a feature review",
+                {1: finished},
+                (record_of("feature", round_of(feature, None)),),
+                "1 finished; feature review round 1, finding 1 unruled, 2 commits since",
+            ),
+        )
+        for name, statuses, records, states in cases:
+            with self.subTest(name):
+                self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
+        ended = {1: finished, 2: "Cancelled: covered"}
+        for name, statuses, pull, line in (
+            (
+                "a draft PR without an open task",
+                ended,
+                "draft",
+                "1 finished; no feature review; draft PR #13",
+            ),
+            ("a ready PR with an open task", {1: "Planned"}, "open", "1 planned; ready PR #13"),
+            ("a ready PR without an open task", ended, "open", None),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.line(statuses, pull=pull), line)
+
+
+class WorkUnderWayTest(StepsCase):
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def test_epc_next_states_the_work_under_way_after_its_steps_with_one_read_for_each_feature(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        _, x = self.make("feat/x", 12, pull=13, owner=NAME)
+        self.make("feat/y", 14, owner=NAME)
+        self.make("feat/ready", 16, pull=17, draft=False, owner=NAME)
+        self.make("feat/other", 18, pull=19, owner="agents[bot]/00000000")
+        self.host.end_tasks("owner/repo", 12)
+        text = self.host.issues["owner/repo"][14]["body"]
+        for old, new in (
+            ("First: Planned", "First: Review 1"),
+            ("Second: Planned", "Second: Blocked by #7"),
+        ):
+            text = text.replace(old, new)
+        self.host.edit("owner/repo", 14, body=text)
+        record = record_of("#14.1", round_of(x, None))
+        self.host.comment("owner/repo", 14, "alice", record, "2026-01-01T00:00:00Z")
+        self.advance(fetch=False)
+        lines = self.printed_next()
+
+        def requests() -> int:
+            del self.host.requests[:]
+            self.printed_next()
+            return len(self.host.requests)
+
+        with mock.patch.object(steps, "under_way", return_value=[]):
+            without = requests()
+        self.assertEqual(requests() - without, 2)
+        self.assertIn("run `epc sync`", lines[0])
+        self.assertEqual(
+            lines[lines.index(steps.UNDER_WAY) + 1 :],
+            [
+                "feat/x (repo#12): 2 finished; no feature review; draft PR #13",
+                "feat/y (repo#14): #14.1 round 1, finding 1 unruled, no worktree here; "
+                "#14.2 blocked by #7; no PR",
+                steps.NO_AUTOPILOT,
+            ],
+        )
+
+    def test_epc_next_prints_its_steps_alone_and_exits_1_where_the_comments_go_unread(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.advance(fetch=False)
+        self.host.deny("/repos/owner/repo/issues/12/comments", status=500, message="boom")
+        run = self.epc("next", ok=False)
+        lines = run.stdout.splitlines()
+        self.assertEqual((run.returncode, self.commands(lines)), (1, ["epc sync"]))
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("run `epc next` again", run.stderr)
 
 
 class RefusalTest(StepsCase):

@@ -117,18 +117,23 @@ def free_since(feature: Feature, find: Find) -> str | None:
     return min(found, default=None)
 
 
+def blocker(issue: provider.Details, line: fields.TaskLine) -> tuple[str, int] | None:
+    """(owner/repo, number) of the item that blocks the task of line, a line of issue."""
+    if not line.blocked:
+        return None
+    # A note may follow the item.
+    named, _, _ = line.status.removeprefix(fields.BLOCKED).partition(" ")
+    return membership.reference(named.rstrip(",:;."), issue.repo)
+
+
 def waits_of(
     issue: provider.Details, lines: list[str], task: layout.Task, line: fields.TaskLine
 ) -> list[tuple[tuple[str, int], str]]:
     """((owner/repo, number), task name) of each item task names in its Waits for,
     and of the item that blocks it, with an empty task name.
     lines: those of issue."""
-    out = []
-    # A note may follow the item that blocks the task.
-    named, _, _ = line.status.removeprefix(fields.BLOCKED).partition(" ")
-    ref = membership.reference(named.rstrip(",:;."), issue.repo) if line.blocked else None
-    if ref:
-        out.append((ref, ""))
+    ref = blocker(issue, line)
+    out = [(ref, "")] if ref else []
     for named in tasks.waits_for(lines, task):
         entry = fields.WAIT.fullmatch(named)
         if entry:

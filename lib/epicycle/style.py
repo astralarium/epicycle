@@ -19,6 +19,8 @@ ESCAPES = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)?|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
 )
 COMMAND = re.compile(r"`([^`\n]+)`")
+# The step that follows from the running command alone (next_step); empty for none.
+NEXT: list[str] = []
 
 
 class Marked(str):
@@ -92,6 +94,17 @@ def emit(text: str, kind: Optional[str], stream: Optional[TextIO]) -> None:
 
 def say(text: str, kind: Optional[str] = None) -> None:
     emit(text, kind, sys.stdout)
+
+
+def next_step(text: str) -> None:
+    """Keeps text for the command's last line, which cli.main prints where the command exits 0."""
+    NEXT[:] = [text]
+
+
+def say_rerun(text: str) -> None:
+    """Prints text, which names the command to run next, and drops the step next_step kept."""
+    NEXT.clear()
+    print(text, flush=True)
 
 
 def doctor(kind: str, text: str) -> None:

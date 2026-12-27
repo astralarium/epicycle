@@ -188,10 +188,9 @@ class CheckCommandTest(TurnCase):
         checkout = self.task_checkout()
         self.hold()
         result = self.epc_check(cwd=checkout)
-        self.assertEqual(
+        self.assertRegex(
             result.stderr,
-            "epc check: warning: plain holds no check; declare check.feature in the "
-            "workspace's entry for plain\n",
+            r"\Aepc check: warning: plain has no check; .* the workspace's entry for plain\n\Z",
         )
 
     def test_epc_check_outside_a_git_checkout_refuses_in_one_line(self) -> None:

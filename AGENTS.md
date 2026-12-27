@@ -188,6 +188,8 @@ Security-sensitive code: the guard, the hooks,
 and the code handling the agents' tokens and keys.
 A rule every agent needs goes in the `core` block, a writing rule in the `style` block,
 once it passes the rule bar, and role rules go in the agent files.
+The rules of one kind of work go into the Markdown file
+beside the module of the command that prints them.
 Rules that tooling enforces stay out of both blocks.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.

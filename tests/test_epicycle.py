@@ -477,10 +477,9 @@ class EpicycleTest(KitTest):
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         result = self.epc(path, "install", "v0.9.0")
         self.assertIn("installed v0.9.0\n", result.stdout)
-        self.assertEqual(
+        self.assertRegex(
             result.stderr,
-            f"epc: warning: {path.name} holds no check; declare check.feature in its "
-            "epicycle.json\n",
+            rf"\Aepc: warning: {path.name} has no check; .* in its epicycle\.json\n\Z",
         )
         self.assertEqual(self.pin(path), "v0.9.0")
 

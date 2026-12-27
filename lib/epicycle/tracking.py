@@ -20,6 +20,7 @@ from . import layout
 from . import membership
 from . import orchestrator
 from . import provider
+from . import style
 from .git import Failure
 from .git import branch_config
 from .git import default_base
@@ -372,8 +373,9 @@ def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) 
     """Prints the rerun; a refused write prints nothing, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
         return
-    print(f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again")
-    sys.stdout.flush()
+    style.say_rerun(
+        f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"
+    )
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -416,15 +418,17 @@ def finish(
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
-        print(unread(branch, error, f"run `{rerun}` again"), flush=True)
+        style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
         return
     if issue is None:
         try:
             fix = issue_fix(issues, own, branch)
         except provider.HostError as error:
-            print(unread(branch, error, f"run `{rerun}` again"), flush=True)
+            style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
             return
-        print(f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again")
+        style.say_rerun(
+            f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again"
+        )
         return
     try:
         if task.number == issue.number:
@@ -448,9 +452,8 @@ def finish(
         print(f"epc: {error}", flush=True)
         return
     except (provider.HostError, Failure) as error:
-        print(
-            f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again",
-            flush=True,
+        style.say_rerun(
+            f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again"
         )
         return
 
