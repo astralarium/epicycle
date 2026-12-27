@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import shlex
@@ -42,6 +43,9 @@ from .git import uncommitted_lines
 ORIGIN_TIMEOUT = 60
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
 WORK_NUMBER = re.compile(r"[1-9][0-9]*")
+# <ws>/.notes/.closed/<date> holds the working files moved on that day, for this many days.
+CLOSED = ".closed"
+CLOSED_DAYS = 30
 
 
 def release_folder(entry: Path) -> bool:
@@ -758,8 +762,59 @@ def set_stale_bases(ws: layout.Workspace, issues: tracking.Issues) -> list[str]:
     return list(dict.fromkeys(failed))
 
 
-def delete_work_folders(ws: layout.Workspace, session: provider.Session) -> list[str]:
-    """Deletes each folder <ws>/.notes/<repo>-<n> of working files
+def set_aside(folder: Path, closed: Path, today: datetime.date) -> Path:
+    """Moves folder to the next free name under closed, and returns its new path."""
+    if closed.is_symlink():
+        raise OSError(f"{closed} is a link")
+    day = closed / today.isoformat()
+    day.mkdir(parents=True, exist_ok=True)
+    target, k = day / folder.name, 1
+    while os.path.lexists(target):
+        k += 1
+        target = day / f"{folder.name}.{k}"
+    folder.rename(target)
+    return target
+
+
+def expired(name: str, today: datetime.date) -> bool:
+    """Whether name is a date set_aside writes, CLOSED_DAYS or more before today."""
+    try:
+        day = datetime.date.fromisoformat(name)
+    except ValueError:
+        return False
+    # fromisoformat also reads forms such as 20260101.
+    return day.isoformat() == name and (today - day).days >= CLOSED_DAYS
+
+
+def delete_closed_folders(ws: layout.Workspace) -> list[str]:
+    """Deletes each expired date folder of <ws>/.notes/.closed.
+    Returns the failures."""
+    notes, failed = ws.root / ".notes", []
+    closed, today = notes / CLOSED, datetime.date.today()
+    try:
+        if notes.is_symlink() or closed.is_symlink() or not closed.is_dir():
+            return []
+        days = [
+            entry
+            for entry in sorted(closed.iterdir())
+            if expired(entry.name, today) and stat.S_ISDIR(entry.lstat().st_mode)
+        ]
+    except OSError as error:
+        return [f"cannot read {closed}: {error}; make it readable, then run `epc sync` again"]
+    for day in days:
+        try:
+            shutil.rmtree(day)
+        except OSError as error:
+            failed.append(
+                f"cannot delete {day}: {error}; fix what the error names, then run `epc sync` again"
+            )
+            continue
+        print(f"epc: deleted {day}, working files kept for {CLOSED_DAYS} days")
+    return failed
+
+
+def move_work_folders(ws: layout.Workspace, session: provider.Session) -> list[str]:
+    """Moves each folder <ws>/.notes/<repo>-<n> of working files
     whose issue or PR <n> of <repo> session's host shows as closed or merged.
     Returns the failures."""
     notes, failed = ws.root / ".notes", []
@@ -792,13 +847,15 @@ def delete_work_folders(ws: layout.Workspace, session: provider.Session) -> list
         if item is None or item.state not in ("closed", "merged"):
             continue
         try:
-            shutil.rmtree(folder)
+            target = set_aside(folder, notes / CLOSED, datetime.date.today())
         except OSError as error:
             failed.append(
-                f"cannot delete {folder}: {error}; fix what the error names, then run `epc sync` again"
+                f"cannot move {folder}: {error}; fix what the error names, then run `epc sync` again"
             )
             continue
-        print(f"epc: deleted {folder}, the working files of {reference}, which is {item.state}")
+        print(
+            f"epc: moved {folder} to {target}, the working files of {reference}, which is {item.state}"
+        )
     return failed
 
 
@@ -806,7 +863,7 @@ def host_steps(
     ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
 ) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
-    sets each stale PR base again and deletes the working files of closed items.
+    sets each stale PR base again and moves the working files of closed items.
     `epc:` lines report the work done.
     elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
@@ -829,7 +886,7 @@ def host_steps(
         found += set_stale_bases(ws, issues)
         sys.stdout.flush()
         found += items.check_assignees(issues, sys.stdout)
-        found += delete_work_folders(ws, session)
+        found += move_work_folders(ws, session)
         # The steps' failures that a refusal caused give way to its line,
         # one for each limit's end, which tokens can share.
         texts = [str(refusal) for refusal in refusals.values()]
@@ -993,6 +1050,7 @@ def sync(cwd: str | Path | None = None) -> int:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
     elsewhere: set[tuple[str, str]] = set()
+    failed += delete_closed_folders(ws)
     failed += host_steps(ws, features, elsewhere)
     print_kept(ws, todo, elsewhere)
     failed += task_lines(ws, primaries)

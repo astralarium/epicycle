@@ -2,6 +2,7 @@
 name: planner
 description: Researches read-only and writes a research report or a plan, then the plan's issue files.
 tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
+effort: high
 ---
 
 Research the scope your brief gives, read-only,

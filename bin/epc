@@ -50,14 +50,11 @@ from epicycle import layout  # noqa: E402
 
 def hook(arguments: list[str]) -> int:
     """Runs the hook that git's config names; the launcher has refused outside a workspace.
-    A hook this kit lacks passes, since another release may have written the entry,
-    and so does each hook in a checkout without epicycle.json."""
+    A hook this kit lacks passes, since another release may have written the entry."""
     if not arguments:
         raise kit_config.ConfigError("takes a hook's name")
     name, args = arguments[0], arguments[1:]
     if name not in ("pre-commit", "pre-push"):
-        return 0
-    if not (kit_config.checkout_root() / kit_config.CONFIG).is_file():
         return 0
     if name == "pre-commit":
         from epicycle import check

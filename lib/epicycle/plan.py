@@ -460,6 +460,29 @@ class Checked:
     ]  # (owner/repo, branch) -> Details of the issue posted before
 
 
+def check_room(
+    place: tuple[str, int],
+    room: int,
+    listed: Collection[tuple[str, int]],
+    joining: Sequence[tuple[str, int] | None],
+) -> None:
+    """Refuses a command that adds more features to the epic than it has room for,
+    naming the move of each that is posted already.
+    listed: the keys of the epic's sub-issues.
+    joining: the key of each feature the command places, None for one not yet posted."""
+    added = [one for one in joining if one not in listed]
+    if len(added) <= room:
+        return
+    moves = ", then ".join(
+        f"`epc plan move {named(one)} --epic <next epic>`" for one in added if one is not None
+    )
+    raise items.Failure(
+        f"{named(place)} has room for {room} more feature{'' if room == 1 else 's'}, and this adds "
+        f"{len(added)}; name the next epic, which the plan skill opens under A full epic"
+        + (f", and run {moves}" if moves else "")
+    )
+
+
 def checked(
     session: provider.Session,
     place: tuple[str, int] | None,
@@ -526,6 +549,10 @@ def checked(
                     if plan.from_file
                     else f"{held_by}, opened meanwhile; run `{shlex.join(rerun)}` again"
                 )
+    if place is not None:
+        posted = (earlier.get((plan.repo, plan.branch)) for plan in plans)
+        joining = [issue and issue.key for issue in posted]
+        check_room(place, session.host.epic_room(subs), placed, joining)
     # A --before item outside the sub-issues passes where each plan's issue is among them.
     if (
         before is not None
@@ -851,7 +878,7 @@ def base_key(session: provider.Session, issue: provider.Details) -> tuple[str, i
 
 
 def check_open_pull(session: provider.Session, issue: provider.Details, branch: str) -> None:
-    """A move calls it where the Base or the epic changes; a cancel always calls it."""
+    """A move calls it where the Base changes, and into the backlog; a cancel always calls it."""
     pulls = tracking.branch_pulls(session, issue.repo, branch, needed=True)
     pull = next(
         (
@@ -919,15 +946,15 @@ def check_dependents(
         return
     one = len(dependents) == 1
     where = f"--epic {fix_ref(names, place)}" if place else "--backlog"
-    fixes = "run " + ", then ".join(
-        f"`epc plan move {fix_ref(names, (other.repo, other.number))} {where}`"
-        for other in dependents
-    )
+    refs = [fix_ref(names, (other.repo, other.number)) for other in dependents]
+    commands = [[f"`epc plan move {ref} {where}`" for ref in refs]]
     if cancelling:
-        fixes += ", or run " + ", then ".join(
-            f"`epc plan cancel {fix_ref(names, (other.repo, other.number))} --reason <text>`"
-            for other in dependents
-        )
+        commands = [
+            [f"`epc issue edit {ref} --old <file> --new <file>`" for ref in refs],
+            *commands,
+            [f"`epc plan cancel {ref} --reason <text>`" for ref in refs],
+        ]
+    fixes = ", or ".join("run " + ", then ".join(each) for each in commands)
     default = session.default_branch(issue.repo)
     stacked = ", ".join(other.reference for other in dependents)
     raise items.Failure(
@@ -950,6 +977,8 @@ def moving(
     within = place is not None and held is not None and key(held) == key(place)
     left = None if within else held
     base = None if within else session.default_branch(issue.repo)
+    if place is not None and base_index(issue.body) is not None and base_branch(issue.body) == base:
+        base = None
     if place is None:
         check_dependents(session, issue, dependents, names, None)
         return Moving(left, None, [], None, base, BACKLOG)
@@ -958,10 +987,11 @@ def moving(
     target = epic.epic_issue(session, *place)
     milestone = milestone_of(session, issue.repo, place, issue.reference)
     subs = session.sub_issues(*place)
+    listed = {sub.key for sub in subs}
+    check_room(place, session.host.epic_room(subs), listed, [issue.key])
     if not within:
-        joined = {sub.key for sub in subs}
         check_dependents(
-            session, issue, [other for other in dependents if other.key not in joined], names, place
+            session, issue, [other for other in dependents if other.key not in listed], names, place
         )
     ahead = None
     if before is not None:
@@ -1004,7 +1034,7 @@ def moving(
             f"--epic {fix_ref(names, place)} --before {first_ref}`"
         )
     status = BACKLOG if target.status == BACKLOG else TODO
-    if within and issue.status in KEPT:
+    if base is None and issue.status in KEPT:
         status = issue.status
     return Moving(left, milestone, subs, ahead, base, status)
 
@@ -1019,21 +1049,28 @@ def in_place(
     return keys[at : at + 1] == [ahead.key] if ahead else at == len(keys)
 
 
+def with_base(text: str, base: str) -> str:
+    """text with base on its Base line, which it gains where it has none."""
+    lines, newline = body.lines_of(text)
+    text = "\n".join(lines)
+    index = base_index(text)
+    if index is None:
+        text = tracking.with_line(text, fields.BASE, fields.base_line(base))
+    elif base_branch(text) != base:
+        held = text.split("\n")
+        held[index] = fields.base_line(base)
+        text = "\n".join(held)
+    return text.replace("\n", newline)
+
+
 def moved_body(text: str, epic_ref: str | None, base: str | None) -> str:
     """epic_ref None, a move to the backlog, drops the Epic line and the Owner line."""
     if epic_ref is None:
         text = tracking.without_owner(text)
     lines, newline = body.lines_of(text)
     text = with_epic("\n".join(lines), epic_ref)
-    index = base_index(text)
-    if base is not None and (index is None or base_branch(text) != base):
-        line = fields.base_line(base)
-        if index is None:
-            text = tracking.with_line(text, fields.BASE, line)
-        else:
-            held = text.split("\n")
-            held[index] = line
-            text = "\n".join(held)
+    if base is not None:
+        text = with_base(text, base)
     return text.replace("\n", newline)
 
 
@@ -1047,31 +1084,52 @@ def write_move(
     out: TextIO,
 ) -> None:
     """A rerun finishes a failed write.
+    Into an epic the Epic line and the milestone follow the sub-issue write,
+    so a refused one leaves the feature in its old epic.
+    A status that goes unwritten stops a move that changes the Base:
+    the rerun would read the new Base as one that stayed, and keep the old status.
     A failure names its step, the rerun and each epic left to refresh;
     tracking.Owned stops the write with its own message."""
-    refreshed, step = [], "its Epic and Base lines"
+    refreshed, step = [], ""
+
+    def write_body(edit: Callable[[str], str]) -> None:
+        session.edit_body(issue.repo, issue.number, edit)
+
     try:
-        session.edit_body(
-            issue.repo,
-            issue.number,
-            lambda text: moved_body(text, place and short(*place, issue.repo), found.base),
-        )
-        step = "its milestone"
-        if found.milestone is None and issue.milestone:
-            session.clear_milestone(issue.repo, issue.number)
-        elif found.milestone is not None and issue.milestone != found.milestone.title:
-            session.set_milestone(issue.repo, issue.number, found.milestone.number)
-        put_status(session, issue, found.status, rerun, out)
-        step = "its sub-issue"
-        if issue.parent and (place is None or key(issue.parent) != key(place)):
-            session.remove_sub_issue(*issue.parent, issue)
-        if place is not None and not in_place(found.subs, issue, found.ahead):
-            if issue.key not in {sub.key for sub in found.subs}:
-                session.add_sub_issue(*place, issue, found.ahead)
-            elif found.ahead is not None:
-                session.move_sub_issue(*place, issue, before_id=found.ahead.id)
+        if place is None:
+            step = "its Epic and Base lines"
+            write_body(lambda text: moved_body(text, None, found.base))
+            step = "its milestone"
+            if issue.milestone:
+                session.clear_milestone(issue.repo, issue.number)
+            put_status(session, issue, found.status, rerun, out)
+            step = "its sub-issue"
+            if issue.parent:
+                session.remove_sub_issue(*issue.parent, issue)
+        else:
+            step = "its status"
+            base = found.base
+            if base is not None and issue.status in KEPT:
+                session.set_status(issue, found.status)
             else:
-                session.move_sub_issue(*place, issue, after_id=found.subs[-1].id)
+                put_status(session, issue, found.status, rerun, out)
+            if base is not None:
+                step = "its Base line"
+                write_body(lambda text: with_base(text, base))
+            step = "its sub-issue"
+            if not in_place(found.subs, issue, found.ahead):
+                if issue.key not in {sub.key for sub in found.subs}:
+                    session.add_sub_issue(*place, issue, found.ahead)
+                elif found.ahead is not None:
+                    session.move_sub_issue(*place, issue, before_id=found.ahead.id)
+                else:
+                    session.move_sub_issue(*place, issue, after_id=found.subs[-1].id)
+            step = "its Epic line"
+            write_body(lambda text: moved_body(text, short(*place, issue.repo), None))
+            step = "its milestone"
+            assert found.milestone is not None  # the Milestone to join in an epic
+            if issue.milestone != found.milestone.title:
+                session.set_milestone(issue.repo, issue.number, found.milestone.number)
         for ref in filter(None, (found.left, place)):
             step = f"the lists of {named(ref)}"
             refresh_epic(session, ref, epic.served_repos(names), out)

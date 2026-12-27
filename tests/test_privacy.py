@@ -169,6 +169,23 @@ class ScanTest(unittest.TestCase):
                     self.assertIn("'acme'", found[0])
                 self.git("reset", "-q", "--hard", "origin/main")
 
+    def test_a_scan_reads_the_new_path_of_a_renamed_file(self) -> None:
+        self.git("mv", "old.txt", "acme.txt")
+        commit = self.commit("refactor: x", {})
+        (found,) = self.scan()
+        self.assertTrue(found.startswith(f"the file name 'acme.txt' in {commit}"), found)
+
+    def test_a_scan_reads_the_names_and_emails_of_author_and_committer(self) -> None:
+        for role in ("author", "committer"):
+            for field, value in (("NAME", "Acme Bot"), ("EMAIL", "jo@acme.example")):
+                with self.subTest(role=role, field=field):
+                    with mock.patch.dict(os.environ, {f"GIT_{role.upper()}_{field}": value}):
+                        commit = self.commit("feat: x", {})
+                    (found,) = self.scan()
+                    self.assertTrue(found.startswith(f"the {role} of {commit}"), found)
+                    self.assertIn("`git config user.name` and `user.email`", found)
+                    self.git("reset", "-q", "--hard", "origin/main")
+
     def test_a_scan_reads_the_lines_and_paths_a_merge_adds_itself(self) -> None:
         self.git("switch", "-q", "-c", "side")
         self.commit("feat: side", {"both.txt": "side\n", "acme.txt": "acme\n"})
@@ -190,6 +207,42 @@ class ScanTest(unittest.TestCase):
         self.commit("feat: for Acme", {})
         self.git("update-ref", "refs/remotes/upstream/main", "HEAD")
         self.assertEqual(self.scan(), [])
+
+    def test_an_identity_is_named_once_for_each_role(self) -> None:
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": "Acme", "GIT_COMMITTER_NAME": "Acme"}):
+            self.commit("feat: x", {})
+            self.commit("feat: y", {})
+        found = [line.partition(" of ")[0] for line in self.scan()]
+        self.assertEqual(found, ["the author", "the committer"])
+
+    def test_a_scan_reads_the_signed_tag_that_a_merge_holds(self) -> None:
+        tree, parent = self.git("rev-parse", "HEAD^{tree}", "HEAD").split()
+        side = self.commit("feat: side", {})
+        self.git("update-ref", "refs/remotes/origin/side", side)
+        who = "test <test@example.invalid> 1 +0000"
+        for name, tag, tagger, message in (
+            ("the name", "acme-1", who, "one"),
+            ("the tagger", "v1", "Jo <jo@acme.example> 1 +0000", "one"),
+            ("the message", "v1", who, "one\n \n for Acme"),
+        ):
+            with self.subTest(name):
+                commit = (
+                    f"tree {tree}\nparent {parent}\nparent {self.git('rev-parse', side)}\n"
+                    f"author {who}\ncommitter {who}\nmergetag object {parent}\n type commit\n"
+                    f" tag {tag}\n tagger {tagger}\n \n {message}\n\nmerge\n"
+                )
+                (self.repo / ".git" / "made").write_text(commit)
+                made = self.git("hash-object", "-t", "commit", "-w", ".git/made")
+                (found,) = privacy.scan(self.repo, [made])
+                self.assertIn(f"the tag merged in {made[:12]}", found)
+                self.assertIn("'acme'", found)
+
+    def test_a_scan_for_a_third_remote_leaves_out_what_that_remote_holds_alone(self) -> None:
+        commit = self.commit("feat: for Acme", {})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("update-ref", "refs/remotes/public/main", "HEAD~")
+        (found,) = privacy.scan(self.repo, ["HEAD"], remotes=["public"])
+        self.assertIn(commit, found)
 
     def test_a_list_or_commits_that_fail_to_read_refuse(self) -> None:
         self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0])

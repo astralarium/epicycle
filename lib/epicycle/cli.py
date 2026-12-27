@@ -67,7 +67,8 @@ SYNC = """Clone missing repos, sync each fork's default branch with its upstream
 fast-forward each primary checkout, fetch each pinned release that is missing,
 write the kit's git hooks and the harness,
 remove merged feature folders.
-It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
+It moves `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/`
+once issue or PR `<n>` is closed or merged, and deletes it 30 days later.
 A fork's refused sync prints one note.
 A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
@@ -97,12 +98,9 @@ Without --fix, doctor writes nothing in the workspace or on the host.
 asks which team approves where an organization's repos ask none, making a new one once agreed,
 asks each change of an organization and its required team's members, one question each,
 applies the repos' settings and roles after one question, then reports.
-Where a repo's default branch holds epicycle.json, only branches without it still use the check
-and checkout of its workspace entry: doctor names them, and --fix removes them.
 --yes applies the repos' changes unasked and changes no organization.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
-The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix.
-Only --fix removes an entry's commands."""
+The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
@@ -144,6 +142,7 @@ A rerun pushes a finished merge that origin lacks.
 A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
 FEATURE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch> that is clean and on it,
 recording its head.
+Where the repo names that check, checkout.setup runs before it.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
 from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
 FEATURE_READY = """In a repo listing upstream, ask the user to send the feature upstream.
@@ -364,6 +363,7 @@ as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <
 else of the repo a bare issue number would name,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
+An epic with no room for the new features refuses before any write.
 A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
@@ -380,21 +380,24 @@ Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
 its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
 that this workspace leads, and name the lead of any other.
-Within its own epic a status of In progress or In review stays.
+Where the Base stays, so does a status of In progress or In review:
+within its own epic, and into another where the Base names the default branch already.
+An epic with no room for the feature refuses before any write.
 Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
 A move keeps each feature after the feature its Base names.
-The move refuses a local worktree or an open PR where the Base or the epic changes.
+The move refuses a local worktree or an open PR where the Base changes, and into the backlog.
 With the agents' app it refuses another orchestrator's feature,
 and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
 Where another open issue names the branch, it closes this issue alone,
 and refuses while a task folder of this issue stands.
-It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
-its Base then the default branch.
+It refuses while another open feature's Base names it, in its epic or outside it,
+naming the edit of that feature's Base line to the default branch,
+then its move to the backlog and its cancel.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""
 EPIC_REFRESH = """Rewrite the epic's lists
 (Open PRs, Needs attention and its milestones' other open issues)
@@ -1408,6 +1411,8 @@ def rows(root: Parser) -> str:
 def main(argv: list[str]) -> int:
     """Runs the command argv names, or without one lists the commands."""
     root = parser()
+    if argv and " " in argv[0]:
+        root.error(f"{argv[0]!r} is one argument; run `epc {argv[0]}` without quotes")
     if not argv:
         print(rows(root))
         return 0

@@ -13,10 +13,19 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import cli  # noqa: E402
 
-# `--kit <version>` before the command is the launcher's.
+# `--kit <version>` before the command and `--version` alone are the launcher's.
 SPAN = re.compile(r"`epc (?:--kit \S+ )?([^`]+)`")
+# A fenced block of Markdown, and in it a line that opens with `epc `, up to a comment.
+FENCE = re.compile(r"^ *(```+|~~~+).*?\n(.*?)^ *\1", re.M | re.S)
+LINE = re.compile(r"^ *epc (?:--kit \S+ )?(.*?)(?:\s#.*)?$", re.M)
 # A string of code that is a command as a whole, to be quoted later: prose holds a `:` or a `;`.
 BARE = re.compile(r"epc (?:--kit \S+ )?([^`:;]+)\Z")
+
+
+def markdown_spans(text: str) -> list[str]:
+    """The text after `epc` of each command the Markdown names, in a code span or a fenced block."""
+    fenced = [line for block in FENCE.finditer(text) for line in LINE.findall(block[2])]
+    return SPAN.findall(text) + fenced
 
 
 def spans() -> Iterator[tuple[Path, str]]:
@@ -25,7 +34,7 @@ def spans() -> Iterator[tuple[Path, str]]:
     folders = ("skills", "agents", "blocks", "docs", "lib")
     prose = [p for f in folders for p in (ROOT / f).rglob("*") if p.suffix in (".md", ".tmpl")]
     for path in sorted([*ROOT.glob("*.md"), *prose]):
-        for span in SPAN.findall(path.read_text(encoding="utf-8")):
+        for span in markdown_spans(path.read_text(encoding="utf-8")):
             yield path, span
     for path in [ROOT / "bin" / "epc", *sorted((ROOT / "lib").rglob("*.py"))]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -45,6 +54,8 @@ def unknown(span: str, parser: cli.Parser) -> list[str]:
     """The words of span, the text after `epc`, that name no command, group or option of parser.
     A `<…>` stands for any."""
     words = [w.strip("[]()") for w in span.split()]
+    if words == ["--version"]:
+        return []
     while words and parser.children and words[0] in parser.children:
         parser = parser.children[words.pop(0)]
     if parser.children and words and "<" not in words[0] and not words[0].startswith("-"):
@@ -63,6 +74,13 @@ class CommandNamesTest(unittest.TestCase):
         for path, span in sorted(named):
             with self.subTest(file=str(path), span=span):
                 self.assertEqual(unknown(span, parser), [])
+
+    def test_a_command_in_a_fenced_block_that_epc_does_not_know_is_found(self) -> None:
+        text = "Run:\n\n  ```sh\n  epc task finish   # epc nope\n  epc task nope\n  ```\n"
+        parser = cli.parser()
+        found = [word for span in markdown_spans(text) for word in unknown(span, parser)]
+        self.assertEqual(found, ["nope"])
+        self.assertEqual(len(markdown_spans(text)), 2)
 
 
 if __name__ == "__main__":
