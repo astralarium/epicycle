@@ -130,7 +130,7 @@ LINKS = {
 }
 CODEX_AGENTS = ".codex/agents"
 # First line of each Codex agent epc writes; the project owns a file opening otherwise.
-CODEX_HEADER = "# Written by epc from {source}; `epc install` and `epc update` rewrite the file.\n"
+CODEX_HEADER = "# Written by epc from {source}; `epc install` rewrites the file.\n"
 CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"

@@ -48,7 +48,6 @@ from .install import marked_files
 from .install import project_blocks
 from .install import runs_installer
 from .workspace import gh_default_problem
-from .workspace import pin_note
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -204,7 +203,7 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     try:
         _, config = kit_config.read(root)
         version = config.get("version") if isinstance(config, dict) else None
-        # Only epc update replaces such a version.
+        # Only epc install <version> replaces such a version.
         unreleased = (
             pinned and isinstance(version, str) and bool(version) and not RELEASE.fullmatch(version)
         )
@@ -231,7 +230,7 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
     elif config is not None and unreleased:
         problems.append(
             f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` in a task worktree of {root.name}"
+            f"run `epc install <version>` in a task worktree of {root.name}"
         )
     elif config is not None and launcher.pinned_version(config):
         texts, found = pinned_blocks(workspace, root, config)
@@ -863,9 +862,6 @@ def workspace_doctor(
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
             except launcher.Failure as error:
                 problems.append(f"{rel}: {error}")
-            note = pin_note(workspace, repo)
-            if note:
-                notices.append((style.NOTE, f"{rel}: {note[1]}"))
         elif not harness.conventions_note(workspace, repo).is_file():
             notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
         problems += [f"{rel}: {p}" for p in kit_hooks.problems(primary)]

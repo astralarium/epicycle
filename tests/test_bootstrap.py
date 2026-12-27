@@ -483,12 +483,7 @@ class BootstrapTest(unittest.TestCase):
                 mock.patch.object(launcher, bound, 1e-9),
                 self.assertRaisesRegex(launcher.Failure, "cannot read the index .*: it "),
             ):
-                launcher.Releases(INDEX.as_uri(), self.dir / "cache").newest()
-
-    def test_the_newest_release_passes_over_a_trial(self) -> None:
-        trial = {"filename": "epicycle-0.11.0rc7-py3-none-any.whl"}
-        page = own_index(INDEX, self.dir / "index", {"v0.10.0": trial})
-        self.assertEqual(launcher.Releases(page.as_uri(), self.dir / "cache").newest(), "v0.9.0")
+                launcher.Releases(INDEX.as_uri(), self.dir / "cache").wheels
 
     def test_an_index_whose_path_holds_an_escaped_at_sign_is_read(self) -> None:
         folder = self.dir / "@home"
@@ -539,7 +534,7 @@ class BootstrapTest(unittest.TestCase):
         )
         ws = workspace(self.dir / "repo-ws", "v0.9.0", pin="v7.7.7")
         self.assertIn(
-            "has no release v7.7.7; run `epc update <version>` in a task worktree of app\n",
+            "has no release v7.7.7; run `epc install <version>` in a task worktree of app\n",
             self.refused("hook", "pre-commit", cwd=ws / "main" / "app"),
         )
 
@@ -1003,7 +998,7 @@ class UpgradeTest(unittest.TestCase):
         lines = [line for line in said.splitlines() if "v0.12.0" in line]
         self.assertEqual(len(lines), 1, said)
         self.assertIn("main/app", lines[0])
-        self.assertNotIn("epc update", said)
+        self.assertNotIn("epc install", said)
         self.assertEqual(launcher.read_pin(self.ws / "main" / "app"), "v0.12.0")
         self.assertEqual(settings.read_bytes(), written)
         self.assertFalse((versions / "v0.12.0").exists())
@@ -1023,7 +1018,7 @@ class UpgradeTest(unittest.TestCase):
         newer.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(ran))}\n")
         said = self.assert_newer_refused("doctor", cwd=self.ws)
         self.assertRegex(said, r"main/app: v0\.12\.0 ")
-        self.assertNotIn("epc update", said)
+        self.assertNotIn("epc install", said)
         self.assertFalse(ran.exists())
 
     def test_epc_repo_add_of_a_repo_that_pins_a_newer_release_is_refused_and_changes_no_file(
@@ -1051,7 +1046,7 @@ class UpgradeTest(unittest.TestCase):
                 )
                 before = tree(self.ws), tree(lib)
                 said = self.assert_newer_refused("convert", lib, "--dir", self.ws, cwd=self.dir)
-                self.assertNotIn("epc update", said)
+                self.assertNotIn("epc install", said)
                 self.assertEqual((tree(self.ws), tree(lib)), before)
 
     def test_epc_sync_of_a_missing_checkout_whose_newer_release_reads_its_config_names_the_upgrade(
@@ -1063,7 +1058,7 @@ class UpgradeTest(unittest.TestCase):
         (source / "epicycle.json").write_text(json.dumps({"version": "v0.12.0", "unknown": 1}))
         git("commit", "-qam", "chore: update epicycle", cwd=source)
         shutil.rmtree(self.ws / "main" / "app")
-        self.assertNotIn("epc update", self.assert_newer_refused("sync", cwd=self.ws))
+        self.assertNotIn("epc install", self.assert_newer_refused("sync", cwd=self.ws))
 
     def test_epc_clone_of_a_repo_that_pins_a_newer_release_is_refused_and_leaves_no_folder(
         self,
@@ -1083,21 +1078,15 @@ class UpgradeTest(unittest.TestCase):
         self.epc("--kit", "v0.11.0", "clone", source, "--dir", "ws", cwd=self.dir)
         self.assertEqual(self.pinned(), "v0.12.0")
 
-    def test_epc_update_to_a_newer_release_keeps_the_pin_until_an_upgrade_of_the_package(
+    def test_epc_install_of_a_newer_release_keeps_the_pin_until_an_upgrade_of_the_package(
         self,
     ) -> None:
         self.installed("v0.11.0")
         self.epc("init", "ws", cwd=self.dir)
-        page = self.dir / "index.json"
-        wheel = {"filename": "epicycle-0.12.0-py3-none-any.whl", "url": "absent", "hashes": {}}
-        page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [wheel]}))
-        self.env["EPICYCLE_INDEX"] = page.as_uri()
-        for args in (("update",), ("update", "v0.12.0")):
-            with self.subTest(args=args):
-                self.assert_newer_refused(*args, cwd=self.ws)
-                self.assertEqual(self.pinned(), "v0.11.0")
+        self.assert_newer_refused("install", "v0.12.0", cwd=self.ws)
+        self.assertEqual(self.pinned(), "v0.11.0")
         self.installed("v0.12.0")
-        self.epc("update", cwd=self.ws)
+        self.epc("install", "v0.12.0", cwd=self.ws)
         self.assertEqual(self.pinned(), "v0.12.0")
 
 
@@ -1328,15 +1317,10 @@ class PackageTest(unittest.TestCase):
         )
         config.write_text(passing)
         run(*commit, "feat: a change", cwd=app, env=env)
-        page = self.dir / "index.json"
-        entry = {**index_entry(self.wheel), "url": self.wheel.as_uri()}
-        page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": [entry]}))
-        env["EPICYCLE_INDEX"] = page.as_uri()
         self.pip_install(venv, self.wheel)
-        updated = run(epc, "update", cwd=ws, env=env)
+        run(epc, "install", self.tag, cwd=ws, env=env)
         self.assertEqual(pinned(), self.tag)
         linked(self.tag)
-        self.assertIn(f"{self.tag}:", updated.stdout)
         self.assertIn(self.tag, run(epc, "--version", cwd=ws, env=env).stdout)
 
     def test_the_build_writes_the_versions_and_the_notes_to_the_runs_page(self) -> None:

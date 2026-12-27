@@ -219,7 +219,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Its `BREAKING CHANGE:` footer names that edit.
   Put that text in the PR's description too: the release notes are made from it
   where the release has no `releases/<tag>.md`.
-  Text that `epc update` writes, such as a marked block, takes no `!`.
+  Text that `epc install` writes, such as a marked block, takes no `!`.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check`, `epc check`,

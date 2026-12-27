@@ -929,10 +929,6 @@ def sync(cwd: str | Path | None = None) -> int:
             print(f"epc: {steps}")
     failed += workspace.place_versions(ws)
     failed += write_harness(ws)
-    for repo in primaries:
-        note = workspace.pin_note(ws, repo)
-        if note and note[0]:
-            print(f"epc: {layout.PRIMARY}/{repo}: {note[1]}")
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
     listed, folders = todo.listed, todo.folders

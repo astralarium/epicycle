@@ -21,9 +21,7 @@ from test_epicycle import KitTest
 from test_epicycle import block
 from test_epicycle import git
 from test_epicycle import git_reporting
-from test_epicycle import merge_update
 from test_epicycle import run
-from test_epicycle import update_worktree
 from test_epicycle import with_block
 from test_settings import REPO
 from test_settings import HostCase
@@ -66,8 +64,7 @@ class DoctorTest(KitTest):
     ) -> None:
         path = self.consumer()
         ws = path.parent.parent
-        self.epc(update_worktree(path), "update", "v0.10.0")
-        merge_update(path)
+        (ws / ".epicycle" / "v0.8.0").mkdir()
         (path / "CLAUDE.md").unlink()
         data = json.loads((path / "epicycle.json").read_text())
         del data["check"]
@@ -78,7 +75,7 @@ class DoctorTest(KitTest):
         status, shown, _ = on_terminal(command, ws, env, merged=True)
         self.assertEqual(status, 1, shown)
         self.assertIn("\033[31m✗\033[0m CLAUDE.md is missing", shown)
-        self.assertIn("\n  pins v0.10.0", shown)
+        self.assertIn("\n  .epicycle/v0.8.0 ", shown)
         self.assertIn("\033[33m!\033[0m main/consumer: consumer has no check", shown)
         _, uncolored, _ = on_terminal(command, ws, dict(env, NO_COLOR="1"), merged=True)
         self.assertNotIn("\033", uncolored)
@@ -182,23 +179,6 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_repo_pinned_at_another_release_than_the_workspace_and_where_to_update(
-        self,
-    ) -> None:
-        ahead = self.consumer(ws="ahead")
-        self.epc(update_worktree(ahead), "update", "v0.10.0")
-        merge_update(ahead)
-        behind = self.consumer(ws="behind", workspace_pin="v0.10.0")
-        for path, pins, where in (
-            (ahead, ("v0.10.0", "v0.9.0"), str(ahead.parent.parent.resolve())),
-            (behind, ("v0.9.0", "v0.10.0"), "a task worktree of consumer"),
-        ):
-            with self.subTest(ws=path.parent.parent.name):
-                out = self.epc(path.parent.parent, "doctor").stdout
-                (line,) = [line for line in out.splitlines() if "note: main/consumer: pins" in line]
-                self.assertRegex(line, rf"{pins[0]}\b.*{pins[1]}\b")
-                self.assertTrue(line.endswith(f"`epc update v0.10.0` in {where}"), line)
-
     def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
         self,
     ) -> None:
@@ -214,7 +194,7 @@ class DoctorTest(KitTest):
                 worktree,
                 cwd=path,
             )
-        self.epc(path.parent.parent / "odd" / "place", "update", "v0.10.0")
+        self.epc(path.parent.parent / "odd" / "place", "install", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
         self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
 
@@ -223,7 +203,7 @@ class DoctorTest(KitTest):
     ) -> None:
         path = self.consumer()
         task = self.task(path)
-        self.epc(task, "update", "v0.10.0")
+        self.epc(task, "install", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
         self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
         git("worktree", "remove", "--force", task, cwd=path)
@@ -238,7 +218,7 @@ class DoctorTest(KitTest):
         self,
     ) -> None:
         path = self.consumer()
-        self.epc(self.task(path), "update", "v0.10.0")
+        self.epc(self.task(path), "install", "v0.10.0")
         (path.parent.parent / ".epicycle" / "v0.8.0").mkdir()
         self.epc(path.parent.parent, "doctor", "--fix", ok=None)
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])

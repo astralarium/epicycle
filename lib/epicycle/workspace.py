@@ -28,7 +28,6 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
-from . import notes
 from . import style
 from .git import Failure
 from .git import branch_config
@@ -300,7 +299,7 @@ def newer_pin(workspace: layout.Workspace, root: str | Path) -> tuple[str, str] 
         return None
     return (
         f"pins {pinned}, and the workspace {workspace.version}",
-        f"run `epc update {pinned}` in {workspace.root}",
+        f"run `epc install {pinned}` in {workspace.root}",
     )
 
 
@@ -309,26 +308,6 @@ def unread(workspace: layout.Workspace | None, root: str | Path, error: Exceptio
     its newer_pin, whose release may know what error names, else error."""
     newer = newer_pin(workspace, root) if workspace else None
     return f"it {'; '.join(newer)}" if newer else str(error)
-
-
-def pin_note(workspace: layout.Workspace, repo: str) -> tuple[bool, str] | None:
-    """(whether the primary checkout of repo pins a newer release than the workspace,
-    both pins with the update that joins them); None unless they are two releases,
-    and for one newer than the installed epc, whose upgrade comes first (place_versions)."""
-    primary = layout.path(workspace, repo)
-    pinned = launcher.read_pin(primary)
-    if launcher.newer_problem(pinned):
-        return None
-    newer = newer_pin(workspace, primary)
-    if newer:
-        return True, "; ".join(newer)
-    own = workspace.version
-    if not launcher.release_key(pinned) or not launcher.release_key(own) or pinned == own:
-        return None
-    return False, (
-        f"pins {pinned}, and the workspace {own}; "
-        f"run `epc update {own}` in a task worktree of {repo}"
-    )
 
 
 def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
@@ -687,62 +666,51 @@ def check_listed(
 def install(
     root: str | Path,
     version: str | None = None,
-    update: bool = False,
     releases: launcher.Releases | None = None,
 ) -> int:
-    """Pins the workspace at root and writes its harness: at version where given;
-    else update moves to the newest release and install keeps the pin,
-    else takes the running one.
+    """Pins the workspace at root and writes its harness: at version where given,
+    else at its pin, else at the running release.
     Places the version folder; each repo keeps its own pin."""
     root = Path(root).resolve()
     workspace = config.load_workspace(root)
     before = workspace.version
     if before == layout.MAIN and not version:
-        if update:
-            raise Failure(
-                f"{Path(root) / CONFIG} pins {layout.MAIN}, which runs the kit's primary checkout; "
-                "it moves with that checkout"
-            )
         return write_harness(root)
     releases = releases or launcher.Releases()
     given = version
     if not version:
-        version = releases.update(before) if update else before or own_pin()
+        version = before or own_pin()
     tree = launcher.workspace_release(workspace, version, releases)
-    with notes.shown(tree, before, version if update else None):
-        if before == version:
-            print(f"epc: the workspace runs {version}")
-        else:
-            with harness.alone(root):
-                text, data = config.read(root)
-                if not given:
-                    command = "update" if update else "install"
-                    refuse_moved("the workspace", before, data.get("version"), version, command)
-                # Until the pin is written, another command may delete the folder: place it again.
-                tree = launcher.workspace_release(workspace, version, releases)
-                layout.write_whole(root / CONFIG, config.pinned_text(text, data, version))
-            print(
-                f"epc: the workspace moved from {before or 'no pin'} to {version}; "
-                "each repo keeps its own pin"
-            )
-        if launcher.same_kit(tree, harness.KIT):
-            return write_harness(root)
-        # Each version writes the harness by its own rules.
-        command = tree / launcher.COMMAND
-        env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
-        sys.stdout.flush()
-        return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
+    if before == version:
+        print(f"epc: the workspace runs {version}")
+    else:
+        with harness.alone(root):
+            text, data = config.read(root)
+            if not given:
+                refuse_moved("the workspace", before, data.get("version"), version)
+            # Until the pin is written, another command may delete the folder: place it again.
+            tree = launcher.workspace_release(workspace, version, releases)
+            layout.write_whole(root / CONFIG, config.pinned_text(text, data, version))
+        print(
+            f"epc: the workspace moved from {before or 'no pin'} to {version}; "
+            "each repo keeps its own pin"
+        )
+    if launcher.same_kit(tree, harness.KIT):
+        return write_harness(root)
+    # Each version writes the harness by its own rules.
+    command = tree / launcher.COMMAND
+    env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
+    sys.stdout.flush()
+    return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
 
 
-def refuse_moved(
-    what: str, before: str | None, held: str | None, target: str | None, command: str
-) -> None:
+def refuse_moved(what: str, before: str | None, held: str | None, target: str | None) -> None:
     """Refuses to pin what, read at the version before, where another command has moved it to held,
     unless that is the target."""
     if held not in (before, target):
         raise Failure(
             f"another command moved {what} from {before or 'no pin'} to {held or 'no pin'}; "
-            f"run `epc {command}` again"
+            "run `epc install` again"
         )
 
 

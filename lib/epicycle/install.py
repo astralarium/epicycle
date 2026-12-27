@@ -1,4 +1,4 @@
-"""epc install and update: a checkout's blocks and pin, or the workspace's pin."""
+"""epc install: a checkout's blocks and pin, or the workspace's pin."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from . import environment
 from . import harness
 from . import launcher
 from . import layout
-from . import notes
 from . import sync
 from . import workspace
 from .check import AGENTS_IMPORT
@@ -34,8 +33,8 @@ RELEASE = launcher.RELEASE
 MARKER_TEXT = "<!-- epicycle:"
 INSTALLER = "bin/epc"
 
-# Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
-# update lay the checkout out or write the workspace's harness, doctor examines only the checkout.
+# Set for the bin/epc of the version a checkout or the workspace pins or moves to: install
+# lays the checkout out or writes the workspace's harness, doctor examines only the checkout.
 HANDED_OFF = launcher.INSTALLER
 
 
@@ -141,14 +140,14 @@ def checkout_place(directory: Path) -> layout.Place:
     return place
 
 
-def install(directory: Path, version: str | None = None, update: bool = False) -> int:
+def install(directory: Path, version: str | None = None) -> int:
     place = checkout_place(directory)
     requested = requested_version(version)
     if place.root is None:
         if environment.INSTALLER.read() == "1":
             return workspace.write_harness(place.workspace.root)
-        return workspace.install(place.workspace.root, requested, update)
-    done = install_checkout(place, requested, update)
+        return workspace.install(place.workspace.root, requested)
+    done = install_checkout(place, requested)
     # A primary's AGENTS.md decides the harness's import of the core block.
     if done == 0 and place.kind == "primary" and environment.INSTALLER.read() != "1":
         failed = sync.write_harness(place.workspace)
@@ -157,7 +156,7 @@ def install(directory: Path, version: str | None = None, update: bool = False) -
     return done
 
 
-def install_checkout(place: layout.Place, requested: str | None, update: bool) -> int:
+def install_checkout(place: layout.Place, requested: str | None) -> int:
     root = place.root
     assert root
     text, config = checkout_config(place)
@@ -165,37 +164,28 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
         if requested:
             raise Failure(
                 f"{place.workspace.root / CONFIG} pins {layout.MAIN}, which runs the kit's primary "
-                "checkout for every command; install and update take no version here"
+                "checkout for every command; install takes no version here"
             )
         primary = launcher.kit_primary(place.workspace)
         texts = kit_check.kit_blocks(primary)
-        return lay_out(root, update, text, config, None, texts)
+        return lay_out(root, text, config, None, texts)
     pinned = launcher.pinned_version(config)
     releases = launcher.Releases()
-    from_pin = not requested and not update and bool(pinned)
-    newest = update and not requested
-    problems = pin_field_problems(config, pinned=True) if newest else []
-    if problems:
-        raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    if (from_pin or newest) and not RELEASE.fullmatch(pinned or ""):
+    from_pin = not requested and bool(pinned)
+    if from_pin and not RELEASE.fullmatch(pinned or ""):
         raise Failure(
             f"{CONFIG} pins {pinned}, which is no release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` in a task worktree of {place.repo}"
+            f"run `epc install <version>` in a task worktree of {place.repo}"
         )
     held = place.workspace.version
-    version = requested or (
-        releases.update(pinned)
-        if newest
-        else pinned or (held if held and RELEASE.fullmatch(held) else workspace.own_pin())
-    )
+    version = requested or pinned
+    if not version:
+        version = held if held and RELEASE.fullmatch(held) else workspace.own_pin()
     if not RELEASE.fullmatch(version):
         raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
-    if newest and pinned == version:
-        print(f"epc: already on the newest release {version}")
-        update = False  # go on as epc install at this pin
     moves = pinned not in (None, version)
     if place.kind == "primary" and moves:
-        command = " ".join(filter(None, ["epc", "update" if update else "install", requested]))
+        command = " ".join(filter(None, ["epc", "install", requested]))
         raise Failure(
             f"{root} is a primary checkout, which only fast-forwards; run `{command}` in a task "
             f"worktree of {place.repo}"
@@ -206,35 +196,29 @@ def install_checkout(place: layout.Place, requested: str | None, update: bool) -
         text, config = checkout_config(place)
         if not requested or pinned == version:
             held = launcher.pinned_version(config)
-            command = "update" if update else "install"
-            workspace.refuse_moved(str(root), pinned, held, version, command)
+            workspace.refuse_moved(str(root), pinned, held, version)
         return text, config
 
     if from_pin:
         folder = launcher.pinned_release(place.workspace, version, place.repo, releases)
     else:
         folder = launcher.workspace_release(place.workspace, version, releases)
-    # A handed-off epc leaves the notes to the one that called it.
-    reads = update and environment.INSTALLER.read() != "1"
-    with notes.shown(folder, pinned, version if reads else None):
-        if environment.INSTALLER.read() != "1" and not runs_installer(folder):
-            # Each version lays the checkout out by its own rules: its schema, its blocks.
-            read_again()
-            command = folder / INSTALLER
-            env = {**environment.copy(), HANDED_OFF: "1"}
-            sys.stdout.flush()
-            return subprocess.run(
-                [str(command), "update" if update else "install", version], cwd=root, env=env
-            ).returncode
-        # A checkout that keeps its pin writes none, so it goes on where nothing locks.
-        keeps = pinned == version
-        alone = harness.alone_where_possible if keeps else harness.alone
-        with alone(place.workspace.root):
-            text, config = read_again()
-            # Until the pin is written, another command may delete the folder: place it again.
-            folder = launcher.workspace_release(place.workspace, version, releases)
-            texts = kit_check.kit_blocks(folder)
-            return lay_out(root, update, text, config, version, texts)
+    if environment.INSTALLER.read() != "1" and not runs_installer(folder):
+        # Each version lays the checkout out by its own rules: its schema, its blocks.
+        read_again()
+        command = folder / INSTALLER
+        env = {**environment.copy(), HANDED_OFF: "1"}
+        sys.stdout.flush()
+        return subprocess.run([str(command), "install", version], cwd=root, env=env).returncode
+    # A checkout that keeps its pin writes none, so it goes on where nothing locks.
+    keeps = pinned == version
+    alone = harness.alone_where_possible if keeps else harness.alone
+    with alone(place.workspace.root):
+        text, config = read_again()
+        # Until the pin is written, another command may delete the folder: place it again.
+        folder = launcher.workspace_release(place.workspace, version, releases)
+        texts = kit_check.kit_blocks(folder)
+        return lay_out(root, text, config, version, texts)
 
 
 def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
@@ -280,7 +264,6 @@ def runs_installer(folder: Path) -> bool:
 
 def lay_out(
     root: Path,
-    update: bool,
     text: str | None,
     config: dict[str, Any],
     version: str | None,
@@ -335,8 +318,6 @@ def lay_out(
         layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, version))
     if version is None:
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
-    elif update and before:
-        print(f"epc: updated {before} to {version}")
     else:
         print(f"epc: installed {version}")
     for line in done:

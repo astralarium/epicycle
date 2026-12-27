@@ -1,4 +1,4 @@
-"""bin/epc install, update and doctor in the checkouts of a workspace."""
+"""bin/epc install and doctor in the checkouts of a workspace."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ from epicycle import check  # noqa: E402
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import install as kit_install  # noqa: E402
-from epicycle import notes  # noqa: E402
 from epicycle import workspace as kit_workspace  # noqa: E402
 
 # setUpModule's folder and fixture kit, and the index page that has the kit's releases.
@@ -308,7 +307,6 @@ def without_blocks(text: str) -> str:
 
 # A pin that is not a release.
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-SECOND_NOTES = "- block-one names a third bullet\n- skill-one adds reference.md"
 
 
 TEMPLATE: Path | None = None
@@ -359,7 +357,7 @@ def setUpModule() -> None:
         git("rm", "-q", path, cwd=KIT)
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: fixture kit update", cwd=KIT)
-    git("tag", "-a", "v0.10.0", "-m", SECOND_NOTES, cwd=KIT)
+    git("tag", "-a", "v0.10.0", "-m", "Second release", cwd=KIT)
     INDEX = serve(KIT, TMP)
 
 
@@ -571,19 +569,10 @@ class EpicycleTest(KitTest):
         old = tree(folders / "v0.9.0")
         updated = update_worktree(path)
 
-        result = self.epc(updated, "update")
+        result = self.epc(updated, "install", "v0.10.0")
 
-        with self.subTest("names the move"):
-            self.assertIn("updated v0.9.0 to v0.10.0\n", result.stdout)
-        with self.subTest("ends on the release notes since the pin"):
-            self.assertTrue(
-                result.stdout.endswith(
-                    "epc: release notes since v0.9.0; make the edits they name:\nv0.10.0:\n"
-                    "  - block-one names a third bullet\n  - skill-one adds reference.md\n"
-                ),
-                result.stdout,
-            )
-            self.assertNotIn("First release", result.stdout)
+        with self.subTest("names the release"):
+            self.assertIn("installed v0.10.0\n", result.stdout)
         with self.subTest("moves the pin"):
             self.assertEqual(self.pin(updated), "v0.10.0")
         with self.subTest("refills the block from the new release"):
@@ -614,7 +603,7 @@ class EpicycleTest(KitTest):
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         shutil.copytree(FIXTURES / "consumers" / "consumer", path, dirs_exist_ok=True)
         commit(path, "chore: start")
-        for command in ("install", "update", "doctor"):
+        for command in ("install", "doctor"):
             with self.subTest(command=command):
                 result = self.epc(path, command, ok=False)
                 word = "failed: " if command == "doctor" else ""
@@ -752,7 +741,7 @@ class EpicycleTest(KitTest):
             result.stderr,
         )
 
-    def test_install_and_update_keep_a_reformatted_block_byte_for_byte_and_rewrite_a_reworded_one(
+    def test_install_keeps_a_reformatted_block_byte_for_byte_and_rewrite_a_reworded_one(
         self,
     ) -> None:
         primary = self.consumer()
@@ -770,7 +759,7 @@ class EpicycleTest(KitTest):
         self.epc(path, "install")
         self.assertEqual((path / "AGENTS.md").read_bytes(), agents.encode())
         self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
-        self.epc(path, "update", "v0.10.0")
+        self.epc(path, "install", "v0.10.0")
         self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
@@ -799,14 +788,14 @@ class EpicycleTest(KitTest):
                 self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=path), "?? notes.md")
 
-    def test_epc_update_with_a_version_moves_a_pin_whose_version_is_no_release_version(
+    def test_epc_install_with_a_version_moves_a_pin_whose_version_is_no_release_version(
         self,
     ) -> None:
         path = update_worktree(self.consumer())
         self.edit_config(path, version=COMMIT)
         commit(path, "chore: pin a commit")
-        result = self.epc(path, "update", "v0.10.0")
-        self.assertIn(f"updated {COMMIT} to v0.10.0\n", result.stdout)
+        result = self.epc(path, "install", "v0.10.0")
+        self.assertIn("installed v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
 
     def test_doctor_leaves_blocks_of_a_nested_consumer_to_that_consumer(self) -> None:
@@ -831,7 +820,7 @@ class EpicycleTest(KitTest):
             feature,
             cwd=path,
         )
-        self.epc(feature, "update", "v0.10.0")
+        self.epc(feature, "install", "v0.10.0")
         self.assertEqual(self.pin(feature), "v0.10.0")
         self.assertEqual(self.pin(path), "v0.9.0")
         self.epc(feature, "doctor")
@@ -952,19 +941,6 @@ class ConfigProblemsTest(unittest.TestCase):
 
 
 class DefaultVersionTest(KitTest):
-    def test_update_without_a_version_on_the_newest_release_says_so_and_leaves_the_checkout_unchanged(
-        self,
-    ) -> None:
-        path = update_worktree(self.consumer())
-        self.epc(path, "update", "v0.10.0")
-        commit(path, "chore: update epicycle")
-        result = self.epc(path, "update")
-        self.assertEqual(
-            result.stdout,
-            "epc: already on the newest release v0.10.0\nepc: installed v0.10.0\n",
-        )
-        self.assertEqual(git("status", "--porcelain", cwd=path), "")
-
     def test_doctor_names_an_unpaired_marker_once_with_a_fix(self) -> None:
         path = self.consumer()
         with open(path / "AGENTS.md", "a") as f:
@@ -972,12 +948,12 @@ class DefaultVersionTest(KitTest):
         stderr = self.epc(path, "doctor", ok=False).stderr
         self.assertEqual(stderr.count("block style has no closing marker; add it"), 1, stderr)
 
-    def test_a_pin_whose_version_is_no_release_is_named_with_epc_update_version(self) -> None:
+    def test_a_pin_whose_version_is_no_release_is_named_with_epc_install_version(self) -> None:
         path = self.consumer()
         self.edit_config(path, version=COMMIT)
         commit(path, "chore: pin a commit")
         before = tree(path.parent.parent)
-        fix = "run `epc update <version>` in a task worktree of consumer\n"
+        fix = "run `epc install <version>` in a task worktree of consumer\n"
         with self.subTest("doctor names it"):
             result = self.epc(path, "doctor", ok=False)
             self.assertIn(
@@ -986,88 +962,24 @@ class DefaultVersionTest(KitTest):
                 result.stderr,
             )
             self.assertEqual(tree(path.parent.parent), before)
-        for command in ("update", "install"):
-            with self.subTest(f"{command} without a version refuses it"):
-                result = self.epc(path, command, ok=False)
-                self.assertEqual(result.stdout, "")
-                self.assertIn(f"epicycle.json pins {COMMIT}, ", result.stderr)
-                self.assertTrue(result.stderr.endswith(fix), result.stderr)
-                self.assertEqual(tree(path.parent.parent), before)
+        with self.subTest("install without a version refuses it"):
+            result = self.epc(path, "install", ok=False)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(f"epicycle.json pins {COMMIT}, ", result.stderr)
+            self.assertTrue(result.stderr.endswith(fix), result.stderr)
+            self.assertEqual(tree(path.parent.parent), before)
 
-    def test_update_without_a_version_refuses_a_consumer_with_no_valid_pin_or_a_pin_past_the_newest_release(
-        self,
-    ) -> None:
-        with self.subTest(pin="none"):
-            path = self.consumer(install=False, ws="unpinned")
-            result = self.epc(path, "update", ok=False)
-            self.assertEqual(
-                result.stderr,
-                "epc update: epicycle.json: version is required; run `epc install`\n",
-            )
-            self.assertEqual(self.versions(path), [])
-        with self.subTest(pin="a number"):
-            path = self.consumer(ws="number")
-            self.edit_config(path, version=5)
-            result = self.epc(path, "update", ok=False)
-            self.assertEqual(result.stderr, "epc update: epicycle.json: version must be a string\n")
-        with self.subTest(pin="v0.11.0"):
-            primary = self.consumer(ws="past")
-            ws = primary.parent.parent
-            checkouts = (update_worktree(primary), primary, ws)
-            for path in checkouts:
-                self.edit_config(path, version="v0.11.0")
-            before = tree(ws)
-            for path in checkouts:
-                result = self.epc(path, "update", ok=False)
-                for named in ("v0.11.0", INDEX.as_uri(), "run `epc update v0.10.0`"):
-                    self.assertIn(named, result.stderr)
-            self.assertEqual(tree(ws), before)
-
-    def test_epc_update_to_a_version_pins_it_and_prints_notes_for_a_move_forward_alone(
-        self,
-    ) -> None:
+    def test_epc_install_with_a_version_pins_it_back_or_forward(self) -> None:
         path = update_worktree(self.consumer())
-        result = self.epc(path, "update", "v0.10.0")
-        shown = "".join(f"  {line}\n" for line in SECOND_NOTES.splitlines())
-        self.assertTrue(result.stdout.endswith(f"v0.10.0:\n{shown}"), result.stdout)
-        self.assertEqual(result.stdout.count("v0.10.0:\n"), 1)
-        result = self.epc(path, "update", "v0.9.0")
-        self.assertIn("updated v0.10.0 to v0.9.0\n", result.stdout)
-        self.assertNotIn("release notes", result.stdout)
-        self.assertEqual(self.pin(path), "v0.9.0")
-        self.epc(path, "install", "v0.10.0")
-        self.assertEqual(self.pin(path), "v0.10.0")
+        for version in ("v0.10.0", "v0.9.0", "v0.10.0"):
+            with self.subTest(version=version):
+                self.epc(path, "install", version)
+                self.assertEqual(self.pin(path), version)
 
-    def test_the_notes_of_a_move_are_those_of_each_release_after_the_pin_up_to_the_version(
-        self,
-    ) -> None:
-        releases = [{"version": f"v0.{n}.0", "notes": f"notes {n}"} for n in (12, 11, 10, 9)]
-        (self.dir / "releases.json").write_text(json.dumps(releases))
-        for before, version, named in (
-            ("v0.9.0", "v0.11.0", [10, 11]),
-            ("v0.10.0", "v0.11.0", [11]),
-            ("v0.10.0", "v0.10.0", []),
-            ("v0.10.0", "v0.9.0", []),
-            ("main", "v0.10.0", []),
-            (None, "v0.10.0", []),
-        ):
-            with self.subTest(before=before, version=version):
-                self.assertEqual(
-                    notes.since(self.dir, before, version),
-                    [(f"v0.{n}.0", f"notes {n}") for n in named],
-                )
-
-    def test_epc_update_passes_over_a_yanked_release_and_a_pin_of_one_installs_with_the_reason(
-        self,
-    ) -> None:
-        primary = self.consumer()
-        ws, path = primary.parent.parent, update_worktree(primary)
+    def test_a_pin_of_a_yanked_release_installs_with_the_reason(self) -> None:
+        ws = self.consumer().parent.parent
         shutil.rmtree(self.dir / "cache")
         self.index({"v0.10.0": {"yanked": "breaks\nhooks"}})
-        for where in (ws, path):
-            with self.subTest(where=where.name):
-                result = self.epc(where, "update")
-                self.assertEqual((self.pin(where), result.stderr), ("v0.9.0", ""))
         result = self.epc(ws, "install", "v0.10.0")
         self.assertEqual(self.pin(ws), "v0.10.0")
         self.assertIn("v0.10.0 is yanked: breaks hooks\n", result.stderr)
@@ -1076,10 +988,8 @@ class DefaultVersionTest(KitTest):
         path = self.consumer()
         ws = path.parent.parent
         for pin, *args in (
-            ("v0.9.0", "update"),
-            ("v0.9.0", "update", "v0.10.0"),
             ("v0.9.0", "install", "v0.10.0"),
-            ("next", "update", "v0.10.0"),
+            ("next", "install", "v0.10.0"),
         ):
             self.edit_config(path, version=pin)
             before = tree(ws)
@@ -1090,27 +1000,12 @@ class DefaultVersionTest(KitTest):
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(tree(ws), before)
 
-    def test_epc_update_to_a_cached_version_prints_its_notes_offline_or_says_that_it_has_none(
-        self,
-    ) -> None:
-        self.epc(self.consumer(ws="cached").parent.parent, "install", "v0.10.0")
-        path = self.consumer()
-        self.offline()
-        result = self.epc(path.parent.parent, "update", "v0.10.0")
-        self.assertIn("v0.10.0:\n  - block-one", result.stdout)
-        (path.parent.parent / ".epicycle" / "v0.10.0" / "releases.json").unlink()
-        updated = update_worktree(path)
-        result = self.epc(updated, "update", "v0.10.0")
-        self.assertEqual(self.pin(updated), "v0.10.0")
-        (line,) = [line for line in result.stdout.splitlines() if "note: " in line]
-        self.assertIn("v0.10.0", line)
-
     def test_a_pin_of_a_release_nobody_has_is_refused_with_the_command_that_sets_another(
         self,
     ) -> None:
         path = self.consumer()
         ws = path.parent.parent
-        fix = "run `epc update <version>` in a task worktree of consumer"
+        fix = "run `epc install <version>` in a task worktree of consumer"
         self.edit_config(path, version="v7.7.7")
         for where, command in ((path, "install"), (ws, "sync")):
             with self.subTest(command=command):
@@ -1144,16 +1039,9 @@ class DefaultVersionTest(KitTest):
 
     def test_a_version_without_its_v_pins_the_tag(self) -> None:
         path = update_worktree(self.consumer())
-        result = self.epc(path, "update", "0.10.0")
-        self.assertIn("updated v0.9.0 to v0.10.0\n", result.stdout)
+        result = self.epc(path, "install", "0.10.0")
+        self.assertIn("installed v0.10.0\n", result.stdout)
         self.assertEqual(self.pin(path), "v0.10.0")
-
-    def test_epc_update_without_a_version_is_refused_by_an_index_without_a_release(self) -> None:
-        pinned = self.consumer()
-        page = self.index({"v0.9.0": None, "v0.10.0": None})
-        result = self.epc(pinned, "update", ok=False)
-        self.assertIn(f"{page.as_uri()} has no release\n", result.stderr)
-        self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
 
 
 if __name__ == "__main__":

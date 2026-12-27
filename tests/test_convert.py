@@ -1737,7 +1737,7 @@ class ConvertTest(unittest.TestCase):
         joining = self.checkout(ahead, self.outside / "joining")
         before = snapshot(self.outside)
         said = self.refused(joining, "--dir", ws, cwd=self.outside)
-        self.assertIn(f"run `epc update v0.11.0` in {ws}, then convert", said)
+        self.assertIn(f"run `epc install v0.11.0` in {ws}, then convert", said)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_a_workspace_that_holds_a_repo_of_an_unread_newer_release_takes_no_checkout(
@@ -1753,7 +1753,7 @@ class ConvertTest(unittest.TestCase):
                 result = self.run_convert(joining, "--dir", ws, *flags, cwd=self.outside)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 said = result.stdout + result.stderr
-                self.assertIn(f"run `epc update v0.11.0` in {ws}, then convert", said)
+                self.assertIn(f"run `epc install v0.11.0` in {ws}, then convert", said)
                 self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_by_an_epc_of_a_checkout_refuses_to_pin_itself_and_names_kit(self) -> None:

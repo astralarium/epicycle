@@ -83,7 +83,7 @@ REPIN = (
     "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 )
 REPIN_SOURCE = "set `version` in the epicycle.json of {repo} to a release that exists"
-REPIN_REPO = "run `epc update <version>` in a task worktree of {repo}"
+REPIN_REPO = "run `epc install <version>` in a task worktree of {repo}"
 OUTSIDE = "runs inside a workspace; run `epc setup`"
 HOOK_OUTSIDE = (
     f"{OUTSIDE}, or remove the kit's hooks from this clone: "
@@ -133,11 +133,6 @@ def release_order(version: object) -> tuple[int, ...]:
     key = release_key(version)
     assert key is not None
     return key
-
-
-def is_trial(version: str) -> bool:
-    match = RELEASE.fullmatch(version)
-    return match is not None and match[4] is not None
 
 
 def own_release(kit: Path | None = None) -> str | None:
@@ -237,27 +232,6 @@ class Releases:
             raise Failure(
                 f"the index {self.index} is not a project's page in the Simple API's JSON form"
             ) from None
-
-    def newest(self) -> str:
-        """The newest release that is neither yanked nor a trial."""
-        held = [
-            version
-            for version, (_, _, yanked) in self.wheels.items()
-            if not yanked and not is_trial(version)
-        ]
-        if not held:
-            raise Failure(f"the index {self.index} has no release")
-        return max(held, key=release_order)
-
-    def update(self, pinned: str | None) -> str:
-        """The release that an update of pinned moves to: the newest, never an older one."""
-        newest = self.newest()
-        if (release_key(pinned) or ()) > release_order(newest):
-            raise Failure(
-                f"the pin {pinned} is past {newest}, the newest release of the index {self.index}; "
-                f"run `epc update {newest}`"
-            )
-        return newest
 
     def folder(self, version: str) -> Path:
         """The release's place in the cache."""

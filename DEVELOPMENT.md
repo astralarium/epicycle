@@ -221,9 +221,7 @@ A check reads these variables:
   Set `GIT_INDEX_FILE` only for that git command:
   a git command in another repository would write into the index.
 
-`epc update` moves the pin in one change on a branch
-and prints the release notes since the old pin:
-the edits each consumer makes (Releases).
+`epc install <version>` moves the pin in one change on a branch.
 
 The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
 Its interface holds for every v0.2.x kit and every later launcher:
@@ -277,7 +275,7 @@ v0.2.0's launcher holds one turn at a time per user and machine.
 A kit hands work to another release by running that release's `bin/epc`
 with `EPICYCLE_INSTALLER=1`:
 
-- for a checkout, `install` and `update <version>`, run by the release the checkout takes,
+- for a checkout, `install <version>`, run by the release the checkout takes,
   and `doctor`, run by the release it pins;
 - for the workspace root, `install` alone, run by the release the workspace takes,
   which writes the harness.
@@ -532,7 +530,7 @@ Once `main` moves, a new run releases the next version, and the failed version s
 ### After a release
 
 Yank a broken release on PyPI, with a reason, and never delete it:
-a pin of a yanked release still installs, and `epc update` passes over it.
+a pin of a yanked release still installs.
 An installed `epc` refuses the releases after it, so the wheel's layout
 and the form of `releases.json` may change.
 It still has to find the workspace and read the `version` of an `epicycle.json`

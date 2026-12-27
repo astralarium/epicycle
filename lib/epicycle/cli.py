@@ -92,11 +92,6 @@ add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each
 A task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
-UPDATE = """Move the pin to the version and print the release notes since;
-make their edits in the same change.
-Without a version, the pin moves to the newest release that is not yanked, never to an older one;
-on the newest release, `epc update` fills the blocks as `epc install` does.
-Refuses in a primary checkout."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
@@ -779,23 +774,13 @@ def parser() -> Root:
         "install",
         "Install the epicycle workflow",
         INSTALL,
-        run=lambda a: epicycle.install.install(Path.cwd(), a.version, update=False),
+        run=lambda a: epicycle.install.install(Path.cwd(), a.version),
     )
     command.argument(
         "version",
         nargs="?",
         metavar="<version>",
         help="a release; default: the pin, else the workspace's",
-    )
-    command = add_command(
-        top,
-        "update",
-        "Update the epicycle workflow",
-        UPDATE,
-        run=lambda a: epicycle.install.install(Path.cwd(), a.version, update=True),
-    )
-    command.argument(
-        "version", nargs="?", metavar="<version>", help="a release; default: the newest"
     )
     command = add_command(
         top,

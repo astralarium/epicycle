@@ -364,14 +364,13 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertIn("skill-one", os.listdir(folder / ".claude/skills"))
 
-    def test_epc_update_at_the_workspace_root_moves_the_workspaces_pin_repoints_the_links_and_leaves_each_repos_pin(
+    def test_epc_install_with_a_version_at_the_workspace_root_moves_the_workspaces_pin_repoints_the_links_and_leaves_each_repos_pin(
         self,
     ) -> None:
         ws = self.workspace(files=OWN_SKILL)
         repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
-        out = self.epc("update", cwd=ws).stdout
+        out = self.epc("install", "v0.10.0", cwd=ws).stdout
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
-        self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
         config = json.loads((ws / "epicycle.json").read_text())
         self.assertEqual(config["version"], "v0.10.0")
         self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
@@ -884,26 +883,6 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(pin(), "v0.10.0")
                 self.assertTrue((folder / "bin" / "epc").is_file())
             shutil.rmtree(folder)
-
-    def test_epc_update_refuses_where_another_command_moved_the_pin_meanwhile(self) -> None:
-        ws = self.workspace()
-        for where in (ws, update_worktree(ws / "main" / "app")):
-            path = where / "epicycle.json"
-            moved = dict(json.loads(path.read_text()), version="v0.11.0")
-            with self.subTest(where=where.name):
-                refused = overtaken(
-                    ("update",),
-                    self.env,
-                    where,
-                    "workspace",
-                    str(ws),
-                    lambda path=path, moved=moved: path.write_text(json.dumps(moved)),
-                )
-                self.assertEqual(refused.returncode, 1, refused.stdout)
-                self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
-                self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
-                self.assertEqual(json.loads(path.read_text()), moved)
-            path.write_text(json.dumps(dict(moved, version="v0.9.0")))
 
     def test_epc_install_at_the_pin_refuses_where_another_command_moved_it_meanwhile(self) -> None:
         app = self.workspace() / "main" / "app"

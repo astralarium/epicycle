@@ -71,7 +71,8 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-To take a new release, run `pipx upgrade epicycle`, then `epc update` in the workspace's folder;
+To take a new release, run `pipx upgrade epicycle`,
+then `epc install <version>` in the workspace's folder;
 then ask an agent to update the repos.
 `epc` refuses to run a release newer than itself.
 A new workspace takes the release of `epc`; each workspace keeps the release it pins.

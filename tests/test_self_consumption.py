@@ -234,12 +234,10 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("version stays unset in the kit", result.stderr)
 
-    def test_epc_install_and_update_refuse_in_the_kit_and_change_nothing(self) -> None:
-        for args in (("install", "v0.1.0"), ("update",)):
-            with self.subTest(command=args[0]):
-                result = self.epc(*args)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("this checkout is the kit", result.stderr)
+    def test_epc_install_refuses_in_the_kit_and_changes_nothing(self) -> None:
+        result = self.epc("install", "v0.1.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("this checkout is the kit", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=self.kit), "")
 
     def test_epc_doctor_reports_a_broken_verify_skill_link_in_the_kit(self) -> None:
@@ -393,22 +391,21 @@ class SelfConsumptionTest(unittest.TestCase):
     def installed_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return run("epc", *args, cwd=consumer, env=self.env, check=False)
 
-    def test_update_hands_the_checkout_to_the_new_versions_installer(self) -> None:
+    def test_install_of_a_version_hands_the_checkout_to_that_versions_installer(self) -> None:
         consumer = self.consumer()
         self.release(
             "v0.2.0",
-            'f"epc: updated {before}',
-            'f"epc: updated by the v0.2.0 installer {before}',
+            'f"epc: installed {version}',
+            'f"epc: installed by the v0.2.0 installer {version}',
         )
         updated = update_worktree(consumer)
-        result = self.installed_epc(updated, "update", "v0.2.0")
+        result = self.installed_epc(updated, "install", "v0.2.0")
         self.assert_ok(result)
-        self.assertIn("epc: updated by the v0.2.0 installer v0.1.0", result.stdout)
-        self.assertEqual(result.stdout.count("- the installer of v0.2.0\n"), 1)
+        self.assertIn("epc: installed by the v0.2.0 installer v0.2.0", result.stdout)
         self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
 
-    def test_a_repo_that_pins_a_release_nobody_has_takes_a_worktree_and_an_update(self) -> None:
+    def test_a_repo_that_pins_a_release_nobody_has_takes_a_worktree_and_an_install(self) -> None:
         consumer = self.consumer()
         config = consumer / "epicycle.json"
         config.write_text(json.dumps({**json.loads(config.read_text()), "version": "v7.7.7"}))
@@ -421,11 +418,11 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.installed_epc(ws, "feature", "start", "chore/update"))
         self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#1.1", "chore/update"))
         updated = ws / ".tasks" / "chore/update" / "consumer-1.1" / "consumer"
-        self.assert_ok(self.installed_epc(updated, "update", "v0.1.0"))
+        self.assert_ok(self.installed_epc(updated, "install", "v0.1.0"))
         self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.1.0")
         run("git", "commit", "-qam", "chore: update epicycle", cwd=updated, env=self.env)
 
-    def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(
+    def test_install_of_a_version_at_the_workspace_root_hands_the_harness_to_its_installer(
         self,
     ) -> None:
         consumer = self.consumer()
@@ -435,14 +432,13 @@ class SelfConsumptionTest(unittest.TestCase):
             'return print("epc: the harness by the v0.2.0 installer") or '
             "workspace.write_harness(place.workspace.root)",
         )
-        result = self.installed_epc(consumer.parent.parent, "update", "v0.2.0")
+        result = self.installed_epc(consumer.parent.parent, "install", "v0.2.0")
         self.assert_ok(result)
         self.assertIn("epc: the harness by the v0.2.0 installer\n", result.stdout)
         self.assertLess(
             result.stdout.index("epc: the workspace moved from v0.1.0 to v0.2.0"),
             result.stdout.index("epc: the harness by the v0.2.0 installer"),
         )
-        self.assertTrue(result.stdout.endswith("- the installer of v0.2.0\n"), result.stdout)
         self.assertEqual(
             json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.2.0"
         )
@@ -451,7 +447,7 @@ class SelfConsumptionTest(unittest.TestCase):
             "../../.epicycle/v0.2.0/agents/reviewer.md",
         )
 
-    def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(
+    def test_install_of_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(
         self,
     ) -> None:
         consumer = self.consumer()
@@ -462,7 +458,7 @@ class SelfConsumptionTest(unittest.TestCase):
             '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n',
         )
         consumer = update_worktree(consumer)
-        refused = self.installed_epc(consumer, "update", "v0.2.0")
+        refused = self.installed_epc(consumer, "install", "v0.2.0")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("epicycle.json: extra is required", refused.stderr)
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.1.0")
@@ -470,7 +466,7 @@ class SelfConsumptionTest(unittest.TestCase):
         (consumer / "epicycle.json").write_text(
             json.dumps(dict(config, extra=True), indent=2) + "\n"
         )
-        self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
+        self.assert_ok(self.installed_epc(consumer, "install", "v0.2.0"))
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
 
     def test_epc_doctor_examines_a_repo_pinned_at_another_release_than_the_workspace_by_that_releases_doctor(
@@ -488,17 +484,13 @@ class SelfConsumptionTest(unittest.TestCase):
         (updated / "epicycle.json").write_text(
             json.dumps(dict(config, extra=True), indent=2) + "\n"
         )
-        self.assert_ok(self.installed_epc(updated, "update", "v0.2.0"))
+        self.assert_ok(self.installed_epc(updated, "install", "v0.2.0"))
         merge_update(consumer)
         self.assertEqual(
             json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.1.0"
         )
         doctor = self.installed_epc(consumer, "doctor")
         self.assert_ok(doctor)
-        self.assertIn(
-            "epc doctor: note: main/consumer: pins v0.2.0, and the workspace v0.1.0",
-            doctor.stdout,
-        )
         config = json.loads((consumer / "epicycle.json").read_text())
         del config["extra"]
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")

@@ -159,7 +159,7 @@ class SyncTest(BlockCase):
         """A teammate's update, merged into origin's main;
         returns the version folder that this workspace lacks."""
         feature = self.feature()
-        self.epc_at(feature, "update", "v0.10.0")
+        self.epc_at(feature, "install", "v0.10.0")
         commit(feature, "chore: update epicycle")
         push = ("push", "-q", self.origin, "HEAD:main")
         git(*HOOKLESS, *push, cwd=feature)
@@ -169,14 +169,12 @@ class SyncTest(BlockCase):
         shutil.rmtree(folder)
         return folder
 
-    def test_epc_sync_fetches_the_release_a_merged_update_pins_and_names_the_workspaces_update(
+    def test_epc_sync_fetches_the_release_a_merged_update_pins(
         self,
     ) -> None:
         folder = self.merged_update()
-        result = self.sync()
+        self.sync()
         self.assertTrue((folder / "bin" / "epc").is_file())
-        (line,) = [line for line in result.stdout.splitlines() if "epc update" in line]
-        self.assertTrue(line.endswith(f"`epc update v0.10.0` in {self.ws}"), line)
         self.epc_at(self.ws, "doctor")
 
     def test_epc_sync_names_a_pinned_release_it_cannot_fetch_once_and_does_its_other_steps(
@@ -258,14 +256,14 @@ class ReadyTest(BlockCase):
         self,
     ) -> None:
         feature = self.feature()
-        self.epc_at(feature, "update", "v0.10.0")
+        self.epc_at(feature, "install", "v0.10.0")
         commit(feature, "chore: update epicycle")
         self.assertIn("first bullet, revised", (feature / "AGENTS.md").read_text())
         self.ready_on(self.head(feature), ok=True)
 
     def test_epc_pr_ready_refuses_a_pr_whose_head_moves_the_pin_and_leaves_its_blocks(self) -> None:
         feature = self.feature()
-        self.epc_at(feature, "update", "v0.10.0")
+        self.epc_at(feature, "install", "v0.10.0")
         git("checkout", "main", "--", "AGENTS.md", cwd=feature)
         commit(feature, "chore: move the pin")
         sha = self.head(feature)

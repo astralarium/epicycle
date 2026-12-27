@@ -23,7 +23,6 @@ from test_epicycle import git
 from test_epicycle import run
 from test_epicycle import serve
 from test_epicycle import served
-from test_epicycle import update_worktree
 from test_epicycle import without_blocks
 from test_epicycle import workspace
 
@@ -283,14 +282,13 @@ class CoreBlockTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
-    def test_epc_update_on_the_newest_release_fills_a_style_block_placed_since_the_last_update(
+    def test_epc_install_at_the_pin_fills_a_style_block_placed_since_the_last_install(
         self,
     ) -> None:
         path = self.installed()
         with open(path / "AGENTS.md", "a") as f:
             f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
-        result = self.epc(path, "update")
-        self.assertIn("already on the newest release v0.1.0\n", result.stdout)
+        self.epc(path, "install")
         self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
 
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
@@ -382,32 +380,6 @@ class CoreBlockTest(unittest.TestCase):
         )
         self.assertEqual(block(after, "core"), SET_OFF)
         self.epc(path, "doctor")
-
-    def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(
-        self,
-    ) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP))
-        kit = folder / "kit"
-        run("git", "clone", "-q", KIT, kit, cwd=folder)
-        git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
-        notes = "BREAKING CHANGE:\nreplace the prose block's markers with the core block's"
-        git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
-        env = served(serve(kit, folder), folder / "cache")
-        path = self.consumer(SHAPES / "titled")
-        self.epc(path, "install", "v0.1.0", env=env)
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:prose -->\n<!-- epicycle:prose -->\n")
-        commit(path, "chore: take epicycle")
-
-        path = update_worktree(path)
-        result = self.epc(path, "update", ok=False, env=env)
-        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose\n", result.stderr)
-        self.assertEqual(
-            result.stdout,
-            "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
-            "  BREAKING CHANGE:\n  replace the prose block's markers with the core block's\n",
-        )
-        self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
 
 
 if __name__ == "__main__":

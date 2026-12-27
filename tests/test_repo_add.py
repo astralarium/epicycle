@@ -288,7 +288,7 @@ class RepoAddTest(RepoAddCase):
         self,
     ) -> None:
         ws = self.workspace("app")
-        update = f"run `epc update v0.11.0` in {ws}"
+        update = f"run `epc install v0.11.0` in {ws}"
         pin = {"version": "v0.11.0", "check": "true"}
         with self.subTest("a field that the workspace's release does not know"):
             before = self.config()
