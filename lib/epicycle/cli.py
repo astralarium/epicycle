@@ -25,7 +25,6 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     import epicycle.agent
     import epicycle.autopilot
-    import epicycle.combine
     import epicycle.convert
     import epicycle.doctor
     import epicycle.epic
@@ -64,14 +63,6 @@ all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 Refuses --fork in an agent session."""
-REPO_COMBINE = """Bring the branches and tags of another clone into a repo, as its remote `clone-<folder>`,
-and name what stays only in the clone, each with what to do.
-Nothing in the clone is written.
-`--remote origin` makes the repo's origin until now its upstream.
-Do it before a feature opens: from then on `epc` reads the fork's issues and PRs.
-Turn on the fork's Issues on GitHub.
-`--remote upstream` lists the clone of the repo your fork came from.
-Once nothing is left there, a run names the folders to delete."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout, fetch each pinned release that is missing,
 write the kit's git hooks and the harness,
@@ -772,7 +763,7 @@ def parser() -> Root:
     command.argument(
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )
-    actions = add_group(top, "repo", "Add or combine the workspace's repos")
+    actions = add_group(top, "repo", "Add the workspace's repos")
     command = add_command(
         actions,
         "add",
@@ -790,23 +781,6 @@ def parser() -> Root:
         "--fork",
         action="store_true",
         help="clone the user's fork of each URL as origin and list the URL as upstream",
-    )
-    command = add_command(
-        actions,
-        "combine",
-        "Combine another clone into a repo",
-        REPO_COMBINE,
-        run=lambda a: epicycle.combine.combine(a.path, a.repo, a.remote),
-    )
-    command.argument("path", metavar="<path>", help="a path in the clone")
-    command.argument(
-        "--repo",
-        metavar="<name>",
-        help="the repo to combine into; default: by the clone's origin URL, else the current "
-        "directory's repo",
-    )
-    command.argument(
-        "--remote", metavar="<name>", help="the remote name the clone's URL takes in the repo"
     )
     add_command(top, "sync", "Sync the workspace", SYNC, run=lambda a: epicycle.sync.sync())
     command = add_command(

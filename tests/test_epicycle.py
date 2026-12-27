@@ -968,9 +968,9 @@ class DefaultVersionTest(KitTest):
     def test_doctor_names_an_unpaired_marker_once_with_a_fix(self) -> None:
         path = self.consumer()
         with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:style -->\n")
+            f.write("\n<!-- epicycle:verify -->\n")
         stderr = self.epc(path, "doctor", ok=False).stderr
-        self.assertEqual(stderr.count("block style has no closing marker; add it"), 1, stderr)
+        self.assertEqual(stderr.count("block verify has no closing marker; add it"), 1, stderr)
 
     def test_a_pin_whose_version_is_no_release_is_named_with_epc_update_version(self) -> None:
         path = self.consumer()

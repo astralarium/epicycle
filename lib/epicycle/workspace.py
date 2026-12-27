@@ -634,13 +634,18 @@ def check_origin(
     workspace: layout.Workspace, repo: str, url: str, cwd: str | Path, rerun: str
 ) -> None:
     """Refuses url as the new origin of repo where another repo lists it as origin,
-    with the steps that combine the two."""
-    from . import combine  # combine imports this module
-
+    with the steps that take that repo out of the workspace."""
     for other, entry in workspace.repos.items():
         if other != repo and same_origin(url, config.origin(entry), cwd):
-            steps = combine.leaving(workspace, other, f" --repo {repo}")
-            raise Failure(f"{url} is the origin of {other}; {steps}, then run `{rerun}` again")
+            folder = shlex.quote(str(layout.path(workspace, other)))
+            primary = shlex.quote(str(layout.path(workspace, repo)))
+            raise Failure(
+                f"{url} is the origin of {other}; run `mv {folder} <new folder>`, then "
+                f"`git -C <new folder> worktree repair`, delete repos.{other} from "
+                f"{workspace.root / CONFIG}, run `{rerun}` again, then for each of its branches "
+                f"`git -C {primary} fetch <new folder> <branch>:<type>/<slug>`, "
+                "a branch name that the repo does not have"
+            )
 
 
 def check_unforked(
@@ -857,19 +862,14 @@ def drop_folder(folder: Path) -> bool:
     return True
 
 
-def fetch(primary: str | Path, remote: str, *refspecs: str) -> None:
-    """Fetches refspecs from remote, pruning under their destinations alone,
-    whatever git's settings say of tags and pruning."""
+def fetch_remote(primary: str | Path, remote: str) -> None:
+    """Fetches the branches of the listed remote and sets its HEAD,
+    pruning its remote-tracking branches alone, whatever git's settings say of tags and pruning."""
     git(
         *("fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules"),
-        *("--no-write-fetch-head", "--refmap=", remote, *refspecs),
+        *("--no-write-fetch-head", "--refmap=", remote, f"+refs/heads/*:refs/remotes/{remote}/*"),
         cwd=primary,
     )
-
-
-def fetch_remote(primary: str | Path, remote: str) -> None:
-    """Fetches the branches of the listed remote and sets its HEAD."""
-    fetch(primary, remote, f"+refs/heads/*:refs/remotes/{remote}/*")
     # A remote with no HEAD of its own leaves none here.
     read_git("remote", "set-head", remote, "--auto", cwd=primary)
 
