@@ -778,9 +778,14 @@ def uncommitted_paths(checkout: Path) -> list[str]:
 
 def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> str:
     """run_check for the files checkout holds; returns their HEAD.
+    For "pr", checkout.setup runs first where the repo names the check, its writes judged as the
+    check's are.
     A pass counts for files that stood still: raises Disturbed where HEAD or the index
     changed meanwhile, or where a file differs from the index."""
     before = standing(checkout)
+    # The worktree's install dates from its creation, or from the last PR check.
+    if kind == "pr" and commands_at(ws, repo, checkout).check_pr:
+        workspace.setup(ws, repo, checkout)
     run_check(ws, repo, checkout, kind)
     after = standing(checkout)
     if after == before and not after.loose:
@@ -790,7 +795,7 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
         paths.insert(0, f"HEAD, now {after.head[:12]}")
     raise Disturbed(
         f"{some(dict.fromkeys(paths))} changed during the check; "
-        "have git ignore, or commit, what the check wrote; commit in the task what someone changed"
+        "have git ignore, or commit, what the setup or the check wrote; commit in the task what someone changed"
     )
 
 
@@ -1411,8 +1416,8 @@ def finish_steps(
             raise Failure(
                 f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout} and "
                 "fix the failure there; if you resolved a conflict, have a `reviewer` read how and record "
-                f"that round; then run `{rerun}` again; `epc check` in {feature_at} shows whether the "
-                "failure is the feature's"
+                f"that round; then run `{rerun}` again; `epc check --pr` in {feature_at} shows whether "
+                "the failure is the feature's"
             ) from None
         report.note(commit=commit)
         git(
@@ -2140,7 +2145,7 @@ def commit_merge(
     git_in = f"git -C {shlex.quote(str(checkout))}"
     fix = (
         f"take it out of the files in {checkout}, or out of the message, then run "
-        f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
+        f"`{git_in} add -A && {git_in} commit --amend --reset-author -m {tracking.MESSAGE}`"
     )
     # The merge sits on the head a rewrite replaces, so it is dropped and made again.
     check_private(
@@ -2278,10 +2283,10 @@ def record_passed(
 
 
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
-    """Runs check.pr in the feature worktree of feature,
+    """Runs checkout.setup, then check.pr, in the feature worktree of feature,
     recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
     Where the repo's own epicycle.json names check.pr and the record holds the head's files,
-    records the head and runs nothing.
+    records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes, and a config commands_at refuses.
     A repo without check.pr says so and records its head.
@@ -2335,13 +2340,13 @@ def check_steps(ws: layout.Workspace, report: Report, repo: str, feature: str) -
     head = git("rev-parse", "HEAD", cwd=at)
     try:
         return check_standing(ws, repo, at, kind="pr")
-    except Disturbed as error:
-        raise Failure(
-            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
-            f"{shlex.quote(feature)}` again"
-        ) from None
     except CheckFailed as error:
         raise Failure(
             f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
             f"run `epc feature check {shlex.quote(feature)}` again"
+        ) from None
+    except Failure as error:  # A failed setup, or files that did not stand still.
+        raise Failure(
+            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
+            f"{shlex.quote(feature)}` again"
         ) from None
