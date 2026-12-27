@@ -1,16 +1,8 @@
-"""The installed `epc` command: runs its own kit, or the kit's checkout where a workspace says so.
-
-Usage: epc <command> [<arguments>]
-       epc lock [-h] -- <command> [<arguments>]
-       epc --version
-
-Environment: `epc -h` lists each variable.
-"""
+"""The kit that serves a command, its release, and the folders of a workspace that it replaces."""
 
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
 import shutil
@@ -20,50 +12,24 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import environment
 from . import layout
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
-    from typing import NoReturn
 
 # The kit this module is in: the installed one for the installed epc.
 KIT = Path(__file__).resolve().parents[2]
-# A release's file of [{"version", "notes"}] for each release up to its own, newest first.
-RELEASES = "releases.json"
 COMMAND = Path("bin") / "epc"
+# The folder of the kit in the installed package, as pyproject.toml names it.
+PACKAGE = "epicycle_kit"
 # The folders that replace writes in, beside a folder; one older than an hour lost its process.
 PLACING = ".placing-"
 PLACING_SECONDS = 3600
 HOOK = "hook"
 LOCK = "lock"
-LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
-LOCK_DESCRIPTION = """Run <command> with its arguments, with no shell, in the current directory,
-with the caller's environment and streams, in the machine's check turn:
-one turn at a time per user and machine, across workspaces.
-While another turn holds the lock, epc prints `epc: waiting for the check of <holder>`
-and waits without limit.
-A command inside a turn runs at once: a descendant of the holder, or one carrying its EPICYCLE_TURN.
-It exits with the command's status:
-128 + n for a command ended by signal n, 127 for a command not found, 126 for one not runnable.
-A refusal is one line on stderr and exit status 75, the command unrun.
-The lock is lock/check and lock/holder in EPICYCLE_CACHE,
-else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
-Where the checkout names a check.feature,
-epc task finish and epc feature merge hold a turn from their build to their push;
-epc feature check and epc check run their check in one.
-The installed epc serves this command."""
-LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
-
-{LOCK_DESCRIPTION}
-
-  -h  print this usage and run no command"""
-LOCK_UNKNOWN = (
-    "epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
-    "run `pipx upgrade epicycle`"
-)
-LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 # vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
@@ -75,6 +41,8 @@ HOOK_OUTSIDE = (
     "then `git config --remove-section hook.epc-pre-push`"
 )
 UPGRADE = "run `pipx upgrade epicycle` or `uv tool upgrade epicycle`"
+# The file that names the release of the workspace's copy of the kit.
+SYNCED = f"{layout.LOCAL}/kit/release"
 REPAIR = "git records this worktree at another folder; run `git worktree repair` here"
 
 
@@ -95,12 +63,21 @@ def release_key(version: object) -> tuple[int, ...] | None:
     return (*map(int, numbers), *((0, int(trial)) if trial else (1,)))
 
 
-def own_release(kit: Path | None = None) -> str | None:
-    """The release that kit, by default this one, is; None for a checkout."""
-    try:
-        return json.loads(((kit or KIT) / RELEASES).read_text(encoding="utf-8"))[0]["version"]
-    except FileNotFoundError:
+def installed_version(kit: Path) -> str | None:
+    """The version of the installed package that holds kit; None for a checkout."""
+    if kit.name != PACKAGE:
         return None
+    from importlib import metadata
+
+    found = metadata.distributions(name="epicycle", path=[str(kit.parent)])
+    return next((package.version for package in found), None)
+
+
+def own_release(kit: Path | None = None) -> str | None:
+    """The release that kit, by default this one, is; None for a checkout
+    and for a package built from any other commit."""
+    version = f"v{installed_version(kit or KIT)}"
+    return version if release_key(version) else None
 
 
 def compile_library(tree: Path) -> None:
@@ -190,9 +167,8 @@ def hook_place(directory: str | Path) -> layout.Place | None:
 
 
 def epc_argv() -> list[str]:
-    """The command prefix running epc: PATH's, else this tree's."""
-    found = shutil.which("epc")
-    return [found] if found else [sys.executable, str(KIT / COMMAND)]
+    """The command prefix running this kit's bin/epc, which never asks for epc sync."""
+    return [sys.executable, str(KIT / COMMAND)]
 
 
 def kit_tree(directory: Path, command: str | None) -> Path:
@@ -220,74 +196,73 @@ def kit_tree(directory: Path, command: str | None) -> Path:
     return own if own and is_own_kit(own) else primary
 
 
-def run_kit(tree: Path, arguments: list[str]) -> NoReturn:
-    """Runs the bin/epc of tree in this process's place."""
-    command = tree / COMMAND
-    sys.stdout.flush()
+def run_checkout(argv: list[str]) -> int | None:
+    """Runs argv with the kit's checkout that serves it; None where this kit does.
+    The guard runs as a child, whose exit status is returned; any other command in this process.
+    This kit serves lock and --version, whatever the checkout's commit knows of them."""
+    name = argv[0] if argv else None
+    if name in (LOCK, "--version"):
+        return None
     try:
-        os.execv(str(command), [str(command), *arguments])
+        directory = Path.cwd()
+    except FileNotFoundError:
+        gone = environment.copy().get("PWD", "")
+        raise Failure(f"the current folder is gone: {gone}; cd into another") from None
+    tree = kit_tree(directory, name)
+    if tree == KIT:
+        return None
+    command = str(tree / COMMAND)
+    try:
+        if name == GUARD:
+            return subprocess.run([command, *argv]).returncode
+        os.execv(command, [command, *argv])
     except OSError as error:
         raise Failure(f"cannot run {command}: {error.strerror}") from None
 
 
-def serve_lock(arguments: list[str]) -> int:
-    """Returns the refusal status for a call the lock refuses."""
-    from . import lock
+def run_hook(arguments: list[str]) -> int:
+    """Runs the hook that git's config names; refused outside a workspace.
+    A hook this kit lacks passes, since another release may have written the entry.
+    A push reads the config for the minimum version alone: a broken one leaves the push judged."""
+    from . import config
 
-    split = arguments.index("--") if "--" in arguments else len(arguments)
-    options, command = arguments[:split], arguments[split + 1 :]
-    first = options[0] if options else None
-    if first in ("-h", "--help"):
-        print(LOCK_USAGE)
+    if not arguments:
+        raise Failure("takes a hook's name")
+    if hook_place(Path.cwd()) is None:
+        raise Failure(HOOK_OUTSIDE)
+    name, args = arguments[0], arguments[1:]
+    if name not in ("pre-commit", "pre-push"):
         return 0
-    if first is None and command and command[0]:
-        return lock.take(command)
-    unknown_option = first is not None and first.startswith("-") and first != "-"
-    print(LOCK_UNKNOWN.format(option=first) if unknown_option else LOCK_TAKES, file=sys.stderr)
-    return lock.REFUSED
+    if name == "pre-commit":
+        from . import check
+
+        return check.run()
+    refused = config.checkout_too_new(config.checkout_root())
+    if refused:
+        raise Failure(refused)
+    from . import hooks
+
+    return hooks.pre_push(args, sys.stdin.read())
 
 
 def print_version() -> int:
-    """Reads only from disk."""
-    import importlib.metadata
-
-    try:
-        print(f"epc {importlib.metadata.version('epicycle')}")
-    except importlib.metadata.PackageNotFoundError:
-        print(f"epc, from {Path(__file__).resolve().parent}")
-    root = layout.find_workspace(Path.cwd())
-    if root is not None:
-        workspace = layout.read_workspace(root)
-        if workspace.version == layout.MAIN:
-            print(f"{root} runs {kit_primary(workspace) or 'no kit: its checkout is missing'}")
+    version = installed_version(KIT)
+    print(f"epc {version}" if version else f"epc, from {KIT}")
     return 0
 
 
-def run_guard(command: str | Path, arguments: list[str]) -> int:
-    """Any exit but 0 and 2 maps to 2, which blocks."""
-    status = subprocess.run([str(command), *arguments]).returncode
-    if status in (0, 2):
-        return status
-    print(f"epc: the guard exited {status} and fails closed", file=sys.stderr)
-    return 2
-
-
-def main(argv: list[str] | None = None) -> int:
-    """The guard fails closed wherever its kit fails to run."""
-    argv = sys.argv[1:] if argv is None else argv
-    guarding = argv[:1] == [GUARD] and argv[1:] not in (["-h"], ["--help"])
+def ask_sync() -> None:
+    """Prints a line where the workspace's copy of the kit is of another release than this kit.
+    A kit that is no release, as a checkout run by hand, asks for nothing."""
     try:
-        if argv == ["--version"]:
-            return print_version()
-        if argv[:1] == [LOCK]:
-            return serve_lock(argv[1:])
-        tree = kit_tree(Path.cwd(), argv[0] if argv else None)
-        if guarding:
-            return run_guard(tree / COMMAND, argv)
-        run_kit(tree, argv)
-    except (Failure, layout.LayoutError, OSError) as error:
-        said = layout.os_reason(error) if isinstance(error, OSError) else error
-        print(f"epc: {said}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
-        return 2 if guarding else 1
-    except KeyboardInterrupt:
-        return 130
+        root = layout.find_workspace(Path.cwd())
+        held = (root / SYNCED).read_text(encoding="utf-8").strip() if root else None
+    except (OSError, UnicodeDecodeError, layout.LayoutError):
+        return
+    own = own_release() if held else None
+    if own and held != own:
+        print(
+            f"epc: the workspace's skills are of another release ({held}) than epc ({own}); "
+            "run `epc sync`",
+            file=sys.stderr,
+        )

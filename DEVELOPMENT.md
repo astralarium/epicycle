@@ -1,8 +1,6 @@
 # Development
 
-The installed package holds this file, `LICENSE`,
-`releases.json`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
-Every other path of the kit that this file names is in the kit's repository.
+The installed package holds `LICENSE`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
 Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
@@ -36,7 +34,7 @@ and run `epc sync`.
 There every command runs the working tree of the primary checkout, `main/epicycle`,
 and each checkout of the kit runs its own working tree's hooks
 (`kit_tree` in `lib/epicycle/launcher.py`).
-The installed `epc` still picks the tree and serves `epc lock`.
+The installed `epc` still picks the tree and serves `epc lock` and `epc --version`.
 Where the primary checkout is missing, the installed `epc` runs, so `epc sync` clones it.
 After editing a block in `blocks/`,
 copy the block between its markers in `AGENTS.md` or the `verify` skill.
@@ -76,7 +74,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `workspace` |
 | `bin/` | `epc` |
 | `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
-| `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which starts `lib/epicycle/launcher.py` in it |
+| `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which calls `launch` in `lib/epicycle/__init__.py` |
 
 A file that commands read sits under `bin/`, `lib/`, `skills/`, `agents/` or `blocks/`,
 since the package holds only these folders.
@@ -91,6 +89,8 @@ The workspace links each repo's skills and agents.
 and its file `release` names the release.
 The harness's links, the Codex agents, the import of `core` and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
+Upgrade `epc` with the tool that installed it, such as `pipx upgrade epicycle`.
+Each command in a workspace then asks for `epc sync` until that has run.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
 Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
 commit rules and expected host settings hold.
@@ -197,41 +197,38 @@ and sets `minimum_version` to it where a block changes or the file has none.
 An `epc` that is no release, run from a checkout or a commit, meets every minimum,
 and its `epc install` refuses: no minimum fits the text of its blocks.
 
-The installed `epc`, the launcher, owns the machine's check turn.
-Its interface holds for every v0.2.x kit and every later launcher:
+A caller of `epc lock` can rely on this:
 
 - `epc lock -- <command> [<arguments>]` runs the command (an argument list, no shell)
   in the machine's check turn, from the current directory with the caller's environment and streams.
-- `epc lock` exits with the command's status:
-  128 + n for a command ended by signal n, 127 for one the launcher cannot find,
-  126 for one it cannot run.
-  A launcher refusal is one line on stderr with exit status 75, the command unrun.
-- A turn holds a whole-file `flock` on the lock file `lock/check` of the cache folder
+- It exits with the command's status:
+  128 + n for a command ended by signal n, 127 for one it cannot find, 126 for one it cannot run.
+  A refusal is one line on stderr with exit status 75, the command unrun.
+- A request made inside a turn runs its command at once; every other request waits.
+
+One machine can run two releases of `epc`, which share the turn.
+Each release keeps to this:
+
+- A turn holds a whole-file exclusive `flock` on the lock file `lock/check` of the cache folder
   (`EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`,
-  read as an absolute real path):
-  exclusive in v0.2.0's launcher, at least shared in a later one,
-  taken before any lock of its own.
-- A request made inside a turn runs its command at once, whichever launcher holds the turn;
-  every other request waits.
-  A request is inside where `lock/holder` holds the pid of its `EPICYCLE_TURN` marker
-  or of an ancestor, or where it holds the turn's `lock/check` descriptor.
-- So a launcher keeps a line ending in `pid <pid>` in `lock/holder` while it holds a turn,
-  and passes the command that descriptor and the marker,
+  read as an absolute real path), taken before any lock of its own.
+- While `epc` holds a turn, `lock/holder` has a line that ends in `pid <pid>`.
+- The command gets the descriptor of `lock/check` and the marker `EPICYCLE_TURN`,
   `<pid>:<absolute real path of lock/check>`.
-  It removes or replaces neither file.
-- A kit finds the launcher as `epc` on `PATH`, passes its environment to each check it runs
-  and reads no launcher variable.
+- A request is inside a turn where `lock/holder` holds the pid of its marker or of an ancestor,
+  or where it holds the turn's `lock/check` descriptor.
+- No release removes or replaces `lock/check` or `lock/holder`.
 
-The launcher's own, free to change with the launcher:
+A release may change the rest:
 
-- Options precede `--`; v0.2.0's only option is `-h`.
+- Options precede `--`; the only option is `-h`.
   An unknown option refuses in one line naming `pipx upgrade epicycle`.
 - A waiting request says so on stderr and waits without limit.
 - A line of `lock/holder` reads
   `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`.
-- When the command exits, the launcher removes its line and releases the turn,
+- When the command exits, `epc` removes its line and releases the turn,
   so a process left running holds none.
-  If the launcher is killed,
+  If `epc` is killed,
   its line stays and the turn lasts until the last process holding the descriptor exits;
   a waiting request then names `lsof`, else `fuser`, on `lock/check`.
 - On a termination or a hangup,
@@ -242,9 +239,7 @@ The launcher's own, free to change with the launcher:
   Under a `ps` lacking those options and no `/proc`,
   and for a process `epc` cannot signal, those processes run on outside the turn.
 - The serving order, the wording of its lines,
-  files a later launcher adds to `lock/` and locks taken after `lock/check`.
-
-v0.2.0's launcher holds one turn at a time per user and machine.
+  files a later release adds to `lock/` and locks taken after `lock/check`.
 
 ## Git hooks and agent guard
 
@@ -440,8 +435,8 @@ Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
 2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
    the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
    and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
-   It installs the release's wheel, makes a workspace with it,
-   and commits there against a failing check.
+   It installs the release's wheel, checks what `epc --version` prints,
+   makes a workspace with it, and commits there against a failing check.
    The run's page then shows both versions and the message of the tag.
 3. `tag` waits for your approval, which the environment `release` asks.
    It then makes the tag again, refuses where the tag or its message differs from the build's,
@@ -449,8 +444,7 @@ Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
 4. `publish` sends the wheel in `dist`, and no source archive,
    through PyPI trusted publishing, from the environment `pypi`.
 
-Each wheel holds `releases.json`, every release up to its own with the message of its tag;
-the build writes it, and git ignores it.
+An installed `epc` reads its release from the package's metadata.
 The commits since the previous tag pick the bump,
 each read as the title and description of the PR merged as it, its fenced blocks left out.
 A commit that no PR merged gives its own message.
@@ -506,6 +500,6 @@ Once `main` moves, a new run releases the next version, and the failed version s
 
 Yank a broken release on PyPI, with a reason, and never delete it:
 `pipx install --force epicycle==<version>` still installs a yanked release.
-The wheel's layout and the form of `releases.json` may change.
+The wheel's layout may change.
 An installed `epc` still has to find the workspace and read the `version`
 and the `minimum_version` of an `epicycle.json` that a later release wrote.

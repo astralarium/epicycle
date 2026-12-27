@@ -18,19 +18,17 @@ requires-python = ">=3.11"
 Source = "https://github.com/astralarium/epicycle"
 
 [project.scripts]
-epc = "epicycle_kit.lib.epicycle.launcher:main"
+epc = "epicycle_kit.lib.epicycle:launch"
 
 [tool.setuptools]
 package-dir = { "epicycle_kit" = "." }
 packages = ["epicycle_kit"]
 include-package-data = false
 
-# The kit's folders, and releases.json, which `python3 -m epicycle.release --build` writes.
+# The kit's folders.
 [tool.setuptools.package-data]
 epicycle_kit = [
-    "DEVELOPMENT.md",
     "LICENSE",
-    "releases.json",
     "agents/*",
     "bin/*",
     "blocks/*",

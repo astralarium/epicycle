@@ -1,4 +1,4 @@
-"""The installed epc command (lib/epicycle/launcher.py) and the package that holds the kit."""
+"""The installed epc command and the package that holds the kit."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from test_epicycle import copy_tree
 from test_epicycle import git
 from test_epicycle import release_epc
 from test_epicycle import run
+from test_epicycle import write_package
 
 from epicycle import launcher  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -30,14 +31,27 @@ from epicycle import release  # noqa: E402
 
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
-INSTALLED = ("-P", "-c", "import sys; from epicycle.launcher import main; sys.exit(main())")
+INSTALLED = ("-P", "-c", "import sys; from epicycle import launch; sys.exit(launch())")
 # A bin/epc that prints the kit it belongs to, the text of the kit's lib/release, and its arguments.
 STUB = """#!/bin/sh
 printf '%s %s\\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"
 """
+# The same for the kit that the installed epc runs in its own process.
+SERVE = """
+
+def serve(argv, asks):
+    print("installed", *argv)
+    return 0
+"""
+# INSTALLED, naming on stderr each process that it starts.
+WATCHED = (
+    "import sys; sys.addaudithook(lambda event, _: event in ('subprocess.Popen', 'os.exec', "
+    "'os.fork', 'os.posix_spawn', 'os.system') and print('started by', event, file=sys.stderr)); "
+    + INSTALLED[-1]
+)
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 # The top-level entries of the kit that the package holds.
-KIT_ENTRIES = ("bin", "lib", "skills", "agents", "blocks", "DEVELOPMENT.md", "LICENSE")
+KIT_ENTRIES = ("bin", "lib", "skills", "agents", "blocks", "LICENSE")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -93,9 +107,10 @@ def add_stub(folder: Path, kit: str) -> None:
 
 
 def install(folder: Path) -> Path:
-    """The lib/ of an installed package in folder: this checkout's launcher with the stub kit."""
+    """The lib/ of an installed package in folder, which prints the commands it serves."""
     copy_tree(ROOT / "lib", folder / "lib")
-    add_stub(folder, "installed")
+    with open(folder / "lib" / "epicycle" / "__init__.py", "a") as module:
+        module.write(SERVE)
     return folder / "lib"
 
 
@@ -151,7 +166,7 @@ def set_config(ws: Path, config: object) -> None:
 
 
 class LauncherTest(unittest.TestCase):
-    """The installed epc runs the launcher in kit, its lib/."""
+    """The installed epc runs from kit, its lib/."""
 
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
@@ -226,6 +241,12 @@ class BootstrapTest(LauncherTest):
                         self.epc(*command, cwd=where), f"working tree {' '.join(command)}\n"
                     )
 
+    def test_the_installed_epc_serves_lock_and_version_in_a_workspace_that_runs_main(self) -> None:
+        ws = workspace(self.dir / "ws", "main", kit="working tree")
+        for args in (("lock", "--", "true"), ("--version",)):
+            with self.subTest(args=args):
+                self.assertEqual(self.epc(*args, cwd=ws), f"installed {' '.join(args)}\n")
+
     def test_in_a_workspace_that_runs_main_a_hook_in_a_checkout_of_the_kit_runs_that_checkouts_own(
         self,
     ) -> None:
@@ -250,22 +271,11 @@ class BootstrapTest(LauncherTest):
             with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
                 self.assertEqual(self.epc(command, cwd=folder / "src"), f"{runs} {command}\n")
 
-    def test_epc_version_prints_the_installed_version_and_the_checkout_that_a_workspace_runs(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "main", kit="working tree")
-        installed, runs = self.epc("--version", cwd=ws / "main" / "app").splitlines()
-        self.assertRegex(installed, r"\Aepc( \S+|, from .+)\Z")
-        self.assertEqual(runs, f"{ws} runs {ws / 'main' / 'app'}")
-        self.assertEqual(self.epc("--version", cwd=self.outside), f"{installed}\n")
-
     def test_the_epc_command_names_a_kit_it_cannot_run_and_its_guard_blocks(self) -> None:
         ws = workspace(self.dir / "ws", "main", kit="working tree")
         command = ws / "main" / "app" / "bin" / "epc"
         command.chmod(0o644)
-        self.assertEqual(
-            self.refused("doctor", cwd=ws), f"epc: cannot run {command}: Permission denied\n"
-        )
+        self.assertIn(f"{command}: Permission denied", self.refused("doctor", cwd=ws))
         self.assertEqual(self.run_epc("guard", cwd=ws).returncode, 2)
 
 
@@ -370,6 +380,101 @@ class InstalledTest(LauncherTest):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertRegex(result.stderr, r"v0\.12\.0\b.*v0\.10\.0.*`pipx upgrade epicycle`")
         self.assertNotIn("epc install", result.stdout + result.stderr)
+
+    def test_an_installed_epc_guard_starts_no_second_process_and_still_fails_closed(self) -> None:
+        ws = workspace(self.dir / "ws")
+        app = ws / "main" / "app"
+        kit = release_epc(self.dir).parent.parent
+        guard = kit / "lib" / "epicycle" / "guard.py"
+        rules = guard.read_text()
+        for name, text, command, status in (
+            ("an allowed command", rules, "git status", 0),
+            ("a blocked command", rules, "git stash", 2),
+            ("a guard module that raises at import", "raise ImportError('gone')\n", "ls", 2),
+            ("a guard module that exits", "import sys\nsys.exit(1)\n", "ls", 2),
+            ("a guard of another status", "def main(args, stdin):\n    return 1\n", "ls", 2),
+        ):
+            with self.subTest(name):
+                guard.write_text(text)
+                result = run(
+                    *(sys.executable, "-B", "-P", "-c", WATCHED, "guard", "--cwd", app, "--"),
+                    command,
+                    cwd=ws,
+                    env=dict(self.env, PYTHONPATH=str(kit / "lib")),
+                    check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn("started by", result.stderr)
+                self.assertEqual("fails closed" in result.stderr, text != rules, result.stderr)
+
+    def test_the_guard_in_a_folder_that_is_gone_blocks_and_names_it(self) -> None:
+        gone = self.dir / "gone"
+        gone.mkdir()
+        result = run(
+            *("sh", "-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", gone),
+            *(sys.executable, "-B", *INSTALLED, "guard", "--", "git status"),
+            cwd=self.dir,
+            env=self.env,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(str(gone), result.stderr)
+
+    def test_after_an_upgrade_each_command_runs_the_new_release_and_asks_for_epc_sync_until_it_has_run(
+        self,
+    ) -> None:
+        older, newer = (release_epc(self.dir, version) for version in ("v0.9.0", "v0.10.0"))
+        source, ws = checkout(self.dir / "app"), self.dir / "ws"
+        run(older, "clone", source, "--dir", ws, cwd=self.dir, env=self.env)
+
+        def start(epc: Path, *args: object) -> subprocess.CompletedProcess[str]:
+            env = dict(self.env, PYTHONPATH=str(epc.parent.parent / "lib"))
+            argv = (sys.executable, "-B", *INSTALLED, *args)
+            return run(*argv, cwd=ws / "main" / "app", env=env, check=False)
+
+        def asked(epc: Path, *args: object) -> bool:
+            result = start(epc, *args)
+            lines = [line for line in result.stderr.splitlines() if "`epc sync`" in line]
+            self.assertLessEqual(len(lines), 1, result.stderr)
+            if lines:
+                self.assertEqual(result.stderr.splitlines()[-1:], lines)
+                self.assertRegex(lines[0], r"v0\.9\.0\b.*v0\.10\.0\b")
+            return bool(lines)
+
+        self.assertFalse(asked(older, "worktree", "list"))
+        version = start(newer, "--version")
+        self.assertEqual((version.stdout, version.stderr), ("epc 0.10.0\n", ""))
+        for args, asks in (
+            (("worktree", "list"), True),
+            ((), True),
+            (("task", "view", "app#1.1"), True),
+            (("init", "/dev/null/x"), True),
+            (("guard", "--cwd", ws, "--", "ls"), False),
+            (("hook", "pre-commit"), False),
+            (("lock", "--", "true"), False),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(asked(newer, *args), asks)
+        self.assertFalse(asked(newer, "sync"))
+        self.assertFalse(asked(newer, "worktree", "list"))
+        self.assertEqual((ws / ".epicycle/kit/release").read_text(), "v0.10.0\n")
+
+
+class OwnReleaseTest(unittest.TestCase):
+    def test_an_installed_wheel_and_a_trial_give_their_release_a_checkout_and_an_install_from_a_commit_none(
+        self,
+    ) -> None:
+        for name, version, own in (
+            ("a wheel", "0.3.0", "v0.3.0"),
+            ("a trial", "0.3.0rc7", "v0.3.0rc7"),
+            ("a commit", "0.3.1.dev4+g1a2b3c4", None),
+            ("a checkout", None, None),
+        ):
+            with self.subTest(name):
+                folder = Path(tempfile.mkdtemp(dir=TMP))
+                if version:
+                    write_package(folder, version)
+                self.assertEqual(launcher.own_release(folder / "epicycle_kit"), own)
 
 
 class ReleaseOrderTest(unittest.TestCase):
@@ -548,7 +653,7 @@ class PackageTest(unittest.TestCase):
             cwd=self.dir,
         ).stdout.strip()
 
-    def test_the_wheel_holds_each_tracked_file_of_the_kits_folders_with_its_execute_bit_and_releases_json(
+    def test_the_wheel_holds_each_tracked_file_of_the_kits_folders_with_its_execute_bit(
         self,
     ) -> None:
         tracked = {
@@ -569,15 +674,7 @@ class PackageTest(unittest.TestCase):
                         for info in wheel.infolist()
                         if not info.filename.startswith(f"epicycle-{version}.dist-info/")
                     }
-                    releases = json.loads(wheel.read("epicycle_kit/releases.json"))
-                self.assertEqual(held, {**tracked, "releases.json": False, "setup.py": False})
-                self.assertEqual(
-                    releases,
-                    [
-                        {"version": f"v{version}", "notes": "No breaking changes."},
-                        {"version": "v1.2.2", "notes": "Release v1.2.2"},
-                    ],
-                )
+                self.assertEqual(held, {**tracked, "setup.py": False})
 
     def test_the_build_tools_get_no_token(self) -> None:
         self.assertEqual(self.tokens.read_text(), "")
@@ -587,11 +684,21 @@ class PackageTest(unittest.TestCase):
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
-        result = run(venv / "bin" / "epc", "--version", cwd=ws, env=ENV)
-        self.assertEqual(result.stdout.splitlines()[0], f"epc {self.VERSION}")
-        kit = self.epc_module(venv, "epicycle_kit.lib.epicycle.launcher").parents[2]
+        result = run(venv / "bin" / "epc", "--version", cwd=self.dir, env=ENV)
+        self.assertEqual(result.stdout, f"epc {self.VERSION}\n")
+        kit = self.epc_module(venv, "epicycle_kit.lib.epicycle").parents[2]
         self.assertIn(venv.resolve(), kit.parents)
         run(kit / "bin" / "epc", "-h", cwd=self.dir, env=ENV)
+
+    def test_the_kits_modules_load_under_one_name(self) -> None:
+        loaded = (
+            "import sys; from epicycle_kit.lib.epicycle import launch; "
+            "sys.argv = ['epc', 'worktree', 'list']; launch(); "
+            "print(*(name for name in sys.modules if name.startswith('epicycle_kit.lib.epicycle')))"
+        )
+        python = self.venv(self.wheel) / "bin" / "python"
+        result = run(python, "-c", loaded, cwd=workspace(self.dir / "named"), env=ENV)
+        self.assertEqual(result.stdout.splitlines()[-1], "epicycle_kit.lib.epicycle")
 
     def editable(self) -> tuple[Path, Path]:
         type(self).venvs += 1
@@ -625,7 +732,7 @@ class PackageTest(unittest.TestCase):
         ).stdout
         return Path(found.strip()).resolve()
 
-    def test_an_editable_install_runs_epc_from_its_checkout_and_follows_an_edited_launcher(
+    def test_an_editable_install_runs_epc_from_its_checkout_and_follows_an_edit(
         self,
     ) -> None:
         source, venv = self.editable()
@@ -637,11 +744,9 @@ class PackageTest(unittest.TestCase):
             return run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout
 
         self.assertTrue(usage().startswith("usage: epc lock "), usage())
-        launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(
-            launcher.read_text().replace(
-                'LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1
-            )
+        module = source / "lib" / "epicycle" / "lock.py"
+        module.write_text(
+            module.read_text().replace('SYNOPSIS = "epc lock ', 'SYNOPSIS = "edited epc lock ', 1)
         )
         self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
 
@@ -684,9 +789,10 @@ class PackageTest(unittest.TestCase):
         config.write_text(passing)
         run(*commit, "feat: a change", cwd=app, env=env)
         self.pip_install(venv, self.wheel)
+        self.assertIn("`epc sync`", run(epc, "worktree", "list", cwd=ws, env=env).stderr)
         run(epc, "sync", cwd=ws, env=env)
         linked(self.tag)
-        self.assertIn(self.VERSION, run(epc, "--version", cwd=ws, env=env).stdout)
+        self.assertEqual(run(epc, "worktree", "list", cwd=ws, env=env).stderr, "")
 
     def test_the_build_writes_the_versions_and_the_notes_to_the_runs_page(self) -> None:
         self.assertEqual(
@@ -694,15 +800,16 @@ class PackageTest(unittest.TestCase):
             release.summary(self.tag, f"v{self.TRIAL}", "No breaking changes.", "owner/kit", "123"),
         )
 
-    def test_the_builds_trial_fails_a_wheel_without_releases_json_and_one_that_checks_no_commit(
+    def test_the_builds_trial_fails_a_wheel_whose_epc_prints_another_version_and_one_that_checks_no_commit(
         self,
     ) -> None:
         result = self.release("--try", self.wheel)
         self.assertEqual(result.returncode, 0, result.stderr)
         damaged = self.dir / self.wheel.name
         unchecked = b"\n\ndef run(hook: str = '') -> int:\n    return 0\n"
+        unversioned = b"\n\ndef print_version() -> int:\n    print('epc 0.0.1')\n    return 0\n"
         for name, added, said in (
-            ("releases.json", None, "is no release"),
+            ("lib/epicycle/launcher.py", unversioned, "epc 0.0.1"),
             ("lib/epicycle/check.py", unchecked, "check.commit"),
         ):
             with self.subTest(name):
@@ -710,8 +817,6 @@ class PackageTest(unittest.TestCase):
                     for info in wheel.infolist():
                         content = wheel.read(info)
                         if info.filename == f"epicycle_kit/{name}":
-                            if added is None:
-                                continue
                             content += added
                         packed.writestr(info, content)
                 result = self.release("--try", damaged)

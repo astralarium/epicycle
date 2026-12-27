@@ -62,7 +62,7 @@ CHECK = (
 # Runs the installed epc, whose own kit is this checkout.
 EPC = f"""#!/bin/sh
 PYTHONPATH="{ROOT / "lib"}" exec "{sys.executable}" -B -P -c \\
-    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
+    'import sys; from epicycle import launch; sys.exit(launch())' "$@"
 """
 
 

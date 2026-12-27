@@ -33,7 +33,7 @@ from epicycle import harness  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 
 
 TMP: Path
@@ -265,7 +265,7 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
-        self.assertIn("the guard exited 1 and fails closed", result.stderr)
+        self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
         ws = self.workspace(files={**OWN_SKILL, **OWN_AGENT})

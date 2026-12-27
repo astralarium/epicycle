@@ -17,6 +17,7 @@ from . import config
 from . import environment
 from . import launcher
 from . import layout
+from . import lock
 from . import style
 
 import epicycle
@@ -83,7 +84,8 @@ add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each
 A task worktree of a repo new to the kit gains `epicycle.json`.
 `minimum_version` becomes this release where a block changes or the file has none.
 Refused at the workspace's root, where `epc sync` writes the harness.
-A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
+A repo's files: The consumer interface in
+https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
@@ -652,7 +654,7 @@ def run_doctor(args: argparse.Namespace) -> int:
 
 
 def served_ahead(args: argparse.Namespace) -> int:
-    """For guard, hook and lock, which bin/epc runs before it reads the parser."""
+    """For guard, hook and lock, which epicycle.serve runs before it reads the parser."""
     raise config.ConfigError("guard, hook and lock go first after epc; put the command first")
 
 
@@ -1261,9 +1263,9 @@ def parser() -> Root:
         top,
         "lock",
         "Run a command in the machine's check turn",
-        launcher.LOCK_DESCRIPTION,
+        lock.DESCRIPTION,
         run=served_ahead,
-        usage=launcher.LOCK_SYNOPSIS,
+        usage=lock.SYNOPSIS,
         add_help=False,
     ).argument("-h", action="help", help="print this usage and run no command")
     command = add_command(top, "hook", "Run a git hook", HOOK, run=served_ahead)
@@ -1346,7 +1348,6 @@ def private_refusal(args: argparse.Namespace) -> str | None:
 
 
 def dispatch(args: argparse.Namespace, label: str) -> int:
-    from . import lock
     from . import turn
     from .git import Failure
 

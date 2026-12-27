@@ -195,18 +195,25 @@ def merge_update(path: Path) -> None:
     git("merge", "-q", "--ff-only", "chore/update", cwd=path)
 
 
+def write_package(folder: Path, version: str) -> None:
+    """The metadata pip leaves in folder beside a package epicycle of version."""
+    beside = folder / f"epicycle-{version}.dist-info"
+    beside.mkdir()
+    (beside / "METADATA").write_text(f"Metadata-Version: 2.1\nName: epicycle\nVersion: {version}\n")
+
+
 def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "kit") -> Path:
     """The bin/epc of this checkout's code as the release version,
     with the blocks, skills and agents of kit: in folder, made at the first call.
     Its lib/ is compiled: each start of a test's epc then reads the bytecode."""
-    release = folder / version
+    release = folder / version / "epicycle_kit"
     if not release.is_dir():
         for name in ("blocks", "skills", "agents"):
             copy_tree(kit / name, release / name)
         for name in ("bin", "lib"):
             copy_tree(ROOT / name, release / name)
         shutil.copy2(ROOT / "blocks" / "workspace.md", release / "blocks")
-        (release / launcher.RELEASES).write_text(json.dumps([{"version": version, "notes": ""}]))
+        write_package(release.parent, version.removeprefix("v"))
         compileall.compile_dir(str(release / "lib"), quiet=2)
     return release / "bin" / "epc"
 
