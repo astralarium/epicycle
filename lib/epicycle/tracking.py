@@ -39,6 +39,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = "Tasks"
+OPEN = {"open", "draft"}
+# The notes that note_unsent printed.
+NOTED: set[str] = set()
 TOP_ITEM = re.compile(r"- \S")
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
@@ -185,9 +188,58 @@ def sent_pull(
     pulls = [
         pull
         for pull in session.head_pulls(upstream, sent_branch(branch), fork=issue.repo)
-        if membership.belongs(session, replace(pull, repo=issue.repo, fork=False), issue)
+        if membership.belongs(session, replace(pull, fork=False), issue)
     ]
     return pulls[-1] if pulls else None
+
+
+def note_unsent(repo: str, branch: str, error: Exception) -> None:
+    """Prints once that an upstream PR stays unknown, for work that goes on without it."""
+    why = " ".join(str(error).split())
+    line = f"epc: {repo}: the upstream PR of {branch} went unread: {why}; going on without it"
+    if line not in NOTED:
+        NOTED.add(line)
+        print(line, file=sys.stderr, flush=True)
+
+
+def branch_pulls(
+    session: provider.Session, repo: str, branch: str, needed: bool = False
+) -> list[provider.Details]:
+    """The PRs of branch of repo, owner/repo, oldest first:
+    origin's, and with an upstream those of its send branch there, each as a PR of branch
+    whose sha is the last commit of branch sent into it.
+    Upstream's stay out where they go unread, with a note.
+    needed: raises HostError for those too, where a rerun may read them. Raises it for origin's."""
+    from . import worktree
+
+    pulls = session.head_pulls(repo, branch)
+    place = repo_of(session, repo)
+    upstream = upstream_of(*place) if place else None
+    if place is None or upstream is None:
+        return pulls
+    try:
+        with session.limits_apart():
+            found = session.head_pulls(upstream, sent_branch(branch), fork=repo)
+    except provider.HostError as error:
+        if needed and not error.lasting:
+            raise
+        note_unsent(place[1], branch, error)
+        return pulls
+    for pull in found:
+        sha = worktree.sent_commit(*place, branch, pull) or pull.sha
+        pulls.append(replace(pull, head=branch, fork=False, head_repo=repo, sha=sha))
+    return sorted(pulls, key=lambda pull: pull.created)
+
+
+def feature_pulls(
+    session: provider.Session, issue: provider.Details, needed: bool = False
+) -> list[provider.Details]:
+    """The PRs among branch_pulls that belong to the feature issue, oldest first."""
+    branch = epic.feature_head(session, issue)
+    if branch is None:
+        return []
+    pulls = branch_pulls(session, issue.repo, branch, needed)
+    return [pull for pull in pulls if membership.belongs(session, pull, issue)]
 
 
 def read_sent(
@@ -517,9 +569,9 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
     or whose branch in primary has commits past the PR."""
     session = issues.session
     pulls = [
-        pull for pull in session.head_pulls(repo, branch) if session.trusted(repo, pull.author)
+        pull for pull in branch_pulls(session, repo, branch) if session.trusted(repo, pull.author)
     ]
-    if not pulls or pulls[-1].state != "merged" or any(map(session.trusted_open, pulls)):
+    if not pulls or pulls[-1].state != "merged" or {pull.state for pull in pulls} & OPEN:
         return None
     sha, local = pulls[-1].sha, f"refs/heads/{branch}"
     issue = issues.feature(branch, repo)
@@ -532,7 +584,10 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
     head = session.branch_head(repo, branch)
     kind, slash, _ = branch.partition("/")
     ended = bool(slash) and kind in commit_message.TYPES and head == sha
-    return pulls[-1].base if head is None or ended else None
+    if head is not None and not ended:
+        return None
+    sent = pulls[-1].repo.lower() != repo.lower()
+    return default_of(issues, repo, primary) if sent else pulls[-1].base
 
 
 def settling(
@@ -1465,16 +1520,26 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
     return failed
 
 
+def merged_pulls(issues: Issues, issue: provider.Details) -> list[provider.Details]:
+    """The merged PRs of issue's feature (feature_pulls); none while one is open."""
+    pulls = feature_pulls(issues.session, issue)
+    if {pull.state for pull in pulls} & OPEN:
+        return []
+    return [pull for pull in pulls if pull.state == "merged"]
+
+
 def merged(issues: Issues, issue: provider.Details) -> bool:
-    states = {pull.state for pull in epic.feature_pulls(issues.session, issue)}
-    return "merged" in states and not states & {"open", "draft"}
+    return bool(merged_pulls(issues, issue))
 
 
 def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
-    unchecked item; refuses two open issues for one branch in one repo.
+    unchecked item but Send; refuses two open issues for one branch in one repo.
+    Where its merged upstream PRs lack commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
+    from . import worktree
+
     found, failed, titled = [], [], {}
     for repo in issues.repos:
         try:
@@ -1496,10 +1561,24 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
         if (repo, branch) in elsewhere:
             continue
         try:
-            if body.pending(issue.body) or not merged(issues, issue):
+            # The merge upstream answers the item Send.
+            rest = body.drop_need(issue.body, items.SEND)
+            if body.pending(rest) or not (pulls := merged_pulls(issues, issue)):
                 continue
-        except provider.HostError as error:
+            place = repo_of(issues.session, repo)
+            sent = place is not None and upstream_of(*place) is not None
+            left = worktree.past_sends(*place, branch, pulls) if place and sent else []
+        except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: its PRs went unread: {error}; run `epc sync` again")
+            continue
+        if left:
+            print(
+                f"{pulls[-1].reference}, the PR of {branch}, merged without "
+                f"{', '.join(commit[:12] for commit in left)}: put the work on a new branch: run "
+                "`epc feature start <branch> --title <title>`, then "
+                f"`gh issue close {issue.number} -R {issue.repo}`",
+                flush=True,
+            )
             continue
         print(
             f"{issue.reference} is open and its PR merged; run `gh issue close {issue.number} -R {issue.repo}`",

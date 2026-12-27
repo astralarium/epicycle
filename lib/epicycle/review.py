@@ -560,7 +560,7 @@ def finished_refusal(ws: layout.Workspace, review: Review) -> str:
 
 def merged_pull(session: provider.Session, issue: provider.Details) -> provider.Details | None:
     """The last merged PR of issue's feature; None while one is open, and without one."""
-    pulls = epic.feature_pulls(session, issue)
+    pulls = tracking.feature_pulls(session, issue)
     if any(pull.state in ("open", "draft") for pull in pulls):
         return None
     return next((pull for pull in reversed(pulls) if pull.state == "merged"), None)

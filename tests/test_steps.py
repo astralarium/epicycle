@@ -1116,7 +1116,8 @@ class UpstreamStepTest(StepsCase):
         clone = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin()), str(clone), cwd=self.ws)
         sent = git("commit-tree", f"{self.sha}^{{tree}}", "-m", "feat: x", cwd=clone)
-        git("push", "-q", "origin", f"{sent}:refs/heads/send/feat/x", cwd=clone)
+        refs = (f"{sent}:refs/heads/send/feat/x", f"{self.sha}:refs/epicycle/sent/{sent}")
+        git("push", "-q", "origin", *refs, cwd=clone)
         with self.subTest("another workspace sent it"):
             self.assertEqual(self.commands(), ["epc sync"])
             self.epc("sync")

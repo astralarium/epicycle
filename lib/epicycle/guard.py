@@ -118,10 +118,9 @@ def removes_checkout(
 def sends(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
-    """The refspec of a push to a branch that `epc feature send` pushes."""
-    return next(
-        (ref for ref in arguments[1:] if re.match(r"(.*:|\+)?(refs/)?(heads/)?send/", ref)), None
-    )
+    """The refspec of a push to a ref that `epc feature send` pushes."""
+    pushed = r"(.*:|\+)?((refs/)?(heads/)?send/|refs/epicycle/sent/)"
+    return next((ref for ref in arguments[1:] if re.match(pushed, ref)), None)
 
 
 def rebasing(
@@ -191,7 +190,9 @@ RULES = (
         "writes to the upstream project",
         SEND_FIX,
     ),
-    Rule("git push", (), EVERY, "writes to a branch that goes upstream", SEND_FIX, match=sends),
+    Rule(
+        "git push", (), EVERY, "writes what only `epc feature send` pushes", SEND_FIX, match=sends
+    ),
     Rule(
         "git stash",
         (),

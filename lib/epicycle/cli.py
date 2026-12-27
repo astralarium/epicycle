@@ -132,7 +132,8 @@ On a conflict, commit the resolution and rerun with --continue, or drop the merg
 Where a check.feature is named, the merge holds the check turn from its build to its push.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
-In a repo listing upstream, upstream's default branch takes the place of origin's as the base.
+In a repo listing upstream, upstream's default branch takes the place of origin's as the base,
+and the base `send/<branch>` brings the commits that upstream's maintainers put on the send branch.
 The merge records the base's commit, so --continue works after the base's branch goes.
 A held base whose PR merged gives way to that PR's base.
 So does a base that holds the commits of its own merged PR, to the default branch.
@@ -153,7 +154,9 @@ Ready fetches origin and upstream first.
 It refuses for each gate of epc pr ready that needs no PR, a base besides upstream's default branch,
 an open PR of the branch, an upstream PR with the feature's files,
 commits of another feature that upstream's default branch lacks,
-no message and, in a repo holding epicycle.json, one that fails the commit-message check
+a merged upstream PR, a commit of `send/<branch>` that is no send and that <branch> lacks,
+no message, the title of an earlier send
+and, in a repo holding epicycle.json, one that fails the commit-message check
 or lacks the `!` of a breaking commit.
 Where the issue holds the item for an earlier commit, the new one takes its place.
 Where upstream goes unread, ready adds no item and judges the one there by the copy last fetched.
@@ -162,15 +165,17 @@ turns the issue In progress, names each gate and exits 0."""
 FEATURE_SEND = """For the user, in a terminal outside an agent's session:
 send the feature that the issue's item `Send` names.
 Send makes one commit of the feature's files on upstream's default branch,
+a later send on the head of `send/<branch>`,
 with the message under `## Upstream` of the issue, you as its author and your sign-off.
 It signs the commit where commit.gpgSign is true, shows it, and on your yes
-pushes it to `send/<branch>` of origin.
+pushes it to `send/<branch>` of origin, with the ref `refs/epicycle/sent/<commit>` as its record.
 Then it opens upstream's form for a new PR; a second fenced block under `## Upstream`
 fills the description.
 With that PR open, send prints its page instead.
 Where `send/<branch>` has the files already, send shows its commit and pushes nothing.
 Send refuses without the item, a branch that moved past the item's commit,
-and a term of `.epicycle/private-terms`.
+a commit of `send/<branch>` that is no send and that <branch> lacks,
+a feature whose upstream PR merged, and a term of `.epicycle/private-terms`.
 It writes nothing on the issue."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.

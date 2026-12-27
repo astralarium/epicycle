@@ -337,15 +337,10 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
 
 
 def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.Details]:
-    """The PRs of branch of ws's repo, in a repo listing upstream those into upstream too.
-    Raises provider.HostError."""
+    """tracking.branch_pulls of ws's repo. Raises provider.HostError."""
     host, own = tracking.served(ws, repo)
     assert host is not None
-    session = provider.session_of(host, ws.root)
-    pulls = session.head_pulls(own, branch)
-    if upstream := tracking.upstream_of(ws, repo):
-        pulls += session.head_pulls(upstream, branch, fork=own)
-    return pulls
+    return tracking.branch_pulls(provider.session_of(host, ws.root), own, branch)
 
 
 def forward_of(ws: layout.Workspace, repo: str, branch: str) -> tuple[Path | None, str] | None:
@@ -1592,17 +1587,27 @@ def check_at_work(
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
     A new branch may reuse a merged one's name: a merged PR is the feature's
     where it was open then or belongs to the issue of task.
-    task: None for a merge, which knows only the first.
+    A merged upstream PR refuses where it belongs to the branch's issue and none is open there;
+    an open one takes the push, whose commits a later send brings.
+    task: None for a merge, which knows only the first of origin's.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
     try:
         session = pulls_session(host, ws.root)
-        found = session.head_pulls(own, feature)
-        pulls = [pull for pull in found if session.trusted(own, pull.author)]
+        found = tracking.branch_pulls(session, own, feature)
+        found = [pull for pull in found if session.trusted(own, pull.author)]
+        pulls = [pull for pull in found if pull.repo == own]
+        sent = [pull for pull in found if pull.repo != own]
         merged = [pull for pull in pulls if pull.state == "merged"]
         issue = session.details(own, task.number) if merged and task else None
+        gone = [pull for pull in sent if pull.state == "merged"]
+        if gone and not {pull.state for pull in sent} & tracking.OPEN:
+            held = tracking.read_feature(tracking.Issues(session, [own]), feature, own)
+            gone = [pull for pull in gone if held and membership.belongs(session, pull, held)]
+        else:
+            gone = []
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
@@ -1611,6 +1616,8 @@ def check_at_work(
     for pull in [] if now else merged:
         if pull.number in opened or (issue and membership.belongs(session, pull, issue)):
             raise Failure(f"{pull.reference}, the PR of {feature}, merged; {NEW_BRANCH}")
+    if gone:
+        raise Failure(f"{gone[-1].reference}, the PR of {feature}, merged; {NEW_BRANCH}")
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, closed meanwhile; "

@@ -988,7 +988,8 @@ class FeatureStartTest(WorktreeTestCase):
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         host.repo("up/app")
         tip = self.push_commit("app", "feat/x")
-        host.pull("up/app", 9, "alice", head="feat/x", head_repo="example/app", sha=tip)
+        sent = "send/feat/x"
+        host.pull("up/app", 9, "alice", head=sent, head_repo="example/app", sha=tip)
         stderr = self.refused("feat/x", cwd=self.ws)
         self.assertIn("up/app#9", stderr)
         self.assertNotIn("https://", stderr)

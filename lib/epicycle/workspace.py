@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 
 
 CONFIG = layout.CONFIG
+# Origin has a ref here for each send, named by it, at the commit of the feature it sent.
+SENT = "refs/epicycle/sent/"
 # Seconds --fork waits for the host to serve each fork; the first pause between reads,
 # doubling up to FORK_PAUSE_MAX.
 FORK_WAIT = 300
@@ -862,9 +864,20 @@ def drop_folder(folder: Path) -> bool:
     return True
 
 
+def keep_sends(primary: str | Path) -> None:
+    """Has every fetch of origin and every push to it keep the records of the sends (SENT)
+    in primary, and fetches those there are. For a repo with an upstream."""
+    refs = f"+{SENT}*:{SENT}*"
+    held = read_git("config", "--get-all", "remote.origin.fetch", cwd=primary) or ""
+    if refs not in held.splitlines():
+        git("config", "--add", "remote.origin.fetch", refs, cwd=primary)
+        git("fetch", "--quiet", "--no-tags", "origin", refs, cwd=primary)
+
+
 def fetch_remote(primary: str | Path, remote: str) -> None:
     """Fetches the branches of the listed remote and sets its HEAD,
-    pruning its remote-tracking branches alone, whatever git's settings say of tags and pruning."""
+    pruning its remote-tracking branches alone, whatever git's settings say of tags and pruning.
+    With upstream, origin's fetches keep the sends too."""
     git(
         *("fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules"),
         *("--no-write-fetch-head", "--refmap=", remote, f"+refs/heads/*:refs/remotes/{remote}/*"),
@@ -872,6 +885,8 @@ def fetch_remote(primary: str | Path, remote: str) -> None:
     )
     # A remote with no HEAD of its own leaves none here.
     read_git("remote", "set-head", remote, "--auto", cwd=primary)
+    if remote == config.UPSTREAM:
+        keep_sends(primary)
 
 
 def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], rerun: str) -> None:

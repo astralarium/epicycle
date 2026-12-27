@@ -574,6 +574,9 @@ class ForkCloneTest(CloneCase):
         )
         self.assertEqual(git("config", "remote.origin.url", cwd=lib), fork)
         self.assertEqual(git("config", "remote.upstream.url", cwd=lib), upstream)
+        self.assertIn(
+            "refs/epicycle/sent/", git("config", "--get-all", "remote.origin.fetch", cwd=lib)
+        )
         self.assertEqual(
             git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
             git("rev-parse", "HEAD", cwd=lib),

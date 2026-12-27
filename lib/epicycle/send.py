@@ -25,11 +25,12 @@ from . import provider
 from . import review
 from . import style
 from . import tracking
+from . import workspace
 from . import worktree
 from .git import Failure
 from .git import default_base
 from .git import git
-from .git import has_ref
+from .git import is_ancestor
 from .git import read_git
 from .git import same_files
 
@@ -63,7 +64,10 @@ def gates(
     A change that issue asks the user to send is judged as a ready PR, any other as a draft."""
     if not change.sha:
         return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"]
-    if pull and pull.state != "closed" and same_files(layout.path(ws, repo), pull.sha, change.sha):
+    primary = layout.path(ws, repo)
+    if pull and pull.state != "closed" and same_files(primary, pull.sha, change.sha):
+        if pull.state == "merged":
+            return [worktree.ended_reason(change.head, pull)]
         return [f"{pull.reference} has its files, so it takes no send before a new commit"]
     session, sent = issues.session, change.sha == asked(issue)
     if sent:
@@ -76,13 +80,16 @@ def gates(
         for pull in items.other_pulls(session, change)
         if pull.head == change.head
     ]
-    own_default = default_base(layout.path(ws, repo), repo)
+    own_default = default_base(primary, repo)
     default = worktree.listed_base(ws, repo, *own_default)[0]
     if change.base != default:
         found.append(
             f"its base is {change.base}, not {default}: it can go upstream "
             f"once upstream merged {change.base}"
         )
+    base = worktree.host_base(primary, default)
+    if not (pull and pull.state == "merged"):
+        found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
     if sent:
         return found
     others = []
@@ -99,6 +106,39 @@ def gates(
     ]
 
 
+def send_tip(primary: Path, branch: str) -> str | None:
+    """Origin's commit of the send branch of branch; None without one."""
+    ref = f"refs/remotes/origin/{tracking.sent_branch(branch)}"
+    return read_git("rev-parse", "--verify", "--quiet", ref, cwd=primary)
+
+
+def unmerged(
+    host: provider.GitHub,
+    ws: layout.Workspace,
+    change: provider.Details,
+    base: str,
+    primary: Path,
+    pull: provider.Details | None,
+    ask: str = "run {}",
+) -> str | None:
+    """Why the send branch takes no send of change before change takes its commits, with the fix;
+    None where it holds only sends of the feature. base: the ref of the default branch;
+    pull: the upstream PR of change; ask: how the message tells its reader to run the merge."""
+    sent, tip = tracking.sent_branch(change.head), send_tip(primary, change.head)
+    held = worktree.unmerged_sends(primary, change.sha, tip, base) if tip else []
+    if not tip or not held:
+        return None
+    named = f"origin's {sent} has {', '.join(commit[:12] for commit in held)}"
+    used = pull is not None and pull.state in tracking.OPEN
+    if not used and worktree.last_sent(primary, change.sha, tip, base) is None:
+        return (
+            f"{named} and no commit of {change.head}: if no PR uses it, delete it on "
+            f"{host.branch_page(change.repo, sent)}"
+        )
+    fix = ask.format(items.merge_command(change, ws.root, sent))
+    return f"{named}, which {change.head} lacks: {fix}"
+
+
 def message_gates(
     ws: layout.Workspace,
     repo: str,
@@ -111,11 +151,16 @@ def message_gates(
     fix = edit_fix(ws, issue)
     if not message.strip():
         return [f"{issue.reference} holds no message in a fenced block under `## {SECTION}`: {fix}"]
-    primary = layout.path(ws, repo)
+    primary, name = layout.path(ws, repo), f"the message under {SECTION}"
+    out, tip = [], send_tip(primary, change.head)
+    if tip and not same_files(primary, tip, change.sha):
+        base = worktree.host_base(primary, change.base)
+        log = ("log", "--no-show-signature", "--format=%s", tip, "--not", base)
+        title = message.strip().split("\n", 1)[0].strip()
+        if title in git(*log, cwd=primary).splitlines():
+            out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
     if not review.head_uses_kit(primary, change):
-        return []
-    name = f"the message under {SECTION}"
-    out = []
+        return out
     if errors := commit_message.check(message):
         out.append(f"{name}: {', '.join(errors)}: {fix}")
     # A header that fails the strict form holds its `!` all the same.
@@ -348,7 +393,10 @@ def send(
     out: TextIO = sys.stdout,
 ) -> int:
     """Pushes the commit that the item Send names to the send branch as one commit of the user,
+    with the record of it (workspace.SENT),
     unless that branch has its files or the user declines (1), then opens upstream's new-PR form.
+    A later send goes on the send branch's head,
+    which is refused while it has a commit the feature lacks.
     With an upstream PR of the feature, prints its page instead.
     Reads the host as the user and writes nothing there but the push."""
     from . import doctor
@@ -365,10 +413,9 @@ def send(
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     again = shlex.join(["epc", "feature", "send", branch, *named])
     sent = tracking.sent_branch(branch)
-    ref = f"refs/remotes/origin/{sent}"
     try:
-        default, base = worktree.listed_base(ws, repo, *default_base(primary, repo), fetch=True)
         git("fetch", "-q", "--prune", "origin", cwd=primary)
+        default, base = worktree.listed_base(ws, repo, *default_base(primary, repo), fetch=True)
         session = provider.user_session(host)
         issue = tracking.read_feature(tracking.Issues(session, [own]), branch, own)
         if issue is None:
@@ -380,17 +427,23 @@ def send(
             issue, branch, head, shlex.join(["epc", "feature", "ready", branch, *named])
         )
         message, template, *_ = [*body.fenced(issue.body, SECTION), "", ""]
-        pushed = has_ref(primary, ref)
-        if pushed and not same_files(primary, ref, files):
-            raise Failure(
-                f"origin's {sent} has the files of another send: if no PR uses it, delete it on "
-                f"{host.branch_page(own, sent)}, then run `{again}` again"
-            )
-        if pushed:
-            made = ref
+        tip = send_tip(primary, branch)
+        if tip and same_files(primary, tip, files):
+            made = tip
         elif message.strip():
             start = git("merge-base", base, files, cwd=primary)
-            made = commit(primary, files, [start], message)
+            parents = [start]
+            if tip:
+                earlier = readable_pull(session, ws, repo, issue)
+                if earlier and earlier.state == "merged":
+                    raise Failure(worktree.ended_reason(branch, earlier))
+                feature = replace(issue, head=branch, sha=files)
+                ask = "ask the agents to run {}"
+                if held := unmerged(host, ws, feature, base, primary, earlier, ask):
+                    raise Failure(held)
+                # Upstream's newest commit in the feature, where the feature took one since.
+                parents = [tip, *([] if is_ancestor(primary, start, tip) else [start])]
+            made = commit(primary, files, parents, message)
         else:
             raise Failure(
                 f"{issue.reference} has no message in a fenced block under `## {SECTION}`: "
@@ -405,6 +458,7 @@ def send(
         )
         if held:
             raise Failure("\n".join(held))
+        pushed = made == tip
         if not pushed:
             files_changed = escaped(
                 git("diff", "--stat", "--no-color", f"{made}^", made, cwd=primary)
@@ -413,7 +467,8 @@ def send(
             if not doctor.agreed("Send this? [y/N] "):
                 print("sent nothing", file=out)
                 return 1
-            git("push", "-q", "origin", f"{made}:refs/heads/{sent}", cwd=primary)
+            refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
+            git("push", "-q", "--atomic", "origin", *refs, cwd=primary)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
         pull = readable_pull(session, ws, repo, issue)
     except provider.HostError as error:

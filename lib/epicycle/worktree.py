@@ -15,6 +15,7 @@ from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -40,6 +41,7 @@ from .git import is_ancestor
 from .git import merge_tree
 from .git import read_git
 from .git import run_git
+from .git import same_files
 from .git import stale_base
 from .git import task_branch
 from .git import uncommitted_lines
@@ -1035,6 +1037,8 @@ def removal(
     if task is None and fetch and has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
+            if tracking.upstream_of(ws, repo) is not None:
+                fetch_upstream(primary)
         except Failure as error:
             print(f"epc: {error}; the removal of {target} tests against the local refs")
     refs, holders = holding_refs(primary, repo, feature, task, remote_base)
@@ -2083,13 +2087,13 @@ class Merged(NamedTuple):
     session: provider.Session
     own: str  # owner/repo
     default: str
-    ref: str  # origin's default branch in the primary
+    ref: str  # the default branch in the primary, as listed_base gives it
 
     def pulls(self, primary: Path, oldest: int) -> list[provider.Details]:
         """The PRs merged into any branch since oldest, the time of a commit they hold."""
         # A day's margin for the clock that dated the commit.
         since = datetime.datetime.fromtimestamp(oldest - DAY, datetime.timezone.utc)
-        tip = git("rev-parse", self.ref, cwd=primary)
+        tip = git("rev-parse", f"refs/remotes/origin/{self.default}", cwd=primary)
         return self.session.merged_pulls(self.own, tip, since.strftime(provider.STAMP))
 
 
@@ -2103,7 +2107,12 @@ def merged_of(ws: layout.Workspace, repo: str) -> Merged | None:
     session = provider.session_of(host, ws.root)
     default = default_branch("origin", cwd=primary) or session.default_branch(own)
     ref = f"refs/remotes/origin/{default}"
-    return Merged(session, own, default, ref) if has_ref(primary, ref) else None
+    if not has_ref(primary, ref):
+        return None
+    # Without a copy of upstream, origin's branch tells what it can.
+    with contextlib.suppress(Failure):
+        ref = listed_base(ws, repo, default, ref)[1]
+    return Merged(session, own, default, ref)
 
 
 def commit_times(primary: Path, *args: str) -> dict[str, int]:
@@ -2113,28 +2122,34 @@ def commit_times(primary: Path, *args: str) -> dict[str, int]:
 
 
 class Graft(NamedTuple):
-    """A PR that a squash or a rebase merged, as grafts finds it."""
+    """A commit that holds the work of others it lacks as parents, as grafts finds it:
+    a PR's last commit on the default branch, or a send."""
 
-    commit: str  # the PR's last commit on the default branch
-    parents: list[str]  # to read the commit with: its own, then the PR's head
-    shared: set[str]  # the commits past the default branch that the PR's head and the sides hold
-    pull: provider.Details
+    commit: str
+    parents: list[str]  # to read the commit with: its own, then the PR's head or the commit sent
+    # The commits past the default branch that the PR and the sides hold; none for a send.
+    shared: set[str]
+    pull: provider.Details | None  # None for a send
 
 
-def fetch_heads(primary: Path, repo: str, pulls: Sequence[provider.Details]) -> None:
-    """Fetches the heads of pulls the primary lacks, raising Unread where that fails."""
+def fetch_heads(
+    primary: Path, repo: str, pulls: Sequence[provider.Details], remote: str = "origin"
+) -> None:
+    """Fetches the heads of pulls, PRs of remote, that the primary lacks,
+    raising Unread where that fails."""
     known = known_parents(primary, [pull.sha for pull in pulls])
     missing = [f"pull/{pull.number}/head" for pull in pulls if pull.sha not in known]
     if missing:
         try:
-            git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
+            git("fetch", "-q", "--no-write-fetch-head", remote, *missing, cwd=primary)
         except Failure as error:
-            raise Unread(f"origin of {repo} went unread: {one_line(error)}") from None
+            raise Unread(f"{remote} of {repo} went unread: {one_line(error)}") from None
 
 
 def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
-    """Each PR squashed or rebased into origin's default branch that a merge of sides must know:
+    """Each PR squashed or rebased into the default branch that a merge of sides must know:
     a side holds the PR's last commit there, and the PR's head shares a commit with sides.
+    With an upstream, also what sent_grafts gives.
     Fetches such a head the primary lacks, raising Unread where that fails.
     A side naming no commit is left out.
     None where merged_of finds no merged PRs to read. Raises HostError and Failure."""
@@ -2164,7 +2179,223 @@ def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
         shared = outside.keys() & past[pull.sha]
         if shared:
             out.append(Graft(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
+    return out + sent_grafts(ws, repo, merged, held, set(outside))
+
+
+def records(primary: Path, *held: str) -> dict[str, str]:
+    """send -> the commit of the feature sent with it, for each send recorded under workspace.SENT.
+    held: options of git for-each-ref on the commits sent."""
+    form = "--format=%(refname:lstrip=3) %(objectname)"
+    rows = git("for-each-ref", form, *held, workspace.SENT, cwd=primary).splitlines()
+    return dict(map(str.split, rows))
+
+
+def sends(primary: Path, feature: str, tip: str, ref: str) -> list[tuple[str, str]]:
+    """(send, the commit of feature sent with it) for each recorded send of feature in tip,
+    oldest first. tip: a commit of the send branch;
+    ref: the default branch, as it was before a merge of tip."""
+    known = records(primary, f"--merged={feature}")
+    if not known:
+        return []
+    held = git("rev-list", "--topo-order", "--reverse", tip, "--not", ref, cwd=primary).split()
+    return [(commit, known[commit]) for commit in held if commit in known]
+
+
+def last_sent(primary: Path, feature: str, tip: str, ref: str) -> str | None:
+    """The newest commit of feature whose work tip, a commit of its send branch, holds;
+    None where tip holds none. ref: as for sends."""
+    last = next((commit for _, commit in reversed(sends(primary, feature, tip, ref))), None)
+    while held := read_git("merge-base", feature, tip, cwd=primary):
+        if is_ancestor(primary, held, ref):
+            break
+        merge = landing(primary, held, feature)
+        # A merge of the send branch into the feature that brought nothing else is no new work.
+        if same_files(primary, merge, held):
+            return last if last and is_ancestor(primary, merge, last) else merge
+        feature, tip = f"{merge}^1", held
+    return last
+
+
+def unmerged_sends(primary: Path, feature: str, tip: str, ref: str) -> list[str]:
+    """The commits of tip, a send branch, that feature lacks and that are no send of it,
+    such as a maintainer's, oldest first. ref: as for sends."""
+    lacked = git("rev-list", "--reverse", tip, "--not", feature, ref, cwd=primary).split()
+    sent = dict(sends(primary, feature, tip, ref)) if lacked else {}
+    return [
+        commit
+        for commit in lacked
+        # git lists a commit that feature holds where the dates mislead it.
+        if commit not in sent and not is_ancestor(primary, commit, feature)
+    ]
+
+
+def feature_heads(primary: Path, branch: str = "") -> dict[str, str]:
+    """branch -> its newest commit, here or on origin, for each branch but tasks' and sends'.
+    branch: the one to read; all by default."""
+    form = "--format=%(objectname) %(refname)"
+    out: dict[str, str] = {}
+    for prefix in ("refs/remotes/origin/", "refs/heads/"):
+        for row in git("for-each-ref", form, f"{prefix}{branch}", cwd=primary).splitlines():
+            commit, _, ref = row.partition(" ")
+            name = ref.removeprefix(prefix)
+            if name == "HEAD" or name.startswith(("task/", tracking.sent_branch(""))):
+                continue
+            if name not in out or is_ancestor(primary, out[name], commit):
+                out[name] = commit
     return out
+
+
+def merged_sends(
+    ws: layout.Workspace, repo: str, merged: Merged, branch: str
+) -> list[provider.Details]:
+    """The upstream PRs of branch that merged into a commit the primary holds,
+    their heads fetched, as the host gives them.
+    None in a repo without an upstream and, with a note, where upstream goes unread."""
+    upstream = tracking.upstream_of(ws, repo)
+    if upstream is None:
+        return []
+    primary, sent = layout.path(ws, repo), tracking.sent_branch(branch)
+    tip = git("rev-parse", merged.ref, cwd=primary)
+    try:
+        with merged.session.limits_apart():
+            found = merged.session.merged_heads(upstream, sent, merged.own, tip)
+        pulls = [
+            pull
+            for pull in found
+            if pull.merge_commit_sha and has_commit(primary, pull.merge_commit_sha)
+        ]
+        fetch_heads(primary, repo, pulls, config.UPSTREAM)
+    except (provider.HostError, Unread) as error:
+        tracking.note_unsent(repo, branch, error)
+        return []
+    return pulls
+
+
+def sent_range(primary: Path, pull: provider.Details, tip: str) -> tuple[str, str]:
+    """(the newest commit of the branch at tip that pull, its merged upstream PR, can have sent;
+    the ref to judge the sends of pull against)."""
+    merge = pull.merge_commit_sha
+    if merge == pull.sha:  # Pushed as it is: the sends are the default branch's own commits.
+        return tip, git("merge-base", tip, merge, cwd=primary)
+    if is_ancestor(primary, merge, tip):
+        # What holds the merge came after it.
+        after = git("rev-list", "--ancestry-path", f"{merge}..{tip}", cwd=primary).split()
+        line = git("rev-list", "--first-parent", tip, cwd=primary).split()
+        tip = next(commit for commit in line if commit not in {merge, *after})
+    return tip, f"{merge}^1"
+
+
+def sent_into(primary: Path, tip: str, pull: provider.Details, ref: str) -> str | None:
+    """The last commit of the branch at tip sent into pull, its upstream PR;
+    None where the PR holds none. ref: the default branch."""
+    merged = pull.state == "merged" and has_commit(primary, pull.merge_commit_sha)
+    if merged:
+        tip, ref = sent_range(primary, pull, tip)
+    last = last_sent(primary, tip, pull.sha, ref)
+    if last or not merged or not pull.closed:
+        return last
+    own = records(primary, f"--merged={tip}", f"--no-merged={ref}").values()
+    if not own:
+        return None
+    # Somebody rewrote the send branch: the PR had each commit sent before its merge.
+    # A commit made later is of a new branch with the name.
+    last = git("rev-list", "--topo-order", "--max-count=1", *own, cwd=primary)
+    closed = datetime.datetime.strptime(pull.closed, provider.STAMP)
+    made = commit_times(primary, "--no-walk", last)[last]
+    return last if made <= closed.replace(tzinfo=datetime.timezone.utc).timestamp() else None
+
+
+def own_sends(
+    ws: layout.Workspace, repo: str, merged: Merged, branch: str, tip: str
+) -> list[provider.Details]:
+    """merged_sends of branch at tip, each to read as a PR of branch from origin:
+    its sha is the last commit of the branch sent into it.
+    One that holds no commit of tip is left out."""
+    primary = layout.path(ws, repo)
+    return [
+        replace(pull, head=branch, fork=False, sha=sent)
+        for pull in merged_sends(ws, repo, merged, branch)
+        if (sent := sent_into(primary, tip, pull, merged.ref))
+    ]
+
+
+def sent_commit(ws: layout.Workspace, repo: str, branch: str, pull: provider.Details) -> str | None:
+    """sent_into for branch as the primary has it; None where the primary cannot tell."""
+    primary = layout.path(ws, repo)
+    if not (primary / ".git").exists() or not (tip := feature_heads(primary, branch).get(branch)):
+        return None
+    try:
+        ref = listed_base(ws, repo, *default_base(primary, repo))[1]
+        fetch_heads(primary, repo, [pull], config.UPSTREAM)
+        return sent_into(primary, tip, pull, ref)
+    except Failure as error:
+        tracking.note_unsent(repo, branch, error)
+        return None
+
+
+def past_sends(
+    ws: layout.Workspace, repo: str, branch: str, pulls: Sequence[provider.Details]
+) -> list[str]:
+    """The commits of branch's own line, oldest first, that pulls, its merged PRs
+    as tracking.branch_pulls gives them, did not bring to the default branch."""
+    primary = layout.path(ws, repo)
+    ref = listed_base(ws, repo, *default_base(primary, repo))[1]
+    refs = [f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"]
+    held = [found for found in refs if has_ref(primary, found)]
+    if not held:
+        return []
+    brought = [pull.sha for pull in pulls if has_commit(primary, pull.sha)]
+    args = ("--first-parent", "--reverse", *held, "--not", ref, *brought)
+    return git("rev-list", *args, cwd=primary).split()
+
+
+def sent_grafts(
+    ws: layout.Workspace, repo: str, merged: Merged, held: Sequence[str], outside: set[str]
+) -> list[Graft]:
+    """For each feature that shares a commit of outside, itself or through its send branch:
+    its sends, each to read as a merge of the commit sent,
+    and the commit of each upstream PR that a side of held holds.
+    outside: the commits of the sides past the default branch."""
+    if tracking.upstream_of(ws, repo) is None:
+        return []
+    primary, out = layout.path(ws, repo), {}
+    heads = feature_heads(primary)
+    folder = f"refs/remotes/origin/{tracking.sent_branch('')}"
+    rows = git("for-each-ref", "--format=%(objectname) %(refname)", folder, cwd=primary)
+    tips = {ref.removeprefix(folder): commit for commit, ref in map(str.split, rows.splitlines())}
+    past = commits_past(primary, list({*heads.values(), *tips.values()}), merged.ref)
+    parents: dict[str, list[str]] = {}
+
+    def add(pairs: Sequence[tuple[str, str]]) -> None:
+        parents.update(known_parents(primary, [send for send, _ in pairs]))
+        out.update(
+            (send, Graft(send, [*parents[send], commit], set(), None)) for send, commit in pairs
+        )
+
+    for branch, head in heads.items():
+        tip = tips.get(branch)
+        sent = past[tip] if tip else set()
+        if outside.isdisjoint(past[head] | sent):
+            continue
+        if tip and not outside.isdisjoint(sent):
+            pairs = sends(primary, head, tip, merged.ref)
+            add([pair for pair in pairs if pair[0] in outside])
+        for pull in merged_sends(ws, repo, merged, branch):
+            merge = pull.merge_commit_sha
+            if not any(is_ancestor(primary, merge, side) for side in held):
+                continue
+            end, ref = sent_range(primary, pull, head)
+            last = sent_into(primary, head, pull, merged.ref)
+            brought = commits_past(primary, [pull.sha, *([last] if last else [])], merged.ref)
+            shared = outside & set().union(*brought.values())
+            if not shared:
+                continue
+            add(sends(primary, end, pull.sha, ref))
+            own = out[merge].parents if merge in out else known_parents(primary, [merge])[merge]
+            if len(own) == 1 and merge != pull.sha:
+                own = [*own, pull.sha]
+            out[merge] = Graft(merge, own, shared, pull)
+    return list(out.values())
 
 
 NEW_BRANCH = (
@@ -2236,12 +2467,13 @@ def ending_pull(ws: layout.Workspace, repo: str, branch: str, tip: str) -> provi
     if oldest is None:
         return None
     pulls = merged.pulls(primary, oldest)
-    for pull in pulls:
+    for pull in [*pulls, *own_sends(ws, repo, merged, branch, tip)]:
         # A push of the PR's own head is its merge: every branch cut from it holds that commit.
         if pull.head != branch or pull.fork or pull.merge_commit_sha in ("", pull.sha):
             continue
-        if landed := reached(primary, repo, merged.ref, pull, pulls):
-            fetch_heads(primary, repo, [pull])
+        own = pull in pulls
+        if landed := reached(primary, repo, merged.ref, pull, pulls if own else []):
+            fetch_heads(primary, repo, [pull] if own else [])
             if holds_brought(primary, tip, pull, landed):
                 return pull
     return None
@@ -2276,6 +2508,8 @@ def replacing(primary: Path, known: list[Graft]) -> Generator[dict[str, str]]:
     for the span of the block; none for no grafts.
     The replacement refs sit in a folder of this process, gone with the block;
     the next block drops those a killed process left."""
+    held = known_parents(primary, [graft.commit for graft in known])
+    known = [graft for graft in known if held.get(graft.commit) != graft.parents]
     if not known:
         yield {}
         return
@@ -2293,8 +2527,8 @@ def replacing(primary: Path, known: list[Graft]) -> Generator[dict[str, str]]:
         for graft in known:
             args = ["--graft", graft.commit, *graft.parents]
             shown("replace", "-f", *args, cwd=primary, echo=False, env=env)
-        first = known[0].commit
-        if len(git("rev-list", "--parents", "-n", "1", first, cwd=primary, env=env).split()) != 3:
+        first = git("rev-list", "--parents", "-n", "1", known[0].commit, cwd=primary, env=env)
+        if first.split()[1:] != known[0].parents:
             raise Failure(
                 f"git reads no replacement in {primary}; unset GIT_NO_REPLACE_OBJECTS and "
                 "core.useReplaceRefs"
@@ -2332,5 +2566,6 @@ def lacked_grafts(ws: layout.Workspace, repo: str, pull: provider.Details) -> li
         if is_ancestor(primary, commit, base)
         and not is_ancestor(primary, commit, pull.sha)
         # A shared commit the head holds.
+        and shared
         and shared - set(git("rev-list", *shared, "--not", pull.sha, cwd=primary).split())
     ]

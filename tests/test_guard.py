@@ -96,6 +96,7 @@ BLOCKED_EVERYWHERE = [
     "git push -u upstream HEAD:epic/01-data",
     "git push origin send/feat/x",
     "git push origin HEAD:refs/heads/send/feat/x",
+    "git push origin feat/x:refs/epicycle/sent/0123abc",
     "git stash drop",
     "git stash clear",
     "git stash drop stash@{1}",

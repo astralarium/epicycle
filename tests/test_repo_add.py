@@ -512,6 +512,8 @@ class ForkTest(RepoAddCase):
             )
             self.assertEqual(git("config", "remote.origin.url", cwd=lib), FORK)
             self.assertEqual(git("config", "remote.upstream.url", cwd=lib), UPSTREAM)
+            fetched = git("config", "--get-all", "remote.origin.fetch", cwd=lib)
+            self.assertIn("refs/epicycle/sent/", fetched)
             self.assertEqual(
                 git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
                 git("rev-parse", "HEAD", cwd=lib),

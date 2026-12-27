@@ -199,6 +199,8 @@ Write a reference to an issue or a PR of upstream in code marks, and none in a c
 GitHub posts a plain reference to that issue or PR.
 Draft each reply to a maintainer as an item for the user, who posts it.
 Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.
+If a maintainer commits to the send branch, `epc feature ready` names the merge to run first.
+Once upstream merges the PR, `epc sync` names the issue to close.
 
 ## The user
 

@@ -3319,6 +3319,32 @@ class Session:
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
 
+    @contextlib.contextmanager
+    def limits_apart(self) -> Generator[None]:
+        """For a read that the work goes on without: a refused token or a limit it meets
+        stops no other request of the token and fails no `epc sync`."""
+        tokens = self.tokens
+        if tokens is None or tokens.refusals is None:
+            yield
+            return
+        held, tokens.refusals = tokens.refusals, dict(tokens.refusals)
+        try:
+            yield
+        finally:
+            tokens.refusals = held
+
+    def merged_heads(self, repo: str, branch: str, fork: str, tip: str) -> list[Details]:
+        """The merged PRs of repo from branch of fork, oldest first, kept in MERGED.
+        tip: the commit the default branch of repo is fetched at."""
+        url = self.host.head_pulls_url(repo, branch, "closed", fork)
+        if (url, tip) not in MERGED:
+            MERGED[url, tip] = self.pages(url), None
+        found = (self.host.pull_details(repo, entry) for entry in MERGED[url, tip][0])
+        return sorted(
+            (pull for pull in found if pull.state == "merged" and pull.fork),
+            key=lambda pull: pull.number,
+        )
+
     def merged_as(self, repo: str, sha: str) -> Details | None:
         """The PR of repo itself that merged as the commit sha."""
         for data in self.pages(self.host.commit_pulls_url(repo, sha)):
