@@ -68,6 +68,8 @@ Fix the typo on the login page
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+- In your fork of a repo, a finished feature has no pull request.
+  Its issue asks you, in an item `Send`, to read the change and send it upstream.
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.

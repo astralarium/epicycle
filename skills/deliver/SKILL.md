@@ -68,8 +68,11 @@ Take the rest to its next step, the first in this list that fits:
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start one.
 - `ready PR`: it takes no commits, so run `epc pr draft <pr>` before you work on its feature.
+- `ready to send`: run `epc feature ready <branch>` before you work on its feature,
+  which takes the item `Send` away.
 - No task in progress, blocked or planned: A feature's end,
   unless the feature's issue says `Ready once #<n> merges`: the autopilot marks that PR ready.
+  For a feature that `goes upstream`, follow A repo with an upstream.
 - `no autopilot runs in this workspace`: start it again, if the harness can.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
@@ -174,6 +177,21 @@ One fix review of the feature then covers every fix that needs one.
 Once each feature of an epic is merged or dropped, its lead runs the epic review, before any release.
 Its defects become patches or features.
 Once the epic is closed too, the lead closes its milestones.
+
+## A repo with an upstream
+
+A feature of a repo whose workspace entry lists an `upstream` remote has no PR in the fork:
+the user sends it upstream as one commit.
+A feature's end differs in steps 4 and 5:
+
+- Write the commit's message in the first fenced block of a section `## Upstream`,
+  above `## Tasks` of the feature issue, with `epc issue edit`.
+- Run `epc feature ready <branch>` in place of `epc pr ready`.
+
+Write a reference to an issue or a PR of upstream in code marks, and none in a commit message:
+GitHub posts a plain reference to that issue or PR.
+Draft each reply to a maintainer as an item for the user, who posts it.
+Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.
 
 ## The user
 

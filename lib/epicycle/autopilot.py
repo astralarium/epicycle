@@ -22,6 +22,7 @@ from . import layout
 from . import provider
 from . import steps
 from . import style
+from . import tracking
 from . import watch
 from . import worktree
 from .git import Failure
@@ -190,17 +191,19 @@ class Autopilot:
         self.has_news = self.has_news or bool(lines)
 
     def read_branch_tips(self) -> str:
-        """The branch tips of each primary and of its origin,
+        """The branch tips of each primary and of its origin, and the head of an upstream,
         as one text; a read that fails counts as its error."""
         found = []
         for repo in sorted(self.ws.repos):
             primary = layout.path(self.ws, repo)
             if not (primary / ".git").is_dir():
                 continue
+            upstream = tracking.upstream_of(self.ws, repo) is not None
             for command in (
                 ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
                 ["worktree", "list", "--porcelain"],
                 ["ls-remote", "--heads", "origin"],
+                *([["ls-remote", "--symref", config.UPSTREAM, "HEAD"]] if upstream else []),
             ):
                 try:
                     run = subprocess.run(
@@ -222,8 +225,9 @@ class Autopilot:
         went out as a line that ends the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.quiet_times = [], []
+        reading = steps.Reading(self.ws)
         try:
-            found = steps.due(self.ws, self.unpassed_branches, self.quiet_times)
+            found = steps.due(self.ws, self.unpassed_branches, self.quiet_times, reading)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
             ends = host is not None and host.status in (401, 403) and not host.limited
@@ -235,6 +239,8 @@ class Autopilot:
             # The autopilot reads again by itself.
             self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
             return None
+        for line in reading.behind:
+            self.waiter.retrying(line, None)
         self.retry_wait = 0.0
         return found
 

@@ -1665,6 +1665,37 @@ class EditTest(WriteCase):
         self.assertEqual(self.body(ISSUE), "## Decisions\n\n- **B.** Two.\n- **C.** Three.")
         self.assertEqual(run.stdout, "owner/repo#7 edited\n")
 
+    def test_epc_issue_needs_and_edit_add_an_item_send_in_a_repo_without_an_upstream(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="Aim.\n")
+        run = self.epc(
+            "issue", "needs", f"{REPO}#7", "--ask", "Send", "It", env={"PATH": self.path}
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("**Send.** It", self.body(ISSUE))
+        self.edit("**Send.** It", "**Send.** The mail")
+        self.assertIn("**Send.** The mail", self.body(ISSUE))
+
+    def test_epc_issue_needs_and_edit_refuse_to_add_an_item_send_in_a_repo_with_an_upstream(
+        self,
+    ) -> None:
+        listed = self.scratch / "epicycle.json"
+        data = json.loads(listed.read_text())
+        data["repos"]["repo"]["remotes"]["upstream"] = "https://github.com/up/repo.git"
+        listed.write_text(json.dumps(data))
+        held = f"{NEEDS}- [ ] **Question.** Which?\n"
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body=held)
+        for run in (
+            self.epc("issue", "needs", f"{REPO}#7", "--ask", "Send", "It", env={"PATH": self.path}),
+            self.edit("**Question.**", "**Send.**", ok=False),
+        ):
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn("run `epc feature ready feat/x`", run.stderr)
+        self.assertEqual(self.host.writes, [])
+        self.host.edit(REPO, 7, body=held.replace("Question", "Send"))
+        self.edit("## Needs attention", "Aim.\n\n## Needs attention")
+
     def test_a_rerun_of_an_insertion_by_epc_issue_edit_refuses_writing_nothing(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Ship 0.1.\nEnd.")
         self.edit("End.\n", "Then 0.2.\nEnd.\n")
@@ -2969,7 +3000,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(
-            f"stays as it is: check.pr passed on {head[:12]}, the head of feat/x here, not the PR's "
+            f"stays as it is: check.pr passed on {head[:12]}, the head of feat/x here, not origin's "
             f"{self.start[:12]}: run `git -C {self.feature} push origin feat/x`;",
             self.ready_refused(),
         )
@@ -3013,7 +3044,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.commit(REPO, ahead, T1)
         stderr = self.ready_refused()
         self.assertIn(
-            f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
+            f"stays as it is: origin's {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
             f"run `git -C {self.feature} merge --ff-only origin/feat/x`, then "
             "`epc feature check feat/x`;",
             stderr,
@@ -3050,7 +3081,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][13]["head"]["sha"] = ahead
         self.host.commit(REPO, ahead, T1)
         self.assertIn(
-            f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
+            f"stays as it is: origin's {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
             f"run `git -C {self.primary} fetch origin feat/x:feat/x`, then `epc "
             "feature start feat/x --repo repo`, then `epc feature check feat/x`;",
             self.ready_refused(),

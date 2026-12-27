@@ -101,6 +101,34 @@ class BodyTest(unittest.TestCase):
             body.put_marked(text, MARK, "x"), f"## A\n```\n## not\n```\n\n{MARK}\nx\n{MARK}\n\n## B"
         )
 
+    def test_the_fenced_blocks_of_a_section_are_read_in_order_and_none_without_a_fence(
+        self,
+    ) -> None:
+        two = "## Up\n\n```\nfeat: a\n\n## b\n```\n\n  ~~~md\n  ## c\n    ```\n  ~~~\n\n"
+        for name, text, held in (
+            ("two blocks", f"{two}## Next\n\n```\nd\n```\n", ["feat: a\n\n## b", "## c\n  ```"]),
+            ("no fence", "## Up\n\nfeat: a\n\n## Next\n\n```\nd\n```\n", []),
+            ("a block left open", "## Up\n\n```\nfeat: a\n\n## Next\n", []),
+            ("no section", "```\nd\n```\n", []),
+        ):
+            with self.subTest(name):
+                self.assertEqual(body.fenced(text, "Up"), held)
+
+    def test_a_dropped_item_goes_with_its_sub_bullets_and_the_rest_stays(self) -> None:
+        head, tail = "Top.\n\n## Needs attention\n\n", "\n\n## Next\n\n  - c\n"
+        item, other = "- [ ] **Send.** Read.\n  - a\n  - b", "- [ ] **Ask.** Which?\n  - c"
+        for name, held, left in (
+            ("the first", f"{item}\n{other}", other),
+            ("the last", f"{other}\n{item}", other),
+            ("a checked one", f"{other}\n{item.replace('[ ]', '[x]')}", other),
+            ("the only one", item, body.EMPTY_AGAIN),
+            ("none of the name", other, other),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    body.drop_need(f"{head}{held}{tail}", "Send"), f"{head}{left}{tail}"
+                )
+
     def test_a_marker_inside_a_fenced_block_is_text(self) -> None:
         text = f"```\n{MARK}\n```\n{MARK}\nold\n{MARK}"
         self.assertEqual(body.marked(text, MARK), "old")

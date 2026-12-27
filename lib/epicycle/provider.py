@@ -1276,6 +1276,10 @@ class GitHub:
         query = urllib.parse.quote(branch, safe="")
         return f"https://github.com/{repo}/branches/all?query={query}"
 
+    def compare_page(self, repo: str, start: str, end: str) -> str:
+        """The page showing what the commit end of repo changes since start."""
+        return f"https://github.com/{repo}/compare/{start}...{end}"
+
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
 

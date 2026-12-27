@@ -780,7 +780,7 @@ class FeatureStartTest(WorktreeTestCase):
         run("git", "clone", "-q", "--bare", self.dir / "app.git", self.dir / "up.git", cwd=self.dir)
         tip = self.push_commit("up")
         data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["upstream"] = str(self.dir / "up.git")
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
         (ws / "epicycle.json").write_text(json.dumps(data))
         git("remote", "add", "upstream", str(self.dir / "up.git"), cwd=primary)
         out = self.epc("feature", "start", "feat/x", cwd=ws).stdout
@@ -791,29 +791,19 @@ class FeatureStartTest(WorktreeTestCase):
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", feature), "main")
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", feature), tip)
 
-    def test_epc_feature_start_after_upstream_renames_its_default_branch_names_git_remote_set_head_upstream_auto(
-        self,
-    ) -> None:
+    def test_epc_feature_start_follows_upstreams_renamed_default_branch(self) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         upstream = self.dir / "up.git"
         run("git", "clone", "-q", "--bare", self.dir / "app.git", upstream, cwd=self.dir)
         data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["upstream"] = str(upstream)
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
         (ws / "epicycle.json").write_text(json.dumps(data))
         git("remote", "add", "upstream", str(upstream), cwd=primary)
         git("fetch", "-q", "upstream", cwd=primary)
         git("remote", "set-head", "upstream", "main", cwd=primary)
         git("branch", "-m", "main", "trunk", cwd=upstream)
         git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=upstream)
-        result = self.epc("feature", "start", "feat/x", cwd=ws, check=False)
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn(
-            f"the upstream of app holds no branch main, the default branch its HEAD names; run "
-            f"`git -C {primary} remote set-head upstream --auto`",
-            result.stderr,
-        )
-        git("remote", "set-head", "upstream", "--auto", cwd=primary)
         out = self.epc("feature", "start", "feat/x", cwd=ws).stdout
         self.assertIn(
             f"epc: added {ws / 'feat/x' / 'app'} on the new branch feat/x from upstream/trunk", out

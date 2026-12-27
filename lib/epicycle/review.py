@@ -33,6 +33,7 @@ from . import tasks
 from . import tracking
 from . import worktree
 from .feature import CHECKED_KEY
+from .feature import change
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
@@ -642,7 +643,8 @@ def feature_review(
         )
         raise Failure(f"{primary} holds no branch {branch}; run `{fix}`")
     base = tracking.base_branch(tracking.Issues(session, [issue.repo]), issue, ws, repo)
-    start = git("merge-base", head, worktree.base_of(primary, repo, base)[1], cwd=primary)
+    ref = worktree.listed_base(ws, repo, *worktree.base_of(primary, repo, base))[1]
+    start = git("merge-base", head, ref, cwd=primary)
     review.spans = [Span(issue.repo, primary, start, rev(primary, head))]
     return review
 
@@ -1238,13 +1240,18 @@ def kind_of(ws: layout.Workspace, review: Review, records: list[Record]) -> str:
 
 def settled(ws: layout.Workspace, review: Review, span: Span, read: str) -> bool:
     """Whether each commit of span past read, the head of a round, counts as a fix.
-    A feature's open PR tells its fixes from other commits;
+    A feature's open PR, or its change in a repo with an upstream,
+    tells its fixes from other commits;
     nothing tells more of a task's or an epic's commits, so each counts."""
     if review.key != "feature" or read == span.head:
         return True
     pulls = epic.feature_pulls(review.session, review.holder)
     # The range ends at the branch here, which may be ahead of the PR's head.
-    pulls = [replace(pull, sha=span.head) for pull in pulls if pull.state in ("open", "draft")]
+    pulls = [pull for pull in pulls if pull.state in ("open", "draft")]
+    repo = repo_of(ws, review.holder.repo)
+    if not pulls and tracking.upstream_of(ws, repo):
+        pulls = [change(ws, repo, review.holder)]
+    pulls = [replace(pull, sha=span.head) for pull in pulls]
     return bool(pulls) and not any(
         unreviewed(ws, review, pull, span.primary, read) for pull in pulls
     )
@@ -1460,11 +1467,11 @@ def unreviewed(
     except the commit of a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes.
     git reads the commits of a squash-merged PR as start's where start holds the squash."""
+    repo = repo_of(ws, pull.repo)
     try:
         base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
         base = []
-    repo = repo_of(ws, pull.repo)
     squashes = worktree.counted_squashes(ws, repo, pull.sha, start, *base)
     with worktree.replacing(primary, squashes) as env:
         outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
@@ -1602,6 +1609,35 @@ def closing_words(text: str) -> list[str]:
     return [" ".join(found[0].split()) for found in CLOSING.finditer(text)]
 
 
+def commit_gates(
+    ws: layout.Workspace,
+    pull: provider.Details,
+    issue: provider.Details | None,
+    primary: Path,
+    message: str,
+    name: str,
+    fixes: tuple[str, str, str],
+) -> list[str]:
+    """Why message, that of the commit pull becomes on its base, fails the commit-message check,
+    or its title lacks the `!` of a breaking commit.
+    name: what holds the message.
+    fixes: the edits of its title, of the rest and of a missing `!`."""
+    errors, lines = commit_message.check(message), commit_message.message_lines(message)
+    header = lines[0] if lines else ""
+    described = commit_message.breaking_change(lines)[1]
+    out = []
+    if titled := [error for error in errors if error not in described]:
+        out.append(f"the title of {name}, `{header}`: {', '.join(titled)}: {fixes[0]}")
+    if described := [error for error in errors if error in described]:
+        out.append(f"{name}: {', '.join(described)}: {fixes[1]}")
+    # A header that fails the strict form holds its `!` all the same.
+    held = commit_message.LOOSE_HEADER.fullmatch(header)
+    found = breaking_commits(issue, ws, pull, primary) if issue else []
+    if found and not (held and held["breaking"]):
+        out.append(f"the title of {name} lacks `!`, {', '.join(found)} being breaking: {fixes[2]}")
+    return out
+
+
 def message_gates(
     ws: layout.Workspace,
     pull: provider.Details,
@@ -1610,44 +1646,32 @@ def message_gates(
     item: str,
 ) -> list[str]:
     """Why the squash commit of pull, its title with ` (#<n>)` and its description,
-    fails the commit-message check,
-    closes an issue by words outside a Closes line,
-    or its title lacks the `!` of a breaking commit; each names the edit.
+    fails commit_gates or closes an issue by words outside a Closes line; each names the edit.
     None for a head without epicycle.json, whose repo's titles are its own."""
     if not head_uses_kit(primary, pull):
         return []
-    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
-    message = f"{header}\n\n{pull.body}"
-    errors = commit_message.check(message)
-    lines = commit_message.message_lines(message)
-    described = commit_message.breaking_change(lines)[1]
+    named = pull.title.removeprefix(provider.DRAFT_PREFIX)
     edit = f"run `epc pr edit {item} --title"
     title = f"{edit} <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
-    out = []
-    if titled := [error for error in errors if error not in described]:
-        out.append(f"the squash commit's title `{header}`: {', '.join(titled)}: {title}")
-    if described := [error for error in errors if error in described]:
-        out.append(f"the squash commit's message: {', '.join(described)}: {description}")
+    out = commit_gates(
+        ws,
+        pull,
+        issue,
+        primary,
+        f"{named} (#{pull.number})\n\n{pull.body}",
+        "the squash commit",
+        (title, description, f"{edit} {marked(pull.title)}`"),
+    )
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
-    for place, text, fix in (
-        ("title", pull.title.removeprefix(provider.DRAFT_PREFIX), title),
-        ("description", rest, description),
-    ):
+    for place, text, fix in (("title", named, title), ("description", rest, description)):
         if words := closing_words(text):
-            named = ", ".join(f'"{word}"' for word in words)
+            quoted = ", ".join(f'"{word}"' for word in words)
             out.append(
-                f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
+                f"the {place} holds {quoted}, which closes an issue at the merge; reword it: {fix}"
             )
-    # A header that fails the strict form holds its `!` all the same.
-    held = commit_message.LOOSE_HEADER.fullmatch(header)
-    found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if found and not (held and held["breaking"]):
-        out.append(
-            f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
-        )
     return out
 
 
@@ -1657,11 +1681,11 @@ def ready_gates(
     issue: provider.Details | None,
     cwd: str | Path,
 ) -> list[str]:
-    """The unmet gates of epc pr ready on pull, each naming its fix.
+    """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
     marked blocks as the kit holds them (block_gate);
-    a draft's title and description as a commit message (message_gates),
+    the title and description of a draft PR as a commit message (message_gates),
     which the user may edit once it is ready;
     check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;
@@ -1677,7 +1701,7 @@ def ready_gates(
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
     held = block_gate(ws, primary, pull)
-    if pull.state == "draft":
+    if pull.kind == "pr" and pull.state == "draft":
         held += message_gates(ws, pull, issue, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
@@ -1700,7 +1724,7 @@ def ready_gates(
     named = shlex.quote(pull.head)
     if pushable:
         held.append(
-            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not the PR's "
+            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not origin's "
             f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`"
         )
     elif behind:
@@ -1720,7 +1744,7 @@ def ready_gates(
             ]
         )
         held.append(
-            f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
+            f"origin's {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
             "run "
             + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
         )
@@ -1767,7 +1791,7 @@ def ready_gates(
             )
         )
     # The PR merges into origin's branch: a local base can hold commits no review read.
-    start = f"refs/remotes/origin/{pull.base}"
+    start = worktree.host_base(primary, pull.base)
     reviewed = last_heads(rounds).get(pull.repo.lower()) if rounds else start
     if not pull.sha or not has_commit(primary, pull.sha):
         held.append(
@@ -1776,7 +1800,7 @@ def ready_gates(
         )
     elif not rounds and not has_ref(primary, start):
         held.append(
-            f"{primary} holds no origin/{pull.base}: run "
+            f"{primary} holds no {start.removeprefix('refs/remotes/')}: run "
             f"`git -C {shlex.quote(str(primary))} fetch origin`"
         )
     elif reviewed is None or rounds and not is_ancestor(primary, reviewed, pull.sha):

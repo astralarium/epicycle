@@ -673,9 +673,10 @@ class RemoteTest(CombineCase):
             "",
         )
         for ws in (self.ws, of_fork):
-            with self.subTest("a new feature starts from the upstream", ws=ws.name):
-                self.epc("feature", "start", "feat/new", cwd=ws)
-                self.assertEqual(git("rev-parse", "HEAD", cwd=ws / "feat" / "new" / "app"), ahead)
+            with self.subTest("upstream's default branch is fetched", ws=ws.name):
+                self.assertEqual(
+                    git("rev-parse", "refs/remotes/upstream/HEAD", cwd=ws / "main" / "app"), ahead
+                )
 
     def test_a_diverged_fork_is_named_and_sync_and_doctor_pass_once_merged(self) -> None:
         self.push(self.origin, "main", "upstream-main")

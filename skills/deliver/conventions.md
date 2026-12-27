@@ -23,6 +23,11 @@ Where sources disagree, the first in this list wins:
 Write these sections: Commit, Trailers, PR title and body, Merge style, Required checks, Sources.
 Name the source of each rule.
 
+## The message for upstream
+
+Write the message under `## Upstream` of a feature issue in the note's style.
+If upstream has a PR template, fill it in as the section's second fenced block.
+
 ## Sign-off and CLA
 
 A sign-off is the user's own statement, so the kit never adds one.

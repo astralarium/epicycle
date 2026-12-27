@@ -17,6 +17,7 @@ from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from types import FunctionType
@@ -48,6 +49,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import plain_commit
+from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .git import uncommitted_lines
@@ -95,6 +97,7 @@ from .worktree import is_peer
 from .worktree import item_of
 from .worktree import item_repo
 from .worktree import lasting_base
+from .worktree import listed_base
 from .worktree import live_record
 from .worktree import load
 from .worktree import merged_task
@@ -147,31 +150,6 @@ HELD = (
 )
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
-
-
-def upstream_start(ws: layout.Workspace, repo: str) -> str:
-    """Refuses a primary lacking the remote the workspace lists."""
-    primary = layout.path(ws, repo)
-    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
-        raise Failure(
-            f"{primary} lacks the remote {config.UPSTREAM} the workspace's {layout.CONFIG} lists for "
-            f"{repo}; run `epc sync`"
-        )
-    git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    found = default_branch(config.UPSTREAM, cwd=primary)
-    if not found:
-        raise Failure(
-            f"cannot read the default branch of the upstream of {primary}; run "
-            f"`git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`"
-        )
-    ref = f"refs/remotes/{config.UPSTREAM}/{found}"
-    if not has_ref(primary, ref):
-        raise Failure(
-            f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
-            f"run `git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`, or start "
-            "from another base with --base <branch>"
-        )
-    return ref
 
 
 def check_feature_name(branch: str) -> None:
@@ -279,15 +257,8 @@ def feature_plan(
             },
         )
     check_feature_name(branch)
-    start_ref, source = found[1], None
-    if (
-        config.upstream(ws.repos[repo]) is not None
-        and found[1] == f"refs/remotes/origin/{found[0]}"
-        and found[0] == default_branch("origin", cwd=primary)
-    ):
-        start_ref = upstream_start(ws, repo)
-        source = start_ref[len("refs/remotes/") :]
-    start = git("rev-parse", start_ref, cwd=primary)
+    listed = listed_base(ws, repo, *found, fetch=True)
+    start = git("rev-parse", listed[1], cwd=primary)
     return Plan(
         repo,
         primary,
@@ -295,7 +266,7 @@ def feature_plan(
         branch,
         start=start,
         config={BASE_KEY: found[0], START_KEY: start},
-        source=source,
+        source=listed[0] if listed != found else None,
     )
 
 
@@ -372,9 +343,7 @@ def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.
     assert host is not None
     session = provider.session_of(host, ws.root)
     pulls = session.head_pulls(own, branch)
-    listed = config.upstream(ws.repos[repo])
-    upstream = provider.provider(listed)[1] if listed is not None else None
-    if upstream is not None:
+    if upstream := tracking.upstream_of(ws, repo):
         pulls += session.head_pulls(upstream, branch, fork=own)
     return pulls
 
@@ -1665,8 +1634,9 @@ def merge_base_of(
     feature: str,
     base: str | None,
     pulls: list[provider.Details],
+    fetch: bool = False,
 ) -> tuple[str, str]:
-    """(the base's branch name, its ref) to merge into feature: base,
+    """(the base's branch name, its ref), as listed_base gives it, to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
     else origin's default branch.
     A held base whose PR merged gives way to that PR's base (tracking.feature_base);
@@ -1686,7 +1656,29 @@ def merge_base_of(
                 one_line(error),
                 error,
             ) from None
-    return base_of(primary, repo, base) if base else default_base(primary, repo)
+    found = base_of(primary, repo, base) if base else default_base(primary, repo)
+    return listed_base(ws, repo, *found, fetch)
+
+
+def change(
+    ws: layout.Workspace, repo: str, issue: provider.Details, base: str | None = None
+) -> provider.Details:
+    """The feature of issue in a repo with an upstream, to read as its draft PR:
+    issue with the feature's branch as head, origin's commit of it as sha, empty for none,
+    and as base the one that merge takes.
+    base: a branch to take in place of the base the issue names,
+    whose fault raises one of tracking.BASE_FAULTS."""
+    branch = tracking.title_branch(issue.title)
+    assert branch is not None
+    host, own = tracking.served(ws, repo)
+    assert host is not None
+    primary = layout.path(ws, repo)
+    issues = tracking.Issues(provider.session_of(host, ws.root), [own])
+    named = base_of(primary, repo, base or tracking.base_branch(issues, issue, ws, repo))
+    base, _ = lasting_base(ws, repo, *named)
+    ref = f"refs/remotes/origin/{branch}^{{commit}}"
+    sha = read_git("rev-parse", "--verify", "--quiet", ref, cwd=primary) or ""
+    return replace(issue, state="draft", head=branch, base=base, sha=sha)
 
 
 def merge_message(base: str, feature: str) -> str:
@@ -1867,16 +1859,17 @@ def merge_base_steps(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
+    name, named = merge_base_of(ws, repo, primary, feature, base, pulls, fetch=True)
     head = f"refs/heads/{feature}"
     try:
         if not base:
-            name, named = lasting_base(ws, repo, name, named)
+            name, named = lasting_base(ws, repo, name, named, fetch=True)
         # One commit from here on: another epc's fetch may move the ref.
         ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
         default = default_branch("origin", cwd=primary)
         way_on = f"run `{shlex.join(['epc', 'feature', 'merge', feature, str(default), '--repo', repo])}`"
-        if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
+        _, last = listed_base(ws, repo, str(default), f"refs/remotes/origin/{default}")
+        if is_ancestor(primary, last, head):
             way_on = f"{feature} holds {default} already, so it needs no merge"
         refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
         squashes = counted_squashes(ws, repo, head, ref)

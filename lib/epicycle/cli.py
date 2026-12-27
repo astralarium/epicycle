@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     import epicycle.plan
     import epicycle.provider
     import epicycle.review
+    import epicycle.send
     import epicycle.setup
     import epicycle.steps
     import epicycle.sync
@@ -140,6 +141,7 @@ On a conflict, commit the resolution and rerun with --continue, or drop the merg
 Where a check.feature is named, the merge holds the check turn from its build to its push.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
+In a repo listing upstream, upstream's default branch takes the place of origin's as the base.
 The merge records the base's commit, so --continue works after the base's branch goes.
 A held base whose PR merged gives way to that PR's base.
 So does a base that holds the commits of its own squash-merged PR, to the default branch.
@@ -152,6 +154,19 @@ FEATURE_CHECK = """Run check.pr, by default check.feature, in each feature workt
 recording its head.
 Where the repo's own epicycle.json names that check, a head holding the files of a pass,
 from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
+FEATURE_READY = """In a repo listing upstream, ask the user to send the feature upstream.
+It has no PR there: its issue gets the item `Send`, with a link to the change and the command to run,
+is assigned to the user and turns In review.
+The first fenced block under `## Upstream` of the issue is the message of the commit to send.
+Ready fetches origin and upstream first.
+It refuses for each gate of epc pr ready that needs no PR, a base besides upstream's default branch,
+an open PR of the branch, commits of another feature that upstream's default branch lacks,
+no message and, in a repo holding epicycle.json, one that fails the commit-message check
+or lacks the `!` of a breaking commit.
+Where the issue holds the item for an earlier commit, the new one takes its place.
+Where upstream goes unread, ready adds no item and judges the one there by the copy last fetched.
+Where the issue holds the item and a gate fails, ready takes the item and the assignment away,
+turns the issue In progress, names each gate and exits 0."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
 A task not yet finished has its line set back to Planned.
@@ -176,6 +191,7 @@ as one checked commit with `Task: #<n>.<k>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
 Finish pushes the commit to origin's branch before the local branch moves,
 then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
+In a repo listing upstream it opens no PR: at the feature's end, run epc feature ready.
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
@@ -198,15 +214,18 @@ NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
 epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
-epc pr draft, the waiting PR's epc pr ready, view or draft,
+epc pr draft, or epc feature ready where a feature to send no longer passes,
+the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 After them, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
 Then, under `Under way:`, a line for each feature this workspace has under way:
 its tasks in progress and blocked, the counts of the planned and the finished,
-the last round of each review with the defects it left and the commits since, and its PR.
+the last round of each review with the defects it left and the commits since,
+and its PR or that it goes upstream.
 Last, it says where no autopilot runs in the workspace.
 It writes nothing.
-A host or an origin left unread refuses."""
+A host or an origin left unread refuses.
+An upstream left unread gets the first line, and the steps go by the copy last fetched."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues.
 Print a line per change, each author labelled with its trust level,
 the checks that finish on a ready PR, and those that fail on a draft of this workspace;
@@ -916,6 +935,22 @@ def parser() -> Root:
         default=[],
         metavar="<name>",
         help="a repo to check; repeat or comma-separate; default: each repo of the feature",
+    )
+    command = add_command(
+        actions,
+        "ready",
+        "Ask the user to send the feature upstream",
+        FEATURE_READY,
+        run=lambda a: epicycle.send.ready(a.branch, a.repos),
+    )
+    command.argument("branch", metavar="<branch>", help="the feature branch")
+    command.argument(
+        "--repo",
+        dest="repos",
+        action="append",
+        default=[],
+        metavar="<name>",
+        help="the feature's repo; default: the current directory's repo",
     )
     actions = add_group(top, "worktree", "Feature worktrees")
     add_command(

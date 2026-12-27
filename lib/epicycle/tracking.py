@@ -162,6 +162,13 @@ def served(ws: layout.Workspace, repo: str) -> tuple[provider.GitHub | None, str
     return host, own or ""
 
 
+def upstream_of(ws: layout.Workspace, repo: str) -> str | None:
+    """The owner/repo that ws's entry of repo lists as upstream, to which its features go
+    without a PR in origin; None for a repo whose features have a PR there."""
+    listed = config.upstream(ws.repos[repo])
+    return provider.provider(listed)[1] if listed is not None else None
+
+
 def app_bot(session: provider.Session) -> str:
     """The login of the agents' bot; only for a session whose app() holds."""
     assert session.tokens is not None
@@ -232,6 +239,14 @@ class Doubled(Failure):
             "cancel each but the one that holds the work: run `epc plan cancel <n> --reason <text>`"
         )
         self.issues = issues
+
+
+class NoBranch(Failure):
+    """Refuses a base that names no branch of the repo."""
+
+
+# The refusals of the base a feature names, which another base clears.
+BASE_FAULTS = (NoBranch, Doubled)
 
 
 class Unread(Failure):
@@ -510,7 +525,8 @@ def base_named(
 ) -> tuple[str, provider.Details | None] | None:
     """Returns (the branch the issue's Base line names, its feature issue or None).
     Returns None without a Base line.
-    Refuses a named issue of another repo, and a named item that is no feature issue."""
+    Raises NoBranch for an issue of another repo, one the host lacks and an item that is no
+    feature issue."""
     lines = body.lines_of(issue.body)[0]
     for index in body.preamble(lines):
         written = fields.base_in(lines[index])
@@ -520,18 +536,25 @@ def base_named(
         if ref is None:
             return written, issues.feature(written, issue.repo)
         if ref[0].lower() != issue.repo.lower():
-            raise Failure(
+            raise NoBranch(
                 f"the Base line of {issue.reference} names {written}, an issue of another repo; "
                 f"name a branch or an issue of {issue.repo}"
             )
-        found = issues.session.details(*ref)
+        try:
+            found = issues.session.details(*ref)
+        except provider.HostError as error:
+            if error.status not in epic.GONE:
+                raise
+            raise NoBranch(
+                f"the Base line of {issue.reference} names {written}, an issue the host lacks"
+            ) from None
         branch = title_branch(found.title)
         if (
             found.kind != "issue"
             or branch is None
             or not issues.session.trusted(found.repo, found.author)
         ):
-            raise Failure(
+            raise NoBranch(
                 f"the Base line of {issue.reference} names {found.reference}, no feature issue"
             )
         return branch, found
@@ -1214,9 +1237,17 @@ def open_pull(
     base: str,
 ) -> provider.Details | None:
     """Opens the feature's draft PR of branch into base; prints the PR made.
-    Returns None where a PR of the repo belongs to issue
-    and for an open PR of branch by an author outside the core trust level, which it names.
+    Returns None where a PR of the repo belongs to issue,
+    for an open PR of branch by an author outside the core trust level, which it names,
+    and in a repo with an upstream (upstream_of), where it names epc feature ready.
     The body: `- Closes #<n>`."""
+    if upstream_of(ws, repo):
+        print(
+            f"{issue.reference}: {branch} goes upstream without a PR here; "
+            f"at its end, run `epc feature ready {shlex.quote(branch)}`",
+            flush=True,
+        )
+        return None
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     if any(membership.belongs(session, pull, issue) for pull in pulls):
@@ -1343,7 +1374,8 @@ def merged_elsewhere(issues: Issues, repo: str, branch: str, number: int) -> boo
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> str:
-    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+    held = f"refs/remotes/{branch}" if branch.startswith(f"{config.UPSTREAM}/") else ""
+    for ref in filter(None, (held, f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")):
         if has_ref(primary, ref):
             return ref
     raise Failure(f"the base {branch} names no branch of {repo}, local or of origin")
@@ -1671,12 +1703,12 @@ def missing_pull(
     base: str,
 ) -> tuple[list[str], layout.Task | None]:
     """Returns (the failures, the task of the newest task commit the branch origin holds past base,
-    where no PR exists, else None).
+    where no PR exists, else None); none in a repo with an upstream (upstream_of).
     Names an open PR of branch by an author outside the core trust level,
     which blocks the PR `epc` opens."""
     session, primary, own = issues.session, layout.path(ws, repo), served(ws, repo)[1]
     ref = f"refs/remotes/origin/{branch}"
-    if not has_ref(primary, ref):
+    if upstream_of(ws, repo) or not has_ref(primary, ref):
         return [], None
     try:
         if not ahead(primary, base, ref):

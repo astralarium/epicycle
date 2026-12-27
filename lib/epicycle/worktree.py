@@ -63,22 +63,19 @@ def is_peer(target: Path) -> bool:
 
 def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
     """(branch name, revision to create a branch from) for ref in primary:
-    a branch name or origin/<name>.
+    a branch name, origin/<name> or upstream/<name>, which keeps its remote in the branch name.
     Origin's default branch starts from origin's ref, since its local copy only fast-forwards.
     Any other branch starts from the local one, unless origin's ref holds it."""
     ref = ref.removeprefix("refs/heads/")
-    ref = (
-        "origin/" + ref[len("refs/remotes/origin/") :]
-        if ref.startswith("refs/remotes/origin/")
-        else ref
-    )
-    named = ref[len("origin/") :]
-    if ref.startswith("origin/") and has_ref(primary, f"refs/remotes/origin/{named}"):
-        return named, f"refs/remotes/origin/{named}"
+    remotes = ("origin/", f"{config.UPSTREAM}/")
+    if (named := ref.removeprefix("refs/remotes/")).startswith(remotes):
+        ref = named
+        if has_ref(primary, f"refs/remotes/{named}"):
+            return named.removeprefix("origin/"), f"refs/remotes/{named}"
     name, local, remote = ref, f"refs/heads/{ref}", f"refs/remotes/origin/{ref}"
     held = [found for found in (local, remote) if has_ref(primary, found)]
     if not held:
-        raise Failure(
+        raise tracking.NoBranch(
             f"the base {ref} names no branch of {repo}: neither a local branch nor one of origin"
         )
     if len(held) == 1:
@@ -86,6 +83,57 @@ def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
     if name == default_branch("origin", cwd=primary) or is_ancestor(primary, local, remote):
         return name, remote
     return name, local
+
+
+def fetch_upstream(primary: Path) -> None:
+    """Fetches upstream and records the default branch its HEAD names now."""
+    git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
+    git("remote", "set-head", config.UPSTREAM, "--auto", cwd=primary)
+
+
+def listed_base(
+    ws: layout.Workspace, repo: str, name: str, ref: str, fetch: bool = False
+) -> tuple[str, str]:
+    """The base (its branch name, its ref) that work of repo merges and is reviewed against:
+    upstream's default branch in place of origin's in a repo with an upstream
+    (tracking.upstream_of), else the base given.
+    fetch: fetches upstream first, where its branch is the base."""
+    primary = layout.path(ws, repo)
+    if (
+        tracking.upstream_of(ws, repo) is None
+        or ref != f"refs/remotes/origin/{name}"
+        or name != default_branch("origin", cwd=primary)
+    ):
+        return name, ref
+    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
+        raise Failure(
+            f"{primary} lacks the remote {config.UPSTREAM} the workspace's {layout.CONFIG} lists for "
+            f"{repo}; run `epc sync`"
+        )
+    if fetch:
+        fetch_upstream(primary)
+    found = default_branch(config.UPSTREAM, cwd=primary)
+    if not found:
+        raise Failure(
+            f"cannot read the default branch of the upstream of {primary}; run "
+            f"`git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`"
+        )
+    named = f"{config.UPSTREAM}/{found}"
+    if not has_ref(primary, f"refs/remotes/{named}"):
+        raise Failure(
+            f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
+            f"run `git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`, or "
+            "name another base"
+        )
+    return named, f"refs/remotes/{named}"
+
+
+def host_base(primary: Path, base: str) -> str:
+    """The ref of base, a PR's or the one feature.change gives, as the host holds it."""
+    own = f"refs/remotes/{base}"
+    if base.startswith(f"{config.UPSTREAM}/") and has_ref(primary, own):
+        return own
+    return f"refs/remotes/origin/{base}"
 
 
 def held_configs(ws: layout.Workspace, branch: str, key: str) -> Iterator[tuple[Path, str]]:
@@ -2105,10 +2153,14 @@ def finished(
     return None
 
 
-def lasting_base(ws: layout.Workspace, repo: str, name: str, ref: str) -> tuple[str, str]:
-    """The base (its branch name, its ref), a finished one giving way to the default branch."""
-    gone = finished(ws, repo, name, ref)
-    return default_base(layout.path(ws, repo), repo) if gone else (name, ref)
+def lasting_base(
+    ws: layout.Workspace, repo: str, name: str, ref: str, fetch: bool = False
+) -> tuple[str, str]:
+    """The base (its branch name, its ref), a finished one giving way to the default branch;
+    as listed_base gives it."""
+    if finished(ws, repo, name, ref):
+        name, ref = default_base(layout.path(ws, repo), repo)
+    return listed_base(ws, repo, name, ref, fetch)
 
 
 @contextlib.contextmanager
@@ -2163,7 +2215,8 @@ def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> 
     """The squash commits the base of pull holds and its head lacks,
     each of a PR whose commits the head holds. None where the primary lacks the head or base.
     Raises HostError and Failure."""
-    primary, base = layout.path(ws, repo), f"refs/remotes/origin/{pull.base}"
+    primary = layout.path(ws, repo)
+    base = host_base(primary, pull.base)
     if not (has_commit(primary, pull.sha) and has_ref(primary, base)):
         return []
     return [
