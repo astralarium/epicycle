@@ -1419,7 +1419,7 @@ class MergeTest(WorktreeTestCase):
         self.private_terms(self.ws, "acme")
         (checkout / "README.md").write_text("acme\n")
         git("add", "README.md", cwd=checkout)
-        git("commit", "-q", "--no-edit", cwd=checkout)
+        git("commit", "-q", "--no-edit", "--author=Jo <jo@acme.example>", cwd=checkout)
         stderr = self.merge("--continue", "feat/x", ok=False).stderr
         self.assertIn("README.md:1 in ", stderr)
         self.assertIn("'acme'", stderr)
