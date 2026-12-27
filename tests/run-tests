@@ -4,7 +4,9 @@
 Usage: tests/run-tests [--durations <n>] [module | module.Class | module.Class.test]...
 (no arguments: every test)
 
-Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores)."""
+Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores).
+The usable cores are the CPU affinity, which ignores a cgroup CPU quota:
+in a container with a quota, set KIT_TEST_JOBS to the quota's cores."""
 
 from __future__ import annotations
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # The kit's check: marked blocks, lint and script tests; --full adds package tests.
+# The package tests, tests/test_bootstrap.py, build the PyPI package offline
+# and install it into fresh virtual environments.
+# They need build, setuptools>=77 and setuptools-scm>=8 in python3 (DEVELOPMENT.md, Tests).
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
 # marked blocks and lint on those paths, and no test.
 # A commit that only deletes files lints the whole kit.
@@ -7,9 +10,11 @@
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
 # Beside staged paths, it names the tracked files whose changes the commit leaves out.
 #
-# Usage: ./check [--full | --changed [<base>]]
+# Usage: ./check [-h | --full | --changed [<base>]]
 #
-# Environment: KIT_TEST_JOBS (tests/run-tests) and KIT_LINT (tests/lint) pass through.
+# Environment: KIT_TEST_JOBS, the test jobs at a time (default: the usable cores);
+# in a container with a processor quota, set it to the quota's cores.
+# KIT_LINT passes through to tests/lint.
 # --full sets KIT_PACKAGE_TESTS for the script tests.
 # EPICYCLE_CHECK_INDEX (--changed) reaches no step.
 set -euo pipefail
@@ -18,12 +23,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 index="${EPICYCLE_CHECK_INDEX-}"
 unset EPICYCLE_CHECK_INDEX
 
-usage() { echo "usage: ./check [--full | --changed [<base>]]" >&2; exit 2; }
+usage() { echo "usage: ./check [-h | --full | --changed [<base>]]" >&2; exit 2; }
 
 changed=
 base=HEAD
 case "${1-}" in
   "") ;;
+  -h)
+    sed -n '1d; /^#/!q; s/^# \{0,1\}//p' "$ROOT/check"
+    exit 0
+    ;;
   --full) export KIT_PACKAGE_TESTS=1 ;;
   --changed)
     changed=1

@@ -381,7 +381,7 @@ It never lowers or removes the login running it.
 
 ## Tests
 
-The checks `epicycle.json` names, `./check --full` and reading failures:
+The checks `epicycle.json` names and `./check --full`:
 the `verify` skill (`docs/skills/verify/SKILL.md`).
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):

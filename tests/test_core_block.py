@@ -122,7 +122,7 @@ class BlockFixTest(unittest.TestCase):
     def test_each_line_for_a_block_or_claude_md_names_a_fix_its_checkout_takes(self) -> None:
         rel = ".claude/skills/verify/SKILL.md"
         task = "run `epc install` in a task worktree of repo"
-        hand = "from the kit's blocks/"
+        hand = "from the kit's blocks/verify.md"
         core, claude = "blocks/core.md", "add CLAUDE.md with the line @AGENTS.md"
         rows = (
             # checkout, its kit version or None for a consumer, git-ignored, then the commands of a

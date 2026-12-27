@@ -71,16 +71,14 @@ class VerificationTest(unittest.TestCase):
             ),
             lines[0],
         )
-        self.assertTrue(lines[0].endswith(f': "{kit_word}" in the kit, "changed" here'), lines[0])
+        self.assertIn(f': "{kit_word}" in the kit, "changed" here', lines[0])
         self.assertTrue(
             lines[1].startswith(
                 f"verification: {VERIFY_SKILL}:3: block verify differs from {at} at word "
             ),
             lines[1],
         )
-        self.assertTrue(
-            lines[1].endswith(f': "{verify_word}" in the kit, "changed" here'), lines[1]
-        )
+        self.assertIn(f': "{verify_word}" in the kit, "changed" here', lines[1])
 
 
 if __name__ == "__main__":

@@ -194,6 +194,13 @@ class CheckScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("check failed", result.stderr)
 
+    def test_h_prints_the_usage_and_runs_no_step(self) -> None:
+        result, ran = self.run_check("-h")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(ran, [])
+        self.assertIn("./check [-h | --full | --changed [<base>]]", result.stdout)
+        self.assertNotIn("set -euo pipefail", result.stdout)
+
     def test_full_alone_sets_kit_package_tests_for_the_script_tests(self) -> None:
         for args, value in (((), "unset\n"), (("--full",), "1\n")):
             with self.subTest(args=args):
