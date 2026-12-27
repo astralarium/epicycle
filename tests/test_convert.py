@@ -431,7 +431,8 @@ class ConvertTest(unittest.TestCase):
                 refused = self.refused(cwd=checkout)
                 self.assertIn(f"{checkout} is no primary checkout", refused)
                 self.assertIn(
-                    f"`epc repo combine {checkout} --repo <the name that prints>`", refused
+                    f"`git -C main/<the name that prints> fetch {checkout} <branch>:<type>/<slug>`",
+                    refused,
                 )
                 self.assertEqual(snapshot(self.outside), before)
 
@@ -500,11 +501,12 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"{app}, {second} are clones of {remote};", refused)
         values = {"<path>...": [app, folder / "lib"], "<the workspace's folder>": folder}
         values.update({"<each other clone>": second, "<its repo's name>": "app"})
+        values |= {"<branch>": "feat/second", "<type>": "feat", "<slug>": "brought"}
         ws = self.follow(refused, folder, values)
         self.assertEqual(ws, folder)
-        self.assertBuilt(ws, app=("feat/second",), lib=("main",))
+        self.assertBuilt(ws, app=("feat/brought",), lib=("main",))
 
-    def test_the_command_of_the_refusal_of_another_clone_of_a_listed_repo_combines_it(
+    def test_another_clone_of_a_listed_repo_is_refused_with_the_fetch_that_brings_a_branch(
         self,
     ) -> None:
         remote = self.remote()
@@ -512,16 +514,28 @@ class ConvertTest(unittest.TestCase):
         self.convert(cwd=ws)
         inside = self.checkout(remote, ws / "app-2")
         outside = self.checkout(remote, self.outside / "app")
+        self.work(inside, "feat/inside")
         self.work(outside, "feat/outside")
-        for args, cwd, clone in (
-            (("app-2",), ws, inside),
-            ((outside, "--dir", ws), self.outside, outside),
+        git("switch", "-q", "main", cwd=outside)
+        git("commit", "-q", "--allow-empty", "-m", "fix: on main", cwd=outside)
+        for args, cwd, clone, branch in (
+            (("app-2",), ws, inside, "feat/inside"),
+            ((outside, "--dir", ws), self.outside, outside, "feat/outside"),
         ):
             with self.subTest(clone=clone.name):
+                before = snapshot(self.outside)
                 refused = self.refused(*args, cwd=cwd)
+                self.assertEqual(snapshot(self.outside), before)
                 self.assertIn(f"{clone} is another clone of app;", refused)
-                self.follow(refused, ws, {})
-        self.assertBuilt(ws, app=("feat/outside",))
+                kind, slug = branch.split("/")
+                self.follow(refused, ws, {"<branch>": branch, "<type>": kind, "<slug>": slug})
+        # The default branch comes in under a new name.
+        self.follow(refused, ws, {"<branch>": "main", "<type>": "fix", "<slug>": "from-main"})
+        self.assertBuilt(ws, app=("feat/inside", "feat/outside", "fix/from-main"))
+        self.assertEqual(
+            git("rev-parse", "fix/from-main", cwd=ws / "main" / "app"),
+            git("rev-parse", "main", cwd=outside),
+        )
 
     def test_a_new_clone_of_a_repo_another_workspace_holds_converts_and_leaves_that_one_whole(
         self,
@@ -547,7 +561,6 @@ class ConvertTest(unittest.TestCase):
             f"app={other}", unnamed, "--dir", ws, cwd=self.outside
         ).splitlines()
         self.assertIn(f"the workspace {ws} holds app;", held)
-        self.assertIn(f"`epc repo combine {other} --repo app` in {ws}", held)
         self.assertIn(f"name the checkout: <name>={other}", held)
         self.assertIn("takes the repo name '-x'", nameless)
         self.assertIn("`epc convert <name>=<path>`", nameless)
@@ -609,20 +622,23 @@ class ConvertTest(unittest.TestCase):
                 (line,) = self.refused(cwd=folder).splitlines()
                 self.assertIn(f"{bare} is a bare repo, which convert cannot move", line)
                 self.assertIn(f"{trees[0]}, {trees[1]}", line)
-                self.assertEqual(commands(line)[-1], "epc setup")
+                *todo, fetch = commands(line)
+                self.assertEqual(todo[-1], "epc setup")
                 ws = self.outside / f"{case}-ws"
                 core = f"core-{case}"
                 values = {"<new folder>": ws, "<its origin's URL>": remote}
                 values["<the name that prints>"] = core
                 values |= {"<path>": lib, "<that workspace>": ws}
-                # The last command adds lib, a clone of the bare repo's origin where shared.
-                self.follow(line, folder, values, upto=None if not shared else -2)
+                values |= {"<branch>": "feat/x", "<type>": "feat", "<slug>": "brought"}
+                # The last two of todo add lib, a clone of the bare repo's origin where shared.
+                todo = todo[:-2] if shared else todo
+                self.follow(" ".join(f"`{c}`" for c in [*todo, fetch]), folder, values)
                 if shared:
                     refused = self.refused(lib, "--dir", ws, cwd=folder)
-                    self.follow(refused, ws, {})
+                    self.assertIn(f"{lib} is another clone of {core};", refused)
                 else:
                     self.assertTrue((ws / "main" / f"lib-{case}" / ".git").is_dir())
-                self.assertBuilt(ws, **{core: ("feat/x",)})
+                self.assertBuilt(ws, **{core: ("feat/brought",)})
 
     def test_the_commands_of_two_bare_repos_build_one_workspace(self) -> None:
         folder = self.outside / "project"
@@ -635,13 +651,13 @@ class ConvertTest(unittest.TestCase):
         for first, line in zip((True, False), lines):
             (name,) = [n for n in remotes if f"{folder / n}.git is a bare repo" in line]
             # The second needs no epc init: the workspace stands.
-            todo = commands(line)[0 if first else 1 : -2]
+            todo = commands(line)[0 if first else 1 : -3]
             values = {"<new folder>": ws, "<its origin's URL>": remotes[name]}
             values["<the name that prints>"] = name
             self.follow(" ".join(f"`{c}`" for c in todo), folder if first else ws, values)
         self.assertBuilt(ws, app=("main",), lib=("main",))
 
-    def test_the_commands_of_the_refusal_of_a_bare_repo_without_origin_push_it_and_combine_it(
+    def test_the_commands_of_the_refusal_of_a_bare_repo_without_origin_push_and_add_it(
         self,
     ) -> None:
         bare = self.outside / "project" / "app.git"
@@ -652,11 +668,13 @@ class ConvertTest(unittest.TestCase):
         run("git", "init", "-q", "--bare", "-b", "main", url, cwd=self.dir)
         ws = self.outside / "ws"
         values = {"<url>": url, "<the name that prints>": "app", "<new folder>": ws}
-        # No other checkout to add.
+        values |= {"<branch>": "feat/x", "<type>": "feat", "<slug>": "brought"}
         refused = self.refused(cwd=bare)
         self.assertIn(f"in a workspace outside {bare} ", refused)
-        self.follow(refused, self.outside, values, upto=-2)
-        self.assertBuilt(ws, app=("main",))
+        # No other checkout to add.
+        *todo, _, _, fetch = commands(refused)
+        self.follow(" ".join(f"`{c}`" for c in [*todo, fetch]), self.outside, values)
+        self.assertBuilt(ws, app=("main", "feat/brought"))
         self.assertTrue(git("rev-parse", "origin/feat/x", cwd=ws / "main" / "app"))
 
     def test_the_command_of_the_refusal_of_a_folder_name_that_names_no_repo_builds_a_workspace(
@@ -858,7 +876,7 @@ class ConvertTest(unittest.TestCase):
         ):
             with self.subTest(args=args, cwd=cwd.name):
                 refused = self.refused(*args, cwd=cwd)
-                for value in (*named, "epc repo combine"):
+                for value in (*named, "git -C main/<the name that prints> fetch"):
                     self.assertIn(str(value), refused)
                 self.assertEqual(snapshot(self.outside), before)
 
