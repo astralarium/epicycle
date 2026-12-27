@@ -68,10 +68,26 @@ class ReviewCase(HostCase):
         path = self.file("rulings", lines)
         self.epc("review", "record", item, "--round", "1", "--file", path, **kwargs)
 
+    def settle(self, item: str) -> str:
+        """The last line of the record of item's round 1 with findings."""
+        return (
+            "next: settle the findings, then rule on each defect and each suggestion you take: "
+            f"run `epc review record {item} --round 1 --file <rulings>`\n"
+        )
+
     def file(self, name: str, text: str) -> str:
         path = self.ws / name
         path.write_text(text)
         return str(path)
+
+    def shown(self, kind: str, *args: str) -> str:
+        """The text of epc review view args past the rules of kind and the line that ends them."""
+        rules, end, text = self.epc("review", "view", *args).stdout.partition(
+            "\n".join(["", *review.rules("End"), "", ""])
+        )
+        self.assertTrue(end)
+        self.assertEqual(rules, "\n".join([*review.rules(kind), ""]))
+        return text
 
     def comments(self, number: int) -> list[dict[str, Any]]:
         return self.host.answers[f"/repos/{REPO}/issues/{number}/comments"]
@@ -429,7 +445,7 @@ class ReviewRecordTest(ReviewCase):
             run.stdout,
             "owner/repo#12 task repo#12.2: Review 1\n"
             f"owner/repo#12 task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): "
-            "1 defect, 1 suggestion\n",
+            "1 defect, 1 suggestion, its findings `#12.2 R1F<n>`\n" + self.settle("repo#12.2"),
         )
         self.assertEqual(len(self.comments(12)), 1)
         comment, data = self.record(12, "#12.2")
@@ -497,6 +513,47 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(data["rounds"][0]["findings"][0]["ruling"], "fixed")
         self.assertIn("- [x] `#12.2` Second: ", self.body(f"/repos/{REPO}/issues/12"))
 
+    def test_a_finish_ends_on_epc_next_and_a_round_without_findings_on_no_next_step(self) -> None:
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. fixed\n")
+        self.commit(checkout, "fix: x", name="fix.txt")
+        clean = self.file("g", "Defects: 0, suggestions: 0\n")
+        run = self.epc("review", "record", "repo#12.2", "--md", clean)
+        self.assertIn("round 2", run.stdout)
+        self.assertNotIn("next: ", run.stdout)
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        self.assertEqual(run.stdout.splitlines()[-1], "next: run `epc next`")
+
+    def test_a_finish_whose_line_push_or_pr_waits_ends_on_its_rerun_alone(self) -> None:
+        self.task_review()
+        finish = ("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        rerun = "run `epc task finish repo#12.2 feat/x` again"
+        with self.subTest("the push waits"):
+            run = self.epc(*finish, ok=False, env={"EPICYCLE_AGENT": "1"})
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn(rerun, run.stderr)
+            self.assertNotIn("next: ", run.stdout)
+        for name, path in (
+            ("the PR waits", f"/repos/{REPO}/pulls"),
+            ("the line waits", f"/repos/{REPO}/issues/12"),
+        ):
+            with self.subTest(name):
+                self.host.edit(REPO, 12, body=FEATURE.replace("Planned", "In progress"))
+                self.host.refuse(path)
+                run = self.epc(*finish)
+                self.host.refuse(path, None)
+                self.assertIn(rerun, run.stdout)
+                self.assertNotIn("next: ", run.stdout)
+        with self.subTest("the issue goes unread"):
+            self.host.deny(f"/repos/{REPO}/issues/12", 500, after=0)
+            run = self.epc(*finish, "feat/x", ok=False)
+            self.host.deny(f"/repos/{REPO}/issues/12", None)
+            self.assertIn(rerun, run.stdout)
+            self.assertNotIn("next: ", run.stdout)
+        with self.subTest("nothing waits"):
+            self.assertIn("next: run `epc next`", self.epc(*finish).stdout.splitlines()[-1])
+
     def test_epc_review_record_12_records_a_feature_review_round_in_one_marked_comment_on_the_issue_its_range_opening_at_the_merge_base_of_the_feature_and_its_base(
         self,
     ) -> None:
@@ -506,7 +563,7 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             run.stdout,
             f"owner/repo#12 feature review, round 1 ({start[:12]}..{head[:12]}): "
-            "1 defect, 1 suggestion\n",
+            "1 defect, 1 suggestion, its findings `#12 R1F<n>`\n" + self.settle("12"),
         )
         comment, data = self.record(12, "feature")
         self.assertEqual(self.spans(data), [((start, head),)])
@@ -603,7 +660,7 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             run.stdout,
             f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
-            "1 defect, 1 suggestion\n",
+            "1 defect, 1 suggestion, its findings `#33 R1F<n>`\n" + self.settle("33"),
         )
         comment, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
@@ -1243,7 +1300,7 @@ class ReviewRecordTest(ReviewCase):
         start, head = self.head("origin/main"), self.head("feat/x")
         self.assertNotEqual(self.head("main"), start)
         self.assertEqual(
-            self.epc("review", "view", "12").stdout.splitlines()[1],
+            self.shown("Code", "12").splitlines()[1],
             f"range: {start[:12]}..{head[:12]}",
         )
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
@@ -1766,7 +1823,8 @@ class EpicReposTest(ReviewCase):
         self.assertEqual(
             run.stdout,
             f"owner/repo#33 epic review, round 1 (owner/repo {repo[0][:12]}..{repo[1][:12]}, "
-            f"owner/lib {lib[0][:12]}..{lib[1][:12]}): 1 defect, 1 suggestion\n",
+            f"owner/lib {lib[0][:12]}..{lib[1][:12]}): 1 defect, 1 suggestion, "
+            "its findings `#33 R1F<n>`\n" + self.settle("owner/repo#33"),
         )
         comment, data = self.record(33, "epic")
         self.assertEqual(
@@ -1781,7 +1839,7 @@ class EpicReposTest(ReviewCase):
             f"`{lib[0][:12]}..{lib[1][:12]}`:",
             comment["body"],
         )
-        lines = self.epc("review", "view", "owner/repo#33").stdout.splitlines()
+        lines = self.shown("Code", "owner/repo#33").splitlines()
         self.assertEqual(
             lines[:3],
             [
@@ -1797,6 +1855,21 @@ class EpicReposTest(ReviewCase):
         self.epc(*round_of, "--commit", repo[1], "--commit", fix)
         self.assertEqual(self.spans(self.record(33, "epic")[1])[1], ((lib[1], fix),))
 
+    def test_an_epic_view_prints_the_fix_rules_until_a_pr_merges_in_a_repo_no_round_read(
+        self,
+    ) -> None:
+        self.epic()
+        self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")
+        item = "owner/repo#33"
+        self.epc("review", "record", item, "--md", self.file("f", FINDINGS))
+        self.rule(item, "1. fixed\n")
+        self.commit(self.primary, "fix: x", name="fix.txt")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        self.shown("Fix", item)
+        self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
+        self.merged(LIB, 5, 6, "feat/y", name="lib")
+        self.shown("Code", item)
+
     def test_epc_review_record_of_an_epic_its_repos_milestone_names_records_while_another_repos_milestones_go_unread(
         self,
     ) -> None:
@@ -1806,7 +1879,7 @@ class EpicReposTest(ReviewCase):
         self.assertEqual(
             run.stdout,
             f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
-            "1 defect, 1 suggestion\n",
+            "1 defect, 1 suggestion, its findings `#33 R1F<n>`\n" + self.settle("owner/repo#33"),
         )
 
     def test_epc_review_record_of_an_epic_leaves_out_a_repo_where_no_pr_of_it_merged(self) -> None:
@@ -1979,14 +2052,13 @@ class ReviewViewTest(ReviewCase):
         )
         reviewed = self.head("feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
-        run = self.epc("review", "view", "12")
         self.assertEqual(
-            run.stdout,
+            self.shown("Code", "12"),
             "\n".join(
                 [
                     "owner/repo#12 feature review: 1 round recorded",
                     f"range: {reviewed[:12]}..{self.head('feat/x')[:12]}",
-                    f"round 1 ({start[:12]}..{reviewed[:12]}):",
+                    f"round 1 (`{start[:12]}..{reviewed[:12]}`), its findings `#12 R1F<n>`:",
                     "  1. defect lib/x.py:3: fixed",
                     "     Claim: x breaks.",
                     "     Evidence: a test.",
@@ -2010,7 +2082,7 @@ class ReviewViewTest(ReviewCase):
         self.host.edit(REPO, 13, merged=True)
         self.host.edit(REPO, 12, state="closed")
         self.assertEqual(
-            self.epc("review", "view", "12").stdout.splitlines()[0],
+            self.shown("Code", "12").splitlines()[0],
             "owner/repo#12 feature review: 1 round recorded",
         )
 
@@ -2034,9 +2106,8 @@ class ReviewViewTest(ReviewCase):
             f"<!-- epc-review {json.dumps(forged)} -->\n",
             "2026-01-01T00:00:00Z",
         )
-        run = self.epc("review", "view", "12")
         self.assertEqual(
-            run.stdout.splitlines()[:2],
+            self.shown("Code", "12").splitlines()[:2],
             [
                 "owner/repo#12 feature review: 0 rounds recorded",
                 f"range: {start[:12]}..{self.head('feat/x')[:12]}",
@@ -2048,14 +2119,136 @@ class ReviewViewTest(ReviewCase):
         )
         self.assertIn("1 round recorded", self.epc("review", "view", "12").stdout)
 
-    def test_epc_review_view_of_a_task_names_epc_task_view_task(self) -> None:
+    def test_epc_review_view_of_a_task_prints_the_rules_then_its_view(self) -> None:
+        self.task_review()
+        view = self.epc("task", "view", "repo#12.2").stdout
+        self.assertIn(f"range: {self.head('feat/x')[:12]}..", view)
         for name in ("repo#12.2", "#12.2", "12.2"):
-            self.refused(
-                "view",
-                name,
-                said="repo#12.2 is a task; its review prints in its view: "
-                "run `epc task view repo#12.2`",
-            )
+            self.assertEqual(self.shown("Code", name), view)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. fixed\n")
+        self.assertIn("its findings `#12.2 R1F<n>`:\n", self.shown("Fix", "repo#12.2"))
+
+    def test_a_task_view_prints_the_fix_rules_while_its_branch_holds_the_commit_a_round_read(
+        self,
+    ) -> None:
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. fixed\n")
+        self.commit(checkout, "fix: x", name="fix.txt")
+        self.shown("Fix", "repo#12.2")
+        git("reset", "-q", "--soft", self.head("feat/x"), cwd=checkout)
+        git("commit", "-q", "-m", "wip again", cwd=checkout)
+        self.shown("Code", "repo#12.2")
+
+    def test_a_feature_view_without_an_open_pr_prints_the_code_rules_once_a_commit_follows_the_round(
+        self,
+    ) -> None:
+        self.feature_pull()
+        self.host.edit(REPO, 13, state="closed")
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.rule("12", "1. fixed\n")
+        self.shown("Fix", "12")
+        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
+        self.shown("Code", "12")
+
+    def test_the_kind_is_fix_where_a_defect_is_ruled_fixed_and_no_other_commit_is_unread(
+        self,
+    ) -> None:
+        def ruled(*rulings: str | None) -> dict[str, Any]:
+            return {"findings": [{"kind": "defect", "ruling": ruling} for ruling in rulings]}
+
+        for name, rounds, unread, kind in (
+            ("no round", [], False, "Code"),
+            ("a round without rulings", [ruled(None)], False, "Code"),
+            ("a defect ruled fixed", [ruled("refuted", "fixed")], False, "Fix"),
+            ("a passed round with later commits", [ruled("confirmed")], True, "Code"),
+            ("a passed round after a fix", [ruled("fixed"), ruled()], False, "Code"),
+            ("a fix and a commit no round read", [ruled("fixed")], True, "Code"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(review.kind(rounds, unread), kind)
+
+    def plan(self, author: str = "alice") -> None:
+        """Epic 33 and its features 12 and 14, 14 by author."""
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
+        self.feature_issue(body=FEATURE, number=12)
+        self.feature_issue(body="The second body.\n", number=14, branch="feat/y", author=author)
+        self.host.comment(REPO, 12, "alice", "A comment.", "2026-01-01T00:00:00Z")
+
+    def test_epc_review_view_plan_prints_each_issues_title_and_body_and_their_epics_decisions_once(
+        self,
+    ) -> None:
+        self.plan()
+        first = f"owner/repo#12 `feat/x`: a feature\n\n{FEATURE}\n"
+        second = "owner/repo#14 `feat/y`: a feature\n\nThe second body.\n"
+        rule = "- **Epic rule.** The epic decides.\n"
+        self.assertEqual(
+            self.shown("Plan", "--plan", "12", "14"),
+            f"{first}{second}\nDecisions of owner/repo#33:\n{rule}",
+        )
+        self.assertEqual(
+            self.shown("Plan", "--plan", "33", "12"),
+            f"owner/repo#33 An epic\n\n{EPIC}\nOpen sub-issues of owner/repo#33, in order:\n"
+            "- owner/repo#12 `feat/x`: a feature\n- owner/repo#14 `feat/y`: a feature\n\n"
+            f"{first}".rstrip("\n")
+            + "\n",
+        )
+
+    def test_the_plan_view_of_an_epic_lists_its_open_sub_issues_in_their_order(self) -> None:
+        self.host.permission(REPO, "mallory", "read")
+        self.plan()
+        self.feature_issue(number=15, branch="feat/z", author="mallory")
+        self.feature_issue(number=16, branch="feat/done")
+        self.host.edit(REPO, 16, state="closed")
+        self.host.sub_issues(REPO, 33, (REPO, 16), (REPO, 14), (REPO, 15), (REPO, 12))
+        listed = [
+            line
+            for line in self.shown("Plan", "--plan", "33").splitlines()
+            if line.startswith("- owner/repo#")
+        ]
+        self.assertEqual(
+            [line.split()[1] for line in listed], [f"{REPO}#14", f"{REPO}#15", f"{REPO}#12"]
+        )
+        self.assertIn("`feat/y`: a feature", listed[0])
+        self.assertIn("mallory", listed[1])
+        self.assertNotIn("feat/z", listed[1])
+
+    def test_epc_review_view_plan_prints_nothing_where_an_outsider_opened_an_issue_or_one_goes_unread(
+        self,
+    ) -> None:
+        self.host.permission(REPO, "mallory", "read")
+        self.plan(author="mallory")
+        run = self.epc("review", "view", "--plan", "12", "14", ok=False)
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("owner/repo#14 issue open mallory", run.stderr)
+        self.assertNotIn("The second body", run.stderr)
+        self.host.deny(f"/repos/{REPO}/issues/14", 500)
+        run = self.epc("review", "view", "--plan", "12", "14", ok=False)
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("run `epc review view --plan 12 14` again", run.stderr)
+
+    def test_epc_review_view_code_prints_the_rules_with_the_host_down(self) -> None:
+        self.host.down()
+        self.assertEqual(
+            self.epc("review", "view", "--code").stdout, "\n".join([*review.rules("Code"), ""])
+        )
+
+    def test_epc_review_view_refuses_two_items_without_plan_none_and_an_item_with_code(
+        self,
+    ) -> None:
+        for args, named in (
+            (("12", "14"), "`epc review view --plan <issue>...`"),
+            ((), "`epc review view (<task> | <issue> | <epic>)`"),
+            (("--plan",), "`epc review view --plan <issue>...`"),
+            (("--code", "12"), "`epc review view --code`"),
+        ):
+            with self.subTest(args):
+                run = self.epc("review", "view", *args, ok=False)
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                self.assertIn(named, run.stderr)
 
 
 class SizesKindsAndRulingsTest(ReviewCase):
@@ -2223,6 +2416,26 @@ class ReadyCase(ReviewCase):
         outputs = [arg for _ in range(reviewers) for arg in ("--md", self.file(f"task-{k}", CLEAN))]
         self.epc("review", "record", f"repo#12.{k}", *outputs)
         self.epc("task", "finish", f"repo#12.{k}", "-m", message or f"feat: task {k}")
+
+
+class FixViewTest(ReadyCase):
+    def test_a_feature_view_prints_the_fix_rules_until_a_commit_no_round_read(self) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.round(("md", FINDINGS))
+        self.rule("12", "1. fixed\n")
+        self.finish_reviewed_task("2")
+        self.shown("Fix", "12")
+        self.commit(self.ws / "feat/x" / "repo", "feat: more", name="more.txt")
+        self.shown("Code", "12")
+
+    def test_a_feature_view_prints_the_code_rules_where_two_records_hold_its_review(self) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.round(("md", FINDINGS))
+        self.rule("12", "1. fixed\n")
+        self.shown("Fix", "12")
+        (held,) = self.comments(12)
+        self.host.comment(REPO, 12, "alice", held["body"], "2026-01-01T00:00:00Z")
+        self.shown("Code", "12")
 
 
 class OneTaskTest(ReadyCase):

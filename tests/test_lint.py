@@ -290,7 +290,7 @@ class KitTextTest(unittest.TestCase):
         self,
     ) -> None:
         texts = [ROOT / name for name in ("README.md", "DEVELOPMENT.md", "AGENTS.md")]
-        for folder in ("skills", "agents", "blocks", "docs"):
+        for folder in ("skills", "agents", "blocks", "docs", "lib"):
             texts += sorted(p for p in (ROOT / folder).rglob("*") if p.suffix in (".md", ".tmpl"))
         for path in texts:
             name = path.relative_to(ROOT).as_posix()

@@ -1627,7 +1627,7 @@ class TaskViewTest(TaskStartCase):
         self.assertEqual(
             lines[at + 1 : at + 8],
             [
-                f"round 1 ({self.head('feat/x')}..{reviewed}):",
+                f"round 1 (`{self.head('feat/x')}..{reviewed}`), its findings `#12.2 R1F<n>`:",
                 "  1. defect lib/x.py:3: fixed",
                 "     Claim: x breaks.",
                 "     Evidence: a test.",

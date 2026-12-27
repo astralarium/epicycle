@@ -92,7 +92,7 @@ def check_verify_skill(root: Path, texts: dict[str, str], at: str) -> list[str]:
     kit = words(texts["verify"])
     return [
         f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}; "
-        f"{kit_check.COPY_BLOCK}"
+        f"{kit_check.copy_block('verify')}"
         for b in found
         for here in [words("".join(lines[b.start + 1 : b.end]))]
         if here != kit
@@ -123,7 +123,7 @@ def check_core(root: Path, texts: dict[str, str]) -> list[str]:
     if is_kit(root):
         fix = f"add blocks/{CORE}.md to it between two lines <!-- epicycle:{CORE} -->"
     else:
-        fix = block_fix(root, AGENTS_MD, False)
+        fix = block_fix(root, AGENTS_MD, CORE, False)
     if not (root / AGENTS_MD).is_file():
         return [f"{AGENTS_MD} is missing; {fix}"]
     try:

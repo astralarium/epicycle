@@ -57,6 +57,29 @@ def one_task(number: int = 34, head: str = f"- Epic: #33\n{BASE}", *text: str) -
     return f"{head}\n\n{written(line)}{block(f'`#{number}.1` The first', *text)}"
 
 
+def template_text(name: str) -> str:
+    return (ROOT / "skills" / "plan" / "templates" / name).read_text(encoding="utf-8")
+
+
+def filled(template: str, values: dict[str, str]) -> str:
+    """template with each placeholder <...>, which may hold others, filled: the value keyed by
+    the text ahead of it on its line, back to the placeholder before it, else x."""
+    out, ahead, depth = [], "", 0
+    for char in template:
+        if char == "<":
+            depth += 1
+        elif char == ">" and depth:
+            depth -= 1
+            if not depth:
+                out.append(values.get(ahead, "x"))
+                ahead = ""
+        elif not depth:
+            out.append(char)
+            ahead = "" if char == "\n" else ahead + char
+    assert not depth, "a placeholder without its closing >"
+    return "".join(out)
+
+
 class PlanAddTest(unittest.TestCase):
     # True in the test of bin/epc's exit status and error line.
     spawned = False
@@ -746,36 +769,54 @@ class PlanAddTest(unittest.TestCase):
         self.assert_refused(run, "a.md", "owner/other, owner/repo", "a feature is one repo")
         self.assertNotIn(OTHER, self.host.issues)
 
-    def test_a_feature_file_filled_from_the_feature_template_posts_with_needs_attention_and_a_planned_line_for_each_task_section(
+    def test_a_feature_file_filled_from_the_feature_template_posts_with_its_wait_and_a_planned_line_for_each_task(
         self,
     ) -> None:
-        template = (ROOT / "skills" / "plan" / "templates" / "feature.md.tmpl").read_text(
-            encoding="utf-8"
-        )
-        head, task = template.split("## #N.1 <title>")
-        task = "## #N.1 <title>" + task
-        filled = "".join(
-            task.replace("N.1", f"N.{number}")
-            .replace("<title>", title)
-            .replace("#<n>.<k>, #N.<k>, `<branch>` task <k>", waits)
+        template = template_text("feature.md.tmpl")
+        cut = template.index("## #N.1 ")
+        fields_given = {"`": "feat", "/": "a", "- Base: ": "`main`"}
+        head = filled(template[:cut], fields_given)
+        tasks_filled = "".join(
+            filled(
+                template[cut:].replace("## #N.1 ", f"## #N.{number} "),
+                {f"## #N.{number} ": title, "- **Waits for**: ": waits},
+            )
             for number, title, waits in ((2, "`epc` second", "#N.1"), (1, "First", "#1.1"))
         )
-        text = (head + filled).replace("#<n> or <branch>", "`main`")
-        (self.scratch / "a.md").write_text("`feat/a`: one\n\n" + text)
+        (self.scratch / "a.md").write_text(head + tasks_filled)
         self.post("a.md")
         posted = self.entry(34)["body"]
+        lines = written("- [ ] `#34.2` `epc` second: Planned", "- [ ] `#34.1` First: Planned")
         self.assertTrue(
-            posted.startswith(
-                "- Epic: #33\n- Base: `main`\n\n"
-                + head.split("\n\n")[1]
-                + "\n\n"
-                + written("- [ ] `#34.2` `epc` second: Planned", "- [ ] `#34.1` First: Planned")
-                + "<details><summary><b>Decisions</b></summary>\n"
-            ),
-            posted,
+            posted.startswith(f"- Epic: #33\n- Base: `main`\n\nx\n\n{lines}<details>"), posted
         )
         self.assertIn("- **Waits for**: #34.1\n", posted)
         self.assertEqual(list(tracking.named_lines(posted.split("\n"))), ["#34.2", "#34.1"])
+        self.assertFalse(body.pending(posted))
+
+    def test_a_file_filled_from_the_outline_template_posts_as_a_feature_issue_of_one_planned_task(
+        self,
+    ) -> None:
+        text = filled(
+            template_text("outline.md.tmpl"),
+            {
+                "`": "feat",
+                "/": "a",
+                "- Base: ": "`main`",
+                "## #N.1 ": "First",
+                "- **Waits for**: ": "#12.1",
+            },
+        )
+        (self.scratch / "a.md").write_text(text)
+        self.post("a.md")
+        self.assertEqual(self.entry(34)["title"], "`feat/a`: x")
+        posted = self.entry(34)["body"]
+        self.assertTrue(posted.startswith(f"- Epic: #33\n{BASE}\n"), posted)
+        self.assertEqual(
+            [line for line in posted.splitlines() if line.startswith("- [")],
+            ["- [ ] `#34.1` First: Planned"],
+        )
+        self.assertIn("- **Waits for**: #12.1\n", posted)
         self.assertFalse(body.pending(posted))
 
     def test_epc_plan_add_refuses_a_file_outside_the_form_naming_its_line_posting_neither_file(

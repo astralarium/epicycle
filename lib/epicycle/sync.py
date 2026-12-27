@@ -804,6 +804,29 @@ def host_steps(
     return failed
 
 
+def commits_of(primary: Path, branch: str, past: str = "", read: str | None = None) -> int | None:
+    """The count of branch's commits, those of the branch past aside.
+    With read, the commit a review round read, those since it along the first parent,
+    so a merge counts as one.
+    None where primary lacks branch or read."""
+    if not has_ref(primary, f"refs/heads/{branch}"):
+        return None
+    if read is not None and not has_commit(primary, read):
+        return None
+    aside = [f"^refs/heads/{past}"] if past else []
+    aside += ["--first-parent", f"^{read}"] if read else []
+    return int(git("rev-list", "--count", f"refs/heads/{branch}", *aside, cwd=primary))
+
+
+def task_work(
+    primary: Path, place: Path, feature: str, task: str, read: str | None = None
+) -> tuple[int | None, bool]:
+    """(the commits of task past feature, as commits_of counts them,
+    whether its worktree at place holds uncommitted changes)."""
+    commits = commits_of(primary, task_branch(feature, task), feature, read)
+    return commits, (place / ".git").exists() and bool(uncommitted_lines(place))
+
+
 def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
     """Prints a line per task worktree of the workspace, opening with its task id;
     returns a failure per worktree git cannot read."""
@@ -822,11 +845,11 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
             if not all(has_ref(primary, ref) for ref in refs):
                 continue
             try:
-                ahead = int(git("rev-list", "--count", "..".join(refs), cwd=primary))
-                changed = uncommitted_lines(place)
+                ahead, changed = task_work(primary, place, feature, task)
             except Failure as error:
                 failed.append(f"{task} in {place} went unread: {worktree.one_line(error)}")
                 continue
+            assert ahead is not None  # refs holds its branch
             state = [
                 f"{items.plural(ahead, 'commit')} ahead of {feature}",
                 "uncommitted changes" if changed else "no uncommitted changes",

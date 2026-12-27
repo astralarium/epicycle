@@ -181,8 +181,9 @@ class SelfConsumptionTest(unittest.TestCase):
             for rel, name in (("AGENTS.md", "core"), (VERIFY_SKILL, "verify"))
         ]
         self.assertEqual(len(problems), len(named), check.stderr)
-        for problem, start in zip(problems, named):
+        for problem, start, name in zip(problems, named, ("core", "verify")):
             self.assertTrue(problem.startswith(start), problem)
+            self.assertIn(f"blocks/{name}.md", problem)
         commit = self.commit("feat(blocks): reword the core block")
         self.assertEqual(commit.returncode, 0, commit.stderr)
         self.assertNotIn("pre-commit:", commit.stderr)

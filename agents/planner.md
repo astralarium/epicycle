@@ -20,14 +20,14 @@ and write a research report or a plan to the file your brief names.
 
 ## Plan
 
-Read Outlines, Issues and `templates/` of the plan skill, in the folder your brief names:
-they give what an outline, a task and each other field hold.
+Read `templates/` of the plan skill, in the folder your brief names:
+each template says what its fields hold.
 A plan holds, in order:
 
 1. Its research, in the parts of a research report.
 2. Foundational changes, each marked `!` where it breaks an interface others depend on,
    as `AGENTS.md` defines `!`, and with its release where `AGENTS.md` names releases.
-3. Features, in merge order.
+3. Features, in merge order, each one repo, one branch and one PR; work across repos is an epic.
    The next to start holds its tasks; each later one is an outline.
    Features that build on nothing unmerged run in parallel.
 4. Open questions: only the user's decisions, each with a recommendation.
@@ -42,8 +42,8 @@ Resumed with the answers, or given the plan file and the answers,
 write one file per issue to the folder the brief names, in the form `epc plan add -h` gives.
 
 - A body stands alone: it names no plan file or section.
-- Each of the user's answers is a Decision, stated as current ground truth,
-  with its reason, evidence and alternatives.
+- Each of the user's answers is a Decision, in the narrowest issue it governs,
+  stated as current ground truth.
 
 ## Return
 

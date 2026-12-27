@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 from . import config
@@ -123,12 +124,13 @@ def is_kit(root: Path) -> bool:
     return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
 
 
-# The fix for a block epc install does not write.
-COPY_BLOCK = "copy the block's text from the kit's blocks/ between its markers"
+def copy_block(name: str) -> str:
+    """The fix for a block epc install does not write."""
+    return f"copy the block's text from the kit's blocks/{name}.md between its markers"
 
 
 def block_fix(
-    primary: Path, rel: str, lacks: bool, of: str | None = None, own: bool = False
+    primary: Path, rel: str, name: str, lacks: bool, of: str | None = None, own: bool = False
 ) -> str:
     """What puts right a marked block of the file rel in the repo whose primary checkout is primary.
     lacks, for a block the kit has none of;
@@ -141,7 +143,7 @@ def block_fix(
     if lacks:
         return f"delete its markers{where}"
     if own or read_git("check-ignore", "-q", rel, cwd=primary) is not None:
-        return COPY_BLOCK
+        return copy_block(name)
     return f"run `epc install`{where}"
 
 
@@ -216,19 +218,20 @@ def block_problems(
     found: list[Block],
     texts: dict[str, str],
     at: str,
-    fix: Callable[[str, bool], str] | None = None,
+    fix: Callable[[str, str, bool], str] | None = None,
 ) -> list[str]:
-    """fix, block_fix for a repo, ends each line from (rel, whether the kit lacks the block)."""
+    """fix, block_fix for a repo, ends each line from
+    (rel, the block's name, whether the kit lacks the block)."""
     problems = []
     for block in found:
         where = f"{rel}:{block.start + 1}"
         if block.name not in texts:
-            end = f"; {fix(rel, True)}" if fix else ""
+            end = f"; {fix(rel, block.name, True)}" if fix else ""
             problems.append(f"{where}: block {block.name} is not in {at}{end}")
             continue
         kit, here = words(texts[block.name]), words("".join(lines[block.start + 1 : block.end]))
         if kit != here:
-            end = f"; {fix(rel, False)}" if fix else ""
+            end = f"; {fix(rel, block.name, False)}" if fix else ""
             problems.append(
                 f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}{end}"
             )
@@ -368,7 +371,7 @@ def verification(
     root: str | Path,
     kit: str | Path | Callable[[], tuple[dict[str, str], str]] = KIT,
     commit: str | None = None,
-    fix: Callable[[str, bool], str] | None = None,
+    fix: Callable[[str, str, bool], str] | None = None,
 ) -> list[str]:
     """kit: a kit tree; or a function returning (the block texts, the kit's name),
     called once a file holds a marked block."""
@@ -460,7 +463,7 @@ def run() -> int:
 def main(args: list[str]) -> int:
     try:
         root = config.checkout_root(args[0] if args else None)
-        problems = verification(root)
+        problems = verification(root, fix=partial(block_fix, Path(root)))
     except config.ConfigError as error:
         problems = [str(error)]
     for problem in problems:

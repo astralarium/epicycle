@@ -305,8 +305,12 @@ def default_holds_config(place: layout.Place) -> bool:
 def no_check(repo: str, root: str | Path) -> str:
     """The warning for the checkout of repo at root, which holds no check;
     it names what brings the checkout one."""
+    lacks = (
+        f"{repo} has no check; an agent proposes one with `epc issue needs <issue> --ask check <text>`; "
+        "declare it as check.feature in"
+    )
     if (Path(root) / CONFIG).is_file():
-        return f"{repo} holds no check; declare check.feature in its {CONFIG}"
+        return f"{lacks} its {CONFIG}"
     place = layout.locate(Path(root).resolve())
     if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
         assert place.folder is not None
@@ -314,7 +318,7 @@ def no_check(repo: str, root: str | Path) -> str:
             f"{repo}: the checkout's branch holds no {CONFIG} yet; "
             f"run `epc feature merge {shlex.quote(place.folder)}`"
         )
-    return f"{repo} holds no check; declare check.feature in the workspace's entry for {repo}"
+    return f"{lacks} the workspace's entry for {repo}"
 
 
 def lacks_check(repo: str, kind: str) -> str:

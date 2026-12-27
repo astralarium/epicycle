@@ -200,7 +200,12 @@ a failed check of a default branch, which names no command and whose repair come
 epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
 epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
-Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+After them, without a command, it names the next task of an epic that can start:
+`<repo>#<n>.<k>: can start`.
+Then, under `Under way:`, a line for each feature this workspace has under way:
+its tasks in progress and blocked, the counts of the planned and the finished,
+the last round of each review with the defects it left and the commits since, and its PR.
+Last, it says where no autopilot runs in the workspace.
 It writes nothing.
 A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues.
@@ -228,8 +233,10 @@ It plans again too once a pending check of a default branch finishes
 and once a feature of an epic you lead falls quiet.
 A line left to you that is due at the start is printed and does not end the run:
 run epc next first and act on its lines.
-One that comes up later ends the run, as any line of the watch does,
-with exit 0 and `since <time>` last.
+One that comes up later ends the run with exit 0, as any line of the watch does.
+Each run reads on from where the last one stopped,
+a workspace's first run from the host's first answer.
+Not shown again: lines a session ended without reading, and what changed in a repo a run skipped.
 It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -315,7 +322,11 @@ and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirm
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes.
 With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
-REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
+REVIEW_VIEW = """Print the rules of the review due, those of a fix review where the range holds only fixes;
+then the range since the last round, rulings and Decisions, of a task what epc task view prints.
+With --plan, print the rules of a plan review, then each issue's title and body,
+an epic's open sub-issues in order and their epic's Decisions;
+with --code, the rules of a code review alone, without the host."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
 else of the repo a bare issue number would name,
@@ -360,11 +371,15 @@ Needs attention names a quiet feature with its owner and the date of its last ch
 another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
 Status: In progress at a first task, Backlog features Todo.
 Done, closing it, once each feature is done or dropped, one of them merged,
-its milestones hold no other open issue and its Needs attention no unchecked item.
+its milestones hold no other open issue and its Needs attention no unchecked item;
+the line on the close names the epic review where none is recorded.
 A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.
 With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
---take, at the user's word, writes this workspace's name into the line first."""
+--take, at the user's word, writes this workspace's name into the line first.
+The lead is an orchestrator that keeps running, on a person's machine where one exists,
+and its workspace lists each repo of the epic.
+The lead closes the epic's milestones after the epic and its review."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
@@ -1038,18 +1053,12 @@ def parser() -> Root:
         metavar="<time>",
         help="count changes after this ISO 8601 time; default: the host's time at its first answer",
     )
-    command = add_command(
+    add_command(
         top,
         "autopilot",
         "Run the due steps and wait for the orchestrator's turn",
         AUTOPILOT,
-        run=lambda a: epicycle.autopilot.main(a.since),
-    )
-    command.argument(
-        "--since",
-        type=since_time,
-        metavar="<time>",
-        help="count changes after this ISO 8601 time; default: the host's time at its first answer",
+        run=lambda a: epicycle.autopilot.main(),
     )
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
@@ -1198,14 +1207,22 @@ def parser() -> Root:
         help="a file of rulings on the round",
     )
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
-    add_command(
+    command = add_command(
         actions,
         "view",
-        "View a review's context",
+        "View a review's rules and context",
         REVIEW_VIEW,
-        run=lambda a: epicycle.review.view(a.item),
+        run=lambda a: epicycle.review.view(a.items, a.plan, a.code),
         writes=False,
-    ).argument("item", metavar="<issue>|<epic>", help="the feature issue or the epic")
+    )
+    command.argument(
+        "items",
+        nargs="*",
+        metavar="<task>|<issue>|<epic>",
+        help="a task, a feature issue or an epic; with --plan, one or more issues",
+    )
+    command.argument("--plan", action="store_true", help="review the issues as a plan")
+    command.argument("--code", action="store_true", help="print the rules of a code review alone")
     actions = add_group(top, "plan", "Plan feature issues")
     command = add_command(
         actions,
@@ -1349,7 +1366,11 @@ def main(argv: list[str]) -> int:
         return 0
     args = root.parse_args(argv)
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
-    return refused_writes(label, dispatch(args, label))
+    style.NEXT.clear()
+    status = refused_writes(label, dispatch(args, label))
+    if status == 0 and style.NEXT:
+        style.say(f"next: {style.NEXT[0]}")
+    return status
 
 
 def private_refusal(args: argparse.Namespace) -> str | None:
