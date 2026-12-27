@@ -33,7 +33,6 @@ REPO = "owner/consumer"
 SHA = "f" * 40
 PULL_REQUESTS = "Settings > General > Pull Requests"
 RULESETS = "Settings > Rules > Rulesets"
-SQUASH_DEFAULT = f"set Default commit message under Allow squash merging to Pull request title in {PULL_REQUESTS}"
 WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
 APPROVING_ACTIONS = (
     f"{REPO}'s Actions approve pull requests; turn off Allow GitHub Actions to create and approve "
@@ -72,8 +71,8 @@ class HostCase(KitTest):
 
 
 def differing(host: HostStub, **fields: Any) -> None:
-    fields.setdefault("allow_merge_commit", True)
-    fields.setdefault("allow_rebase_merge", True)
+    fields.setdefault("has_issues", False)
+    fields.setdefault("delete_branch_on_merge", False)
     host.settings(REPO, reported=["test"], protection=False, **fields)
     host.check_run(REPO, SHA, "lint")
 
@@ -108,11 +107,6 @@ class SettingsTest(HostCase):
         self.host.settings(
             REPO,
             reported=["test"],
-            allow_merge_commit=True,
-            allow_squash_merge=False,
-            squash_merge_commit_title="COMMIT_OR_PR_TITLE",
-            squash_merge_commit_message="COMMIT_MESSAGES",
-            allow_rebase_merge=True,
             delete_branch_on_merge=False,
             protection={
                 "allow_force_pushes": {"enabled": True},
@@ -124,13 +118,6 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: needs user: main/consumer: {REPO} allows merge commits; turn them off in {PULL_REQUESTS}",
-                f"epc doctor: needs user: main/consumer: {REPO} refuses squash merging; allow it in {PULL_REQUESTS}",
-                f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's title from elsewhere than the PR's title; "
-                f"{SQUASH_DEFAULT}",
-                f"epc doctor: needs user: main/consumer: {REPO} puts a message below a squash commit's title; "
-                f"{SQUASH_DEFAULT}",
-                f"epc doctor: needs user: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
                 f"branches in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
@@ -167,11 +154,6 @@ class SettingsTest(HostCase):
         self.host.settings(
             REPO,
             reported=["test"],
-            allow_merge_commit=None,
-            allow_squash_merge=None,
-            squash_merge_commit_title=None,
-            squash_merge_commit_message=None,
-            allow_rebase_merge=None,
             delete_branch_on_merge=None,
         )
         self.host.deny(
@@ -181,8 +163,7 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: merge commits, squash merging, "
-                "squash commit title, squash commit message, rebase merging, "
+                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: "
                 "head branch deletion, pull request required, force pushes blocked, deletion restricted, "
                 "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
                 f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"
@@ -689,24 +670,24 @@ class FixLines:
     BRANCH_RULES = f"{REPO}'s main: create a ruleset requiring {GIVES}"
     CHECKS = f"{REPO}'s main: create a ruleset requiring the checks lint, test"
     CHANGES = [
-        f"{REPO}: turn merge commits off",
-        f"{REPO}: turn rebase merging off",
+        f"{REPO}: turn issues on",
+        f"{REPO}: turn head branch deletion on",
         BRANCH_RULES,
         CHECKS,
     ]
     ASK = "! Apply these changes? [y/N] "
     PLANNED = [f"epc doctor: ok: to apply: {change}" for change in CHANGES]
     APPLIED = [
-        f"epc doctor: ok: applied: {REPO}: turn merge commits off",
-        f"epc doctor: ok: applied: {REPO}: turn rebase merging off",
+        f"epc doctor: ok: applied: {REPO}: turn issues on",
+        f"epc doctor: ok: applied: {REPO}: turn head branch deletion on",
         f"epc doctor: ok: applied: {BRANCH_RULES}",
         f"epc doctor: ok: applied: {CHECKS}",
     ]
     # The same changes and their outcomes at a terminal.
     ASKED = [
-        f"! {REPO} merge commits: on → off",
+        f"! {REPO} issues: off → on",
         f"  reaches everyone working in {REPO}",
-        f"! {REPO} rebase merging: on → off",
+        f"! {REPO} head branch deletion: off → on",
         f"  reaches everyone working in {REPO}",
         f"! {REPO}'s main ruleset default branch rules: none → requiring {GIVES}",
         f"  reaches everyone who pushes to {REPO}'s main, admins included",
@@ -775,7 +756,7 @@ class DoctorFixTest(FixLines, HostCase):
         writes = self.host.writes
         self.assertEqual(
             writes[0],
-            (f"/repos/{REPO}", {"allow_merge_commit": False, "allow_rebase_merge": False}),
+            (f"/repos/{REPO}", {"has_issues": True, "delete_branch_on_merge": True}),
         )
         self.assertEqual(
             [
@@ -843,7 +824,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertTrue(self.link.is_symlink())
         self.assertNotIn(self.ASK, run.stdout)
         self.assertNotIn("applied", run.stdout)
-        self.assertIn(f"{REPO} allows merge commits", run.stdout)
+        self.assertIn(f"{REPO} has issues off", run.stdout)
         self.assertEqual(self.host.writes, [])
 
     def unlink(self) -> None:
@@ -1008,47 +989,13 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertLessEqual(set(self.DONE[2:]), set(run.stdout.splitlines()))
         self.assertNotIn("✓ v", run.stdout)
 
-    def test_epc_doctor_fix_sets_the_merge_settings_to_squash_merging_alone_with_the_prs_title_as_the_whole_message(
-        self,
-    ) -> None:
-        self.host.settings(
-            REPO,
-            reported=["test"],
-            allow_merge_commit=True,
-            allow_squash_merge=False,
-            squash_merge_commit_message="PR_BODY",
-        )
-        self.assertEqual(
-            [line for line in self.doctor() if SQUASH_DEFAULT in line],
-            [
-                f"epc doctor: needs user: main/consumer: {REPO} puts a message below a squash "
-                f"commit's title; {SQUASH_DEFAULT}"
-            ],
-        )
-        self.fix(answer="y\n")
-        self.assertEqual(
-            self.host.writes,
-            [
-                (
-                    f"/repos/{REPO}",
-                    {
-                        "allow_merge_commit": False,
-                        "allow_squash_merge": True,
-                        "squash_merge_commit_title": "PR_TITLE",
-                        "squash_merge_commit_message": "BLANK",
-                    },
-                )
-            ],
-        )
-        self.assertEqual([line for line in self.report() if REPO in line], [])
-
     def test_epc_doctor_fix_prints_the_actions_approval_change_among_its_changes_turns_it_off_in_one_write_holding_the_default_workflow_permissions_it_read_and_doctor_then_names_nothing(
         self,
     ) -> None:
         self.host.settings(
             REPO,
             reported=["test"],
-            allow_merge_commit=True,
+            has_issues=False,
             actions_approve=True,
             workflow_permissions="write",
         )
@@ -1060,7 +1007,7 @@ class DoctorFixTest(FixLines, HostCase):
                 f"! {REPO} Actions approvals: on → off",
                 f"  reaches every workflow of {REPO}",
                 f"{self.ASK}y",
-                f"✓ applied: {REPO}: turn merge commits off",
+                f"✓ applied: {REPO}: turn issues on",
                 f"✓ applied: {REPO}: turn Actions approvals off",
                 *self.shown(),
             ],
@@ -1149,7 +1096,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertEqual(lines, [*declined, *self.shown()])
 
     def test_epc_doctor_names_none_of_a_forks_merge_protection_or_ruleset_settings(self) -> None:
-        self.differing(fork=True, allow_merge_commit=False, delete_branch_on_merge=False)
+        self.differing(fork=True, has_issues=True)
         self.assertEqual(self.doctor(), [])
 
     def test_epc_doctor_fix_turns_a_forks_issues_on_and_leaves_its_branch_rules_and_merge_settings(

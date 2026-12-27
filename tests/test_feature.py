@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,7 +25,9 @@ from test_worktree import unannounced
 
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HOOKLESS  # noqa: E402
+from hoststub import METHODS  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from hoststub import land  # noqa: E402
 
 from epicycle import config  # noqa: E402
 from epicycle import feature  # noqa: E402
@@ -870,9 +874,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.epc("feature", "start", "feat/x", cwd=self.ws)
         self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         self.commit(self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain")
-        self.finish("plain#1.1", "feat/x", "-m", "Land the work.")
+        self.finish("plain#1.1", "feat/x", "-m", "Land the work, fixes #7.")
         self.assertEqual(
-            self.message("HEAD", self.ws / "feat/x" / "plain"), "Land the work.\n\nTask: #1.1"
+            self.message("HEAD", self.ws / "feat/x" / "plain"),
+            "Land the work, fixes #7.\n\nTask: #1.1",
         )
 
     def test_epc_task_finish_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(
@@ -1040,6 +1045,13 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         )
         for value in ("app#1 went unread", "the finish of app#1.1 on feat/x goes on unchecked"):
             self.assertIn(value, result.stdout)
+        head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
+        message = "feat: land the work\n\nThis fixes #7."
+        self.assertIn(
+            '"fixes #7"', self.finish("app#1.1", "feat/x", "-m", message, ok=False).stderr
+        )
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(self.head("HEAD", checkout), work)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
     def test_epc_task_finish_leaves_the_feature_branch_unchanged_when_the_squash_conflicts(
@@ -2204,8 +2216,8 @@ class MergeTest(WorktreeTestCase):
         self.assertTrue(checkout.is_dir())
 
 
-class SquashTest(WorktreeTestCase):
-    """A base that squash-merged a parent: the merged PRs of a host stub, origin a bare repo."""
+class MergedTest(WorktreeTestCase):
+    """A base that merged a parent: the merged PRs of a host stub, origin a bare repo."""
 
     LINES = "one\ntwo\nthree\nfour\nfive\n"
 
@@ -2261,26 +2273,39 @@ class SquashTest(WorktreeTestCase):
             del self.host.answers[f"/repos/example/app/issues/{number}"]
         return self.ws / name / "app"
 
-    def squash(self, number: int, clone: Path, fork: bool = False) -> str:
-        """Squash-merges the head of clone into main as PR number; returns the squash commit."""
+    def land(
+        self,
+        number: int,
+        clone: Path,
+        method: str = "squash",
+        fork: bool = False,
+        base: str = "main",
+    ) -> str:
+        """Merges the head of clone into base as PR number, by method (hoststub.land)."""
         head, name = self.head("HEAD", clone), git("branch", "--show-current", cwd=clone)
         git("push", "-q", "origin", f"HEAD:refs/pull/{number}/head", cwd=clone)
         lander = self.scratch()
+        git("checkout", "-q", base, cwd=lander)
         git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=lander)
-        git("merge", "-q", "--squash", "FETCH_HEAD", cwd=lander)
-        git("commit", "-qm", f"feat: land (#{number})", cwd=lander)
-        git("push", "-q", "origin", "main", cwd=lander)
-        squash = self.head("HEAD", lander)
-        self.merged_pull(number, name, head, squash, head_repo="bob/app" if fork else None)
-        return squash
+        landed = land(git, lander, head, method, f"feat: land (#{number})")
+        git("push", "-q", "origin", base, cwd=lander)
+        self.merged_pull(number, name, head, landed, "bob/app" if fork else None, base)
+        return landed
 
     def merged_pull(
-        self, number: int, name: str, head: str, commit: str, head_repo: str | None = None
+        self,
+        number: int,
+        name: str,
+        head: str,
+        commit: str,
+        head_repo: str | None = None,
+        base: str = "main",
     ) -> None:
         self.host.pull(
             "example/app",
             number,
             "alice",
+            base=base,
             head=name,
             head_repo=head_repo,
             merged=True,
@@ -2321,31 +2346,187 @@ class SquashTest(WorktreeTestCase):
         self.pushed(child)
         return parent, self.taken("feat/x")
 
-    def test_a_child_takes_its_squashed_parent_in_one_merge_keeping_mains_later_change(
-        self,
-    ) -> None:
-        parent, child = self.stacked()
-        head = self.head("HEAD", child)
-        # A commit of the PR that the child never fetched, then main undoes the parent's line.
-        fork = self.scratch()
-        git("checkout", "-q", "feat/parent", cwd=fork)
-        later = self.line(fork, "parent", "later")
-        self.squash(7, fork, fork=True)
-        main = self.on_main("later", "one")
+    def test_a_child_takes_main_past_its_merged_parent_keeping_mains_later_change(self) -> None:
+        for method in (*METHODS, "push"):
+            with self.subTest(method):
+                self.setUp()
+                _, child = self.stacked()
+                head = self.head("HEAD", child)
+                # A commit of the PR that the child never fetched; main then undoes its line.
+                fork = self.scratch()
+                git("checkout", "-q", "feat/parent", cwd=fork)
+                later = self.line(fork, "parent", "later")
+                self.land(7, fork, method, fork=True)
+                main = self.on_main("later", "one")
+                self.merge("feat/x")
+                self.assertEqual(git("cat-file", "-t", later, cwd=self.main), "commit")
+                parents = git("rev-list", "--parents", "-n", "1", "HEAD", cwd=child).split()[1:]
+                self.assertEqual(parents, [head, main])
+                self.assertEqual(self.lines(child)[0], "one")
+                self.assertEqual(self.changed(child), ["child.txt"])
+
+    def test_a_child_takes_main_past_a_rebased_parent_that_held_a_merge_of_main(self) -> None:
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "first")
+        self.on_main("five", "main")
+        git("pull", "-q", "--no-rebase", "--no-edit", "origin", "main", cwd=parent)
+        self.line(parent, "first", "second")
+        self.line(parent, "second", "parent")
+        self.pushed(parent)
+        child = self.branch("feat/x", "feat/parent")
+        self.write(child, "child.txt", "child\n")
+        self.pushed(child)
+        child = self.taken("feat/x")
+        before = self.head("origin/main", parent)
+        landed = self.land(7, parent, "rebase")
+        self.on_main("parent", "one")
         self.merge("feat/x")
-        self.assertEqual(git("cat-file", "-t", later, cwd=self.main), "commit")
-        self.assertEqual(
-            git("rev-list", "--parents", "-n", "1", "HEAD", cwd=child).split()[1:], [head, main]
-        )
-        self.assertEqual(self.lines(child)[0], "one")
+        self.assertEqual(git("rev-list", "--count", f"{before}..{landed}", cwd=self.main), "3")
+        self.assertEqual(self.lines(child), ["one", "two", "three", "four", "main"])
         self.assertEqual(self.changed(child), ["child.txt"])
 
     def revert(self, commit: str, name: str = "main") -> Path:
         """Reverts commit of main on the branch name, new but for main. Returns the clone."""
         clone = self.scratch() if name == "main" else self.branch(name)
-        git("revert", "--no-edit", commit, cwd=clone)
+        merge = git("rev-list", "--no-walk", "--merges", commit, cwd=clone)
+        git("revert", "--no-edit", *(("-m", "1") if merge else ()), commit, cwd=clone)
         self.pushed(clone)
         return clone
+
+    def test_a_reverted_branch_keeps_its_work_and_goes_into_no_other(self) -> None:
+        other = self.taken("feat/x")
+        head = self.head("HEAD", other)
+        for number, (method, behind) in enumerate(itertools.product(METHODS, (False, True)), 7):
+            with self.subTest(method, behind=behind):
+                name = f"feat/{number}"
+                clone = self.branch(name)
+                self.write(clone, f"{number}.txt", "work\n")
+                self.pushed(clone)
+                own = self.taken(name)
+                if behind:
+                    # The host's Update branch, which the local branch never fetched.
+                    self.push_file(f"main-{number}.txt")
+                    git("pull", "-q", "--no-rebase", "--no-edit", "origin", "main", cwd=clone)
+                    self.pushed(clone)
+                self.revert(self.land(number, clone, method))
+                git("push", "-q", "origin", f":{name}", cwd=clone)
+                for args in ((name,), ("feat/x", name))[: 1 + behind]:
+                    self.assertIn(f"example/app#{number}", self.merge(*args, ok=False).stderr)
+                self.assertTrue((own / f"{number}.txt").is_file())
+        self.assertEqual(self.head("HEAD", other), head)
+
+    def ended(self, clone: Path) -> str:
+        """Why worktree.finished says that the branch of clone ended at its head, else ""."""
+        tip, name = self.head("HEAD", clone), git("branch", "--show-current", cwd=clone)
+        git("fetch", "-q", "--prune", "origin", cwd=self.main)
+        git("fetch", "-q", str(clone), tip, cwd=self.main)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            provider.MERGED.clear()
+            return worktree.finished(config.load_workspace(self.ws), "app", name, tip) or ""
+
+    def test_a_branch_ends_where_its_commits_are_dated_after_the_merge(self) -> None:
+        for number, method in enumerate(METHODS, 7):
+            with self.subTest(method):
+                clone = self.branch(f"feat/{number}")
+                self.write(clone, f"{number}.txt", "work\n")
+                late = dict(self.env, GIT_COMMITTER_DATE=f"@{int(time.time()) + 3600} +0000")
+                run("git", "commit", "-q", "--amend", "--no-edit", cwd=clone, env=late)
+                self.pushed(clone)
+                self.revert(self.land(number, clone, method))
+                self.assertIn(f"example/app#{number},", self.ended(clone))
+
+    def test_a_branch_merged_into_a_feature_ends_once_that_feature_merged(self) -> None:
+        for number, (inner, outer) in enumerate(itertools.product(METHODS, METHODS), 10):
+            with self.subTest(inner=inner, outer=outer):
+                epic = self.branch(f"feat/epic-{number}")
+                self.write(epic, f"epic-{number}.txt", "epic\n")
+                self.pushed(epic)
+                clone = self.branch(f"feat/{number}")
+                self.write(clone, f"{number}.txt", "work\n")
+                self.pushed(clone)
+                self.land(number, clone, inner, base=f"feat/epic-{number}")
+                self.assertEqual(self.ended(clone), "")
+                git("pull", "-q", "--ff-only", "origin", f"feat/epic-{number}", cwd=epic)
+                self.land(number + 20, epic, outer)
+                git("push", "-q", "origin", f":feat/epic-{number}", f":feat/{number}", cwd=epic)
+                self.assertIn(f"example/app#{number},", self.ended(clone))
+
+    def test_a_branch_ends_where_it_took_its_merged_head_by_a_merge_of_its_own(self) -> None:
+        for number, method in enumerate(METHODS, 7):
+            with self.subTest(method):
+                clone = self.branch(f"feat/{number}")
+                self.write(clone, "local.txt", "local\n")
+                other = self.scratch()
+                git("checkout", "-q", f"feat/{number}", cwd=other)
+                self.write(other, f"{number}.txt", "work\n")
+                self.pushed(other)
+                git("pull", "-q", "--no-rebase", "--no-edit", "origin", f"feat/{number}", cwd=clone)
+                self.revert(self.land(number, other, method))
+                self.assertIn(f"example/app#{number},", self.ended(clone))
+
+    def test_a_new_branch_with_a_merged_name_goes_on_after_a_push_of_another_head(self) -> None:
+        other = self.branch("feat/y")
+        self.write(other, "y.txt", "y\n")
+        self.push_file("main.txt")
+        merged = self.branch("feat/x", "feat/y")
+        git("reset", "-q", "--hard", "origin/main~1", cwd=merged)
+        self.write(merged, "x.txt", "x\n")
+        git("merge", "-q", "--no-edit", "origin/main", cwd=merged)
+        self.land(6, merged, "merge")
+        new = self.scratch()
+        git("checkout", "-q", "-b", "feat/x", cwd=new)
+        self.write(new, "new.txt", "new\n")
+        git("fetch", "-q", "origin", cwd=other)
+        git("merge", "-q", "--no-edit", "origin/main", cwd=other)
+        self.land(7, other, "push")
+        self.assertEqual(self.ended(new), "")
+
+    def test_a_new_branch_goes_on_where_a_merged_one_of_its_name_held_mains_commits(self) -> None:
+        for number, (inner, outer) in enumerate((("squash", "squash"), ("merge", "merge")), 10):
+            with self.subTest(inner=inner, outer=outer):
+                name, base = f"feat/{number}", f"feat/epic-{number}"
+                epic = self.branch(base)
+                self.push_file(f"main-{number}.txt")
+                merged = self.branch(name)
+                self.write(merged, f"{number}.txt", "work\n")
+                self.land(number, merged, inner, base=base)
+                git("pull", "-q", "--ff-only", "origin", base, cwd=epic)
+                self.land(number + 20, epic, outer)
+                git("push", "-q", "origin", f":{base}", f":{name}", cwd=epic)
+                new = self.branch(name)
+                self.write(new, f"new-{number}.txt", "new\n")
+                self.assertEqual(self.ended(new), "")
+
+    def test_epc_sync_removes_a_feature_whose_base_merged_and_keeps_later_work(self) -> None:
+        done, kept = [], {}
+        for number, method in enumerate(METHODS, 10):
+            base = f"feat/epic-{number}"
+            epic = self.branch(base)
+            for later in (False, True):
+                name, pull = f"feat/{method}-{later}", number + 10 * later
+                checkout = self.taken(name)
+                self.write(checkout, f"{name[5:]}.txt", "work\n")
+                git("push", "-q", "-u", "origin", name, cwd=checkout)
+                self.land(pull, checkout, method, base=base)
+                if later:
+                    self.write(checkout, "later.txt", "later\n")
+                    kept[self.ws / name] = pull
+                else:
+                    done.append(checkout)
+            git("pull", "-q", "--ff-only", "origin", base, cwd=epic)
+            self.land(number + 20, epic, method)
+            git("push", "-q", "origin", f":{base}", cwd=epic)
+        run = self.epc("sync", cwd=self.ws, check=False)
+        self.assertEqual([path for path in done if path.exists()], [], run.stdout + run.stderr)
+        for folder, pull in kept.items():
+            self.assertTrue(folder.exists())
+            (line,) = [line for line in run.stdout.splitlines() if f"kept {folder}" in line]
+            self.assertIn(f"example/app#{pull},", line)
+
+    def push_file(self, name: str) -> None:
+        clone = self.scratch()
+        self.write(clone, name, f"{name}\n")
+        self.pushed(clone)
 
     def test_a_squash_merged_branch_takes_no_merge_and_goes_into_none(self) -> None:
         parent, child = self.stacked()
@@ -2353,7 +2534,7 @@ class SquashTest(WorktreeTestCase):
         # A commit past the merged PR leaves the branch finished.
         self.write(own, "later.txt", "later\n")
         head = self.head("HEAD", own)
-        squash = self.squash(7, parent)
+        squash = self.land(7, parent)
         for name in ("squash-merged", "reverted, the feature holding the squash commit"):
             with self.subTest(name):
                 if name != "squash-merged":
@@ -2379,7 +2560,7 @@ class SquashTest(WorktreeTestCase):
         self,
     ) -> None:
         parent, child = self.stacked()
-        undone = self.head("HEAD", self.revert(self.squash(7, parent)))
+        undone = self.head("HEAD", self.revert(self.land(7, parent)))
         self.merge("feat/x")
         self.assertEqual(self.lines(child)[0], "one")
         self.revert(undone, "feat/again")
@@ -2388,34 +2569,37 @@ class SquashTest(WorktreeTestCase):
         self.merge("feat/again")
         self.assertEqual(self.lines(again), ["parent", "two", "three", "four", "main"])
         self.assertEqual(self.changed(again), ["lines.txt"])
-        self.squash(9, again)
+        self.land(9, again)
         self.merge("feat/x")
         self.assertEqual(self.lines(child)[0], "parent")
         self.assertEqual(self.changed(child), ["child.txt"])
 
-    def test_a_new_branch_named_like_a_merged_one_takes_its_squashed_parent_in_one_merge(
+    def test_a_new_branch_named_like_a_merged_one_takes_main_past_its_parent(
         self,
     ) -> None:
-        old = self.branch("feat/x")
-        self.write(old, "old.txt", "old\n")
-        self.squash(6, old)
-        git("branch", "-qD", "feat/x", cwd=self.bare)
-        parent, child = self.stacked()
-        self.squash(7, parent)
-        self.on_main("parent", "one")
-        self.merge("feat/x")
-        self.assertEqual(self.lines(child)[0], "one")
-        self.assertEqual(self.changed(child), ["child.txt"])
+        for method in ("squash", "merge"):
+            with self.subTest(method):
+                self.setUp()
+                old = self.branch("feat/x")
+                self.write(old, "old.txt", "old\n")
+                self.land(6, old, method)
+                git("branch", "-qD", "feat/x", cwd=self.bare)
+                parent, child = self.stacked()
+                self.land(7, parent, method)
+                self.on_main("parent", "one")
+                self.merge("feat/x")
+                self.assertEqual(self.lines(child)[0], "one")
+                self.assertEqual(self.changed(child), ["child.txt"])
 
     def test_a_forks_merged_pr_from_a_branch_of_the_same_name_finishes_no_branch(self) -> None:
         _, child = self.stacked()
-        self.squash(7, child, fork=True)
+        self.land(7, child, fork=True)
         self.write(child, "later.txt", "later\n")
         self.merge("feat/x")
         self.assertEqual(self.changed(child), ["later.txt"])
         own = self.branch("feat/y")
         self.write(own, "y.txt", "y\n")
-        self.squash(8, own)
+        self.land(8, own)
         head = self.write(own, "more.txt", "more\n")
         self.pushed(own)
         git("fetch", "-q", "origin", cwd=self.main)
@@ -2434,11 +2618,11 @@ class SquashTest(WorktreeTestCase):
         with mock.patch.dict(os.environ, self.env, clear=True):
             ws = config.load_workspace(self.ws)
             sides = ("origin/feat/parent", "origin/main")
-            self.assertEqual(worktree.counted_squashes(ws, "app", *sides), [])
-            squash = self.squash(7, parent)
-            self.assertEqual(worktree.counted_squashes(ws, "app", *sides), [])
+            self.assertEqual(worktree.grafts(ws, "app", *sides), [])
+            squash = self.land(7, parent)
+            self.assertEqual(worktree.grafts(ws, "app", *sides), [])
             git("fetch", "-q", "origin", cwd=self.main)
-            found = worktree.counted_squashes(ws, "app", *sides)
+            found = worktree.grafts(ws, "app", *sides)
         self.assertEqual([entry.commit for entry in found], [squash])
 
     def test_the_merge_keeps_mains_change_wherever_the_squash_commit_comes_from(self) -> None:
@@ -2453,7 +2637,7 @@ class SquashTest(WorktreeTestCase):
             stacked = self.branch("feat/y", "feat/parent")
             self.write(stacked, "y.txt", "y\n")
             self.pushed(stacked)
-            self.squash(7, parent)
+            self.land(7, parent)
             self.on_main("parent", "one")
             self.merge("feat/early")
             self.assertEqual(self.lines(child)[0], "one")
@@ -2477,7 +2661,7 @@ class SquashTest(WorktreeTestCase):
         sibling = self.branch("feat/s", "feat/parent")
         self.write(sibling, "s.txt", "s\n")
         self.pushed(sibling)
-        self.squash(7, parent)
+        self.land(7, parent)
         self.on_main("five", "main")
         self.taken("feat/s")
         self.merge("feat/x")
@@ -2489,7 +2673,7 @@ class SquashTest(WorktreeTestCase):
 
     def test_a_conflict_stops_the_merge_once_abort_drops_it_and_continue_finishes_it(self) -> None:
         parent, child = self.stacked()
-        self.squash(7, parent)
+        self.land(7, parent)
         self.on_main("parent", "main")
         self.line(child, "parent", "child")
         head = self.head("HEAD", child)
@@ -2506,7 +2690,7 @@ class SquashTest(WorktreeTestCase):
 
     def test_a_merge_whose_base_holds_unread_merged_prs_refuses_leaving_the_feature(self) -> None:
         parent, child = self.stacked()
-        self.squash(7, parent)
+        self.land(7, parent)
         head = self.head("HEAD", child)
         self.host.deny("/repos/example/app/pulls", 503, "unavailable")
         stderr = self.merge("feat/x", ok=False).stderr
@@ -2515,43 +2699,33 @@ class SquashTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", child), head)
         self.assertFalse((self.ws / ".tasks").exists())
 
-    def test_a_parent_merged_by_a_merge_commit_gives_a_plain_merge(self) -> None:
-        parent, child = self.stacked()
-        head = self.head("HEAD", parent)
-        lander = self.scratch()
-        git("merge", "-q", "--no-ff", "--no-edit", "origin/feat/parent", cwd=lander)
-        self.pushed(lander)
-        self.merged_pull(7, "feat/parent", head, self.head("HEAD", lander))
-        main = self.on_main("parent", "main")
-        self.merge("feat/x")
-        self.assertEqual(self.lines(child)[0], "main")
-        self.assertEqual(self.head("HEAD^2", child), main)
-
-    def test_epc_sync_removes_a_squash_merged_feature_and_keeps_one_holding_a_later_commit(
-        self,
-    ) -> None:
-        done, further = self.taken("feat/done"), self.taken("feat/further")
-        for number, checkout in enumerate((done, further), 7):
-            self.write(checkout, f"{number}.txt", "work\n")
-            git("push", "-q", "-u", "origin", f"feat/{checkout.parent.name}", cwd=checkout)
-            self.squash(number, checkout)
-        self.write(further, "later.txt", "later\n")
-        git("push", "-q", "origin", "feat/further", cwd=further)
-        # A new open PR changes neither answer.
-        for number, checkout in enumerate((done, further), 17):
-            head, name = self.head("HEAD", checkout), f"feat/{checkout.parent.name}"
-            self.host.pull("example/app", number, "alice", head=name, sha=head, draft=True)
+    def test_epc_sync_removes_a_merged_feature_and_keeps_one_holding_a_later_commit(self) -> None:
+        done, kept = [], {}
+        for number, method in enumerate(METHODS, 7):
+            for later in (False, True):
+                name = f"feat/{method}-{later}"
+                checkout = self.taken(name)
+                self.write(checkout, f"{name[5:]}.txt", "work\n")
+                git("push", "-q", "-u", "origin", name, cwd=checkout)
+                pull = number + 10 * later
+                self.land(pull, checkout, method)
+                if later:
+                    self.write(checkout, "later.txt", "later\n")
+                    git("push", "-q", "origin", name, cwd=checkout)
+                    kept[name] = pull
+                else:
+                    done.append(checkout)
+                # A new open PR changes neither answer.
+                head = self.head("HEAD", checkout)
+                self.host.pull("example/app", pull + 20, "alice", head=name, sha=head, draft=True)
         run = self.epc("sync", cwd=self.ws, check=False)
-        (kept,) = [line for line in run.stdout.splitlines() if f"kept {further.parent}" in line]
-        refused = self.merge("feat/further", ok=False).stderr.strip()
-        self.assertIn("example/app#8", refused)
-        self.assertTrue(kept.endswith(refused.partition(": ")[2]), kept)
-        self.assertFalse(done.exists())
-        self.assertTrue(further.exists())
-        self.assertEqual(
-            self.branches(self.ws),
-            ["feat/further", "main"],
-        )
+        self.assertEqual([path for path in done if path.exists()], [])
+        self.assertEqual(self.branches(self.ws), sorted([*kept, "main"]))
+        for name, pull in kept.items():
+            folder = self.ws / name
+            self.assertTrue(folder.exists())
+            (line,) = [line for line in run.stdout.splitlines() if f"kept {folder}" in line]
+            self.assertIn(f"example/app#{pull}", line)
 
     def test_epc_sync_and_worktree_remove_keep_a_branch_while_the_merged_prs_go_unread(
         self,
@@ -2569,7 +2743,7 @@ class SquashTest(WorktreeTestCase):
 
     def test_a_merge_refuses_where_git_reads_no_replacement(self) -> None:
         parent, child = self.stacked()
-        self.squash(7, parent)
+        self.land(7, parent)
         self.on_main("parent", "main")
         head = self.head("HEAD", child)
         git("config", "core.useReplaceRefs", "false", cwd=self.main)
@@ -2587,7 +2761,7 @@ class SquashTest(WorktreeTestCase):
         self.epc("task", "start", "app#12.1", cwd=self.ws)
         task = self.ws / ".tasks" / "fix/c" / "app-12.1" / "app"
         self.commit(task, "c.txt")
-        self.squash(7, parent)
+        self.land(7, parent)
         git("branch", "-qD", "fix/p", cwd=self.bare)
         self.epc("sync", cwd=self.ws, check=False)
         args = ["app#12.1", "-m", "fix: child"]
@@ -2622,7 +2796,7 @@ class SquashTest(WorktreeTestCase):
         self.write(child, "child.txt", "child\n")
         self.pushed(child)
         self.taken("feat/x")
-        self.squash(7, parent)
+        self.land(7, parent)
         self.host.edit("example/app", 7, "2999-01-01T00:00:00Z", body="- Closes #18")
         run = self.epc("sync", cwd=self.ws, check=False)
         self.assertNotIn("Traceback", run.stderr)
@@ -2645,9 +2819,7 @@ class SquashTest(WorktreeTestCase):
             session = self.host_session()
 
             def numbers(tip: str, since: str) -> set[int]:
-                return {
-                    pull.number for pull in session.merged_pulls("example/app", "main", tip, since)
-                }
+                return {pull.number for pull in session.merged_pulls("example/app", tip, since)}
 
             self.assertEqual(numbers("one", "2029-01-01T00:00:00Z"), set(range(1, 100)))
             self.assertEqual([at for at in self.host.server.requests if "page=2" in at], [])
@@ -2670,7 +2842,7 @@ class SquashTest(WorktreeTestCase):
         sibling = self.branch("feat/s", "feat/parent")
         self.write(sibling, "s.txt", "s\n")
         self.pushed(sibling)
-        self.squash(7, parent)
+        self.land(7, parent)
         self.on_main("parent", "main")
         other = self.taken("feat/s")
         self.merge("feat/x")
@@ -2696,7 +2868,7 @@ class SquashTest(WorktreeTestCase):
         self,
     ) -> None:
         parent, child = self.stacked()
-        self.squash(7, parent)
+        self.land(7, parent)
         main = self.on_main("five", "main")
         other = self.scratch()
         later = self.line(other, "three", "later")
@@ -2719,16 +2891,16 @@ class SquashTest(WorktreeTestCase):
 
     def test_a_replacement_of_a_live_run_stays_while_another_runs(self) -> None:
         parent, _ = self.stacked()
-        squash = self.squash(7, parent)
+        squash = self.land(7, parent)
         git("fetch", "-q", "origin", cwd=self.main)
         other = subprocess.Popen(["sleep", "60"])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
-        held = f"refs/epicycle/squashed/{other.pid}-0/{squash}"
+        held = f"refs/epicycle/grafts/{other.pid}-0/{squash}"
         git("update-ref", held, squash, cwd=self.main)
         with mock.patch.dict(os.environ, self.env, clear=True):
             ws = config.load_workspace(self.ws)
-            squashes = worktree.counted_squashes(ws, "app", "feat/x", "origin/main")
+            squashes = worktree.grafts(ws, "app", "feat/x", "origin/main")
             with worktree.replacing(self.main, squashes):
                 pass
         self.assertEqual(
@@ -2739,7 +2911,7 @@ class SquashTest(WorktreeTestCase):
         self,
     ) -> None:
         parent, child = self.stacked()
-        self.squash(7, parent)
+        self.land(7, parent)
         self.on_main("parent", "main")
         shim = self.dir / "shim" / "git"
         shim.parent.mkdir()

@@ -60,8 +60,9 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
-# (A list of merged PRs' first URL, the branch's commit) -> (its entries read, the next page's
-# URL or None): each page is read once a command until a fetch moves the branch,
+# (A list of closed PRs' first URL, the default branch's commit) ->
+# (its entries read, the next page's URL or None):
+# each page is read once a command until a fetch moves the branch,
 # a plan of epc next starting afresh.
 MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
@@ -85,7 +86,7 @@ class Details:
     fork: bool  # a PR whose head lives in another repo
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
     base_sha: str = ""  # the base commit the host records for a PR; empty where sha is
-    merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
+    merge_commit_sha: str = ""  # a merged PR's last commit on its base; else empty
     created: str = ""  # ISO 8601 UTC
     closed: str = ""  # when it closed or merged, ISO 8601 UTC; empty while open
     dropped: bool = False  # an issue closed as not planned or as a duplicate
@@ -531,43 +532,9 @@ class GitHub:
             "has issues off; turn on Issues in Settings > General > Features",
         ),
     )
-    SQUASH_DEFAULT = (
-        "set Default commit message under Allow squash merging to Pull request title in "
-        + PULL_REQUESTS
-    )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
         *FORK_SETTINGS,
-        (
-            "allow_merge_commit",
-            False,
-            "merge commits",
-            f"allows merge commits; turn them off in {PULL_REQUESTS}",
-        ),
-        (
-            "allow_squash_merge",
-            True,
-            "squash merging",
-            f"refuses squash merging; allow it in {PULL_REQUESTS}",
-        ),
-        (
-            "squash_merge_commit_title",
-            "PR_TITLE",
-            "squash commit title",
-            f"takes a squash commit's title from elsewhere than the PR's title; {SQUASH_DEFAULT}",
-        ),
-        (
-            "squash_merge_commit_message",
-            "BLANK",
-            "squash commit message",
-            f"puts a message below a squash commit's title; {SQUASH_DEFAULT}",
-        ),
-        (
-            "allow_rebase_merge",
-            False,
-            "rebase merging",
-            f"allows rebase merging; turn it off in {PULL_REQUESTS}",
-        ),
         (
             "delete_branch_on_merge",
             True,
@@ -860,34 +827,25 @@ class GitHub:
         self,
         repo: str,
         data: dict[str, Any],
-        expected: tuple[tuple[str, bool | str, str, str], ...],
+        expected: tuple[tuple[str, bool, str, str], ...],
     ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
         for setting, value, name, line in expected:
-            if not isinstance(data.get(setting), type(value)):
+            if not isinstance(data.get(setting), bool):
                 unread.append((name, self.ADMIN_READ))
             elif data[setting] != value:
                 differs.append(f"{repo} {line}")
-                fields = {setting: value}
-                if setting == "squash_merge_commit_message":
-                    # The host takes a squash commit's message only along with its title.
-                    fields["squash_merge_commit_title"] = "PR_TITLE"
-                now, new = data[setting], value
-                if isinstance(value, bool):
-                    now, new = ("on" if held else "off" for held in (now, new))
-                    change = f"turn {name} {new}"
-                else:
-                    change = f"set the {name} to {value}"
+                now, new = ("on" if held else "off" for held in (data[setting], value))
                 changes.append(
                     Change(
-                        f"{repo}: {change}",
+                        f"{repo}: turn {name} {new}",
                         f"{repo} {name}",
-                        str(now),
-                        str(new),
+                        now,
+                        new,
                         f"everyone working in {repo}",
-                        ("PATCH", self.repo_url(repo), fields),
+                        ("PATCH", self.repo_url(repo), {setting: value}),
                     )
                 )
         return differs, unread, changes
@@ -896,6 +854,9 @@ class GitHub:
         """The closed PRs into branch."""
         base = f"&base={urllib.parse.quote(branch, safe='')}"
         return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
+
+    def closed_pulls_url(self, repo: str) -> str:
+        return f"{self.api(repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -3344,10 +3305,10 @@ class Session:
             key=lambda pull: pull.number,
         )
 
-    def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
-        """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
-        first = self.host.merged_pulls_url(repo, branch)
+    def merged_pulls(self, repo: str, tip: str, since: str) -> list[Details]:
+        """The merged PRs into any branch, updated at since or later (MERGED).
+        tip: the commit the default branch is fetched at."""
+        first = self.host.closed_pulls_url(repo)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):

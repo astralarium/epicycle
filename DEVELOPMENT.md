@@ -325,12 +325,13 @@ The kit expects these settings of each repo on GitHub holding `epicycle.json`,
 and Issues on of every fork.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
+PRs merge by any method: squash, rebase or merge commit;
+GitHub refuses a rebase where its result would differ from a merge,
+such as for a branch that resolved a conflict with its base.
 
 | Setting | Why |
 | -- | -- |
 | Issues on | every feature has an issue, the home of its plan and its state |
-| Squash merging only: merge commits and rebase merging off | each PR is one commit on the default branch |
-| Default commit message under Allow squash merging: Pull request title | each commit on the default branch is its PR's title and links the PR, which holds the text |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
@@ -342,7 +343,7 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 `non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
 A `pull_request` rule of a ruleset the repository admin role bypasses,
 as `agent limits` is, counts for none of them.
-Reading the merge methods, the branch protection, a ruleset's bypass list,
+Reading the head branch deletion, the branch protection, a ruleset's bypass list,
 the Actions secrets and the Actions approvals takes a token with admin access,
 and reading an organization's settings takes an owner's token with the scope `admin:org`.
 

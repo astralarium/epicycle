@@ -41,9 +41,8 @@ The folder becomes a workspace.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
-It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
-From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
-and pull requests merge by squash.
+It asks before it changes a GitHub setting, such as the approval a merge needs.
+From then on, the pull request titles and the commits of finished tasks follow Conventional Commits.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.

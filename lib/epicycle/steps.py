@@ -450,8 +450,8 @@ def moves(
                     continue
             elif worktree.finished(ws, feature.repo, name, ref):
                 continue
-            squashes = worktree.counted_squashes(ws, feature.repo, local, ref)
-        with worktree.replacing(primary, squashes) as env:
+            known = worktree.grafts(ws, feature.repo, local, ref)
+        with worktree.replacing(primary, known) as env:
             if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
                 continue
             paths = merge_tree(primary, local, ref, env=env)[1]
@@ -483,10 +483,10 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
 
 def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     """Whether a waiting PR's feature takes its base before the mark:
-    its head lacks a squash commit of the base, and it holds no other open PR."""
+    its head lacks a grafted commit of the base, and it holds no other open PR."""
     session, pull = feature.session, feature.opened_pull
     with unread(session.host):
-        return bool(worktree.lacked_squashes(ws, feature.repo, pull)) and not items.holders(
+        return bool(worktree.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
             session, pull, ws.root
         )
 
@@ -827,7 +827,7 @@ def due(
     reading: Reading | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their kinds.
-    Reads the host and origin, fetching the PR heads a squashed parent needs;
+    Reads the host and origin, fetching the PR heads a grafted parent needs;
     a host or an origin left unread raises Failure.
     unpassed_branches is broken's.
     plan_times gets the host's times at which to plan again though nothing changed:
@@ -948,7 +948,7 @@ def plan(
         if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
     ]
     # A waiting PR with no refusal takes no clean move, which would change the checked head,
-    # save the one that takes a squashed parent's commits from its base.
+    # save the one that takes a grafted parent's commits from its base.
     kept, behind = set(), set()
     for feature, issue in waiting:
         current = feature.repo not in todo.fetch and not feature.base_stale()
