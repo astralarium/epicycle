@@ -693,12 +693,47 @@ class HarnessTest(unittest.TestCase):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
 
-    def test_the_guard_hook_holds_the_frozen_text_every_kit_version_writes(self) -> None:
-        self.assertEqual(
-            harness.GUARD,
-            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
-            'pipx install epicycle" >&2; exit 2; }; exec epc guard',
+    def test_epc_sync_replaces_the_kits_guard_hook_of_another_form_and_asks_to_approve_it(
+        self,
+    ) -> None:
+        other = (
+            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
+            'install it: pipx install epicycle" >&2; exit 2; }; exec epc guard'
         )
+
+        def entry(*commands: str, matcher: str = "Bash") -> dict[str, object]:
+            hooks = [{"type": "command", "command": command} for command in commands]
+            return {"matcher": matcher, "hooks": hooks}
+
+        mine = [entry("epc guard"), entry("fmt", matcher="Edit")]
+        ws = self.workspace()
+        paths = [ws / rel for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS)]
+        written = [path.read_text() for path in paths]
+        for name, before, after in (
+            ("in its place", [entry("fmt", other), *mine], [entry("fmt", harness.GUARD), *mine]),
+            (
+                "beside the current one",
+                [entry(other), *mine, entry(harness.GUARD), entry("fmt", other)],
+                [*mine, entry(harness.GUARD), entry("fmt")],
+            ),
+        ):
+            with self.subTest(name):
+                for path, text in zip(paths, written):
+                    data = json.loads(text)
+                    data["hooks"]["PreToolUse"] = before
+                    path.write_text(json.dumps(data, indent=2) + "\n")
+                out = self.epc("sync", cwd=ws).stdout
+                self.assertIn("`/hooks`", out)
+                for path, text in zip(paths, written):
+                    data = json.loads(text)
+                    data["hooks"]["PreToolUse"] = after
+                    self.assertEqual(json.loads(path.read_text()), data)
+                state = [(path.read_text(), path.stat().st_mtime_ns) for path in paths]
+                out = self.epc("sync", cwd=ws).stdout
+                self.assertNotIn("`/hooks`", out)
+                self.assertEqual(
+                    [(path.read_text(), path.stat().st_mtime_ns) for path in paths], state
+                )
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()

@@ -312,7 +312,7 @@ The user's override `git push --no-verify` skips them all, and with them the Git
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
-Another agent's pre-command hook calls it with `exec epc guard --cwd "$PWD" -- "$1"`,
+Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
 its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
 which makes the commands only the user runs refuse.

@@ -37,12 +37,10 @@ KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
 AGENTS_MD = check.AGENTS_MD
 CLAUDE_MD = check.CLAUDE_MD
-# The guard hook: `epc guard`; exit 2 blocks where epc is missing from PATH,
-# since an agent treats any other failing exit as a pass.
-GUARD = (
-    'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
-    f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard'
-)
+# How the kit's guard hook opens in each release: `epc sync` finds a hook of another form by it.
+GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
+# The guard hook: `epc guard`; exit 2 blocks the command. It also holds while `epc` is upgraded.
+GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard || exit 2'
 
 
 def session_harness() -> str | None:
@@ -276,8 +274,10 @@ def is_kit_codex_agent(path: Path) -> bool:
         return f.readline().startswith(CODEX_MARK.encode())
 
 
-def has_hook(settings: object, event: str, command: str, matcher: str | None = None) -> bool:
-    """matcher None takes the hook under any matcher."""
+def command_hooks(
+    settings: object, event: str, matcher: str | None = None
+) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """(entry, hook) of each command hook of the event; matcher None takes any matcher."""
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
     entries = hooks.get(event) if isinstance(hooks, dict) else None
     for entry in entries if isinstance(entries, list) else []:
@@ -285,13 +285,23 @@ def has_hook(settings: object, event: str, command: str, matcher: str | None = N
             continue
         commands = entry.get("hooks")
         for hook in commands if isinstance(commands, list) else []:
-            if (
-                isinstance(hook, dict)
-                and hook.get("type") == "command"
-                and hook.get("command") == command
-            ):
-                return True
-    return False
+            if isinstance(hook, dict) and hook.get("type") == "command":
+                yield entry, hook
+
+
+def has_hook(settings: object, event: str, command: str, matcher: str | None = None) -> bool:
+    return any(
+        hook.get("command") == command for _, hook in command_hooks(settings, event, matcher)
+    )
+
+
+def other_guards(settings: object) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """(entry, hook) of each guard hook the kit wrote in another form than GUARD."""
+    return [
+        (entry, hook)
+        for entry, hook in command_hooks(settings, "PreToolUse", "Bash")
+        if str(hook.get("command")).startswith(GUARD_START) and hook["command"] != GUARD
+    ]
 
 
 # (event, command, matcher) of Claude's session hooks.
@@ -311,14 +321,23 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 
 def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dict[str, Any]:
-    """data, an agent settings object, with the guard hook beside its other hooks.
+    """data, an agent settings object, with the guard hook beside the user's hooks,
+    in place of the kit's guard hooks of another form.
     excludes is None but for Claude's settings, which also get the session hooks,
     the ask entries and these claudeMdExcludes, and lose the kit's stale ones."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
     # Bash matcher only: the guard reads Bash payloads.
-    if not has_hook(data, "PreToolUse", GUARD, "Bash"):
+    others = other_guards(data)
+    guarded = has_hook(data, "PreToolUse", GUARD, "Bash")
+    if others and not guarded:
+        others.pop(0)[1]["command"] = GUARD
+    elif not guarded:
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
+    for entry, hook in others:
+        entry["hooks"].remove(hook)
+        if not entry["hooks"]:
+            entries.remove(entry)
     if excludes is None:
         return data
     for event, command, matcher in SESSION_HOOKS:
@@ -337,9 +356,12 @@ def with_guard(data: dict[str, Any], rel: str, excludes: Excludes | None) -> dic
 
 
 def settings_gaps(data: dict[str, Any], excludes: Excludes | None) -> list[str]:
-    """Each thing with_guard would add to the agent settings data or remove from them."""
-    guarded = has_hook(data, "PreToolUse", GUARD, "Bash")
-    gaps = [] if guarded else ["lacks the guard hook `epc guard` of the Bash matcher"]
+    """Each thing with_guard would add to the agent settings data, change in them or remove."""
+    gaps = []
+    if other_guards(data):
+        gaps.append("holds the guard hook `epc guard` in another form")
+    elif not has_hook(data, "PreToolUse", GUARD, "Bash"):
+        gaps.append("lacks the guard hook `epc guard` of the Bash matcher")
     if excludes is None:
         return gaps
     gaps += [
@@ -730,6 +752,8 @@ class Harness:
                 self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), excludes)]
             elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
+                if rel == CODEX_HOOKS and not self.dry:
+                    self.note(f"Codex runs the hook of {rel} once you approve it: run `/hooks`")
 
     def sandbox(self) -> None:
         folder = lock_folder()
