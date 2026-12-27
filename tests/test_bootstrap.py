@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from hoststub import HostStub
 from test_clone import release_kit
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
@@ -37,6 +38,7 @@ from test_epicycle import tree
 from test_layout import off_layout_worktrees
 
 from epicycle import launcher  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import release  # noqa: E402
 
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
@@ -1120,12 +1122,25 @@ class PackageTest(unittest.TestCase):
         cls.source = cls.dir / "source"
         run("git", "init", "-q", "-b", "main", cls.source, cwd=cls.dir)
         copy_tracked_files(cls.source)
+        # The build runs this setup.py, which writes the names of the tokens it gets;
+        # the wheel holds it as a module at the root.
+        cls.tokens = cls.dir / "tokens"
+        (cls.source / "setup.py").write_text(
+            "import os\nimport pathlib\n\nimport setuptools\n\n"
+            f"held = [name for name in {provider.TOKEN_VARIABLES} if name in os.environ]\n"
+            f"pathlib.Path({str(cls.tokens)!r}).write_text(' '.join(held))\n"
+            "setuptools.setup()\n"
+        )
+        git("remote", "add", "origin", "https://github.com/owner/kit.git", cwd=cls.source)
         git("add", "-A", cwd=cls.source)
         git("commit", "-qm", "feat: package", cwd=cls.source)
         git("tag", "-a", "v1.2.2", "-m", "Release v1.2.2", cwd=cls.source)
         git("commit", "-q", "--allow-empty", "-m", "fix: change", cwd=cls.source)
+        cls.host = cls.enterClassContext(HostStub())
+        cls.host.repo("owner/kit")
+        cls.host.commit_pulls("owner/kit", git("rev-parse", "HEAD", cwd=cls.source))
         built = cls.release("--build", "7")
-        if built.stdout != f"{cls.tag}\n":
+        if built.stdout != f"tag={cls.tag}\nmessage={release.digest(release.NO_BREAKING)}\n":
             raise AssertionError(built.stdout + built.stderr)
         cls.wheel = cls.source / "dist" / f"epicycle-{cls.VERSION}-py3-none-any.whl"
         cls.trial = cls.source / "trial" / f"epicycle-{cls.TRIAL}-py3-none-any.whl"
@@ -1138,6 +1153,7 @@ class PackageTest(unittest.TestCase):
             cwd=cls.source,
             env=dict(
                 ENV,
+                **{**cls.host.env(), "GITHUB_TOKEN": "token"},
                 PYTHONPATH="lib",
                 GITHUB_STEP_SUMMARY=str(cls.dir / "summary"),
                 GITHUB_REPOSITORY="owner/kit",
@@ -1196,7 +1212,7 @@ class PackageTest(unittest.TestCase):
                         if not info.filename.startswith(f"epicycle-{version}.dist-info/")
                     }
                     releases = json.loads(wheel.read("epicycle_kit/releases.json"))
-                self.assertEqual(held, {**tracked, "releases.json": False})
+                self.assertEqual(held, {**tracked, "releases.json": False, "setup.py": False})
                 self.assertEqual(
                     releases,
                     [
@@ -1204,6 +1220,9 @@ class PackageTest(unittest.TestCase):
                         {"version": "v1.2.2", "notes": "Release v1.2.2"},
                     ],
                 )
+
+    def test_the_build_tools_get_no_token(self) -> None:
+        self.assertEqual(self.tokens.read_text(), "")
 
     def test_epc_runs_from_an_installed_wheel(self) -> None:
         venv = self.venv(self.wheel)

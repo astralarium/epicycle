@@ -340,7 +340,7 @@ class ClosingWordsTest(unittest.TestCase):
             ("closes\n#2", ["closes #2"]),
             ("After #2.1, fixing #3; a prefix #4.", []),
             ("fixes `x` #2", []),
-            # Code counts too: the squash commit's message is plain text.
+            # Code counts too.
             ("`fixes #2` and ``closes #3``", ["fixes #2", "closes #3"]),
             ("```\nfixes #2\n```", ["fixes #2"]),
         ]

@@ -1580,7 +1580,7 @@ def breaking_commits(
         message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
         lines = commit_message.message_lines(message)
         header = lines[0] if lines else ""
-        if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
+        if commit_message.breaking(lines)[0]:
             found.append(f"{short(commit)} `{header}`")
     return found
 
@@ -1597,8 +1597,8 @@ def marked(title: str) -> str:
 
 
 def closing_words(text: str) -> list[str]:
-    """Each closing word with the issue after it in text, code spans and fenced blocks included:
-    a squash commit's message is plain text."""
+    """Each closing word with the issue after it in text,
+    code included: GitHub's docs do not say that it is left out."""
     return [" ".join(found[0].split()) for found in CLOSING.finditer(text)]
 
 
@@ -1609,26 +1609,22 @@ def message_gates(
     primary: Path,
     item: str,
 ) -> list[str]:
-    """Why the squash commit of pull, its title with ` (#<n>)` and its description,
-    fails the commit-message check,
-    closes an issue by words outside a Closes line,
-    or its title lacks the `!` of a breaking commit; each names the edit.
+    """Why pull's title, with ` (#<n>)`, is no commit header,
+    its title or description closes an issue by words outside a Closes line,
+    or a breaking pull lacks its `!` or its `BREAKING CHANGE:` text; each names the edit.
+    A commit, the title or the description makes pull breaking.
     None for a head without epicycle.json, whose repo's titles are its own."""
     if not head_uses_kit(primary, pull):
         return []
-    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
-    message = f"{header}\n\n{pull.body}"
-    errors = commit_message.check(message)
-    lines = commit_message.message_lines(message)
-    described = commit_message.breaking_change(lines)[1]
+    header = pull.message[0]
+    breaking, texts = commit_message.breaking(pull.message)
+    errors = [e for e in commit_message.check(header) if e != commit_message.NEEDS_FOOTER]
     edit = f"run `epc pr edit {item} --title"
     title = f"{edit} <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
     out = []
-    if titled := [error for error in errors if error not in described]:
-        out.append(f"the squash commit's title `{header}`: {', '.join(titled)}: {title}")
-    if described := [error for error in errors if error in described]:
-        out.append(f"the squash commit's message: {', '.join(described)}: {description}")
+    if errors:
+        out.append(f"the squash commit's title `{header}`: {', '.join(errors)}: {title}")
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
@@ -1643,8 +1639,13 @@ def message_gates(
             )
     # A header that fails the strict form holds its `!` all the same.
     held = commit_message.LOOSE_HEADER.fullmatch(header)
+    titled = bool(held and held["breaking"])
     found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if found and not (held and held["breaking"]):
+    if (breaking or titled or found) and not texts:
+        out.append(f"the description: {commit_message.NEEDS_FOOTER}: {description}")
+    if breaking:
+        found.append("the description's `BREAKING CHANGE:` line")
+    if found and not titled:
         out.append(
             f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
         )
@@ -1661,7 +1662,7 @@ def ready_gates(
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
     marked blocks as the kit holds them (block_gate);
-    a draft's title and description as a commit message (message_gates),
+    a draft's title and description (message_gates),
     which the user may edit once it is ready;
     check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;

@@ -1138,6 +1138,15 @@ sys.exit(answer["status"])
                     "content": base64.b64encode(text.encode()).decode(),
                 }
 
+    def commit_pulls(self, repo: str, sha: str) -> None:
+        """Answers with each PR, of any repo, whose head or merge commit is sha."""
+        self.answers[f"/repos/{repo}/commits/{sha}/pulls"] = lambda params: [
+            entry
+            for pulls in self.pulls.values()
+            for entry in pulls.values()
+            if sha in (entry["head"]["sha"], entry["merge_commit_sha"])
+        ]
+
     def push(self, repo: str, number: int, sha: str, pusher: str, time: str | None = None) -> None:
         time = time or self.now
         self.commit(repo, sha, time)
@@ -1247,7 +1256,7 @@ sys.exit(answer["status"])
             allow_merge_commit=False,
             allow_squash_merge=True,
             squash_merge_commit_title="PR_TITLE",
-            squash_merge_commit_message="PR_BODY",
+            squash_merge_commit_message="BLANK",
             allow_rebase_merge=False,
             delete_branch_on_merge=True,
             has_issues=True,
