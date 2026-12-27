@@ -348,6 +348,22 @@ class ExitTest(PilotCase):
         (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
         self.assertIn("epc feature start feat/x --title", left)
 
+    def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_no_commit_header(
+        self,
+    ) -> None:
+        checkout, _ = self.make("feat/x", 12)
+        (checkout / "epicycle.json").write_text('{"check": "true"}')
+        sha = self.commit(checkout, "chore: name the check")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        self.pr("feat/x", 12, 13, False, sha, owner=NAME)
+        self.host.edit(REPO, 13, title="My parser.")
+        run = self.pilot()
+        self.assertEqual(run.ran(), [])
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+        self.host.edit(REPO, 13, draft=True)
+        refused = self.epc("pr", "ready", "13", ok=False).stderr
+        self.assertIn("`epc pr edit 13 --title <old> <new>`", refused)
+
     def test_epc_autopilot_goes_on_beside_a_branch_two_issues_name_drafting_its_ready_pr_once(
         self,
     ) -> None:
@@ -789,12 +805,12 @@ class StateTest(PilotCase):
         # Dated 10 seconds before the first poll, which the next poll lists again.
         with mock.patch.object(autopilot.Autopilot, "plan", counted):
             self.pilot(
-                lambda: self.host.edit(REPO, 13, at(50 / 60), body="- Closes #12\n\nEdited.\n")
+                lambda: self.host.edit(REPO, 13, at(50 / 60), BOT, body="- Closes #12\n\nEdited.\n")
             )
             self.assertEqual(planned, [T0, at(1)])
             # With --since, the watch's first lists hold the change.
             planned.clear()
-            self.host.edit(REPO, 13, at(-10 / 60), body="- Closes #12\n\nAgain.\n")
+            self.host.edit(REPO, 13, at(-10 / 60), BOT, body="- Closes #12\n\nAgain.\n")
             self.pilot(since=at(-30))
         self.assertEqual(planned, [T0])
 

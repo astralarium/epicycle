@@ -227,6 +227,61 @@ class ItemsTest(HostCase):
             ],
         )
 
+    def edited(self, editor: str, time: str) -> None:
+        """PR 8's title and description edited by editor."""
+        was = self.host.issues[REPO][8]["title"]
+        title, text = f"feat: by {editor}", f"Text by {editor}."
+        self.host.edit(REPO, 8, title=title, body=text, editor=editor, time=time)
+        rename = {"from": was, "to": title}
+        self.host.event(REPO, 8, "renamed", time=time, actor=editor, rename=rename)
+
+    def test_epc_pr_view_names_the_last_editor_of_the_text_other_than_the_agents_bot(self) -> None:
+        self.host.app(installed=[REPO])
+        self.host.pull(REPO, 8, "agents[bot]", title="A change", body="Text.")
+        self.edited("agents[bot]", T1)
+        self.assertNotIn("last edited", self.view("pr", f"{REPO}#8", env=self.host.app_env()))
+        self.host.pull(REPO, 9, "alice", title="A change", body="Text.")
+        self.host.edit(REPO, 9, body="More.", editor="agents[bot]", time=T1)
+        self.assertNotIn("last edited", self.view("pr", f"{REPO}#9", env=self.host.app_env()))
+        self.edited("alice", T2)
+        self.edited("agents[bot]", T3)
+        lines = self.view("pr", f"{REPO}#8", env=self.host.app_env()).splitlines()
+        for line in (
+            f"title last edited by alice, {T2}",
+            f"description last edited by alice, {T2}",
+            "title: feat: by agents[bot]",
+            "Text by agents[bot].",
+        ):
+            self.assertIn(line, lines)
+        self.assertNotIn("```", lines)
+
+    def test_epc_pr_view_fences_the_text_of_the_agents_pr_that_a_login_outside_core_edited_last(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.host.bot_app("github-actions", "github")
+        self.host.permission(REPO, "github-actions[bot]", "write")
+        self.host.pull(REPO, 8, "agents[bot]", title="A change", body="Text.")
+        self.edited("alice", T1)
+        self.edited("github-actions[bot]", T2)
+        named = "github-actions[bot] (community)"
+        for later in (None, "agents[bot]"):
+            with self.subTest(later=later):
+                if later:
+                    self.edited(later, T3)
+                by = later or "github-actions[bot]"
+                out = self.view("pr", f"{REPO}#8", env=self.host.app_env())
+                for text in (
+                    f"title last edited by {named}, {T2}\n",
+                    f"description last edited by {named}, {T2}\n",
+                    f"title by {named}:\n```\nfeat: by {by}\n```\n",
+                    f"description by {named}:\n```\nText by {by}.\n```\n",
+                ):
+                    self.assertIn(text, out)
+                self.assertNotIn("title: ", out)
+        self.edited("alice", T4)
+        self.assertNotIn("```", self.view("pr", f"{REPO}#8", env=self.host.app_env()))
+
     def test_epc_pr_view_prints_each_review_comments_id(self) -> None:
         self.host.pull(REPO, 8, "alice", title="A change", base="main", head="feat/change")
         found = self.host.review_comment(REPO, 8, "bob", "Rename this.", T1)
@@ -1554,10 +1609,6 @@ class DecideTest(WriteCase):
         )
 
 
-SECTIONS = "## Delivers\n\n- The fix.\n"
-OPENING = "- Closes #7\n\nA word.\n"
-
-
 def record(*rounds: object) -> str:
     return f"<!-- epc-review {json.dumps({'review': 'feature', 'rounds': list(rounds)})} -->\n### Feature review\n"
 
@@ -1648,7 +1699,7 @@ class EditTest(WriteCase):
         self.host.issue(REPO, 7, "alice", body="Text.")
         self.host.pull(REPO, 8, "alice", body="Text.")
         for item, old, new, named in (
-            (f"{REPO}#8", "Text.", "New.", "epc pr body"),
+            (f"{REPO}#8", "Text.", "New.", f"`epc pr edit {REPO}#8 --old "),
             (f"{REPO}#7", "\n", "New.", "--old"),
             (f"{REPO}#7", "Text.\n", "Text.", f"{REPO}#7"),
             (f"{REPO}#7", "Text.", "Text.  \n\n", f"{REPO}#7"),
@@ -1662,95 +1713,88 @@ class EditTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
 
-class PrBodyTest(WriteCase):
-    def write(
-        self, text: str, *args: str, item: str = f"{REPO}#8", ok: bool = True
-    ) -> subprocess.CompletedProcess[str]:
-        path = self.scratch / "sections.md"
-        path.write_text(text)
-        run = self.epc("pr", "body", item, "--file", str(path), *args, env={"PATH": self.path})
-        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
-        self.assertNotIn("Traceback", run.stderr)
-        return run
-
-    def test_epc_pr_body_writes_delivers_keeping_the_text_ahead_of_it(
-        self,
-    ) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
-        run = self.write(SECTIONS)
-        self.assertEqual(
-            self.body(),
-            OPENING + "\n## Delivers\n\n- The fix.\n",
-        )
-        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers\n")
-
-    def test_epc_pr_body_writes_a_section_holding_an_epic_or_a_closes_line(self) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
-        held = SECTIONS + "\n- Closes #9\n- Epic: #34\n"
-        self.write(held)
-        self.assertEqual(self.body(), OPENING + "\n" + held)
-
-    def test_epc_pr_body_replaces_the_further_closes_lines_with_the_files(self) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
-        run = self.write("- Closes #9\n- Closes #7\n\n" + SECTIONS)
-        self.assertIn("Closes #9", run.stdout)
-        self.write("- Closes #10\n\n" + SECTIONS)
-        self.write(SECTIONS)
-        self.write("- Closes #7\n\n" + SECTIONS)
-        self.assertEqual(
-            self.body(),
-            OPENING.replace("- Closes #7\n", "- Closes #7\n- Closes #10\n") + "\n" + SECTIONS,
-        )
-
-    def test_epc_pr_body_refuses_closes_lines_on_a_pr_whose_first_line_takes_none(self) -> None:
-        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body="Nothing.\n")
-        run = self.write("- Closes #9\n\n" + SECTIONS, ok=False)
-        self.assertIn("owner/repo#8", run.stderr)
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_body_replaces_delivers_on_a_rerun(self) -> None:
-        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
-        self.write(SECTIONS)
-        self.write("## Delivers\n\n- The fix, named.\n")
-        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix, named.\n")
-        self.host.writes.clear()
-        run = self.write("## Delivers\n\n- The fix, named.\n")
-        self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers\n")
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_body_refuses_a_pr_an_author_outside_the_core_trust_level_opened(self) -> None:
-        self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")
-        run = self.write(SECTIONS, ok=False)
-        self.assertEqual(
-            run.stderr,
-            "epc pr body: owner/repo#8 pr draft mallory: opened by an author outside the "
-            "core trust level; epc writes nothing there\n",
-        )
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_body_refuses_decisions_on_a_features_pr_naming_epc_issue_decide_of_its_issue_and_an_issue(
-        self,
-    ) -> None:
+class PrEditTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
         self.workspace("repo")
-        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=OPENING)
-        path = self.scratch / "sections.md"
-        run = self.write(
-            SECTIONS + "\n## Decisions\n\n- **Scope.** The parser.\n", item="8", ok=False
+        self.host.feature(REPO, 7, "feat/x", pull=8)
+        self.host.edit(REPO, 8, title="feat: a parser", body="Intro.\n\n- Closes #7\n")
+        for name, text in (("old", "Intro.\n"), ("new", "It parses.\n")):
+            (self.scratch / name).write_text(text)
+        self.passage = ("--old", "old", "--new", "new")
+
+    def edit(self, *args: str, item: str = "8") -> subprocess.CompletedProcess[str]:
+        self.host.writes.clear()
+        return self.epc("pr", "edit", item, *args, env={"PATH": self.path})
+
+    def refused(self, *args: str, item: str = "8") -> str:
+        """The refusal, one line, of an edit that writes nothing."""
+        run = self.edit(*args, item=item)
+        self.assertEqual((run.returncode, self.host.writes), (1, []), run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        return run.stderr
+
+    def test_epc_pr_edit_replaces_a_passage_leaving_the_rest_and_the_title_keeping_its_draft_prefix(
+        self,
+    ) -> None:
+        self.assertEqual(self.edit(*self.passage).returncode, 0)
+        self.assertEqual(self.body(), "It parses.\n\n- Closes #7\n")
+        for prefix in ("", provider.DRAFT_PREFIX):
+            self.host.edit(REPO, 8, title=f"{prefix}feat: a parser")
+            self.assertEqual(self.edit("--title", "feat: a parser", "fix: a slip").returncode, 0)
+            self.assertEqual(self.host.issues[REPO][8]["title"], f"{prefix}fix: a slip")
+        self.assertEqual(self.body(), "It parses.\n\n- Closes #7\n")
+
+    def test_epc_pr_edit_refuses_a_passage_or_a_title_the_user_changed_since(self) -> None:
+        self.host.edit(REPO, 8, title="feat: my parser", body="My intro\n\n- Closes #7\n")
+        self.assertIn("--old", self.refused(*self.passage))
+        said = self.refused("--title", "feat: a parser", "fix: a slip")
+        self.assertIn("`epc pr view 8`", said)
+
+    def retitled(self) -> None:
+        """The user gives PR 8 another title."""
+        rename = {"from": "feat: a parser", "to": "feat: my parser"}
+        self.host.edit(REPO, 8, title=rename["to"])
+        self.host.event(REPO, 8, "renamed", T1, "alice", rename=rename)
+
+    def test_epc_pr_edit_refuses_a_title_the_user_changes_while_it_runs(self) -> None:
+        self.host.after_read(f"/repos/{REPO}/pulls/8", self.retitled)
+        self.refused("--title", "feat: a parser", "fix: a slip")
+        self.assertEqual(self.host.issues[REPO][8]["title"], "feat: my parser")
+
+    def test_epc_pr_edit_names_the_title_its_write_replaced_unread(self) -> None:
+        self.host.between(PULL, self.retitled)
+        run = self.edit("--title", "feat: a parser", "fix: a slip")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("'feat: my parser' that alice (core)", run.stderr)
+
+    def test_epc_pr_edit_refuses_the_title_of_a_pr_another_orchestrator_owns(self) -> None:
+        self.host.app(installed=[REPO])
+        self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`\n\n## Tasks\n")
+        self.host.writes.clear()
+        title = ("--title", "feat: a parser", "fix: a slip")
+        run = self.epc("pr", "edit", "8", *title, env={"PATH": self.path, **self.host.app_env()})
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("epc feature take feat/x", run.stderr)
+        self.assertNotIn(PULL, [path for path, _ in self.host.writes])
+
+    def test_epc_pr_edit_refuses_all_but_a_draft_with_its_issue_naming_the_fix(self) -> None:
+        title = ("--title", "feat: a parser", "fix: a slip")
+        self.assertIn(
+            "epc issue edit owner/repo#7 --old old --new new", self.refused(*self.passage, item="7")
         )
-        self.assertEqual(
-            run.stderr,
-            f"epc pr body: owner/repo#8 is the PR of owner/repo#7, whose Decisions sit on the "
-            f"issue; drop ## Decisions from {path}, then run `epc issue decide 7 "
-            "<name> --file <file>` for each\n",
-        )
-        run = self.write(SECTIONS, item="7", ok=False)
-        self.assertEqual(
-            run.stderr,
-            f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: run `epc pr body <pr> "
-            f"--file {path}`\n",
-        )
-        self.assertEqual(self.host.writes, [])
+        self.assertIn("--title", self.refused(*title, *self.passage))
+        self.assertIn("--new", self.refused("--old", "old"))
+        self.host.edit(REPO, 8, draft=False)
+        for args in (title, self.passage):
+            self.assertIn("run `epc pr draft 8`", self.refused(*args))
+        self.host.edit(REPO, 8, draft=True)
+        self.host.edit(REPO, 7, state="closed")
+        self.assertIn("epc feature start feat/x --title", self.refused(*title))
+        self.host.edit(REPO, 8, merged=True)
+        self.assertIn("merged", self.refused(*title))
+        self.host.pull(REPO, 9, "mallory", draft=True, title="feat: a parser", body="Intro.")
+        self.assertIn("mallory", self.refused(*title, item="9"))
 
 
 def minutes(count: int) -> str:
@@ -2678,11 +2722,11 @@ class ReadyRecordsTest(ReviewCase):
         self.own_check()
         self.titled(
             "feat!: a thing",
-            "- Closes #12\n\n## Delivers\n\n- A thing.\n",
+            "A thing.\n\n- Closes #12\n",
         )
         self.round()
         self.checked()
-        self.assertIn("run `epc pr body 13 --file <sections>`", self.ready_refused())
+        self.assertIn("run `epc pr edit 13 --old <file> --new <file>`", self.ready_refused())
         self.titled(
             "feat!: a thing",
             self.host.pulls[REPO][13]["body"] + "\nBREAKING CHANGE: the field goes.\n",
@@ -2698,30 +2742,41 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.host.writes.clear()
         refused = self.ready_refused()
-        for part in ("73 characters", "`gh pr edit 13 -R owner/repo --title <title>`"):
+        for part in ("73 characters", "`epc pr edit 13 --title <old> <new>`"):
             self.assertIn(part, refused)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
         self.own_check()
-        closes = "- Closes #12\n- Closes #14\n\n## Delivers\n\n"
         self.titled(
             "feat: a thing, fixes #3",
-            f"{closes}- It fixes #2.1.\n- It resolves owner/repo#2.\n- Closes #3\n",
+            "- Closes #12\n\nIt fixes #2.1.\nIt resolves owner/repo#2.\n\n```\n- Closes #3\n```\n",
         )
         self.round()
         self.checked()
         refused = self.ready_refused()
         for part in (
             '"fixes #3"',
-            "`gh pr edit 13 -R owner/repo --title <title>`",
+            "`epc pr edit 13 --title <old> <new>`",
             '"fixes #2.1", "resolves owner/repo#2", "Closes #3"',
-            "`epc pr body 13 --file <sections>`",
-            "`gh pr edit 13 -R owner/repo --body-file <file>`",
+            "`epc pr edit 13 --old <file> --new <file>`",
         ):
             self.assertIn(part, refused)
-        self.titled("feat: a thing", f"{closes}- It follows #2.1.\n")
-        self.ready()
+
+    def test_epc_pr_ready_takes_a_closes_line_anywhere_in_the_description_or_none(self) -> None:
+        self.own_check()
+        self.round()
+        self.checked()
+        for text in (
+            "- Closes #12\n\nIt follows #2.1.\n",
+            "## A thing\n\nIt parses.\n\n- Closes #12\n- Closes #14\n",
+            "It parses.\n",
+        ):
+            with self.subTest(text):
+                self.host.edit(REPO, 13, draft=True)
+                self.titled("feat: a thing", text)
+                self.ready()
+                self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
     def breaking(self, task: str) -> str:
         """Commits a breaking change of task on the feature; returns its short hash."""
@@ -2738,7 +2793,7 @@ class ReadyRecordsTest(ReviewCase):
         self.round()
         self.checked()
         refused = self.ready_refused()
-        for part in (f"{own} `feat!: change of #12.2`", "--title 'feat!: child'`"):
+        for part in (f"{own} `feat!: change of #12.2`", "--title 'feat: child' 'feat!: child'`"):
             self.assertIn(part, refused)
         self.assertNotIn(parent, refused)
 
@@ -2779,7 +2834,7 @@ class ReadyRecordsTest(ReviewCase):
         self.own_check()
         self.round()
         self.checked()
-        self.assertIn("`gh pr edit 13 -R owner/repo --title <title>`", self.ready_refused())
+        self.assertIn("`epc pr edit 13 --title <old> <new>`", self.ready_refused())
 
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
@@ -3210,17 +3265,6 @@ class ReadyRecordsTest(ReviewCase):
             "again once these clear\n",
         )
 
-    def pr_body(self) -> str:
-        self.epc(
-            "pr",
-            "body",
-            "13",
-            "--file",
-            self.file("sections", "## Delivers\n\n- The fix.\n"),
-            env={"PATH": self.path},
-        )
-        return self.host.pulls[REPO][13]["body"]
-
     def test_epc_pr_ready_refuses_on_each_held_gate_naming_a_task_worktrees_finish_and_cancel(
         self,
     ) -> None:
@@ -3589,7 +3633,8 @@ GIVEN = (
     ("issue decide 7 Acme --file file.md", "<name>"),
     ("issue decide 7 name --file acme.md", "--file acme.md"),
     ("issue edit 7 --old file.md --new acme.md", "--new acme.md"),
-    ("pr body 8 --file acme.md", "--file acme.md"),
+    ("pr edit 8 --old file.md --new acme.md", "--new acme.md"),
+    ("pr edit 8 --title Text Acme", "--title"),
     ("pr reply 8 1 Acme", "<text>"),
     ("pr reply 8 1 --file acme.md", "--file acme.md"),
     ("review record 8 --md file.md --xl acme.md --commit x", "--xl acme.md"),
@@ -3630,6 +3675,14 @@ class PrivateTermTest(WriteCase):
                 self.assertIn("'acme'", said)
                 self.assertEqual("'eternal-moon'" in said, place.endswith(".md"), said)
 
+    def test_epc_pr_edit_passes_a_private_term_of_the_title_it_replaces(self) -> None:
+        self.host.feature(REPO, 9, "feat/x", pull=8)
+        self.host.edit(REPO, 8, title="feat: for acme")
+        edit = ("pr", "edit", "8", "--title", "feat: for acme")
+        self.assertIn("'eternal-moon'", self.refused(*edit, "feat: for eternal-moon"))
+        run = self.epc(*edit, "feat: for Acme too", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_epc_issue_edit_passes_a_private_term_of_the_passage_it_replaces(self) -> None:
         for name, text in (("old", "for acme"), ("new", "for Acme, eternal-moon")):
             (self.scratch / name).write_text(text)
@@ -3653,12 +3706,10 @@ class PrivateTermTest(WriteCase):
 
 
 class MarkedTitleTest(unittest.TestCase):
-    def test_marked_title_keeps_its_draft_prefix_scope_quote_and_backtick_through_the_shell(
-        self,
-    ) -> None:
+    def test_a_marked_title_keeps_its_scope_quote_and_backtick_through_the_shell(self) -> None:
         self.assertEqual(
             shlex.split(review.marked("Draft: fix(parser): don't drop `x`")),
-            ["Draft: fix(parser)!: don't drop `x`"],
+            ["fix(parser): don't drop `x`", "fix(parser)!: don't drop `x`"],
         )
 
 
@@ -3671,51 +3722,6 @@ class PutWaitingTest(unittest.TestCase):
             items.put_waiting(f"{NEEDS}{fenced}\n\n{line}\n\n{rest}", []),
             f"{NEEDS}{fenced}\n\n{rest}",
         )
-
-
-class SectionsTest(unittest.TestCase):
-    def test_sections_refuses_what_a_body_file_may_not_hold_naming_it(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
-            path = Path(scratch) / "sections.md"
-            for text, message in (
-                (
-                    SECTIONS + "\n## Needs attention\n\n- [ ] x\n",
-                    " holds the section 'Needs attention'; rename the section to "
-                    "Delivers or Decisions, or drop the section",
-                ),
-                (
-                    "- Epic: #33\n\n" + SECTIONS,
-                    " holds text ahead of its first section; put the text under ## Delivers, "
-                    "or write `- Closes #<n>`",
-                ),
-                (
-                    SECTIONS + "\n## Notes\n\n- x\n",
-                    " holds the section 'Notes'; rename the section to "
-                    "Delivers or Decisions, or drop the section",
-                ),
-                (
-                    "The fix.\n\n" + SECTIONS,
-                    " holds text ahead of its first section; put the text under ## Delivers, "
-                    "or write `- Closes #<n>`",
-                ),
-                (
-                    SECTIONS + "\n## Decisions\n\n- Unnamed.\n",
-                    " holds the Decision '- Unnamed.' without a name; open it - **<name>.** <text>",
-                ),
-                (
-                    SECTIONS + "\n## Decisions\n\n- **a.** A\n- **a.** B\n",
-                    " holds the Decision a twice; merge the two Decisions",
-                ),
-                (
-                    SECTIONS + "\n## Delivers\n\n- More.\n",
-                    " holds the section Delivers twice; merge the two sections",
-                ),
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaises(items.Failure) as raised:
-                        items.Sections(path)
-                    self.assertEqual(str(raised.exception), f"--file {path}{message}")
 
 
 class GateTest(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, needs, decide, edit, body, ready, reply and draft."""
+"""epc pr and issue commands: view, needs, decide, edit, ready, reply and draft."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
-from epicycle import fields
 from epicycle import layout
 from epicycle import provider
 from epicycle.git import Failure as WorkspaceRefusal
@@ -25,6 +24,7 @@ from epicycle.git import merge_tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Mapping
     from collections.abc import Sequence
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
@@ -133,11 +133,25 @@ def threaded(parts: list[provider.Part]) -> list[provider.Part]:
     ]
 
 
+def last_edits(session: provider.Session, pull: provider.Details) -> dict[str, provider.TextEdit]:
+    """The newest edit of pull's title and of its description, by its field,
+    leaving out the agents' bot's: its later edit hides nobody else's."""
+    from epicycle import tracking
+
+    bot = tracking.app_bot(session).lower() if session.app() else None
+    return {edit.field: edit for edit in session.text_edits(pull) if edit.editor.lower() != bot}
+
+
 def render(
-    details: provider.Details, parts: list[provider.Part], trust: Callable[[str, str], str]
+    details: provider.Details,
+    parts: list[provider.Part],
+    trust: Callable[[str, str], str],
+    edits: Mapping[str, provider.TextEdit],
 ) -> list[str]:
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
+    A title or description of a core author's PR counts as its last editor's,
+    whom edits, as last_edits gives them, names.
     A review comment's file and line, which the head branch's pushers chose,
     go in the heading where the opener and the commenter are core and
     the head is in the repo itself,
@@ -152,10 +166,24 @@ def render(
     ]
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
+    outside = {}
+    for field, edit in edits.items():
+        level = trust(edit.editor, details.association if edit.editor == details.author else "")
+        named = edit.editor if level == provider.CORE else labelled(edit.editor, level)
+        lines.append(f"{field} last edited by {named}, {edit.time}")
+        if level != provider.CORE:
+            outside[field] = named
     if opener == provider.CORE:
-        lines += [f"title: {details.title}", *base, *head]
+        lines += [] if "title" in outside else [f"title: {details.title}"]
+        lines += [*base, *head]
+        if "title" in outside:
+            lines += ["", f"title by {outside['title']}:", *fence(details.title)]
         if details.body.strip():
-            lines += ["", *details.body.rstrip("\n").split("\n")]
+            lines += (
+                ["", f"description by {outside['description']}:", *fence(details.body)]
+                if "description" in outside
+                else ["", *details.body.rstrip("\n").split("\n")]
+            )
     else:
         opening = [f"title: {details.title}", *head, "", details.body]
         lines += [
@@ -205,6 +233,7 @@ def view(
             details,
             parts,
             lambda author, association: session.trust_level(repo, author, association),
+            last_edits(session, details) if kind == "pr" else {},
         )
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -581,176 +610,102 @@ def decide(
 
 
 def edit(
+    kind: str,
     item: str,
-    old_path: str | Path,
-    new_path: str | Path,
+    old_path: str | Path | None = None,
+    new_path: str | Path | None = None,
+    titles: Sequence[str] | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
+    """Replaces a passage of the body of an item of kind,
+    or with titles, (old, new), the whole title of a PR.
+    Of a PR it takes a draft alone: epc pr ready checks the text, and nothing after it does."""
+    passage = old_path is not None and new_path is not None
+    if passage == bool(titles) or bool(titles) and (old_path or new_path):
+        raise Failure("pass --old <file> --new <file>, or --title <old> <new>")
     host, repo, number = resolve(item, repo_option, cwd)
     reference = f"{repo}#{number}"
-    old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
-    new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
-    if body.normalised(old) == body.normalised(new):
-        raise Failure(
-            f"{reference}: --old and --new differ at most in trailing whitespace; "
-            "change the text of --new"
-        )
-
-    def on_pr(pull: provider.Details) -> Failure:
-        return Failure(
-            f"{pull.reference} is a PR; run `epc pr body {fix_item(pull, cwd)} --file <sections>`"
-        )
-
+    if titles:
+        old, new = (one_line(title, "--title", "<old> <new>") for title in titles)
+        old, new = (title.removeprefix(provider.DRAFT_PREFIX) for title in (old, new))
+        options, moved = ["--title", *titles], "epc pr edit <pr> --title <old> <new>"
+    else:
+        assert old_path is not None and new_path is not None
+        old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
+        new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
+        if body.normalised(old) == body.normalised(new):
+            raise Failure(
+                f"{reference}: --old and --new differ at most in trailing whitespace; "
+                "change the text of --new"
+            )
+        options = ["--old", str(old_path), "--new", str(new_path)]
+        other = "issue" if kind == "pr" else "pr"
+        moved = f"epc {other} edit {reference} {shlex.join(options)}"
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "issue", repo, number, "edit", cwd, on_pr)
-        session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
+        details = opened(
+            session,
+            kind,
+            repo,
+            number,
+            "edit",
+            cwd,
+            None if kind == "pr" else lambda pull: Failure(f"{reference} is a PR; run `{moved}`"),
+            moved,
+        )
+        if kind == "pr":
+            check_draft(session, details, cwd, shlex.join(["epc", "pr", "edit", item, *options]))
+        if titles:
+            retitle(session, details, old, new, cwd)
+        else:
+            session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
     return 0
 
 
-# The PR body sections an agent writes, in order.
-WRITTEN = ("Delivers", body.DECISIONS)
-
-
-class Sections:
-    """The sections of a PR body in the file at path:
-    Delivers and named Decisions, after any further `- Closes #<n>` lines.
-    Refuses a section epc writes, an unknown or repeated section, other text ahead of them
-    and a Decision with no name or a repeated name."""
-
-    def __init__(self, path: str | Path) -> None:
-        flag = f"--file {path}"
-        lines = body.trimmed(
-            body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Decisions"))[0]
+def check_draft(
+    session: provider.Session, pull: provider.Details, cwd: str | Path, again: str
+) -> None:
+    """Refuses a PR that is no draft or lacks its one open issue."""
+    if pull.state == "open":
+        raise Failure(
+            f"{pull.reference} is ready; run `epc pr draft {fix_item(pull, cwd)}`, "
+            f"then `{again}` again"
         )
-        outside = body.unfenced(lines)
-        starts = [index for index in outside if body.HEADING.match(lines[index])]
-        ahead = [line.strip() for line in lines[: starts[0] if starts else 0] if line.strip()]
-        if not starts or not all(map(fields.closes_in, ahead)):
+    if pull.state != "draft":
+        raise Failure(f"{pull.reference} is {pull.state}; epc edits the text of a draft alone")
+    feature_of(session, pull, again)
+
+
+def retitle(
+    session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
+) -> None:
+    """Gives pull the title new in place of old, each without DRAFT_PREFIX, which pull keeps.
+    Reads the title last, and then the event of the write, which names the title it replaced."""
+    from epicycle import tracking
+
+    tracking.check_owner(session, pull)
+    title = session.pull(pull.repo, pull.number).title
+    held = title.removeprefix(provider.DRAFT_PREFIX)
+    if held != old:
+        raise Failure(
+            f"{pull.reference} has another title than <old>; read it with "
+            f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
+        )
+    written = title.removesuffix(held) + new
+    session.set_title(pull.repo, pull.number, written)
+    renames = [event for event in session.events(pull.repo, pull.number) if event.rename]
+    if len(renames) > 1 and renames[-1].rename[1] == written:
+        lost, author = renames[-1].rename[0], renames[-2].actor
+        if lost != title:
+            by = labelled(author, session.trust_level(pull.repo, author))
             raise Failure(
-                f"{flag} holds text ahead of its first section; put the text under ## Delivers, "
-                "or write `- Closes #<n>`"
+                f"{pull.reference} edited, over the title {lost!r} that {by} gave it meanwhile"
             )
-        self.closes = ahead
-        self.sections = {}
-        for at, start in enumerate(starts):
-            name = lines[start].lstrip("#").strip()
-            if name not in WRITTEN:
-                raise Failure(
-                    f"{flag} holds the section {name!r}; rename the section to {' or '.join(WRITTEN)}, "
-                    "or drop the section"
-                )
-            if name in self.sections:
-                raise Failure(f"{flag} holds the section {name} twice; merge the two sections")
-            self.sections[name] = body.trimmed(
-                lines[start + 1 : starts[at + 1] if at + 1 < len(starts) else len(lines)]
-            )
-        try:
-            self.decisions, unnamed = body.held_decisions("\n".join(lines))
-            for name, held in self.decisions.items():
-                body.decision_lines(name, held)
-            span = body.section(lines, body.DECISIONS)
-            names = [name for name, _, _ in body.decisions(lines, span) if name] if span else []
-        except ValueError as error:
-            raise Failure(f"{flag}: {error}") from None
-        twice = next((name for name in names if names.count(name) > 1), None)
-        if twice is not None:
-            raise Failure(f"{flag} holds the Decision {twice} twice; merge the two Decisions")
-        if unnamed:
-            raise Failure(
-                f"{flag} holds the Decision {unnamed[0].splitlines()[0]!r} without a name; open it "
-                "- **<name>.** <text>"
-            )
-
-    def __call__(self, text: str) -> str:
-        """text with these sections. Further Closes lines replace those of text."""
-        if self.closes:
-            text = with_closes(text, self.closes)
-        if "Delivers" in self.sections:
-            text = body.with_section(text, "Delivers", self.sections["Delivers"])
-        return text
-
-    def names(self) -> list[str]:
-        return [
-            *(["Delivers"] if "Delivers" in self.sections else []),
-            *(line.lstrip("- ") for line in self.closes),
-        ]
-
-
-def with_closes(text: str, closes: list[str]) -> str:
-    """text with the further Closes lines of closes, under its first line,
-    in place of those of its preamble; unchanged where closes names the first line's issue alone.
-    Raises ValueError where that line is no Closes or Epic line:
-    a Closes line there would name the PR's feature issue."""
-    lines, newline = body.lines_of(text)
-    if not (fields.closes_in(lines[0]) or fields.epic_in(lines[0])):
-        raise ValueError(
-            "the PR opens with no Closes or Epic line to hold further Closes lines under; "
-            "drop them from the file"
-        )
-    first = fields.closes_in(lines[0])
-    further = [line for line in dict.fromkeys(closes) if fields.closes_in(line) != first]
-    if not further:
-        return text
-    old = {index for index in body.preamble(lines)[1:] if fields.closes_in(lines[index])}
-    rest = [line for index, line in enumerate(lines) if index and index not in old]
-    return newline.join([lines[0], *further, *rest])
-
-
-def pr_body(
-    item: str,
-    path: str | Path,
-    repo_option: str | None = None,
-    cwd: str | Path = ".",
-    out: TextIO = sys.stdout,
-) -> int:
-    """Refuses Decisions for a feature's PR; its issue holds them."""
-    sections = Sections(path)
-    host, repo, number = resolve(item, repo_option, cwd)
-    try:
-        session = provider.session_of(host, cwd)
-        pull = opened(
-            session,
-            "pr",
-            repo,
-            number,
-            "body",
-            cwd,
-            usage=f"epc pr body <pr> --file {shlex.quote(str(path))}",
-        )
-        if sections.decisions:
-            holder = feature_of(session, pull, "epc issue decide <issue> <name> --file <file>")
-            raise Failure(
-                f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
-                f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
-                "<name> --file <file>` for each"
-            )
-        edit = Edit(pull.reference, sections)
-        written = session.edit_body(repo, number, edit)
-    except provider.HostError as error:
-        again = shlex.join(
-            [
-                "epc",
-                "pr",
-                "body",
-                item,
-                "--file",
-                str(path),
-                *(["-R", repo_option] if repo_option else []),
-            ]
-        )
-        raise Failure(f"{error}; run `{again}` again once the host answers") from None
-    print(
-        f"{pull.reference} {'wrote' if written else 'already holds'}: "
-        f"{', '.join(sections.names()) or 'no section'}",
-        file=out,
-    )
-    return 0
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:

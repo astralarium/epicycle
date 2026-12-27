@@ -217,6 +217,14 @@ RULES = (
         "overwrites others' changes to the issue's body",
         "run `epc issue edit <issue> --old <file> --new <file>`",
     ),
+    Rule(
+        "gh pr edit",
+        ("-t", "--title", "-b", "--body", "-F", "--body-file"),
+        EVERY,
+        "overwrites others' changes to the PR's title or description",
+        "run `epc pr edit <pr> --title <old> <new>` or "
+        "`epc pr edit <pr> --old <file> --new <file>`",
+    ),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule(

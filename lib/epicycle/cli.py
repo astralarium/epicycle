@@ -214,7 +214,8 @@ With the agents' app:
 This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
-`owner <name>` says an Owner line stopped naming this workspace.
+`owner <name>` says an Owner line stopped naming this workspace,
+`title edited` and `description edited` that a person of the core level edited a PR's text.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
@@ -234,7 +235,7 @@ VIEW = """Print {noun} with its comments{reviews}, each author labelled with its
 core (the user, writers and bots of their apps;
 in a repo the workspace does not list, the user and the agents' app alone),
 team (the repo's other members and collaborators) or community (everyone else).
-Team and community text is fenced.{ids}"""
+Team and community text is fenced.{more}"""
 NEEDS = """Raise an item on an issue for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text>.
@@ -251,7 +252,7 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 its issue's Needs attention gets `Ready once #<n> merges`,
 and epc autopilot marks the PR after the merge.
 Ready refuses
-in a repo holding epicycle.json, a title with ` (#<n>)` and description
+for a draft in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
 there, a title without `!` where a commit of the feature is breaking,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
@@ -267,9 +268,9 @@ a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit with a marked block that differs from the pinned kit's,
-no feature review, where a feature of one task takes its task's,
-with two reviewers for a breaking commit or title,
-and, for a draft, with the commit they read in this checkout,
+no feature review, for which a feature of one task takes its task's review:
+by two reviewers for a breaking commit and, in a draft, for a breaking title;
+for a draft, this checkout holds the commit read,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
 and a commit, other than a clean base merge, that no recorded round read
 and no ruling of its round names.
@@ -284,17 +285,18 @@ and print the reply's URL.
 Takes the reply's <text> or --file <file>.
 The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
 A reply to a reply goes to the thread's first comment."""
-EDIT = """Replace one passage of the issue's body: the text of --old with that of --new.
-Read the body with `gh issue view <issue> --json body --jq .body` and copy --old from it.
-The body must hold --old once.
-Where --new contains --old, a body already holding --new refuses, a rerun included.
-An empty --old gives --new to an issue without text.
+EDIT = """Replace one passage of {text}: the text of --old with that of --new.
+Read it with `{read}` and copy --old from it.
+It must hold --old once.
+Where --new contains --old, a text already holding --new refuses, a rerun included.
+An empty --old gives --new to an empty body.
 An empty --new drops the passage.
 Each file's final newline is left out.
-Files differing only in trailing whitespace refuse.
-A PR takes `epc pr body`."""
-BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
-`- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
+Files differing only in trailing whitespace refuse."""
+EDIT_PULL = """
+--title replaces the whole title in place of a passage; <old> is the title as it is.
+Edit takes a draft with its one open issue: a ready PR takes `epc pr draft` first.
+A `Draft: ` that opens the title of a draft stays."""
 REVIEW_RECORD = """Record a round in one comment.
 A feature's or an epic's goes on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
@@ -533,7 +535,8 @@ class Command:
 
     def __init__(self, parser: Parser) -> None:
         self._parser = parser
-        # The destinations of the arguments holding host text -> (name in a message, kind).
+        # The destinations of the arguments holding host text -> (name in a message, kind):
+        # text, file or held as below, titles for the title as it is and the one in its place.
         self.given: dict[str, tuple[str, str]] = {}
 
     def argument(self, *names: str, help: str, given: str = "", **options: Any) -> None:
@@ -624,6 +627,15 @@ def since_time(text: str) -> str:
 
 def repo_option(command: Command, help: str) -> None:
     command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
+
+
+def passage_options(command: Command, required: bool) -> None:
+    command.held(
+        "--old", required=required, metavar="<file>", help="a file with the passage as it is"
+    )
+    command.file(
+        "--new", required=required, metavar="<file>", help="a file with the text in its place"
+    )
 
 
 def run_doctor(args: argparse.Namespace) -> int:
@@ -1045,7 +1057,9 @@ def parser() -> Root:
             VIEW.format(
                 noun=noun,
                 reviews=" and reviews" if kind == "PR" else "",
-                ids="\nA review comment's heading holds its id, for `epc pr reply`;"
+                more="\nIt names the last editor of the title and of the description,"
+                " the agents' app aside;\ntext that a login outside core edited last is fenced."
+                "\nA review comment's heading holds its id, for `epc pr reply`;"
                 " a reply follows its thread's first comment."
                 if kind == "PR"
                 else "",
@@ -1085,23 +1099,27 @@ def parser() -> Root:
         issue,
         "edit",
         "Replace a passage of an issue's body",
-        EDIT,
-        run=lambda a: epicycle.items.edit(a.item, a.old, a.new, a.repo),
+        EDIT.format(text="an issue's body", read="gh issue view <issue> --json body --jq .body"),
+        run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
     command.argument("item", metavar="<issue>", help="the issue")
-    command.held("--old", required=True, metavar="<file>", help="a file with the passage as it is")
-    command.file("--new", required=True, metavar="<file>", help="a file with the text in its place")
+    passage_options(command, required=True)
     repo_option(command, "the issue's repo")
     command = add_command(
         pr,
-        "body",
-        "Write a PR's sections",
-        BODY,
-        run=lambda a: epicycle.items.pr_body(a.item, a.file, a.repo),
+        "edit",
+        "Replace a PR's title or a passage of its description",
+        EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
+        run=lambda a: epicycle.items.edit("pr", a.item, a.old, a.new, a.title, a.repo),
     )
     command.argument("item", metavar="<pr>", help="the PR")
-    command.file(
-        "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
+    passage_options(command, required=False)
+    command.argument(
+        "--title",
+        nargs=2,
+        metavar=("<old>", "<new>"),
+        given="titles",
+        help="the title as it is, and the title in its place",
     )
     repo_option(command, "the PR's repo")
     command = add_command(
@@ -1341,11 +1359,12 @@ def private_refusal(args: argparse.Namespace) -> str | None:
         for word in value if isinstance(value, list) else filter(None, [value]):
             # A reviewer output comes with the size its option names.
             option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
-            found = privacy.found(terms, word if kind == "text" else privacy.file_text(word))
-            if kind == "held":
+            text = kind in ("text", "titles")
+            found = privacy.found(terms, word if text else privacy.file_text(word))
+            if kind == "held" or kind == "titles" and word is value[0]:
                 terms = [term for term in terms if term not in found]
             elif found:
-                place = option if kind == "text" else f"{option} {word}"
+                place = option if text else f"{option} {word}"
                 out.append(f"{place} holds {privacy.named(found)}")
     return f"{', '.join(out)}; leave that out" if out else None
 

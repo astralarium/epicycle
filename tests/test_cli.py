@@ -80,9 +80,7 @@ class HelpTest(unittest.TestCase):
                 with self.subTest(command=parser.prog, width=width):
                     self.assertTrue(parser.format_help())
                     for action in parser._actions:
-                        metavar = action.metavar or ""
-                        assert isinstance(metavar, str)
-                        self.assertNotRegex(metavar, r"[()]")
+                        self.assertNotRegex(" ".join(action.metavar or ""), r"[()]")
 
     def test_epc_h_and_epc_help_exit_0_and_print_a_row_per_command(self) -> None:
         rows = cli.rows(cli.parser())

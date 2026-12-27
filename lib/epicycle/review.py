@@ -1385,8 +1385,8 @@ def feature_due(
 ) -> str | None:
     """Why pull's feature, without a feature review round, needs one;
     None for a feature of one task, whose review counts for it.
-    git prunes the commit that review read some time after the finish,
-    so only a draft needs it."""
+    Only a draft needs a second reviewer for its title, which the user may edit once it is ready,
+    and the commit that review read, which git prunes some time after the finish."""
     lines = tracking.task_lines(body.lines_of(issue.body)[0], repo_of(ws, pull.repo))
     left = [task for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
     if len(left) != 1:
@@ -1396,7 +1396,7 @@ def feature_due(
         return None  # finished_task names the review the task lacks.
     found = breaking_commits(issue, ws, pull, primary)
     titled = commit_message.LOOSE_HEADER.fullmatch(pull.title.removeprefix(provider.DRAFT_PREFIX))
-    if titled and titled["breaking"]:
+    if pull.state == "draft" and titled and titled["breaking"]:
         found.append(f"title `{pull.title}`")
     if found and rounds[0].get("reviewers", 1) < 2:
         return f"no feature review round, and one reviewer read the breaking {', '.join(found)}"
@@ -1460,14 +1460,14 @@ def breaking_commits(
 
 
 def marked(title: str) -> str:
-    """title with `!` ahead of its colon, quoted for a shell, a Draft: prefix kept;
-    <title> for a title outside the commit header's form."""
-    rest = title.removeprefix(provider.DRAFT_PREFIX)
-    found = commit_message.LOOSE_HEADER.fullmatch(rest)
+    """The words of `epc pr edit --title` that put `!` ahead of title's colon;
+    <old> <new> for a title outside the commit header's form."""
+    title = title.removeprefix(provider.DRAFT_PREFIX)
+    found = commit_message.LOOSE_HEADER.fullmatch(title)
     if not found:
-        return "<title>"
+        return "<old> <new>"
     at = found.start("summary") - len(": ")
-    return shlex.quote(f"{title[: len(title) - len(rest)]}{rest[:at]}!{rest[at:]}")
+    return shlex.join([title, f"{title[:at]}!{title[at:]}"])
 
 
 def closing_words(text: str) -> list[str]:
@@ -1495,27 +1495,20 @@ def message_gates(
     errors = commit_message.check(message)
     lines = commit_message.message_lines(message)
     described = commit_message.breaking_change(lines)[1]
-    edit = f"run `gh pr edit {pull.number} -R {pull.repo} --title"
-    title = f"{edit} <title>`"
+    edit = f"run `epc pr edit {item} --title"
+    title = f"{edit} <old> <new>`"
+    description = f"run `epc pr edit {item} --old <file> --new <file>`"
     out = []
     if titled := [error for error in errors if error not in described]:
         out.append(f"the squash commit's title `{header}`: {', '.join(titled)}: {title}")
     if described := [error for error in errors if error in described]:
-        out.append(
-            f"the squash commit's message: {', '.join(described)}: "
-            f"run `epc pr body {item} --file <sections>`"
-        )
+        out.append(f"the squash commit's message: {', '.join(described)}: {description}")
     held_lines = body.lines_of(pull.body)[0]
-    closes = {index for index in body.preamble(held_lines) if fields.closes_in(held_lines[index])}
+    closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
-    # `epc pr body` writes its sections alone; the rest of the description takes gh.
-    reworded = (
-        f"run `epc pr body {item} --file <sections>`, or for text outside its sections "
-        f"`gh pr edit {pull.number} -R {pull.repo} --body-file <file>`"
-    )
     for place, text, fix in (
         ("title", pull.title.removeprefix(provider.DRAFT_PREFIX), title),
-        ("description", rest, reworded),
+        ("description", rest, description),
     ):
         if words := closing_words(text):
             named = ", ".join(f'"{word}"' for word in words)
@@ -1542,7 +1535,8 @@ def ready_gates(
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
     marked blocks as the kit holds them (block_gate);
-    the PR's title and description as a commit message (message_gates);
+    a draft's title and description as a commit message (message_gates),
+    which the user may edit once it is ready;
     check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed,
@@ -1556,7 +1550,9 @@ def ready_gates(
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(ws, primary, pull) + message_gates(ws, pull, issue, primary, item)
+    held = block_gate(ws, primary, pull)
+    if pull.state == "draft":
+        held += message_gates(ws, pull, issue, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_commit(primary, pull.sha)

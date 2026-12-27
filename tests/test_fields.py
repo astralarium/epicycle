@@ -144,7 +144,6 @@ class HeaderLineTest(unittest.TestCase):
             (fields.base_line("feat/x"), fields.base_in, "feat/x"),
             (fields.base_line(17), fields.base_in, "#17"),
             (fields.closes_line(17), fields.closes_in, "#17"),
-            (fields.epic_line("owner/repo#17"), fields.epic_in, "owner/repo#17"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(found(line), value)
@@ -161,7 +160,6 @@ class HeaderLineTest(unittest.TestCase):
         for line, found in (
             ("  - Owner: `x`", fields.owner_in),
             ("  - Base: main", fields.base_in),
-            ("  - Epic: #17", fields.epic_in),
         ):
             with self.subTest(line=line):
                 self.assertIsNone(found(line))

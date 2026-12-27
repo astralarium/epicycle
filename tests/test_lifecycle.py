@@ -67,10 +67,11 @@ class LifecycleTest(HostCase):
         held["head"]["sha"] = head
         self.host.commit(REPO, head, "2026-01-01T00:00:00Z")
 
-        self.epc("pr", "body", str(pull), "--file", self.write("pr.md", "## Delivers\n\n- x\n"))
+        closes = f"- Closes #{issue}"
+        old, new = self.write("old.md", closes), self.write("new.md", f"It parses.\n\n{closes}")
+        self.epc("pr", "edit", str(pull), "--old", old, "--new", new)
         described = self.body(f"/repos/{REPO}/pulls/{pull}")
-        self.assertTrue(described.startswith(f"- Closes #{issue}\n"), described)
-        self.assertIn("## Delivers\n\n- x", described)
+        self.assertEqual(described.strip(), f"It parses.\n\n{closes}")
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
         self.epc("feature", "check", "feat/x")

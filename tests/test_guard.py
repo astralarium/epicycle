@@ -263,7 +263,7 @@ ALLOWED = [
     'gh pr create -d -b "-d"',
     "gh pr create --dry-run -t x",
     "gh pr ready 12 --undo",
-    "gh pr edit 12 --body x",
+    "gh pr edit 12 --base main",
     "gh pr close 12",
     "gh issue close 3",
     "git worktree remove ../w",
@@ -1536,14 +1536,19 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                 self.assertIn(f" in {kind}; ", result.stderr)
 
-    def test_the_guard_passes_gh_pr_edit_12_body_x_gh_pr_close_12_and_gh_issue_close_3(
+    def test_the_guard_passes_gh_pr_edit_of_a_base_or_a_label_and_gh_pr_and_issue_close(
         self,
     ) -> None:
         self.assert_verdicts(
             [
                 (0, command, cwd)
                 for cwd in self.checkouts()
-                for command in ("gh pr edit 12 --body x", "gh pr close 12", "gh issue close 3")
+                for command in (
+                    "gh pr edit 12 --base main",
+                    "gh pr edit 12 -B main --add-label x",
+                    "gh pr close 12",
+                    "gh issue close 3",
+                )
             ]
         )
 
@@ -1562,6 +1567,19 @@ class RuleTest(unittest.TestCase):
             for cwd in self.checkouts():
                 with self.subTest(command=command, cwd=cwd.name):
                     self.assert_blocked_naming(command, cwd, "run `epc issue edit <issue> ")
+
+    def test_the_guard_blocks_gh_pr_edit_with_a_title_or_a_body_naming_epc_pr_edit(self) -> None:
+        for command in (
+            "gh pr edit 12 --title x",
+            "gh pr edit 12 -t x",
+            "gh pr edit 12 --body x",
+            "gh pr edit 12 -b x",
+            "gh pr edit 12 --body-file body.md",
+            "gh pr edit 12 -B main -F body.md",
+        ):
+            for cwd in self.checkouts():
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assert_blocked_naming(command, cwd, "run `epc pr edit <pr> ")
 
     def test_the_guard_passes_gh_issue_edit_without_a_body(self) -> None:
         self.assert_verdicts(

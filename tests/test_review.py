@@ -2140,7 +2140,6 @@ class FixFlagsTest(ReviewCase):
             )
         self.epc("review", "view", "12")
         self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
-        self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
 
     def fix_flags(self) -> str:
         return self.epc("review", "record", "12", ok=False).stderr
@@ -2337,6 +2336,9 @@ class OneTaskTest(ReadyCase):
     ) -> None:
         self.finish_breaking(reviewers=1, marked=False)
         self.assertIn("run `epc review record 12 ", self.ready_refused())
+        self.host.edit(REPO, 13, draft=False)
+        self.ready()
+        self.host.edit(REPO, 13, draft=True)
         self.round()
         self.ready()
 

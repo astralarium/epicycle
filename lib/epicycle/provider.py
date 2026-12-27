@@ -141,6 +141,13 @@ class Edit:
 
 
 @dataclass(frozen=True)
+class TextEdit:
+    field: str  # title or description, of a PR
+    editor: str  # as Edit.editor
+    time: str  # ISO 8601 UTC
+
+
+@dataclass(frozen=True)
 class Check:
     name: str
     result: str  # one of PENDING while it runs, then its conclusion
@@ -2095,6 +2102,23 @@ class Session:
             if after is None or until is not None and any(edit.time < until for edit in page):
                 break
         return body, sorted(edits, key=lambda edit: edit.time)
+
+    def text_edits(self, pull: Details, since: str | None = None) -> list[TextEdit]:
+        """Each edit of pull's title and description, oldest first, those from since on where given.
+        The text pull opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone."""
+        titles = [
+            TextEdit("title", event.actor, event.time)
+            for event in self.events(pull.repo, pull.number)
+            if len({title.removeprefix(DRAFT_PREFIX) for title in event.rename}) > 1
+        ]
+        opening = pull.created, pull.author
+        bodies = [
+            TextEdit("description", edit.editor, edit.time)
+            for edit in self.body_edits(pull.repo, pull.number, since)[1]
+            if (edit.time, edit.editor) != opening
+        ]
+        found = [edit for edit in titles + bodies if since is None or edit.time >= since]
+        return sorted(found, key=lambda edit: edit.time)
 
     def checks(self, repo: str, pull: Details) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;

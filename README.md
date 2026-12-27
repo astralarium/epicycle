@@ -109,7 +109,8 @@ one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
 A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
 A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
-is refused for a term; `epc issue edit` passes one that the replaced passage holds.
+is refused for a term;
+`epc issue edit` and `epc pr edit` pass one that the replaced text holds.
 
 ## Codex
 

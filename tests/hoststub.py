@@ -427,7 +427,7 @@ class HostStub:
             self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path: str, data: Json) -> None:
-        """Updates the entry at path with data and stamps it at now.
+        """Updates the entry at path with data and stamps it at now; a new title adds its event.
         A milestone number takes that milestone; a PR's base branch its base.
         An issues entry of a PR updates its pulls entry too.
         A pulls entry updates the state of its issues entry."""
@@ -460,6 +460,10 @@ class HostStub:
             )
         if self.now is not None and rest.isdigit():
             data = dict(data, updated_at=self.now)
+        if "title" in data and rest.isdigit() and data["title"] != self.answers[path]["title"]:
+            rename = {"from": self.answers[path]["title"], "to": data["title"]}
+            time = self.now or "2026-01-01T00:00:00Z"
+            self.event(repo, int(rest), "renamed", time, self.actor(), rename=rename)
         if "body" in data and rest.isdigit():
             self.record(
                 repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z", self.actor()

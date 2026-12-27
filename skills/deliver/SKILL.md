@@ -41,7 +41,7 @@ Each session:
 2. Note the time: `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Read the epic's Decisions and open items, your features' task lists and items,
    and `epc worktree list`.
-   Read each open PR of your features with `epc pr view`:
+   Read each open PR of your features with `epc pr view`, which names the last edit of its text:
    the autopilot shows nothing the user wrote before the time of step 2.
 4. Run the first step `epc next` prints, and repeat until it prints no command.
 5. Run `epc autopilot --since <time>` in the background, and keep it running.
@@ -186,13 +186,9 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc feature check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
-6. Write the PR's title, `gh pr edit <n> -R <owner>/<repo> --title <title>`,
-   and its sections, `epc pr body <pr> --file <sections>`.
-   The PR's commit is the title, with ` (#<n>)` added, and the description:
-   write the title as a commit header.
-   A breaking change takes `!` in the title and a `BREAKING CHANGE:` footer at the end of Delivers.
-   Write no close, fix or resolve ahead of a task or an issue:
-   the PR closes an issue only by its Closes line.
+6. With `epc pr edit`, write the PR's title as a commit header,
+   and its description as what the feature delivers, then the Closes line.
+   A breaking change takes `!` in the title and a `BREAKING CHANGE:` paragraph last.
 7. Run `epc pr ready <pr>` at once: the merge waits for the host's checks, you do not.
 
 A PR that holds another open PR's commits stays a draft,
@@ -286,7 +282,10 @@ Without the agents' app no Owner line is written, and you lead each epic.
 
 ## The host
 
-Edit an issue's text with `epc issue edit` and a PR's with `epc pr body`.
+Edit an issue's text with `epc issue edit` and a PR's with `epc pr edit`.
+An edit by `core` of text that agents wrote is an instruction:
+keep its meaning in what you write next.
+If it changes what the feature does or is called, change the issue or the code, or ask.
 Use plain `gh` for everything `epc` does not cover.
 For a repo without `epicycle.json`, read `conventions.md` beside this file before each feature.
 To adopt the workflow in a repo, the patch `chore/epicycle`, read `adopt.md` beside this file.

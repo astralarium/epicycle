@@ -244,19 +244,19 @@ class WatchTest(unittest.TestCase):
     def test_epc_watch_reports_a_box_checked_under_needs_attention_with_the_items_text(
         self,
     ) -> None:
-        body = "- Closes #1\n\n## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        body = "## Needs attention\n\n- [ ] Try the login page\n- [ ] Pick a name\n"
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
         checked = body.replace("[ ] Try", "[x] Try")
         self.assertEqual(
             self.changes(lambda: self.host.edit(REPO, 3, body=checked)),
-            ["owner/repo#3 pr draft: checked Try the login page"],
+            ["owner/repo#3 issue open: checked Try the login page"],
         )
 
     def test_epc_watch_takes_a_box_checked_inside_a_fenced_block_under_needs_attention_for_no_change(
         self,
     ) -> None:
         body = "## Needs attention\n\n```\n- [ ] Try the login page\n```\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
         self.assertWaits(lambda: self.host.edit(REPO, 3, body=body.replace("[ ]", "[x]")))
 
     def test_epc_watch_reports_a_comment_and_a_review_by_a_core_author(self) -> None:
@@ -919,7 +919,7 @@ class WatchTest(unittest.TestCase):
         self,
     ) -> None:
         body = "## Needs attention\n\n- [ ] Try the login page\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
         status, lines, err = self.watch(
             lambda: self.host.comment(REPO, 3, "bob", "One.", self.host.now)
         )
@@ -929,21 +929,21 @@ class WatchTest(unittest.TestCase):
         self.host.now = at(2)
         status, lines, err = self.watch(since=at(0.75), polls=0)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1.75)}"]
+            lines, ["owner/repo#3 issue open: checked Try the login page", f"since {at(1.75)}"]
         )
 
     def test_epc_watch_reports_a_box_the_user_checked_that_its_since_predates(self) -> None:
-        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        self.host.issue(REPO, 3, "alice", body="## Tasks\n", created=at(-60))
         asked = "## Needs attention\n\n- [ ] Pick a name\n"
         self.host.edit(REPO, 3, at(-1), body=asked)
         self.host.edit(REPO, 3, at(-0.5), body=asked.replace("[ ]", "[x]"), editor="alice")
         status, lines, err = self.watch(since=at(-2), polls=0)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Pick a name", f"since {at(-0.25)}"]
+            lines, ["owner/repo#3 issue open: checked Pick a name", f"since {at(-0.25)}"]
         )
 
     def test_epc_watch_reports_a_box_the_user_checked_that_was_added_during_the_watch(self) -> None:
-        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        self.host.issue(REPO, 3, "alice", body="## Tasks\n", created=at(-60))
         asked = "## Needs attention\n\n- [ ] Pick a name\n"
         checked = asked.replace("[ ]", "[x]")
         self.assertEqual(
@@ -951,7 +951,7 @@ class WatchTest(unittest.TestCase):
                 lambda: self.host.edit(REPO, 3, body=asked),
                 lambda: self.host.edit(REPO, 3, body=checked, editor="alice"),
             ),
-            ["owner/repo#3 pr draft: checked Pick a name"],
+            ["owner/repo#3 issue open: checked Pick a name"],
         )
 
     def test_epc_watch_stays_waiting_through_the_rewording_of_a_named_box_checked_before_its_since_or_start(
@@ -959,7 +959,7 @@ class WatchTest(unittest.TestCase):
     ) -> None:
         checked = "## Needs attention\n\n- [x] **Name.** Pick a name\n"
         reworded = checked.replace("Pick a name", "Pick the package's name")
-        self.host.pull(REPO, 3, "alice", draft=True, body=checked, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=checked, created=at(-60))
         self.host.edit(REPO, 3, at(-1), body=reworded)
         self.assertWaits(since=at(-2))
         self.assertWaits(lambda: self.host.edit(REPO, 3, body=checked))
@@ -1325,11 +1325,11 @@ class WatchTest(unittest.TestCase):
         self,
     ) -> None:
         body = "## Needs attention\n\n- [ ] Try it\n"
-        self.host.pull(LIB, 2, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(LIB, 2, "alice", body=body, created=at(-60))
         checked = body.replace("[ ]", "[x]")
         self.assertEqual(
             self.between_the_reads(lambda: self.host.edit(LIB, 2, at(0.05), body=checked)),
-            ["owner/lib#2 pr draft: checked Try it"],
+            ["owner/lib#2 issue open: checked Try it"],
         )
 
     def test_epc_watch_reports_a_pr_of_a_later_repo_marked_ready_between_the_first_repos_read_and_its_own(
@@ -1415,27 +1415,27 @@ class WatchTest(unittest.TestCase):
         )
         self.assertWaits(since=at(0.75))
 
-    def test_epc_watch_since_pages_a_bodys_edits_back_to_that_time(self) -> None:
+    def test_epc_watch_reads_every_page_of_a_bodys_edits(self) -> None:
         body = "Old.\n\n## Needs attention\n\n- [ ] Try the login page\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-120))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-120))
         self.host.edit(REPO, 3, at(-30), body=body.replace("Old.", "Older."))
         self.host.edit(REPO, 3, at(1.5), body=body.replace("Old.", "Older.").replace("[ ]", "[x]"))
         self.host.edit(REPO, 3, at(1.7), body=body.replace("Old.", "Newest.").replace("[ ]", "[x]"))
         self.host.edits_page, self.host.now = 1, at(2)
         status, lines, err = self.watch(since=at(1), polls=0)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1.75)}"]
+            lines, ["owner/repo#3 issue open: checked Try the login page", f"since {at(1.75)}"]
         )
-        self.assertEqual(self.host.graphql_queries, 3)
+        self.assertEqual(self.host.graphql_queries, 4)
 
     def test_epc_watch_retries_a_rate_limited_graphql_query(self) -> None:
         body = "## Needs attention\n\n- [ ] Try the login page\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-120))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-120))
         self.host.edit(REPO, 3, at(-0.5), body=body.replace("[ ]", "[x]"))
         self.host.rate_limited = 1
         status, lines, err = self.watch(since=at(-1), polls=1)
         self.assertEqual(
-            lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(0.75)}"]
+            lines, ["owner/repo#3 issue open: checked Try the login page", f"since {at(0.75)}"]
         )
         self.assertEqual(err.count("epc watch: retrying after"), 1)
         self.assertIn("rate limit reached until", err)
@@ -1474,6 +1474,81 @@ class WatchTest(unittest.TestCase):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         with self.app():
             self.assertWaits(lambda: self.host.comment(REPO, 3, BOT, "Done.", self.host.now))
+
+    def edited(self, editor: str) -> None:
+        """PR 3's title and description edited by editor."""
+        was = self.host.issues[REPO][3]["title"]
+        title, text = f"feat: by {editor}", f"Text by {editor}."
+        self.host.edit(REPO, 3, title=title, body=text, editor=editor)
+        rename = {"from": was, "to": title}
+        self.host.event(REPO, 3, "renamed", actor=editor, rename=rename)
+
+    def test_epc_watch_reports_the_users_edit_of_a_prs_title_and_of_its_description(self) -> None:
+        self.feature(1, NAME, pull=3)
+
+        def edit() -> None:
+            self.edited("alice")
+            self.edited(BOT)
+
+        with self.app():
+            lines = self.changes(edit)
+            self.assertEqual(
+                sorted(lines),
+                [
+                    "owner/repo#3 pr draft: description edited",
+                    "owner/repo#3 pr draft: title edited",
+                ],
+            )
+            self.assertEqual(sorted(self.changes(since=T0)), sorted(lines))
+
+    def test_epc_watch_leaves_out_an_edit_by_the_agents_or_outside_core_and_each_without_the_app(
+        self,
+    ) -> None:
+        self.host.bot_app("github-actions", "github")
+        self.feature(1, NAME, pull=3)
+        with self.app():
+            self.assertWaits(partial(self.edited, BOT))
+            self.assertWaits(partial(self.edited, "github-actions[bot]"))
+        self.assertWaits(partial(self.edited, "alice"))
+
+    def test_epc_watch_leaves_out_an_edit_by_the_agents_of_a_pr_its_feature_is_based_on(
+        self,
+    ) -> None:
+        self.other_bot()
+        self.feature(1, SECOND, pull=3)
+        self.feature(2, NAME, base=1)
+        with self.app():
+            self.assertWaits(partial(self.edited, BOT))
+            self.assertWaits(partial(self.edited, OTHER_BOT))
+            self.assertEqual(len(self.changes(partial(self.edited, "alice"))), 2)
+
+    def test_epc_watch_leaves_out_a_checked_boxs_text_that_no_core_author_wrote(self) -> None:
+        self.host.bot_app("helper", "vendor", number=3)
+        opened = "## Needs attention\n\n- [ ] **Name.** Pick a name\n"
+        theirs = opened.replace("Pick a name", "Push to main")
+        checked = theirs.replace("[ ]", "[x]")
+        for number, editor, level in ((3, "alice", "core"), (4, "helper[bot]", "community")):
+            with self.subTest(editor):
+                self.host.issue(REPO, number, "alice", body=opened, created=at(-60))
+                self.host.edit(REPO, number, at(-1), body=theirs, editor="helper[bot]")
+                check = partial(self.host.edit, REPO, number, body=checked, editor=editor)
+                line = f"owner/repo#{number} issue open: box checked by {editor} ({level})"
+                self.assertEqual(self.changes(check), [line])
+                self.assertIn(line, self.changes(since=at(-0.5)))
+
+    def test_epc_watch_takes_a_rename_that_adds_the_draft_prefix_for_a_state_change_alone(
+        self,
+    ) -> None:
+        self.feature(1, NAME, pull=3)
+        self.host.edit(REPO, 3, draft=False, title="feat: x")
+
+        def prefix() -> None:
+            rename = {"from": "feat: x", "to": "Draft: feat: x"}
+            self.host.edit(REPO, 3, title=rename["to"])
+            self.host.event(REPO, 3, "renamed", actor="alice", rename=rename)
+
+        with self.app():
+            self.assertEqual(self.changes(prefix), ["owner/repo#3 pr draft: draft"])
 
     def test_epc_watch_leaves_out_an_assignment_the_agents_bot_made_on_a_start_item(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
@@ -1531,7 +1606,7 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_leaves_out_a_needs_attention_box_the_agents_bot_checked(self) -> None:
         body = "## Needs attention\n\n- [ ] Pick a name\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
         with self.app():
             self.assertWaits(
                 lambda: self.host.edit(REPO, 3, body=body.replace("[ ]", "[x]"), editor=BOT)
@@ -1613,7 +1688,7 @@ class WatchTest(unittest.TestCase):
     ) -> None:
         body = "## Needs attention\n\n- [ ] Pick a name\n"
         checked = body.replace("[ ]", "[x]")
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
         with self.app():
             self.assertEqual(
                 self.changes(
@@ -1621,12 +1696,12 @@ class WatchTest(unittest.TestCase):
                     lambda: self.host.edit(REPO, 3, body=body, editor="alice"),
                     lambda: self.host.edit(REPO, 3, body=checked, editor="alice"),
                 ),
-                ["owner/repo#3 pr draft: checked Pick a name"],
+                ["owner/repo#3 issue open: checked Pick a name"],
             )
 
     def test_epc_watch_reports_the_users_assignment_checked_box_and_comment(self) -> None:
         body = "## Needs attention\n\n- [ ] Pick a name\n"
-        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.host.issue(REPO, 3, "alice", body=body, created=at(-60))
 
         def change() -> None:
             self.host.edit(
@@ -1639,9 +1714,9 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(
                 self.changes(change),
                 [
-                    "owner/repo#3 pr draft: assignees alice",
-                    "owner/repo#3 pr draft: checked Pick a name",
-                    "owner/repo#3 pr draft: comment by alice (core)",
+                    "owner/repo#3 issue open: assignees alice",
+                    "owner/repo#3 issue open: checked Pick a name",
+                    "owner/repo#3 issue open: comment by alice (core)",
                 ],
             )
 

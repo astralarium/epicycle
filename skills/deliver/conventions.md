@@ -1,6 +1,6 @@
 # Repos without `epicycle.json`
 
-The content of the repo's PR template goes under Delivers.
+The repo's PR template gives the description's form.
 
 ## The conventions note
 
